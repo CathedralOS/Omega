@@ -187,6 +187,7 @@ pub(super) fn validate_encoded_effects(
                 | MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
                 | MachineSemanticKind::PackedBitXorU64x2Reg
                 | MachineSemanticKind::PackedClmulStepU64x2Reg
+                | MachineSemanticKind::PackedClmulProductU64x2Reg
                 | MachineSemanticKind::PackedClmulXorU64x2Reg
                 | MachineSemanticKind::PackedAddF32x4Reg
                 | MachineSemanticKind::ScalarFloatBinaryReg
@@ -909,6 +910,7 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedBitXorU64x2Reg
         | MachineSemanticKind::PackedClmulStepU64x2Reg
+        | MachineSemanticKind::PackedClmulProductU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedAddF32x4Reg
         | MachineSemanticKind::ScalarFloatBinaryReg
@@ -1665,6 +1667,7 @@ pub(super) fn validate_encoded_effects(
         | MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
         | MachineSemanticKind::PackedBitXorU64x2Reg
         | MachineSemanticKind::PackedClmulStepU64x2Reg
+        | MachineSemanticKind::PackedClmulProductU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg
         | MachineSemanticKind::PackedAddF32x4Reg
         | MachineSemanticKind::ScalarFloatBinaryReg

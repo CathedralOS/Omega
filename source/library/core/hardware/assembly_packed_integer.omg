@@ -268,6 +268,27 @@ public machine vpxor<'left, 'right>(
 ) -> [u8; 16]
     reaches none;
 
+// Each selector chooses a single pair of little-endian 64-bit halves.
+// The destructive x86 form reads its left operand from the old destination.
+public machine pclmulqdq<'left, 'right, const Control: u64>(
+    left: @'left [u8; 16],
+    right: @'right [u8; 16]
+) -> [u8; 16]
+    reaches none
+    requires Control < 256u64;
+
+public machine pmull<'left, 'right>(
+    left: @'left [u8; 16],
+    right: @'right [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
+public machine pmull2<'left, 'right>(
+    left: @'left [u8; 16],
+    right: @'right [u8; 16]
+) -> [u8; 16]
+    reaches none;
+
 // Carryless 64x64->128 multiply fold on little-endian 64-bit halves:
 // clmul(acc_lo64, k_lo64) ^ clmul(acc_hi64, k_hi64).
 public machine vclmul_step<'left, 'right>(

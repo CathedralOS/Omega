@@ -3713,7 +3713,7 @@ machine finish_authored_assembly(
                     // value operations. Neither can satisfy verbatim emission.
                     match {
                         !|lowered_program|::is_ok(program) -> block_id,
-                        graph.verbatim && reg_state.has_flag_producer -> {
+                        graph.verbatim && (reg_state.has_flag_producer || reg_state.has_packed) -> {
                             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0u64, 0u64, handle.arena_index);
                             block_id
                         },

@@ -700,10 +700,10 @@ machine main() crashes? Trap {{
     }
 }
 
-fn check_word_program(directory: &Path, target: &str, entry: &str) {
+fn check_assembly_program(directory: &Path, target: &str, entry: &str) {
     project::assert_omega_succeeds(directory, &["run", "--target", target, entry]);
-    let _artifact = emit_and_decode_psi(directory, target, entry, "words.psi");
-    project::assert_omega_succeeds(directory, &["run", "--target", target, "words.psi"]);
+    let _artifact = emit_and_decode_psi(directory, target, entry, "assembly.psi");
+    project::assert_omega_succeeds(directory, &["run", "--target", target, "assembly.psi"]);
     project::assert_omega_succeeds(directory, &["build", "--target", target, entry]);
 }
 
@@ -734,7 +734,7 @@ machine main() crashes? Trap {
 }
 "#;
     let target = "linux_arm64";
-    check_word_program(stage_source(source).path(), target, "main.omg");
+    check_assembly_program(stage_source(source).path(), target, "main.omg");
     for (invalid, reason) in [
         (source.replace("subs x2, x0, x1;", ""), "register before"),
         (
@@ -798,7 +798,7 @@ machine main() crashes? Trap {
         )
     };
     let target = "linux_x86_64";
-    check_word_program(stage(source, build).path(), target, "build.omg");
+    check_assembly_program(stage(source, build).path(), target, "build.omg");
     for (invalid, settings, reason) in [
         (
             source.replace("mov rdx, seed;", ""),
@@ -1882,4 +1882,147 @@ public machine main() crashes? Trap {
         || stage_source(&verbatim_psi_source.replace("eax", result_register)),
         &["main.omg"],
     );
+}
+
+// Low half inputs (3, 7) and high half inputs (5, 11) make both
+// products nonzero. Their XOR is 46, distinct from all four selections.
+#[test]
+fn carryless_products_select_one_pair_of_halves() {
+    let build = r#"
+use main.omg as app;
+use {omega}/language/core/hardware/x86_64.omg as chip;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "lane_product" };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Avx, policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.linux_x86_64[1] = CpuFeatureSetting::<|chip|::Feature>::Set {
+        feature: |chip|::Feature::Pclmulqdq, policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let source = r#"
+asm machine multiply(
+    state: @mutable [u8; 16],
+    right: @[u8; 16]
+) {
+    pclmulqdq $state, $right, 0;
+    ret;
+}
+machine main() crashes? Trap {
+    mutable state: [u8; 16] = [3, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+    let right: [u8; 16] = [7, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0];
+    multiply(@mutable state, @right);
+    transition state[0] == 9u8 && state[8] == 0u8 { true -> ok(), false -> bad() }
+    machine ok() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let stage = |source: &str, build: &str| {
+        project::stage(
+            "selected-product",
+            &[("main.omg", source), ("build.omg", build)],
+        )
+    };
+    let fold = source
+        .replace(
+            "pclmulqdq $state, $right, 0;",
+            "vclmul_step $state, $state, $right;",
+        )
+        .replace("9u8", "46u8");
+    check_assembly_program(stage(&fold, build).path(), "linux_x86_64", "build.omg");
+    for (control, expected) in [(0, 9), (1, 27), (16, 29), (17, 39), (255, 39)] {
+        let program = source
+            .replace("$right, 0;", &format!("$right, {control};"))
+            .replace("9u8", &format!("{expected}u8"));
+        check_assembly_program(stage(&program, build).path(), "linux_x86_64", "build.omg");
+    }
+    let verbatim = source.replace(") {\n    pclmulqdq", ") verbatim {\n    pclmulqdq");
+    let (output, _) = observations::run(
+        &stage(&verbatim, build),
+        &["--check", "--target", "linux_x86_64"],
+        &["build.omg"],
+    );
+    project::assert_output_refused(&output, &["verbatim", "packed"], "no exact encoding");
+    for (program, settings, reason) in [
+        (
+            source
+                .replace("state: @mutable", "state: @write")
+                .replace("multiply(@mutable", "multiply(@write"),
+            build.to_owned(),
+            "write-only access",
+        ),
+        (
+            source.replace("$right, 0;", "$right, 256;"),
+            build.to_owned(),
+            "immediate out of range",
+        ),
+        (
+            source.replace("$right, 0;", "$right;"),
+            build.to_owned(),
+            "expects 3 operand",
+        ),
+        (
+            source.replace(
+                "pclmulqdq $state, $right, 0",
+                "pmull $state, $state, $right",
+            ),
+            build.to_owned(),
+            "requires aarch64",
+        ),
+        (
+            source
+                .replace("right: @[u8; 16]", "right: @[u8; 8]")
+                .replace(
+                    "right: [u8; 16] = [7, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0]",
+                    "right: [u8; 8] = [7, 0, 0, 0, 0, 0, 0, 0]",
+                ),
+            build.to_owned(),
+            "shared arrays of the input type",
+        ),
+        (
+            source.to_owned(),
+            build.replacen("Guaranteed", "Disabled", 1),
+            "disabled CPU feature",
+        ),
+        (
+            source.to_owned(),
+            build.replace(
+                "::Pclmulqdq, policy: CpuFeaturePolicy::Guaranteed",
+                "::Pclmulqdq, policy: CpuFeaturePolicy::Disabled",
+            ),
+            "disabled CPU feature",
+        ),
+    ] {
+        let report = project::assert_omega_refused(
+            stage(&program, &settings).path(),
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+            &[reason],
+        );
+        assert!(!report.contains("internal compiler error"), "{report}");
+    }
+    let arm = build
+        .replace("x86_64", "aarch64")
+        .replace("linux_aarch64", "linux_arm64")
+        .replace("::Avx", "::Neon")
+        .replace("::Pclmulqdq", "::Pmull");
+    for (mnemonic, expected) in [("pmull", 9), ("pmull2", 39)] {
+        let program = source
+            .replace(
+                "pclmulqdq $state, $right, 0;",
+                &format!("{mnemonic} $state, $state, $right;"),
+            )
+            .replace("9u8", &format!("{expected}u8"));
+        check_assembly_program(stage(&program, &arm).path(), "linux_arm64", "build.omg");
+        let disabled = arm.replace(
+            "::Pmull, policy: CpuFeaturePolicy::Guaranteed",
+            "::Pmull, policy: CpuFeaturePolicy::Disabled",
+        );
+        project::assert_omega_refused(
+            stage(&program, &disabled).path(),
+            &["--check", "--target", "linux_arm64", "build.omg"],
+            &["disabled CPU feature"],
+        );
+    }
 }

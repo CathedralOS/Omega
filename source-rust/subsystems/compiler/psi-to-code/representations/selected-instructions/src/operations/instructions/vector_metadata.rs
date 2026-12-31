@@ -110,6 +110,7 @@ impl SelectedInstructionKind {
             | Self::PackedUdotU8x16ToU32x4Reg
             | Self::PackedBitXorU64x2Reg
             | Self::PackedClmulStepU64x2Reg
+            | Self::PackedClmulProductU64x2Reg { .. }
             | Self::PackedClmulXorU64x2Reg
             | Self::PackedAddF32x4Reg
             | Self::PackedSubF32x4Reg

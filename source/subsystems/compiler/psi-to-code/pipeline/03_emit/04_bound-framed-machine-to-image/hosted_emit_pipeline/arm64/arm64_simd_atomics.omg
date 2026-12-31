@@ -662,6 +662,10 @@ machine encode_a64_packed_int_binary(
             let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_packed_udot_u8x16_reg(left, right, destination, @mutable buf[..]);
             append_neon_bytes(text_store, res, @buf[..], start)
         },
+        selector == 209u8 -> {
+            let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_selected_product(immediate, left, right, destination, @mutable buf[..]);
+            append_neon_bytes(text_store, res, @buf[..], start)
+        },
         selector == 11u8 -> {
             let res: |arm64_offset|::AppendBytesResult = |neon_reg|::encode_clmul_reg(false, left, right, 0u8, destination, @mutable buf[..]);
             append_neon_bytes(text_store, res, @buf[..], start)

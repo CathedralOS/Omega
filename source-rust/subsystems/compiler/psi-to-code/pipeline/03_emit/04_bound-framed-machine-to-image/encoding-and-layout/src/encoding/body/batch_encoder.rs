@@ -3020,6 +3020,7 @@ impl WorkerBatchState {
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
             | Kind::PackedClmulStepU64x2Reg
+            | Kind::PackedClmulProductU64x2Reg { .. }
             | Kind::PackedClmulXorU64x2Reg
             | Kind::PackedAddF32x4Reg
             | Kind::PackedSubF32x4Reg
@@ -5288,6 +5289,7 @@ impl WorkerBatchState {
             | Kind::PackedUdotU8x16ToU32x4Reg
             | Kind::PackedBitXorU64x2Reg
             | Kind::PackedClmulStepU64x2Reg
+            | Kind::PackedClmulProductU64x2Reg { .. }
             | Kind::PackedClmulXorU64x2Reg
             | Kind::PackedAddF32x4Reg
             | Kind::PackedSubF32x4Reg

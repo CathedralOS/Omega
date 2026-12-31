@@ -800,7 +800,9 @@ impl<'a> Storage<'a> {
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed arithmetic has another result shape or authority",
                     ));
@@ -823,7 +825,9 @@ impl<'a> Storage<'a> {
                             .is_some()
                         })
                     {
-                        return Err(self.foreign(
+                        return Err(refusal(
+                            RefusalReason::Violation,
+                            self.machine,
                             concerns,
                             "packed arithmetic requires shared arrays of the input type",
                         ));
@@ -851,7 +855,9 @@ impl<'a> Storage<'a> {
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed float operation requires a plain result array",
                     ));
@@ -872,7 +878,9 @@ impl<'a> Storage<'a> {
                             .is_some()
                         })
                     {
-                        return Err(self.foreign(
+                        return Err(refusal(
+                            RefusalReason::Violation,
+                            self.machine,
                             concerns,
                             "packed float operation requires shared arrays of the expected shape",
                         ));
@@ -898,7 +906,9 @@ impl<'a> Storage<'a> {
                     || !result.is_unrestricted_plain()
                     || !result.additional_input_qualifications.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed float operation requires an unrestricted plain array result",
                     ));
@@ -915,7 +925,9 @@ impl<'a> Storage<'a> {
                         .is_some()
                     })
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed float operation requires shared arrays of the expected shape",
                     ));
@@ -945,7 +957,9 @@ impl<'a> Storage<'a> {
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed integer operation requires a plain result array",
                     ));
@@ -970,7 +984,9 @@ impl<'a> Storage<'a> {
                             .is_some()
                         })
                     {
-                        return Err(self.foreign(
+                        return Err(refusal(
+                            RefusalReason::Violation,
+                            self.machine,
                             concerns,
                             "packed integer operation requires shared arrays of the expected shape",
                         ));
@@ -999,7 +1015,9 @@ impl<'a> Storage<'a> {
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed float operation requires a plain result array",
                     ));
@@ -1021,7 +1039,9 @@ impl<'a> Storage<'a> {
                             .is_some()
                         })
                     {
-                        return Err(self.foreign(
+                        return Err(refusal(
+                            RefusalReason::Violation,
+                            self.machine,
                             concerns,
                             "packed float operation requires shared arrays of the expected shape",
                         ));
@@ -1048,14 +1068,18 @@ impl<'a> Storage<'a> {
                     || !result.additional_input_qualifications.is_empty()
                     || !result.qualification_establishments.is_empty()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed unary operation has another result shape or authority",
                     ));
                 }
                 let place = self.argument(source, concerns)?;
                 let Some(input_type) = self.projection_type(&place, concerns) else {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed unary operation requires a shared input array",
                     ));
@@ -1069,7 +1093,9 @@ impl<'a> Storage<'a> {
                     )
                     .is_none()
                 {
-                    return Err(self.foreign(
+                    return Err(refusal(
+                        RefusalReason::Violation,
+                        self.machine,
                         concerns,
                         "packed unary operation requires a shared array of the declared input type",
                     ));

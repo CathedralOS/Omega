@@ -1684,6 +1684,8 @@ fn packed_neon_words_match_golden() {
         PackedDeinterleave3U8x16 ["x0", "x1"] => [0x4c40_4000, 0x4c00_6020];
         PackedInterleave3U8x16 ["x0", "x1"] => [0x4c40_6000, 0x4c00_4020];
         PackedDeinterleave4U8x16 ["x0", "x1"] => [0x4c40_0000, 0x4c00_2020];
+        PackedClmulProductU64x2Reg { lanes: 0 } ["q0", "q1", "q2"] => [0x0ee1_e002];
+        PackedClmulProductU64x2Reg { lanes: 3 } ["q0", "q1", "q2"] => [0x4ee1_e002];
         PackedInterleave4U8x16 ["x0", "x1"] => [0x4c40_2000, 0x4c00_0020];
         PackedInterleave4U8x8 ["x0", "x1"] => [0x0c40_2000, 0x0c00_0020];
         PackedCmpEqU8x16 ["x0", "x1", "x2"] => [0x3dc0_0000, 0x3dc0_0021, 0x6e21_8c00, 0x3d80_0040];

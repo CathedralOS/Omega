@@ -654,6 +654,10 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndI8x64 => bytes.u8(206),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitOrI8x64 => bytes.u8(207),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitXorI8x64 => bytes.u8(208),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ClmulProductU64x2 { lanes } => {
+            bytes.u8(209);
+            bytes.u8(*lanes);
+        }
     }
     }
 );

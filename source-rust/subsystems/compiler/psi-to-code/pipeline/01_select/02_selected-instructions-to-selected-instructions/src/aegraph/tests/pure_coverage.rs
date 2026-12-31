@@ -76,7 +76,7 @@ fn every_pure_total_kind_round_trips_and_every_untied_row_is_admitted() {
         )
         .unwrap()
     });
-    let mut graph = AeGraph::with_capacity(544);
+    let mut graph = AeGraph::with_capacity(545);
     let mut pure_count = 0;
     let mut admitted = [0; 2];
     let mut refused = Vec::new();
@@ -360,7 +360,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
 
     macro_rules! examples {
         (units [$( $unit:ident ),+ $(,)?] $( [$( $name:ident ),+ $(,)?] $fields:tt )+) => {{
-            let kinds: [Kind; 544] = [
+            let kinds: [Kind; 545] = [
                 $( Kind::$unit, )+
                 $( $( Kind::$name $fields, )+ )+
             ];
@@ -511,6 +511,7 @@ fn for_each_kind(mut check: impl FnMut(Kind)) {
             PackedShuffleI16x8Reg,
             PackedShuffleGeneralI16x8Reg,
         ] { lanes: [0, 1, 2, 3, 4, 5, 6, 7] }
+        [PackedClmulProductU64x2Reg] { lanes: 0 }
         [
             PackedShiftRightArithmeticI16x8Reg, PackedShiftRightArithmeticI32x4Reg,
             PackedRoundingShiftRightArithmeticI32x4Reg, PackedVexShiftLeftU32x4Reg,

@@ -453,6 +453,7 @@ impl PreparedTwoAddressPreferences {
                             | SelectedInstructionKind::PackedUdotU8x16ToU32x4Reg
                             | SelectedInstructionKind::PackedBitXorU64x2Reg
                             | SelectedInstructionKind::PackedClmulStepU64x2Reg
+                            | SelectedInstructionKind::PackedClmulProductU64x2Reg { .. }
                             | SelectedInstructionKind::PackedClmulXorU64x2Reg
                             | SelectedInstructionKind::PackedAddF32x4Reg
                             | SelectedInstructionKind::PackedSubF32x4Reg

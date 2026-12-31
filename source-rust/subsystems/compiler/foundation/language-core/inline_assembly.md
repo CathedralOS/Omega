@@ -18,14 +18,14 @@ In Omega, check both `lower/assembly/instructions.omg` (the checked graph) and `
 
 ## How to read coverage
 
-The unit test `catalog_exposure_counts_distinguish_aliases_and_refused_forms` resolves a fixture of ordinary spellings and the complete register and packed tables. Its unit is a distinct source contract, before operand widths or target options. Each contract is counted once. `movq` and `sysretq` add spellings to existing contracts. The fixture covers 463 spellings and 461 contracts.
+The unit test `catalog_exposure_counts_distinguish_aliases_and_refused_forms` resolves a fixture of ordinary spellings and the complete register and packed tables. Its unit is a distinct source contract, before operand widths or target options. Each contract is counted once. `movq` and `sysretq` add spellings to existing contracts. The fixture covers 466 spellings and 464 contracts.
 
 | Exposure | Distinct contracts | Required evidence |
 | --- | ---: | --- |
 | Generated only | 2 | `lidt` and `eret` require a compiler-owned derivation. |
 | Explicit refusal | 5 | `serialize` and `isb` need instruction-stream events. `invd`, `wbinvd` and `wbnoinvd` need cache effects and an execution environment. |
 | Semantic data and control | 21 | Check typed inputs, outputs, exits and live flags. Arithmetic and products have no exact instruction encoding in published Psi. |
-| Typed packed operations | 377 | Check each operation's lane, immediate, feature and target contracts. A portable operation does not certify an ISA mnemonic. |
+| Typed packed operations | 380 | Check each operation's lane, immediate, feature and target contracts. A portable operation does not certify an ISA mnemonic. |
 | Tested verbatim identity | 1 | `nop` survives verbatim emission and may disappear in a semantic body. |
 | Other target operations | 55 | Fences, hints, ports, processor state and privileged exits each need their own authority and execution checks. |
 
@@ -39,7 +39,7 @@ Omega records the vocabulary entry when reading the instruction tokens. Name res
 | --- | --- |
 | x86 `add`, `sub`, `test`, `jz`, `jnz` | A 32-bit write clears the high half of the physical register. A narrow read projects the low word. Local branches consume the current zero flag. |
 | AArch64 `adds`, `subs`, `adcs` | W and X views share one parent. The two sources precede the destination write. ADCS takes a register and consumes C. Subtraction sets C on no borrow. |
-| x86 and AArch64 `cmp` | Comparison preserves both operands. AArch64 accepts W0–W28 and X0–X28. Reserved and partial registers stay refused. |
+| x86 and AArch64 `cmp` | Comparison preserves both operands. AArch64 accepts W0-W28 and X0-X28. Reserved and partial registers stay refused. |
 | x86 `adcx`, `adox` | ADX is required. Both compute unsigned carry. ADCX reads and writes CF only. ADOX reads and writes OF only. The other chain and ZF survive. |
 | x86 `mulx` and AArch64 `umulh` | MULX requires BMI2. The first destination gets the high word, the second the low word. The implicit factor is EDX or RDX. UMULH writes only the high half of a 64-bit product. Capture both inputs before publishing either output. Both forms preserve flags. |
 | `jmp`, `hlt` | State-target jump or halt with no local post-state. |

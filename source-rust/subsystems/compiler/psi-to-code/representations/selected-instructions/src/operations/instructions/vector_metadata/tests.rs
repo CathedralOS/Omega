@@ -170,6 +170,7 @@ fn packed_128_forms() {
             PackedUdotU8x16ToU32x4Reg,
             PackedBitXorU64x2Reg,
             PackedClmulStepU64x2Reg,
+            PackedClmulProductU64x2Reg { lanes: 0 },
             PackedClmulXorU64x2Reg,
             PackedAddF32x4Reg,
             PackedSubF32x4Reg,

@@ -24,6 +24,23 @@ macro_rules! check_bytes {
 }
 
 #[test]
+fn carryless_product_round_trips_independent_lane_bits() {
+    // clang --target=x86_64-linux-gnu, vpclmulqdq $imm8, %xmm11, %xmm10, %xmm9
+    for immediate in [0x00, 0x01, 0x10, 0x11, 0xff] {
+        let instruction = Vpclmulqdq {
+            destination_xmm: 9,
+            left_xmm: 10,
+            right_xmm: 11,
+            immediate,
+        };
+        assert_eq!(
+            encode_check(instruction),
+            [0xc4, 0x43, 0x29, 0x44, 0xcb, immediate]
+        );
+    }
+}
+
+#[test]
 fn packed_integer_ymm_operations_round_trip_extended_registers() {
     for (instruction, expected) in golden_cases![
         VpaddsbYmm { destination_ymm: 9, left_ymm: 10, right_ymm: 11 } =>

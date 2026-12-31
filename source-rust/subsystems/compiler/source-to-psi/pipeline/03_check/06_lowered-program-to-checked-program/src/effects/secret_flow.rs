@@ -310,6 +310,42 @@ fn validate_machine(
             Ok(())
         };
 
+    // Feature availability is independent of data-oblivious execution.
+    // Inspect each projected operand, including a destructive destination.
+    let check_packed = |operation: &terminal_psi::Operation,
+                        inputs: &[&terminal_psi::StructuralArgument],
+                        cache: &mut HashMap<StructuralTypeId, bool>|
+     -> Checked<()> {
+        let result = operation.result.structural().ok_or_else(|| {
+            violate_op(operation.id, "packed operation lacks its structural result")
+        })?;
+        if contains_secret(module, types, cache, result.structural_type) {
+            return Err(violate_op(
+                operation.id,
+                "packed result requires an admitted secrecy contract",
+            ));
+        }
+        for argument in inputs {
+            check_public_indices(operation.id, &argument.path)?;
+            let root = *place_types.get(&argument.place).ok_or_else(|| {
+                violate_op(operation.id, "packed operand has no declared storage type")
+            })?;
+            // For a range without its own declaration, require the entire
+            // underlying storage to be public.
+            let projected = resolved_structural_type(types, root, &argument.path).unwrap_or(root);
+            if contains_secret(module, types, cache, projected)
+                || path_leaf_secrecy(module, types, root, &argument.path)
+                    .is_some_and(|secrecy| secrecy.is_secret())
+            {
+                return Err(violate_op(
+                    operation.id,
+                    "packed operand requires an admitted secrecy contract",
+                ));
+            }
+        }
+        Ok(())
+    };
+
     for block in &machine.blocks {
         for op in &block.operations {
             let op_id = op.id;
@@ -1116,21 +1152,20 @@ fn validate_machine(
                     check_public_value(op_id, *selector, "segment selector cannot be secret")?;
                 }
                 OperationKind::GlobalDescriptorTable { source, .. }
-                | OperationKind::FxState { source, .. }
-                | OperationKind::PackedIntegerUnary { source, .. }
-                | OperationKind::PackedFloatUnary { source, .. } => {
+                | OperationKind::FxState { source, .. } => {
                     check_public_indices(op_id, &source.path)?;
+                }
+                OperationKind::PackedIntegerUnary { source, .. }
+                | OperationKind::PackedFloatUnary { source, .. } => {
+                    check_packed(op, &[source], secret_cache)?;
                 }
                 OperationKind::PackedIntegerBinary { left, right, .. }
                 | OperationKind::PackedFloatBinary { left, right, .. } => {
-                    check_public_indices(op_id, &left.path)?;
-                    check_public_indices(op_id, &right.path)?;
+                    check_packed(op, &[left, right], secret_cache)?;
                 }
                 OperationKind::PackedIntegerTernary { a, b, c, .. }
                 | OperationKind::PackedFloatTernary { a, b, c, .. } => {
-                    check_public_indices(op_id, &a.path)?;
-                    check_public_indices(op_id, &b.path)?;
-                    check_public_indices(op_id, &c.path)?;
+                    check_packed(op, &[a, b, c], secret_cache)?;
                 }
                 OperationKind::RegisterAccess { event, .. } => {
                     for &value_id in event.inputs() {

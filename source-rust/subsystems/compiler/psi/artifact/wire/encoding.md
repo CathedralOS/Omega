@@ -1515,7 +1515,7 @@ addition requires both operands and the result to share an integer carrier.
 | 139 | CallMachine | callee value id + callable contract id + counted scalar argument value ids + erased scalar terms + erased proof terms + structural arguments + claim transfers + requirement obligation ids + crash continuations |
 | 140 | DecomposeStructuralValue | structural argument naming the owned subject; unit result |
 | 141 | StorageAlignment | shared structural argument naming the observed location |
-| 142 | PackedIntegerBinary | selector byte, optional shuffle indices, left and right structural arguments |
+| 142 | PackedIntegerBinary | selector byte, optional immediate or shuffle indices, left and right structural arguments. Selector 209 is one carryless product on two 16-byte arrays. Its immediate is 0 through 3. Bits 0 and 1 select the left and right little-endian 64-bit halves respectively. The result is 16 little-endian bytes. Selector 11 retains its two-product XOR. |
 | 143 | PackedIntegerUnary | selector byte, optional shift count, source structural argument |
 | 144 | ElementViewFixedArray | source structural argument naming a shared element or byte view + length value id + `u64` extent + obligation id; affine shared reference to `[T; extent]` result, immediately after the view's length measurement |
 | 145 | BorrowAt | address value id + optional element count value id (absent for single reference, present for bounded slice) |

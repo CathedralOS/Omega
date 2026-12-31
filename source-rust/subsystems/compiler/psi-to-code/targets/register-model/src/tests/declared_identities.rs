@@ -377,6 +377,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_udot_u8x16_to_u32x4_reg: None,
         packed_bit_xor_u64x2_reg: None,
         packed_clmul_step_u64x2_reg: None,
+        packed_clmul_product_u64x2_reg: None,
         packed_clmul_xor_u64x2_reg: None,
         packed_add_f32x4_reg: None,
         scalar_float_binary_reg: None,

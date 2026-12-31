@@ -380,6 +380,7 @@ define_environment_constraint_keys! {
         packed_udot_u8x16_to_u32x4_reg,
         packed_bit_xor_u64x2_reg,
         packed_clmul_step_u64x2_reg,
+        packed_clmul_product_u64x2_reg,
         packed_clmul_xor_u64x2_reg,
         packed_add_f32x4_reg,
         scalar_float_binary_reg,

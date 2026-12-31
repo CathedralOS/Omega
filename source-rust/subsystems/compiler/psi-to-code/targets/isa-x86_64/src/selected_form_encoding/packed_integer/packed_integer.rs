@@ -252,8 +252,8 @@ fn vmovd_store(base: u8, disp: i32, source_xmm: u8) -> Insn {
 // Compute the low product into scratch before writing the result in case it aliases an input.
 fn carryless_fold(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 3] {
     [
-        xmm3!(Vpclmulqdq, scratch, left, right, high = false),
-        xmm3!(Vpclmulqdq, result, left, right, high = true),
+        xmm3!(Vpclmulqdq, scratch, left, right, immediate = 0x00),
+        xmm3!(Vpclmulqdq, result, left, right, immediate = 0x11),
         xmm3!(Vpxor, result, scratch, result),
     ]
 }

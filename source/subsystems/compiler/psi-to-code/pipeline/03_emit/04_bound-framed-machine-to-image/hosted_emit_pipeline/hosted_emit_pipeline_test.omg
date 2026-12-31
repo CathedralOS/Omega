@@ -93,6 +93,99 @@ machine resident_copy_inst(
     }
 }
 
+machine product_encoding(
+    arm: bool8,
+    selector: u8,
+    lanes: u64,
+    text_bytes: @mutable [u8]
+) -> |text|::EncodeCursor
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let no_entries: [|publication|::ExternalImportEntry; 0] = [];
+    let empty_trapping: |bound_ir|::BoundTrappingTable = |bound_ir|::BoundTrappingTable { .. };
+    let no_trapping: [|bound_ir|::TrappingInteger; 0] = [];
+    let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
+    mutable scratch: |emitter|::EmitScratch = |emitter|::EmitScratch { .. };
+    mutable slot_calls: [|imports_and_thunks|::SlotCallSite; 4];
+    mutable call_patch_offsets: [u32; 4];
+    mutable calls: [|physical|::PhysicalStackCall; 4];
+
+    let destination: u8 = match arm {
+        true -> 2u8,
+        false -> 0u8
+    };
+    let instruction: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: selector,
+        immediate_value: lanes,
+        register_class: |machine_forms|::REG_CLASS_VEC128,
+        destination_preg: destination,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        source_third_preg: |bound_ir|::PHYS_REG_NONE,
+        ..
+    };
+    let cursor: |text|::EncodeCursor = match arm {
+        true ->
+            |arm64|::encode_aarch64_instruction(
+                @empty_imports,
+                @no_entries[..],
+                @empty_trapping,
+                @no_trapping[..],
+                |target_profile_mod|::PROFILE_LINUX_ARM64,
+                text_bytes,
+                @instruction,
+                1u64,
+                initial_cursor(),
+                @mutable scratch,
+                @mutable slot_calls[..],
+                @mutable call_patch_offsets[..],
+                @mutable calls[..]
+            ),
+        false ->
+            |x86|::encode_x86_64_instruction(
+                @empty_imports,
+                @no_entries[..],
+                @empty_trapping,
+                @no_trapping[..],
+                empty_layout,
+                text_bytes,
+                true,
+                @instruction,
+                1u64,
+                initial_cursor(),
+                @mutable scratch,
+                @mutable slot_calls[..],
+                @mutable call_patch_offsets[..],
+                @mutable calls[..]
+            )
+    };
+    cursor
+}
+
+public machine test_single_product_lane_controls()
+    satisfies HostedEmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable bytes: [u8; 128];
+    let mixed: |text|::EncodeCursor = product_encoding(false, 209u8, 1u64, @mutable bytes[..]);
+    require_ok(mixed.status == |emitter|::EMIT_OK && mixed.text_len == 6u64);
+    require_ok(read_le_u32(@bytes[..], 0u64) == 0x443a0f66u32 && bytes[4] == 0xc1u8 && bytes[5] == 1u8);
+    let fold: |text|::EncodeCursor = product_encoding(false, 11u8, 0u64, @mutable bytes[..]);
+    require_ok(fold.status == |emitter|::EMIT_OK && fold.text_len > 12u64);
+    let low: |text|::EncodeCursor = product_encoding(true, 209u8, 0u64, @mutable bytes[..]);
+    require_ok(low.status == |emitter|::EMIT_OK && low.text_len == 4u64);
+    require_ok(read_le_u32(@bytes[..], 0u64) == 0x0ee1e002u32);
+    let high: |text|::EncodeCursor = product_encoding(true, 209u8, 3u64, @mutable bytes[..]);
+    require_ok(high.status == |emitter|::EMIT_OK && high.text_len == 4u64);
+    require_ok(read_le_u32(@bytes[..], 0u64) == 0x4ee1e002u32);
+    let mismatch: |text|::EncodeCursor = product_encoding(true, 209u8, 1u64, @mutable bytes[..]);
+    require_ok(mismatch.status != |emitter|::EMIT_OK);
+}
+
 public machine test_core_resident_zero_and_copy_x86_64()
     satisfies HostedEmitPipelineTests::run
     reaches |virtual_memory|::OsPageMemory

@@ -39,7 +39,8 @@ impl Program {
         use language_core::sealed_intrinsics::PackedIntegerPrimitive;
         if matches!(
             primitive,
-            PackedIntegerPrimitive::ShuffleU32x4
+            PackedIntegerPrimitive::Pclmulqdq
+                | PackedIntegerPrimitive::ShuffleU32x4
                 | PackedIntegerPrimitive::ShuffleF32x4
                 | PackedIntegerPrimitive::Permute2x128I16x16
         ) {
@@ -115,6 +116,18 @@ impl Program {
                             },
                         ),
                     )+)+
+                    PackedIntegerPrimitive::Pclmulqdq
+                    | PackedIntegerPrimitive::Pmull
+                    | PackedIntegerPrimitive::Pmull2 => {
+                        let lanes = match (primitive, indices) {
+                            // ISA imm8 bits 0 and 4 become adjacent bits in Psi.
+                            (PackedIntegerPrimitive::Pclmulqdq, [control]) => (control & 1) | ((control >> 3) & 2),
+                            (PackedIntegerPrimitive::Pmull, []) => 0,
+                            (PackedIntegerPrimitive::Pmull2, []) => 3,
+                            _ => return Err(crate::reject(id, source, "invalid carryless product selector")),
+                        };
+                        PackedIntegerOperation::Binary(semantic_vocabulary::PackedIntegerBinaryOperation::ClmulProductU64x2 { lanes })
+                    }
                     PackedIntegerPrimitive::UnpackLowWords
                     | PackedIntegerPrimitive::UnpackHighWords
                     | PackedIntegerPrimitive::UnpackLowDoublewords

@@ -1613,7 +1613,10 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; |packed_intrinsics|::PACKED_INTEGER_PRIMI
     [128u32, 1u32], // vpmaxsb_i8x64
     [128u32, 1u32], // vpand_i8x64
     [128u32, 1u32], // vpor_i8x64
-    [128u32, 1u32] // vpxor_i8x64
+    [128u32, 1u32], // vpxor_i8x64
+    [257u32, 4u32], // pclmulqdq
+    [257u32, 4u32], // pmull
+    [257u32, 4u32] // pmull2
 ];
 
 public machine packed_primitive_features(

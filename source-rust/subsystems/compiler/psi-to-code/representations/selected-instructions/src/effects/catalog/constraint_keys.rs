@@ -446,6 +446,7 @@ impl SelectedConstraintKeys {
                 packed_udot_u8x16_to_u32x4_reg: [PackedUdotU8x16ToU32x4Reg],
                 packed_bit_xor_u64x2_reg: [PackedBitXorU64x2Reg],
                 packed_clmul_step_u64x2_reg: [PackedClmulStepU64x2Reg],
+        packed_clmul_product_u64x2_reg: [PackedClmulProductU64x2Reg],
                 packed_clmul_xor_u64x2_reg: [PackedClmulXorU64x2Reg],
                 packed_add_f32x4_reg: [PackedAddF32x4Reg],
                 scalar_float_binary_reg: [ScalarFloatBinaryReg],

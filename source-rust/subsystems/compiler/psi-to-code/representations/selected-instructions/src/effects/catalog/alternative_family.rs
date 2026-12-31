@@ -149,6 +149,7 @@ macro_rules! with_machine_alternative_families {
             PackedUdotU8x16ToU32x4Reg => 316, None;
             PackedBitXorU64x2Reg => 317, None;
             PackedClmulStepU64x2Reg => 318, None;
+            PackedClmulProductU64x2Reg => 2056, None;
             PackedClmulXorU64x2Reg => 319, None;
             PackedAddF32x4Reg => 324, None;
             ScalarFloatBinaryReg => 403, None;

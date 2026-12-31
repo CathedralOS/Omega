@@ -353,6 +353,7 @@ pub(super) fn emit_interleave4_u8x8(
 
 pub(super) fn emit_clmul_step_u64x2(
     alloc: &mut impl SimdScratchAlloc,
+    products: &[(u64, u64)],
     left_pointer: u32,
     right_pointer: u32,
     destination_pointer: u32,
@@ -371,13 +372,13 @@ pub(super) fn emit_clmul_step_u64x2(
         Instruction::LocalSet(high_local),
     ]);
 
-    for half_off in [0u64, 8u64] {
+    for &(left_offset, right_offset) in products {
         output_instructions.extend([
             Instruction::LocalGet(left_pointer),
-            Instruction::I64Load(MemArg::new(1, half_off)),
+            Instruction::I64Load(MemArg::new(1, left_offset)),
             Instruction::LocalSet(left_local),
             Instruction::LocalGet(right_pointer),
-            Instruction::I64Load(MemArg::new(1, half_off)),
+            Instruction::I64Load(MemArg::new(1, right_offset)),
             Instruction::LocalSet(right_local),
             // i = 0
             Instruction::LocalGet(right_local),

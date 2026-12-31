@@ -34,6 +34,11 @@ pub const fn packed_primitive_features(
     let pmull = Aarch64FeatureSet::from_feature(Arm::Pmull);
 
     match primitive {
+        // The selected x86 form uses VEX.128 and needs AVX in addition to PCLMUL.
+        P::Pclmulqdq | P::Pmull | P::Pmull2 => SimdTargetFeatureRequirement {
+            x86_64: pclmul.with(X86::Avx),
+            aarch64: pmull,
+        },
         P::ConvertF16x4ToF32x4
         | P::ConvertF32x4ToF16x4
         | P::ConvertF16x8ToF32x8

@@ -551,14 +551,20 @@ impl Selector<'_> {
                 }
                 Ok(())
             }
-            BinaryOp::ClmulStepU64x2 => {
+            BinaryOp::ClmulStepU64x2 | BinaryOp::ClmulProductU64x2 { .. } => {
                 // product = clmul64(left_lo, right_lo) ^ clmul64(left_hi, right_hi).
                 self.emit_load_two_words(left, P1, P2)?;
                 self.emit_load_two_words(right, P3, P8)?;
                 self.code
                     .extend([Instruction::Imm(P6, 0), Instruction::Imm(P7, 0)]);
-                self.emit_clmul64_xor_into(P1, P3, P6, P7);
-                self.emit_clmul64_xor_into(P2, P8, P6, P7);
+                if let BinaryOp::ClmulProductU64x2 { lanes } = operation {
+                    let left = if lanes & 1 == 0 { P1 } else { P2 };
+                    let right = if lanes & 2 == 0 { P3 } else { P8 };
+                    self.emit_clmul64_xor_into(left, right, P6, P7);
+                } else {
+                    self.emit_clmul64_xor_into(P1, P3, P6, P7);
+                    self.emit_clmul64_xor_into(P2, P8, P6, P7);
+                }
                 self.emit_store_words(result_place, &[P6, P7])
             }
             BinaryOp::AlignRightBytesU8x16 { count } => {

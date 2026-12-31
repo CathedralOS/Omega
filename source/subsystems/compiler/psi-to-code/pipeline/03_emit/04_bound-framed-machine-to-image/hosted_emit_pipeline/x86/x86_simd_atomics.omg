@@ -1238,6 +1238,39 @@ machine emit_sse_binary_3op(
     outcome
 }
 
+machine product_spec(
+    lanes: u64
+) -> SseBinarySpec {
+    SseBinarySpec {
+        valid: lanes <= 3u64,
+        prefix: 0x66u8,
+        map: 2u8,
+        opcode: 0x44u8,
+        commutative: lanes == 0u64 || lanes == 3u64,
+        has_imm8: true,
+        imm8: (((lanes & 1u64) | ((lanes & 2u64) << 3u64)) & 255u64) as u8
+    }
+}
+
+// Preserve the inputs through the first product even when the destination
+// aliases one of them. Restore the borrowed scratch after combining both halves.
+machine emit_product_fold(
+    text_store: @mutable [u8],
+    destination: u8,
+    left: u8,
+    right: u8,
+    start: u64
+) -> u64 {
+    let scratch: u8 = pick_volatile_xmm(destination, left, right);
+    let reserved: u64 = append_sub_or_add_rsp_16(text_store, false, start);
+    let saved: u64 = append_movdqu_rsp0(text_store, false, scratch, reserved);
+    let low: u64 = emit_sse_binary_3op(text_store, product_spec(0u64), scratch, left, right, saved);
+    let high: u64 = emit_sse_binary_3op(text_store, product_spec(3u64), destination, left, right, low);
+    let folded: u64 = append_sse_reg(text_store, 0x66u8, false, 0xefu8, destination, scratch, false, 0u8, high);
+    let restored: u64 = append_movdqu_rsp0(text_store, true, scratch, folded);
+    append_sub_or_add_rsp_16(text_store, true, restored)
+}
+
 machine resolve_x86_packed_int_binary(
     selector: u8,
     immediate: u64
@@ -1252,15 +1285,7 @@ machine resolve_x86_packed_int_binary(
         selector == 7u8 || selector == 26u8 || selector == 73u8 || selector == 79u8 || selector == 83u8 || selector == 86u8 -> sse_bin_0f(0x66u8, 0xdfu8, false), // BitAndNot* (pandn: (~lhs) & rhs)
         selector == 8u8 || selector == 16u8 -> sse_bin_0f(0x66u8, 0xfeu8, true), // WrappingAdd{U32,I32}x4 (paddd)
         selector == 10u8 || selector == 27u8 || selector == 75u8 || selector == 77u8 || selector == 81u8 || selector == 85u8 -> sse_bin_0f(0x66u8, 0xefu8, true), // BitXor* (pxor)
-        selector == 11u8 -> SseBinarySpec {
-                valid: true,
-                prefix: 0x66u8,
-                map: 2u8,
-                opcode: 0x44u8,
-                commutative: true,
-                has_imm8: true,
-                imm8: 0u8
-            }, // ClmulStepU64x2 (pclmulqdq imm=0)
+        selector == 209u8 && immediate <= 3u64 -> product_spec(immediate),
         selector == 13u8 -> sse_bin_0f(0x66u8, 0xd5u8, true), // WrappingMulI16x8 (pmullw)
         selector == 14u8 -> sse_bin_0f38(0x00u8, false), // ShuffleBytesU8x16 (pshufb)
         selector == 15u8 || selector == 28u8 || selector == 74u8 || selector == 76u8 || selector == 80u8 || selector == 84u8 -> sse_bin_0f(0x66u8, 0xebu8, true), // BitOr* (por)
@@ -1579,8 +1604,9 @@ machine encode_x86_64_packed_simd(
         instruction.register_class != |machine_forms|::REG_CLASS_VEC128 || !|machine_forms|::valid_packed_selector(operation, selector, instruction.immediate_value) ->
             fail_cursor(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, cursor),
         operation == |machine_forms|::OP_PACKED_INTEGER_BINARY -> {
-            let next_len: u64 = match selector == 12u8 {
-                true -> {
+            let next_len: u64 = match {
+                selector == 11u8 -> emit_product_fold(text_store, destination, left, right, cursor.text_len),
+                selector == 12u8 -> {
                     // AbsDiffI16x8: pmaxsw(l,r) - pminsw(l,r) via pure SSE2.
                     let scratch: u8 = pick_volatile_xmm(destination, left, right);
                     let p0: u64 = append_sub_or_add_rsp_16(text_store, false, cursor.text_len);
@@ -1593,7 +1619,7 @@ machine encode_x86_64_packed_simd(
                     let p7: u64 = append_movdqu_rsp0(text_store, true, scratch, p6);
                     append_sub_or_add_rsp_16(text_store, true, p7)
                 },
-                false -> {
+                _ -> {
                     let spec: SseBinarySpec = resolve_x86_packed_int_binary(selector, instruction.immediate_value);
                     emit_sse_binary_3op(text_store, spec, destination, left, right, cursor.text_len)
                 }

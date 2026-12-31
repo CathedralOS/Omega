@@ -229,7 +229,7 @@ macro_rules! define_vex_tables {
                         destination_xmm,
                         left_xmm,
                         right_xmm,
-                        high,
+                        immediate,
                     } => Some(VexSpec {
                         map: 3,
                         pp: 1,
@@ -240,7 +240,7 @@ macro_rules! define_vex_tables {
                         register_field: destination_xmm,
                         operand_field: right_xmm,
                         memory_displacement: None,
-                        immediate_byte: Some(if high { 0x11 } else { 0 }),
+                        immediate_byte: Some(immediate),
                     }),
                     $(Self::$ml128_variant { $ml128_reg, base, disp } => Some(VexSpec {
                         map: $ml128_map,
@@ -365,18 +365,15 @@ macro_rules! define_vex_tables {
                         ))
                     },
                     (3, 1, false, 0x44) => {
-                        let (&halves, tail) = after_modrm.split_first()?;
-                        let high = match halves {
-                            0x00 => false,
-                            0x11 => true,
-                            _ => return None,
-                        };
+                        // Bits 0 and 4 select the two halves independently. Keep
+                        // the entire byte for exact instruction round trips.
+                        let (&immediate, tail) = after_modrm.split_first()?;
                         Some((
                             Self::Vpclmulqdq {
                                 destination_xmm: register_field,
                                 left_xmm: vvvv,
                                 right_xmm: operand_field,
-                                high,
+                                immediate,
                             },
                             tail,
                         ))

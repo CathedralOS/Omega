@@ -32,6 +32,7 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => P::UdotU8x16ToU32x4,
                 PackedIntegerBinaryOperation::BitXorU64x2 => P::BitXorU64x2,
                 PackedIntegerBinaryOperation::ClmulStepU64x2 => P::ClmulStepU64x2,
+                PackedIntegerBinaryOperation::ClmulProductU64x2 { .. } => P::Pclmulqdq,
                 PackedIntegerBinaryOperation::AbsDiffI16x8 => P::AbsDiffI16x8,
                 PackedIntegerBinaryOperation::WrappingMulI16x8 => P::WrappingMulI16x8,
                 PackedIntegerBinaryOperation::MulHighI16x8 => P::MulHighI16x8,
@@ -605,6 +606,9 @@ pub(super) fn packed_operation<'a>(
                 IntegerBinary::UdotU8x16ToU32x4 => Kind::PackedUdotU8x16ToU32x4Reg,
                 IntegerBinary::BitXorU64x2 => Kind::PackedBitXorU64x2Reg,
                 IntegerBinary::ClmulStepU64x2 => Kind::PackedClmulStepU64x2Reg,
+                IntegerBinary::ClmulProductU64x2 { lanes } => {
+                    Kind::PackedClmulProductU64x2Reg { lanes: *lanes }
+                }
                 IntegerBinary::AbsDiffI16x8 => Kind::PackedAbsDiffI16x8Reg,
                 IntegerBinary::WrappingMulI16x8 => Kind::PackedMulI16x8Reg,
                 IntegerBinary::MulHighI16x8 => Kind::PackedMulHighI16x8Reg,

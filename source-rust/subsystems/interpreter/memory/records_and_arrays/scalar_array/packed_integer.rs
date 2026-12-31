@@ -508,14 +508,26 @@ impl TerminalExecution<'_> {
             AlignRightBytesU8x16 {
                 count: 16..=u8::MAX,
             } => Err(malformed()),
-            ClmulStepU64x2 => {
+            ClmulStepU64x2 | ClmulProductU64x2 { .. } => {
                 let left_lanes: [u64; 16] = run.input_u64(left, PackedArrayRole::Input)?;
                 let right_lanes: [u64; 16] = run.input_u64(right, PackedArrayRole::Input)?;
                 let word = |lanes: &[u64; 16], base: usize| {
                     u64::from_le_bytes(std::array::from_fn(|offset| lanes[base + offset] as u8))
                 };
-                let product = clmul64(word(&left_lanes, 0), word(&right_lanes, 0))
-                    ^ clmul64(word(&left_lanes, 8), word(&right_lanes, 8));
+                let product = if let ClmulProductU64x2 { lanes } = binary_operation {
+                    if lanes > 3 {
+                        return Err(malformed());
+                    }
+                    let left_offset = usize::from(lanes & 1) * 8;
+                    let right_offset = usize::from(lanes >> 1) * 8;
+                    clmul64(
+                        word(&left_lanes, left_offset),
+                        word(&right_lanes, right_offset),
+                    )
+                } else {
+                    clmul64(word(&left_lanes, 0), word(&right_lanes, 0))
+                        ^ clmul64(word(&left_lanes, 8), word(&right_lanes, 8))
+                };
                 run.execution.publish_unsigned_lanes(
                     result,
                     result_int,

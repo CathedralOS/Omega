@@ -403,6 +403,7 @@ fn integer_binary_selectors() {
             (206, BitAndI8x64),
             (207, BitOrI8x64),
             (208, BitXorI8x64),
+            (209, ClmulProductU64x2 { lanes: 3 }),
         ],
         |operation| OperationKind::PackedIntegerBinary {
             operation,
@@ -410,6 +411,19 @@ fn integer_binary_selectors() {
             right: operand(),
         },
     );
+}
+
+#[test]
+fn carryless_product_rejects_invalid_lane_bits_before_operands() {
+    assert!(decode_operation_kind(&mut Reader::new(&[142, 209])).is_err());
+    for lanes in 4..=255 {
+        assert!(matches!(
+            decode_operation_kind(&mut Reader::new(&[142, 209, lanes])),
+            Err(CodecError::MalformedStructuralFoundation(
+                "invalid carryless product lanes"
+            ))
+        ));
+    }
 }
 
 #[test]
