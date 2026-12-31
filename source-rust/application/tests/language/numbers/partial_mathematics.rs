@@ -2051,3 +2051,77 @@ public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: A -
     let (output, report) = invoke(BAD_SQUASHED_PROJECTION, &["--check", "--verify"]);
     assert_eq!(output.status.code(), Some(1), "{report}");
 }
+
+#[test]
+fn level_polymorphic_type_carrying_record_and_earlier_diagnostic_preservation() {
+    // Level-polymorphic `data` carrying a `Type<u>` witness field must not count
+    // the witness field as a public generic parameter in Stage 03.
+    const POLY_PACKAGE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data PolyPackage<u: |proof|::Level> {
+    Carrier: |proof|::Type<u>;
+    value: Carrier;
+}
+
+public let poly_pack<u: |proof|::Level>(
+    Carrier: |proof|::Type<u>,
+    value: Carrier
+): PolyPackage<u> =
+    PolyPackage { Carrier: Carrier, value: value };
+
+public let poly_carrier<u: |proof|::Level>(
+    pkg: PolyPackage<u>
+): |proof|::Type<u> =
+    pkg.Carrier;
+
+public let poly_value<u: |proof|::Level>(
+    pkg: PolyPackage<u>
+): pkg.Carrier =
+    pkg.value;
+
+public let poly_value_computes<u: |proof|::Level>(
+    Carrier: |proof|::Type<u>,
+    value: Carrier
+): |proof|::Identity::<Carrier>(poly_value::<u>(poly_pack::<u>(Carrier, value)), value) =
+    |proof|::reflexivity(value);
+"#;
+    let (output, report) = invoke(POLY_PACKAGE, &["--check", "--verify"]);
+    assert!(output.status.success(), "{report}");
+
+    // An earlier ill-typed `let` definition in the same module as a later dependent
+    // record must still reach Stage 06 and report the exact `TypeMismatch` error
+    // instead of failing Stage 05's helper signature check.
+    const EARLIER_TYPE_MISMATCH: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad_earlier<v: |proof|::Level, Claim: |proof|::Strict<v>>(
+    witness: Claim
+): |proof|::Empty =
+    witness;
+
+public data Subtype<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    Carrier: |proof|::Type<u>,
+    Predicate: Carrier -> |proof|::Strict<v>
+> requires Predicate(value) {
+    value: Carrier;
+}
+
+public let subtype_intro<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    Carrier: |proof|::Type<u>,
+    Predicate: Carrier -> |proof|::Strict<v>
+>(
+    value: Carrier,
+    evidence: Predicate(value)
+): Subtype<u, v, Carrier, Predicate> =
+    Subtype { value: value };
+"#;
+    let (output, report) = invoke(EARLIER_TYPE_MISMATCH, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("TypeMismatch"),
+        "expected Stage 06 TypeMismatch to be preserved, got:\n{report}"
+    );
+}

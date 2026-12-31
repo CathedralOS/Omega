@@ -855,17 +855,56 @@ impl<'syntax> Reader<'_, 'syntax> {
         })
     }
 
+    pub(super) fn checked_kernel_signature(&mut self) -> Option<mathematical_kernel::Signature> {
+        match mathematical_kernel::check_signature_with_attribution(
+            &mut self.signature.arena,
+            &self.signature.declarations,
+            &mut Default::default(),
+        ) {
+            Ok(signature) => Some(signature),
+            Err(first_error) => {
+                // Keep Stage 05's helper signature usable when an earlier unrelated
+                // `let` definition in the same file has a body type error, so Stage 06
+                // still checks the unmodified `self.signature.declarations` and reports
+                // the exact kernel diagnostic (`TypeMismatch`, `SquashTargetNotStrict`).
+                let mut probe = self.signature.declarations.clone();
+                let mut failure_index = first_error.declaration;
+                for _ in 0..probe.len() {
+                    let slot = probe.get_mut(failure_index)?;
+                    match slot.kind {
+                        mathematical_kernel::DeclarationKind::Ordinary if slot.body.is_some() => {
+                            slot.body = None;
+                        }
+                        mathematical_kernel::DeclarationKind::Ordinary
+                        | mathematical_kernel::DeclarationKind::Inductive { .. }
+                        | mathematical_kernel::DeclarationKind::Constructor { .. }
+                        | mathematical_kernel::DeclarationKind::Recursor { .. } => return None,
+                    }
+                    match mathematical_kernel::check_signature_with_attribution(
+                        &mut self.signature.arena,
+                        &probe,
+                        &mut Default::default(),
+                    ) {
+                        Ok(signature) => return Some(signature),
+                        Err(next_error) => {
+                            if next_error.declaration == failure_index {
+                                return None;
+                            }
+                            failure_index = next_error.declaration;
+                        }
+                    }
+                }
+                None
+            }
+        }
+    }
+
     pub(super) fn checked_kernel_context(
         &mut self,
         binders: &[Binder<'syntax>],
     ) -> Option<mathematical_kernel::Context> {
         let level_arity = u32::try_from(self.levels.len()).ok()?;
-        let checked_signature = mathematical_kernel::check_signature(
-            &mut self.signature.arena,
-            &self.signature.declarations,
-            &mut Default::default(),
-        )
-        .ok()?;
+        let checked_signature = self.checked_kernel_signature()?;
         let mut context = mathematical_kernel::Context::with_level_arity(level_arity)
             .with_signature(checked_signature);
         for binder in binders {

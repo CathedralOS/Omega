@@ -386,13 +386,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             self.signature.declarations.push(declaration);
         }
 
-        // Verify the emitted native inductive block immediately with the kernel.
-        mathematical_kernel::check_signature(
-            &mut self.signature.arena,
-            &self.signature.declarations,
-            &mut Default::default(),
-        )
-        .ok()?;
+        // Verify the emitted native inductive block immediately with the kernel
+        // without letting an earlier unrelated ill-typed `let` mask Stage 06 diagnostics.
+        self.checked_kernel_signature()?;
 
         let index = self.records.len();
         self.records.push(DependentRecord {
