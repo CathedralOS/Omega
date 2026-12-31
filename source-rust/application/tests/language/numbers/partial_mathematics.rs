@@ -3755,3 +3755,119 @@ public machine qint_add_assoc(x: QuotientInt, y: QuotientInt, z: QuotientInt)
         "a_grothendieck_qint negative: {groth_neg_report}"
     );
 }
+
+#[test]
+fn mathematical_application_field_and_call_types_align_in_recursive_matches() {
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "math-app-field-align",
+        false,
+    )
+    .unwrap();
+    let run = |name: &str, source: &str| {
+        let path = scratch.path().join(format!("{name}.omg"));
+        std::fs::write(&path, source).unwrap();
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["--check", "--verify", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let report = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output, report)
+    };
+
+    let positive = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Items<Element> {
+    case Nil;
+    case Cons(head: Element, tail: Items<Element>);
+}
+
+public let fold_step<T: |proof|::Type<0>>(
+    base: T,
+    step: T -> T -> T,
+    xs: Items<T>
+): T =
+    match xs {
+        Items::Nil -> base,
+        Items::Cons { head, tail } -> step(head, fold_step::<T>(base, step, tail)),
+    };
+
+let direct_cons_step<T: |proof|::Type<0>>(
+    Rel: T -> T -> |proof|::Strict<0>,
+    base: T,
+    step: T -> T -> T,
+    congr: (a: T) -> (b1: T) -> (b2: T) -> Rel(b1, b2) -> Rel(step(a, b1), step(a, b2)),
+    head: T,
+    tail: Items<T>,
+    ih: Rel(fold_step::<T>(base, step, tail), fold_step::<T>(base, step, tail))
+): Rel(
+    step(head, fold_step::<T>(base, step, tail)),
+    step(head, fold_step::<T>(base, step, tail))
+) = congr(head, fold_step::<T>(base, step, tail), fold_step::<T>(base, step, tail), ih);
+
+public let direct_rel_induction<T: |proof|::Type<0>>(
+    Rel: T -> T -> |proof|::Strict<0>,
+    base: T,
+    step: T -> T -> T,
+    refl: (a: T) -> Rel(a, a),
+    congr: (a: T) -> (b1: T) -> (b2: T) -> Rel(b1, b2) -> Rel(step(a, b1), step(a, b2)),
+    xs: Items<T>
+): Rel(fold_step::<T>(base, step, xs), fold_step::<T>(base, step, xs)) =
+    match xs {
+        Items::Nil -> refl(base),
+        Items::Cons { head, tail } -> direct_cons_step::<T>(
+            Rel,
+            base,
+            step,
+            congr,
+            head,
+            tail,
+            direct_rel_induction::<T>(Rel, base, step, refl, congr, tail)
+        ),
+    };
+
+let higher_order_lift<S: |proof|::Type<0>, Step: |proof|::Type<0>>(
+    P: S -> |proof|::Strict<0>,
+    Q: S -> |proof|::Strict<0>,
+    next: Step -> S -> S,
+    keep_p: (c: Step) -> (s: S) -> P(s) -> P(next(c, s)),
+    rejoin: (c: Step) -> (s: S) -> P(s) -> Q(next(c, s)) -> Q(s),
+    head: Step,
+    tail_proof: (s: S) -> P(s) -> Q(s),
+    st: S,
+    p: P(st)
+): Q(st) = rejoin(head, st, p, tail_proof(next(head, st), keep_p(head, st, p)));
+
+public let higher_order_induction<S: |proof|::Type<0>, Step: |proof|::Type<0>>(
+    P: S -> |proof|::Strict<0>,
+    Q: S -> |proof|::Strict<0>,
+    next: Step -> S -> S,
+    base_fn: (s: S) -> P(s) -> Q(s),
+    keep_p: (c: Step) -> (s: S) -> P(s) -> P(next(c, s)),
+    rejoin: (c: Step) -> (s: S) -> P(s) -> Q(next(c, s)) -> Q(s),
+    steps: Items<Step>
+): (s: S) -> P(s) -> Q(s) =
+    match steps {
+        Items::Nil -> base_fn,
+        Items::Cons { head, tail } -> higher_order_lift::<S, Step>(
+            P,
+            Q,
+            next,
+            keep_p,
+            rejoin,
+            head,
+            higher_order_induction::<S, Step>(P, Q, next, base_fn, keep_p, rejoin, tail)
+        ),
+    };
+"#;
+    let (out, report) = run("positive", positive);
+    assert!(out.status.success(), "positive: {report}");
+
+    let negative = positive.replace("Items::Nil -> base_fn,", "Items::Nil -> keep_p,");
+    let (neg_out, neg_report) = run("negative", &negative);
+    assert_eq!(neg_out.status.code(), Some(1), "negative: {neg_report}");
+}
