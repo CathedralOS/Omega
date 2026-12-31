@@ -51,11 +51,19 @@ fn visit(
     }
     colors[index] = 1;
     match shape.class {
-        Shape::FixedArray { element, length } => {
+        Shape::FixedArray {
+            element,
+            length,
+            element_stride,
+        } => {
             visit(graph, usize::from(element), colors, occupied)?;
             let child = &graph.shapes[usize::from(element)];
-            if u32::from(child.byte_size) * u32::from(length) != u32::from(shape.byte_size)
-                || child.alignment != shape.alignment
+            let stride = element_stride.unwrap_or(child.byte_size);
+            if stride < child.byte_size
+                || child.alignment == 0
+                || stride % child.alignment != 0
+                || u32::from(stride) * u32::from(length) != u32::from(shape.byte_size)
+                || (child.alignment != shape.alignment && !(length == 0 && shape.alignment == 1))
             {
                 return Err("calling array geometry differs from its element");
             }
@@ -306,6 +314,7 @@ mod tests {
             class: Shape::FixedArray {
                 element: 1,
                 length: 0,
+                element_stride: None,
             },
             byte_size: 0,
             alignment: 4,

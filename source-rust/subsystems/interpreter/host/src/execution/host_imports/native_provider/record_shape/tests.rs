@@ -335,6 +335,7 @@ impl Fixture {
                 class: BoundaryValueClass::FixedArray {
                     element: 2,
                     length: 2,
+                    element_stride: None,
                 },
                 byte_size: 32,
                 alignment: 8,
@@ -356,6 +357,7 @@ impl Fixture {
                 class: BoundaryValueClass::FixedArray {
                     element: 5,
                     length: 4,
+                    element_stride: None,
                 },
                 byte_size: 4,
                 alignment: 1,
@@ -438,6 +440,7 @@ impl Fixture {
             class: BoundaryValueClass::FixedArray {
                 element: 1,
                 length: 0,
+                element_stride: None,
             },
             byte_size: 0,
             alignment: 8,
@@ -510,12 +513,14 @@ fn zero_array_validates_its_complete_element_schema_without_instantiating_leaves
     fixture.signature.shapes[3].class = BoundaryValueClass::FixedArray {
         element: 3,
         length: 0,
+        element_stride: None,
     };
     assert!(fixture.validate().is_err());
     let mut fixture = Fixture::empty_array();
     fixture.signature.shapes[3].class = BoundaryValueClass::FixedArray {
         element: 0,
         length: 0,
+        element_stride: None,
     };
     assert!(fixture.validate().is_err());
 }
@@ -531,6 +536,7 @@ fn nonempty_arrays_of_empty_records_have_no_invented_codec_leaves() {
     fixture.signature.shapes[3].class = BoundaryValueClass::FixedArray {
         element: 4,
         length: 0xffff,
+        element_stride: None,
     };
     fixture.signature.shapes[3].alignment = 1;
     fixture.signature.shapes.push(BoundaryValueShape {
@@ -557,11 +563,13 @@ fn array_of_array_retains_both_indices_and_checks_schema_below_zero_length() {
     fixture.signature.shapes[4].class = BoundaryValueClass::FixedArray {
         element: 6,
         length: 2,
+        element_stride: None,
     };
     fixture.signature.shapes.push(BoundaryValueShape {
         class: BoundaryValueClass::FixedArray {
             element: 5,
             length: 2,
+            element_stride: None,
         },
         byte_size: 2,
         alignment: 1,
@@ -677,4 +685,70 @@ fn reference_codecs_reuse_the_checked_layout_and_reject_ambiguous_layouts() {
     assert!(std::ptr::eq(first, codecs.get(&type_id(1)).unwrap()));
     assert!(codecs.get(&type_id(2)).is_none());
     assert!(codecs.get(&type_id(3)).is_none());
+}
+
+#[test]
+fn strided_fixed_array_validates_strided_offsets_and_rejects_bad_strides() {
+    let word = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let mut fixture = Fixture::empty_array();
+    let mut word_decl = record(4, Vec::new());
+    word_decl.shape = StructuralTypeShape::PrimitiveScalar(word);
+    fixture.declarations = vec![
+        record(
+            1,
+            vec![field(1, StructuralFieldType::Structural(type_id(2)))],
+        ),
+        array(2, 4, 2),
+        word_decl,
+    ];
+    fixture.signature.shapes = vec![
+        BoundaryValueShape {
+            class: BoundaryValueClass::Record {
+                first_field: 0,
+                field_count: 1,
+            },
+            byte_size: 16,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::FixedArray {
+                element: 2,
+                length: 2,
+                element_stride: Some(8),
+            },
+            byte_size: 16,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::Integer,
+            byte_size: 4,
+            alignment: 4,
+        },
+    ];
+    fixture.signature.fields = vec![BoundaryValueField {
+        shape: 1,
+        byte_offset: 0,
+    }];
+    fixture.codec.extent = 16;
+    fixture.codec.alignment = 4;
+    fixture.codec.fields = vec![
+        ScalarField {
+            path: vec![member(1), Path::FixedIndex(0)],
+            offset: 0,
+            logical: word,
+            stored: word,
+        },
+        ScalarField {
+            path: vec![member(1), Path::FixedIndex(1)],
+            offset: 8,
+            logical: word,
+            stored: word,
+        },
+    ];
+    assert!(fixture.validate().is_ok());
+
+    // Negative: contiguous offset 4 does not match stride 8.
+    let mut bad_offset = fixture;
+    bad_offset.codec.fields[1].offset = 4;
+    assert!(bad_offset.validate().is_err());
 }

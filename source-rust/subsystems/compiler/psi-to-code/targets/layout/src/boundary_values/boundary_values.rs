@@ -116,13 +116,19 @@ impl BoundaryValueLayout {
         // layout. A published child index alone cannot drive traversal.
         let children_match = match (expected_shape.class, published.class) {
             (
-                BoundaryValueClass::FixedArray { element, length },
+                BoundaryValueClass::FixedArray {
+                    element,
+                    length,
+                    element_stride,
+                },
                 BoundaryValueClass::FixedArray {
                     element: other_element,
                     length: other_length,
+                    element_stride: other_stride,
                 },
             ) => {
                 length == other_length
+                    && element_stride == other_stride
                     && self.matches_value_internal(
                         element,
                         actual,
@@ -228,15 +234,43 @@ impl BoundaryValueLayout {
                     ValueShape::integer(u32::from(byte_size), alignment),
                 )
             }
-            BoundaryValueRecipe::FixedArray { element, length } => {
+            BoundaryValueRecipe::FixedArray {
+                element,
+                length,
+                element_stride,
+            } => {
                 let (element, element_root) = self.value_type(recipes, *element)?;
-                let size = u64::from(element.byte_size)
+                let stride = match *element_stride {
+                    Some(stride) => {
+                        let element_size = u64::from(element.byte_size);
+                        let element_alignment = u64::from(element.alignment);
+                        if stride < element_size {
+                            return Err(format!(
+                                "fixed-array element stride {stride} is smaller than element size {element_size}"
+                            ));
+                        }
+                        if element_alignment == 0 || stride % element_alignment != 0 {
+                            return Err(format!(
+                                "fixed-array element stride {stride} is not a multiple of element alignment {element_alignment}"
+                            ));
+                        }
+                        stride
+                    }
+                    None => u64::from(element.byte_size),
+                };
+                let stride_u16 = u16::try_from(stride)
+                    .map_err(|_| "fixed-array element stride exceeds 65535 bytes".to_owned())?;
+                let stored_stride = element_stride.map(|_| stride_u16);
+                let size = stride
                     .checked_mul(*length)
                     .ok_or_else(|| "fixed-array boundary shape overflows".to_owned())?;
+                let alignment = if *length == 0 { 1 } else { element.alignment };
+                // Strided arrays (and fixed arrays in general) are emitted as integer
+                // aggregates here so padding between float elements poisons HFA candidacy.
                 let shape = ValueShape::integer(
                     u32::try_from(size)
                         .map_err(|_| "fixed-array boundary shape exceeds 65535 bytes".to_owned())?,
-                    element.alignment,
+                    alignment,
                 );
                 let root = abi_boundary_shape(
                     &mut self.shapes,
@@ -245,6 +279,7 @@ impl BoundaryValueLayout {
                         length: u16::try_from(*length).map_err(|_| {
                             "fixed-array boundary length exceeds 65535 elements".to_owned()
                         })?,
+                        element_stride: stored_stride,
                     },
                     &shape,
                 )?;
@@ -336,6 +371,12 @@ impl BoundaryValueLayout {
             }
         }
         if let Some(storage) = storage {
+            if size > storage.byte_size {
+                return Err(format!(
+                    "data `{name}` field extent ({size} bytes) exceeds authored record storage size ({} bytes)",
+                    storage.byte_size
+                ));
+            }
             size = storage.byte_size;
             alignment = storage.byte_alignment;
         } else {
@@ -635,6 +676,7 @@ where
                             (self.extents)(*application).map_err(|error| error.to_string())?
                         }
                     },
+                    element_stride: None,
                 }
             }
             StructuralTypeShape::Record { fields, storage } => {
@@ -721,15 +763,36 @@ where
                     }
                 },
             };
-            if storage
-                .and_then(|storage| storage.element_stride())
-                .is_some()
+            let value = if let Some(element_stride) =
+                storage.and_then(|storage| storage.element_stride())
             {
-                return Err(
-                    "foreign calling recipes do not yet retain authored repeated-field stride"
-                        .into(),
-                );
-            }
+                match self.recipes.values.get(value) {
+                    BoundaryValueRecipe::FixedArray {
+                        element, length, ..
+                    } => {
+                        let element = *element;
+                        let length = *length;
+                        self.recipes.values.insert(BoundaryValueRecipe::FixedArray {
+                            element,
+                            length,
+                            element_stride: Some(element_stride),
+                        })
+                    }
+                    BoundaryValueRecipe::Absent
+                    | BoundaryValueRecipe::Integer { .. }
+                    | BoundaryValueRecipe::Float { .. }
+                    | BoundaryValueRecipe::Reference { .. }
+                    | BoundaryValueRecipe::Record { .. }
+                    | BoundaryValueRecipe::Opaque { .. } => {
+                        return Err(
+                            "authored repeated-field stride applies only to fixed-array fields"
+                                .into(),
+                        );
+                    }
+                }
+            } else {
+                value
+            };
             let byte_offset = storage
                 .map(|storage| {
                     storage
@@ -1167,10 +1230,16 @@ mod tests {
         };
         let fields = &graph.fields[usize::from(first_field)..];
         let array = graph.shapes[usize::from(fields[0].shape)];
-        let BoundaryValueClass::FixedArray { element, length } = array.class else {
+        let BoundaryValueClass::FixedArray {
+            element,
+            length,
+            element_stride,
+        } = array.class
+        else {
             panic!("array");
         };
         assert_eq!(length, 3);
+        assert_eq!(element_stride, None);
         assert_eq!(array.byte_size, 6);
         assert_eq!(graph.shapes[usize::from(element)].byte_size, 2);
         for (field, expected_size) in fields[1..].iter().zip([16, 16, 8]) {
@@ -1259,6 +1328,7 @@ mod tests {
         let array = recipes.values.insert(BoundaryValueRecipe::FixedArray {
             element: opaque,
             length: 3,
+            element_stride: None,
         });
         let fields = recipes.fields.insert_many([
             BoundaryFieldRecipe {
@@ -1370,5 +1440,243 @@ mod tests {
         ));
         assert_eq!(rolled_back.len(), 1);
         assert_eq!(rolled_back[0].selection_ordinal, 99);
+    }
+
+    #[test]
+    fn strided_repeated_fields_retain_stride_and_reject_invalid_geometry() {
+        use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage};
+
+        let mut types = StorageTypes::new();
+        let word = types.insert("u32", StructuralTypeShape::PrimitiveScalar(unsigned(32)));
+        let float = types.insert(
+            "f32",
+            StructuralTypeShape::PrimitiveScalar(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
+        );
+        let words = types.insert(
+            "[u32; 2]",
+            StructuralTypeShape::FixedArray {
+                element: word,
+                length: ArrayExtent::Literal(2),
+            },
+        );
+        let floats = types.insert(
+            "[f32; 2]",
+            StructuralTypeShape::FixedArray {
+                element: float,
+                length: ArrayExtent::Literal(2),
+            },
+        );
+        let four_floats = types.insert(
+            "[f32; 4]",
+            StructuralTypeShape::FixedArray {
+                element: float,
+                length: ArrayExtent::Literal(4),
+            },
+        );
+
+        let insert_authored = |types: &mut StorageTypes,
+                               name: &str,
+                               byte_size: u64,
+                               byte_alignment: u64,
+                               field_type: StructuralFieldType,
+                               field_storage: AuthoredFieldStorage| {
+            types.field_count += 1;
+            let field = StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: StructuralFieldId::new(types.field_count).expect("fixture field"),
+                identity: types.identities.intern(&format!("{name}::items")),
+                relevance: BindingRelevance::Relevant,
+                field_type,
+                storage: Some(field_storage),
+            };
+            types.insert(
+                name,
+                StructuralTypeShape::Record {
+                    fields: vec![field],
+                    storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                        byte_size,
+                        byte_alignment,
+                    }),
+                },
+            )
+        };
+
+        let strided_words = insert_authored(
+            &mut types,
+            "StridedWords",
+            16,
+            4,
+            StructuralFieldType::Structural(words),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 8,
+            },
+        );
+        let contiguous_words = types.record(
+            "ContiguousWords",
+            [("items", StructuralFieldType::Structural(words))],
+        );
+        let strided_floats = insert_authored(
+            &mut types,
+            "StridedFloats",
+            16,
+            4,
+            StructuralFieldType::Structural(floats),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 8,
+            },
+        );
+        let strided_four_floats = insert_authored(
+            &mut types,
+            "StridedFourFloats",
+            32,
+            4,
+            StructuralFieldType::Structural(four_floats),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 8,
+            },
+        );
+        // Negative 1: Repeated stride on non-FixedArray field.
+        let stride_on_scalar = insert_authored(
+            &mut types,
+            "StrideOnScalar",
+            8,
+            4,
+            StructuralFieldType::Scalar(unsigned(32)),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 8,
+            },
+        );
+        // Negative 2a: stride < element.byte_size.
+        let undersized_stride = insert_authored(
+            &mut types,
+            "UndersizedStride",
+            16,
+            4,
+            StructuralFieldType::Structural(words),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 2,
+            },
+        );
+        // Negative 2b: stride % element.alignment != 0.
+        let unaligned_stride = insert_authored(
+            &mut types,
+            "UnalignedStride",
+            16,
+            4,
+            StructuralFieldType::Structural(words),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 6,
+            },
+        );
+        // Negative 3a: length * stride overflows u16.
+        let overflowing_stride = insert_authored(
+            &mut types,
+            "OverflowingStride",
+            16,
+            4,
+            StructuralFieldType::Structural(words),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 40000,
+            },
+        );
+        // Negative 3b: length * stride exceeds owner storage.byte_size.
+        let exceeds_owner = insert_authored(
+            &mut types,
+            "ExceedsOwner",
+            12,
+            4,
+            StructuralFieldType::Structural(words),
+            AuthoredFieldStorage::Repeated {
+                byte_offset: 0,
+                element_stride: 8,
+            },
+        );
+
+        let module = types.finish();
+        let target = target::TargetProfile::MacosArm64.native_target();
+        let mut recipes = TerminalBoundaryRecipes::new(&module, "macos_arm64", &no_extent);
+
+        // Positive twins: strided `[u32; 2]` and `[f32; 2]` retain stride = Some(8),
+        // contiguous `[u32; 2]` stays None (memoization is not corrupted), and
+        // strided `[f32; 4]` stays integer (poisons HFA).
+        let strided_words_recipe = recipes.value(strided_words).unwrap();
+        let contiguous_words_recipe = recipes.value(contiguous_words).unwrap();
+        let strided_floats_recipe = recipes.value(strided_floats).unwrap();
+        let strided_four_floats_recipe = recipes.value(strided_four_floats).unwrap();
+
+        let mut layout = BoundaryValueLayout::new(target);
+        let (sw_shape, sw_root) = layout
+            .value_type(recipes.recipes(), strided_words_recipe)
+            .unwrap();
+        assert_eq!(sw_shape, ValueShape::integer(16, 4));
+        let (cw_shape, cw_root) = layout
+            .value_type(recipes.recipes(), contiguous_words_recipe)
+            .unwrap();
+        assert_eq!(cw_shape, ValueShape::integer(8, 4));
+        let (sf_shape, sf_root) = layout
+            .value_type(recipes.recipes(), strided_floats_recipe)
+            .unwrap();
+        assert_eq!(sf_shape, ValueShape::integer(16, 4));
+        let (s4f_shape, _) = layout
+            .value_type(recipes.recipes(), strided_four_floats_recipe)
+            .unwrap();
+        assert_eq!(s4f_shape, ValueShape::integer(32, 4));
+
+        let graph = layout.graph();
+        assert!(!layout.matches_value(sw_root, &graph, cw_root));
+        for root in [sw_root, sf_root] {
+            let BoundaryValueClass::Record { first_field, .. } =
+                graph.shapes[usize::from(root)].class
+            else {
+                panic!("record");
+            };
+            let array_shape =
+                graph.shapes[usize::from(graph.fields[usize::from(first_field)].shape)];
+            assert_eq!(array_shape.byte_size, 16);
+            assert_eq!(array_shape.alignment, 4);
+            assert!(matches!(
+                array_shape.class,
+                BoundaryValueClass::FixedArray {
+                    length: 2,
+                    element_stride: Some(8),
+                    ..
+                }
+            ));
+        }
+
+        // Negative twins must all fail closed.
+        assert!(
+            recipes
+                .value(stride_on_scalar)
+                .unwrap_err()
+                .contains("applies only to fixed-array fields")
+        );
+        for (subject, expected_fragment) in [
+            (undersized_stride, "smaller than element size"),
+            (unaligned_stride, "not a multiple of element alignment"),
+            (overflowing_stride, "exceeds 65535 bytes"),
+            (exceeds_owner, "exceeds authored record storage size"),
+        ] {
+            let mut local_recipes =
+                TerminalBoundaryRecipes::new(&module, "macos_arm64", &no_extent);
+            let error = local_recipes
+                .value(subject)
+                .and_then(|root| {
+                    BoundaryValueLayout::new(target).value_type(local_recipes.recipes(), root)
+                })
+                .expect_err("invalid strided repeated field must fail closed");
+            assert!(
+                error.contains(expected_fragment),
+                "expected `{expected_fragment}` in `{error}`"
+            );
+        }
     }
 }

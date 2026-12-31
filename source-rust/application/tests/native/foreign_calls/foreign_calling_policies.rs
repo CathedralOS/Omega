@@ -357,7 +357,11 @@ fn encode_raw_signature(signature: &RawBoundarySignature) -> BuildTimeValue {
             BoundaryValueClass::Integer => build_time_case("Integer", vec![]),
             BoundaryValueClass::Float => build_time_case("Float", vec![]),
             BoundaryValueClass::Reference => build_time_case("Reference", vec![]),
-            BoundaryValueClass::FixedArray { element, length } => build_time_case(
+            BoundaryValueClass::FixedArray {
+                element,
+                length,
+                element_stride: _,
+            } => build_time_case(
                 "FixedArray",
                 vec![
                     ("element".into(), BuildTimeValue::Int(i64::from(element))),
@@ -1200,6 +1204,7 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
         class: BoundaryValueClass::FixedArray {
             element: 0,
             length: 4,
+            element_stride: None,
         },
         byte_size: 16,
         alignment: 4,
@@ -1694,4 +1699,144 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         let _ = std::fs::remove_dir_all(&clang_directory);
         println!("clang MIR generated for all 6 hosted targets: {mir_bytes:?}");
     }
+}
+
+#[test]
+fn strided_fixed_arrays_classify_and_plan_across_host_calling_policies() {
+    use calling_conventions::{
+        BoundaryValueClass, BoundaryValueGraph, BoundaryValueShape, CallSignature, CallingPolicy,
+        SystemVEightbyteClass, ValueClass, ValueShape, evaluate_ordinary_boundary_entry_plan,
+    };
+
+    // Positive twin 1: strided `[u32; 2]` with stride = 8 (16B, align 4).
+    let strided_u32_shapes = [
+        BoundaryValueShape {
+            class: BoundaryValueClass::Integer,
+            byte_size: 4,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::FixedArray {
+                element: 0,
+                length: 2,
+                element_stride: Some(8),
+            },
+            byte_size: 16,
+            alignment: 4,
+        },
+    ];
+    let u32_graph = BoundaryValueGraph {
+        shapes: &strided_u32_shapes,
+        fields: &[],
+    };
+    for (policy, expected) in [
+        (CallingPolicy::MicrosoftX64, ValueShape::integer(16, 4)),
+        (CallingPolicy::Aapcs64, ValueShape::integer(16, 4)),
+        (
+            CallingPolicy::DarwinAapcs64,
+            ValueShape::integer_aggregate(16, 4),
+        ),
+        (CallingPolicy::SystemVAMD64, ValueShape::integer(16, 4)),
+    ] {
+        let classified = u32_graph.classify(1, policy).unwrap();
+        assert_eq!(classified, expected, "{policy:?}");
+        u32_graph.validate_abi_shape(1, classified, policy).unwrap();
+        evaluate_ordinary_boundary_entry_plan(
+            policy,
+            &CallSignature {
+                parameters: vec![classified],
+                result: Some(classified),
+            },
+        )
+        .unwrap();
+    }
+
+    // Positive twin 2: strided `[f32; 2]` with stride = 8 (16B, align 4):
+    // exact SysV eightbyte offsets at 0 and 8, non-HFA on AAPCS64/DarwinAapcs64.
+    let strided_f32_shapes = [
+        BoundaryValueShape {
+            class: BoundaryValueClass::Float,
+            byte_size: 4,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::FixedArray {
+                element: 0,
+                length: 2,
+                element_stride: Some(8),
+            },
+            byte_size: 16,
+            alignment: 4,
+        },
+    ];
+    let f32_graph = BoundaryValueGraph {
+        shapes: &strided_f32_shapes,
+        fields: &[],
+    };
+    for (policy, expected) in [
+        (CallingPolicy::MicrosoftX64, ValueShape::integer(16, 4)),
+        (CallingPolicy::Aapcs64, ValueShape::integer(16, 4)),
+        (
+            CallingPolicy::DarwinAapcs64,
+            ValueShape::integer_aggregate(16, 4),
+        ),
+        (
+            CallingPolicy::SystemVAMD64,
+            ValueShape {
+                class: ValueClass::SystemVAggregate {
+                    first: SystemVEightbyteClass::Sse,
+                    second: SystemVEightbyteClass::Sse,
+                },
+                byte_size: 16,
+                alignment: 4,
+            },
+        ),
+    ] {
+        let classified = f32_graph.classify(1, policy).unwrap();
+        assert_eq!(classified, expected, "{policy:?}");
+        f32_graph.validate_abi_shape(1, classified, policy).unwrap();
+        evaluate_ordinary_boundary_entry_plan(
+            policy,
+            &CallSignature {
+                parameters: vec![classified],
+                result: Some(classified),
+            },
+        )
+        .unwrap();
+    }
+
+    // Negative twin: strided `[f32; 4]` with stride = 8 (32B, align 4) poisons HFA.
+    let strided_quad_shapes = [
+        BoundaryValueShape {
+            class: BoundaryValueClass::Float,
+            byte_size: 4,
+            alignment: 4,
+        },
+        BoundaryValueShape {
+            class: BoundaryValueClass::FixedArray {
+                element: 0,
+                length: 4,
+                element_stride: Some(8),
+            },
+            byte_size: 32,
+            alignment: 4,
+        },
+    ];
+    let quad_graph = BoundaryValueGraph {
+        shapes: &strided_quad_shapes,
+        fields: &[],
+    };
+    assert_eq!(
+        quad_graph.classify(1, CallingPolicy::Aapcs64).unwrap(),
+        ValueShape::integer(32, 4)
+    );
+    assert!(
+        quad_graph
+            .validate_abi_shape(
+                1,
+                ValueShape::homogeneous_float_aggregate(4, 4),
+                CallingPolicy::Aapcs64,
+            )
+            .is_err()
+    );
 }
