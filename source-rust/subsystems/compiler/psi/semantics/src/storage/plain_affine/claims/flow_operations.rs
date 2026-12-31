@@ -115,13 +115,13 @@ impl<'shared, 'types> Flow<'shared, 'types> {
         // (resources/activation_storage.md, "The bounded claim").
         if let Op::EstablishActivationClaim { .. } = &operation.kind {
             if let Some(result) = operation.result.as_structural() {
-                for binding in self.fresh_result(operation.id).into_iter().flatten() {
-                    state.put(ClaimLocation {
+                state.put_batch(self.fresh_result(operation.id).into_iter().flatten().map(
+                    |binding| ClaimLocation {
                         identity: binding.claim,
                         place: result.place,
                         path: binding.path.to_vec(),
-                    })?;
-                }
+                    },
+                ))?;
             }
             return self.record_result(operation, state);
         }
@@ -217,22 +217,20 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     path: completion.path.clone().into(),
                     access: StructuralAccess::Owned,
                 })?;
-                for binding in &completion.claims {
-                    state.put(ClaimLocation {
-                        identity: binding.claim,
-                        place: completion.place,
-                        path: binding.path.to_vec(),
-                    })?;
-                }
+                state.put_batch(completion.claims.iter().map(|binding| ClaimLocation {
+                    identity: binding.claim,
+                    place: completion.place,
+                    path: binding.path.to_vec(),
+                }))?;
             }
             if let Some(result) = operation.result.as_structural() {
-                for binding in self.fresh_result(operation.id).into_iter().flatten() {
-                    state.put(ClaimLocation {
+                state.put_batch(self.fresh_result(operation.id).into_iter().flatten().map(
+                    |binding| ClaimLocation {
                         identity: binding.claim,
                         place: result.place,
                         path: binding.path.to_vec(),
-                    })?;
-                }
+                    },
+                ))?;
             }
         } else {
             match &operation.kind {
@@ -297,13 +295,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                             self.catalogues.paths(result.structural_type)?,
                             &bindings,
                         )?;
-                        for binding in bindings {
-                            state.put(ClaimLocation {
-                                identity: binding.claim,
-                                place: result.place,
-                                path: binding.path.to_vec(),
-                            })?;
-                        }
+                        state.put_batch(bindings.into_iter().map(|binding| ClaimLocation {
+                            identity: binding.claim,
+                            place: result.place,
+                            path: binding.path.to_vec(),
+                        }))?;
                         return self.record_result(operation, state);
                     }
                     if state.at(source).next().is_some() {
@@ -658,21 +654,53 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        for (formal, claims) in parameters.iter().zip(captured) {
-            for mut claim in claims {
-                let binding = self
-                    .plan
-                    .block_entry_claims
-                    .iter()
-                    .find(|binding| binding.input == formal.place && binding.path == claim.path)
-                    .ok_or_else(|| {
-                        Error::malformed("claim arrival has no exact destination binding")
-                    })?;
-                claim.identity = binding.claim;
-                claim.place = formal.place;
-                state.put(claim)?;
+        let total_incoming: usize = captured.iter().map(Vec::len).sum();
+        if total_incoming == 0 {
+            return Ok(());
+        }
+        let mut incoming_batch = Vec::with_capacity(total_incoming);
+        if self.plan.block_entry_claims.len() > 8 && total_incoming > 4 {
+            let mut indexed: Vec<(PlaceId, &[Path], ClaimId)> = self
+                .plan
+                .block_entry_claims
+                .iter()
+                .map(|binding| (binding.input, binding.path.as_slice(), binding.claim))
+                .collect();
+            indexed.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+            for (formal, claims) in parameters.iter().zip(captured) {
+                for mut claim in claims {
+                    let pos = indexed
+                        .binary_search_by(|&(input, path, _)| {
+                            input
+                                .cmp(&formal.place)
+                                .then_with(|| path.cmp(claim.path.as_slice()))
+                        })
+                        .map_err(|_| {
+                            Error::malformed("claim arrival has no exact destination binding")
+                        })?;
+                    claim.identity = indexed[pos].2;
+                    claim.place = formal.place;
+                    incoming_batch.push(claim);
+                }
+            }
+        } else {
+            for (formal, claims) in parameters.iter().zip(captured) {
+                for mut claim in claims {
+                    let binding = self
+                        .plan
+                        .block_entry_claims
+                        .iter()
+                        .find(|binding| binding.input == formal.place && binding.path == claim.path)
+                        .ok_or_else(|| {
+                            Error::malformed("claim arrival has no exact destination binding")
+                        })?;
+                    claim.identity = binding.claim;
+                    claim.place = formal.place;
+                    incoming_batch.push(claim);
+                }
             }
         }
+        state.put_batch(incoming_batch)?;
         Ok(())
     }
     pub fn terminal(

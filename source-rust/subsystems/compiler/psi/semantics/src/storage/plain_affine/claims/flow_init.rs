@@ -584,9 +584,7 @@ impl<'shared, 'types> Flow<'shared, 'types> {
             )
             .collect();
         let mut state = ClaimsState::new(machine, claim_ids)?;
-        for claim in entry_locations {
-            state.put(claim)?;
-        }
+        state.put_batch(entry_locations)?;
         let operation_results = BindingTable::default();
         let mut return_edges = Vec::new();
         for block_slot in 0..body.block_count() {
@@ -663,20 +661,22 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                 }
                 return Ok(());
             }
-            let bindings = if self.mode == Mode::Publish {
-                let catalogue = self.catalogues.paths(result.structural_type)?;
-                state.under_interned(result.place, catalogue)
+            if self.mode == Mode::Verify {
+                if !state.matches_bindings(result.place, &result.claims) {
+                    return Err(Error::malformed(
+                        "operation result claims do not match transported custody",
+                    ));
+                }
+                self.plan
+                    .operation_results
+                    .set_or_insert(operation.id, &result.claims);
             } else {
-                state.under(result.place)
-            };
-            if self.mode == Mode::Verify && result.claims != bindings {
-                return Err(Error::malformed(
-                    "operation result claims do not match transported custody",
-                ));
+                let catalogue = self.catalogues.paths(result.structural_type)?;
+                let bindings = state.under_interned(result.place, catalogue);
+                self.plan
+                    .operation_results
+                    .set_or_insert(operation.id, &bindings);
             }
-            self.plan
-                .operation_results
-                .set_or_insert(operation.id, &bindings);
         }
         Ok(())
     }

@@ -27,9 +27,11 @@ impl ClaimsState {
         if u32::try_from(claim_ids.len()).is_err() || u32::try_from(place_ids.len()).is_err() {
             return Err(Error::malformed("claim storage roster overflows"));
         }
+        let bit_words = claim_ids.len().div_ceil(64);
         Ok(Self {
             claim_ids: claim_ids.into(),
             place_ids: place_ids.into(),
+            live_claim_bits: vec![0u64; bit_words].into_boxed_slice(),
             live: Vec::new(),
             windows: Vec::new(),
         })
@@ -87,10 +89,8 @@ impl ClaimsState {
             self.live
                 .partition_point(|entry| entry.place_slot < target_place)
         };
-        let mut end_index = start_index;
-        while end_index < live_count && self.live[end_index].place_slot == target_place {
-            end_index += 1;
-        }
+        let end_index = start_index
+            + self.live[start_index..].partition_point(|entry| entry.place_slot == target_place);
         start_index..end_index
     }
     fn at_slot(&self, position: usize) -> impl Iterator<Item = &ClaimLocation> {
@@ -114,8 +114,29 @@ impl ClaimsState {
         if !self.place_ids.is_empty() {
             self.place_ids = Arc::from([]);
         }
+        if !self.live_claim_bits.is_empty() {
+            self.live_claim_bits = Box::default();
+        }
         self.live.clear();
         self.windows.clear();
+    }
+
+    #[inline]
+    fn is_claim_live(&self, slot: usize) -> bool {
+        self.live_claim_bits
+            .get(slot >> 6)
+            .is_some_and(|word| (word & (1u64 << (slot & 63))) != 0)
+    }
+
+    #[inline]
+    fn set_claim_live(&mut self, slot: usize) {
+        let word_index = slot >> 6;
+        if word_index >= self.live_claim_bits.len() {
+            let mut grown = self.live_claim_bits.to_vec();
+            grown.resize(word_index + 1, 0);
+            self.live_claim_bits = grown.into_boxed_slice();
+        }
+        self.live_claim_bits[word_index] |= 1u64 << (slot & 63);
     }
 
     #[inline]
@@ -136,6 +157,11 @@ impl ClaimsState {
         }
         if !Arc::ptr_eq(&self.place_ids, &other.place_ids) {
             self.place_ids = Arc::clone(&other.place_ids);
+        }
+        if self.live_claim_bits.len() == other.live_claim_bits.len() {
+            self.live_claim_bits.copy_from_slice(&other.live_claim_bits);
+        } else {
+            self.live_claim_bits = other.live_claim_bits.clone();
         }
         self.live.clone_from(&other.live);
         self.windows.clone_from(&other.windows);
@@ -196,18 +222,30 @@ impl ClaimsState {
             return Vec::new();
         }
         if match_count == range.len() {
-            return self
-                .live
-                .drain(range)
-                .map(|entry| {
-                    Arc::try_unwrap(entry.location).unwrap_or_else(|shared| (*shared).clone())
-                })
-                .collect();
+            let mut moved = Vec::with_capacity(match_count);
+            for entry in self.live.drain(range) {
+                if let Some(word) = self
+                    .live_claim_bits
+                    .get_mut((entry.claim_slot as usize) >> 6)
+                {
+                    *word &= !(1u64 << ((entry.claim_slot as usize) & 63));
+                }
+                moved.push(
+                    Arc::try_unwrap(entry.location).unwrap_or_else(|shared| (*shared).clone()),
+                );
+            }
+            return moved;
         }
         let mut moved = Vec::with_capacity(match_count);
         let mut kept = Vec::with_capacity(range.len() - match_count);
         for entry in self.live.drain(range.clone()) {
             if selected(&entry.location) {
+                if let Some(word) = self
+                    .live_claim_bits
+                    .get_mut((entry.claim_slot as usize) >> 6)
+                {
+                    *word &= !(1u64 << ((entry.claim_slot as usize) & 63));
+                }
                 moved.push(
                     Arc::try_unwrap(entry.location).unwrap_or_else(|shared| (*shared).clone()),
                 );
@@ -370,7 +408,7 @@ impl ClaimsState {
     pub(super) fn put(&mut self, claim: ClaimLocation) -> Result<(), Error> {
         let slot = self.claim_slot(claim.identity)?;
         let claim_slot = slot as u32;
-        if self.live.iter().any(|entry| entry.claim_slot == claim_slot) {
+        if self.is_claim_live(slot) {
             return Err(Error::malformed(
                 "claim transport duplicates a live identity",
             ));
@@ -406,17 +444,134 @@ impl ClaimsState {
             self.live.push(entry);
             self.live[insert_index..].rotate_right(1);
         }
+        self.set_claim_live(slot);
         Ok(())
     }
-    pub(super) fn under(&self, place: PlaceId) -> Vec<Binding> {
-        self.at(place)
-            .map(|claim| Binding {
-                claim: claim.identity,
-                path: Arc::from(claim.path.as_slice()),
-            })
-            .collect()
+    /// Insert a batch of claims with the exact same duplicate, window, and
+    /// prefix-overlap checks as repeated `put`, in O((N + M) log(N + M)) time
+    /// (O(N + M) when paths are already lexicographically sorted) instead of O(K^2).
+    pub(super) fn put_batch(
+        &mut self,
+        claims: impl IntoIterator<Item = ClaimLocation>,
+    ) -> Result<(), Error> {
+        let incoming: Vec<ClaimLocation> = claims.into_iter().collect();
+        if incoming.is_empty() {
+            return Ok(());
+        }
+        if incoming.len() == 1 {
+            return self.put(incoming.into_iter().next().expect("single incoming claim"));
+        }
+        let mut batch_bits = vec![0u64; self.claim_ids.len().div_ceil(64)];
+        let mut resolved: Vec<(u32, u32)> = Vec::with_capacity(incoming.len());
+        let mut same_place = true;
+        let mut first_place = u32::MAX;
+        for claim in &incoming {
+            let slot = self.claim_slot(claim.identity)?;
+            if self.is_claim_live(slot) || (batch_bits[slot >> 6] & (1u64 << (slot & 63))) != 0 {
+                return Err(Error::malformed(
+                    "claim transport duplicates a live identity",
+                ));
+            }
+            batch_bits[slot >> 6] |= 1u64 << (slot & 63);
+            self.outside_windows(claim.place, &claim.path)?;
+            let place = self
+                .find_place_slot(claim.place)
+                .ok_or_else(|| Error::malformed("claim transport names an undeclared place"))?;
+            let place_slot = place as u32;
+            if first_place == u32::MAX {
+                first_place = place_slot;
+            } else if first_place != place_slot {
+                same_place = false;
+            }
+            resolved.push((place_slot, slot as u32));
+        }
+        // Two paths share a prefix iff some adjacent pair in sorted order does.
+        let check_place_paths = |paths: &mut Vec<&[Path]>| -> Result<(), Error> {
+            if paths.len() > 1 {
+                if !paths.is_sorted() {
+                    paths.sort_unstable();
+                }
+                if paths.windows(2).any(|pair| pair[1].starts_with(pair[0])) {
+                    return Err(Error::malformed("claim transport overlaps an owned path"));
+                }
+            }
+            Ok(())
+        };
+        if same_place {
+            let existing = self.place_claim_range(first_place as usize);
+            let mut paths: Vec<&[Path]> = Vec::with_capacity(existing.len() + incoming.len());
+            for entry in &self.live[existing] {
+                paths.push(entry.location.path.as_slice());
+            }
+            for claim in &incoming {
+                paths.push(claim.path.as_slice());
+            }
+            check_place_paths(&mut paths)?;
+        } else {
+            let mut by_place: Vec<(u32, usize)> = resolved
+                .iter()
+                .enumerate()
+                .map(|(idx, &(place_slot, _))| (place_slot, idx))
+                .collect();
+            by_place.sort_unstable_by_key(|&(place_slot, _)| place_slot);
+            let mut paths: Vec<&[Path]> = Vec::new();
+            let mut cursor = 0;
+            while cursor < by_place.len() {
+                let place_slot = by_place[cursor].0;
+                let mut end = cursor + 1;
+                while end < by_place.len() && by_place[end].0 == place_slot {
+                    end += 1;
+                }
+                let existing = self.place_claim_range(place_slot as usize);
+                paths.clear();
+                paths.reserve(existing.len() + (end - cursor));
+                for entry in &self.live[existing] {
+                    paths.push(entry.location.path.as_slice());
+                }
+                for &(_, idx) in &by_place[cursor..end] {
+                    paths.push(incoming[idx].path.as_slice());
+                }
+                check_place_paths(&mut paths)?;
+                cursor = end;
+            }
+        }
+        self.live.reserve(incoming.len());
+        for (claim, (place_slot, claim_slot)) in incoming.into_iter().zip(resolved) {
+            self.set_claim_live(claim_slot as usize);
+            self.live.push(LiveClaim {
+                place_slot,
+                claim_slot,
+                location: Arc::new(claim),
+            });
+        }
+        if self.live.len() > 1
+            && !self
+                .live
+                .is_sorted_by_key(|entry| (entry.place_slot, entry.claim_slot))
+        {
+            self.live
+                .sort_unstable_by_key(|entry| (entry.place_slot, entry.claim_slot));
+        }
+        Ok(())
     }
-    /// Like [`Self::under`], reusing canonical `Arc<[Path]>` slices from the
+    /// Exact zero-allocation verification of published operation result bindings
+    /// against live claims at `place`.
+    pub(super) fn matches_bindings(&self, place: PlaceId, expected: &[Binding]) -> bool {
+        let range = if self.live.is_empty() {
+            0..0
+        } else {
+            self.find_place_slot(place)
+                .map(|position| self.place_claim_range(position))
+                .unwrap_or(0..0)
+        };
+        let slice = &self.live[range];
+        slice.len() == expected.len()
+            && slice.iter().zip(expected).all(|(live, binding)| {
+                live.location.identity == binding.claim
+                    && live.location.path.as_slice() == binding.path.as_ref()
+            })
+    }
+    /// Collects live claim bindings at `place`, reusing canonical `Arc<[Path]>` slices from the
     /// module's `SharedClaimCatalogue` so published `StructuralResultClaimBinding`
     /// rows share path allocations across the entire module.
     pub(super) fn under_interned(&self, place: PlaceId, catalogue: &[Arc<[Path]>]) -> Vec<Binding> {
@@ -480,17 +635,15 @@ impl ClaimsState {
                 self.take_at_slot(source_slot, |claim| claim.path.starts_with(&argument.path));
             for claim in &mut moved {
                 claim.path.drain(..argument.path.len());
-            }
-            for mut claim in moved {
                 if !prefix.is_empty() {
                     let mut path = Vec::with_capacity(prefix.len() + claim.path.len());
                     path.extend_from_slice(prefix);
-                    path.extend(claim.path);
+                    path.append(&mut claim.path);
                     claim.path = path;
                 }
                 claim.place = destination;
-                self.put(claim)?;
             }
+            self.put_batch(moved)?;
             return Ok(());
         }
         let destination_slot = self

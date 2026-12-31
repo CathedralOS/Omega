@@ -108,7 +108,7 @@ struct DecodedFact {
 /// Built once per `joins::infer` call and updated in O(1) when a new
 /// `BlockInvariant` row is appended at a block entry.
 pub(super) struct DominanceRowIndex {
-    forwarded: OnceCell<crate::places::InlineBitset>,
+    forwarded_lca: OnceCell<Box<[u32]>>,
     decoded_by_fact: Vec<arena::Handle<Option<DecodedFact>>>,
     decoded: arena::Arena<Option<DecodedFact>>,
     row_ids: Vec<KnowledgeId>, // Dense table of indexed KnowledgeId values.
@@ -224,7 +224,7 @@ impl DominanceRowIndex {
             exact_edge_rows.sort_unstable();
         }
         Ok(Self {
-            forwarded: OnceCell::new(),
+            forwarded_lca: OnceCell::new(),
             decoded_by_fact: Vec::new(),
             decoded: arena::Arena::new(),
             row_ids,
@@ -242,22 +242,141 @@ impl DominanceRowIndex {
         })
     }
 
-    // A later block can forward an inner result even if its defining block
-    // branches on it first. Index all scalar transfers once per machine.
-    fn forwards(&self, lowered: &TerminalMachine, value: ValueId) -> bool {
-        self.forwarded
-            .get_or_init(|| {
-                let mut forwarded = crate::places::InlineBitset::new();
-                for block in &lowered.blocks {
-                    for (_, arguments, _) in block.terminator.successor_arguments() {
-                        for argument in arguments {
-                            forwarded.insert((argument.get() - 1) as usize);
-                        }
+    // For each scalar value, compute the lowest common dominator of its
+    // defining block and every successor block it transitively forwards to.
+    // A dominating `BlockInvariant` at `def_block` still dominates every
+    // downstream use of `value` iff `def_block` dominates `forwarded_lca(value)`.
+    fn forwarded_lca_table(
+        &self,
+        lowered: &TerminalMachine,
+        graph: &Graph,
+        tables: &MachineTables,
+    ) -> &[u32] {
+        self.forwarded_lca.get_or_init(|| {
+            let value_count = tables.values.len();
+            let mut lca = vec![0u32; value_count];
+            for (raw, slot) in lca.iter_mut().enumerate() {
+                let Some(id) = ValueId::new((raw + 1) as u64) else {
+                    continue;
+                };
+                let def_block = tables.values.get(id).and_then(|row| match row.origin {
+                    ValueOrigin::BlockParameter { block, .. } => Some(block),
+                    ValueOrigin::Operation(operation)
+                    | ValueOrigin::StorageContent {
+                        after: Some(operation),
+                        ..
+                    } => graph
+                        .locate(ProgramPoint::AfterOperation(operation))
+                        .ok()
+                        .map(|(b, _)| b),
+                    ValueOrigin::MachineParameter { .. }
+                    | ValueOrigin::StorageContent { after: None, .. }
+                    | ValueOrigin::StorageCase { .. } => Some(lowered.entry),
+                    ValueOrigin::MachineResult => None,
+                });
+                if let Some(block) = def_block {
+                    *slot = u32::try_from(block.get()).unwrap_or(0);
+                }
+            }
+            let dom_lca = |left_raw: u32, right_raw: u32| -> u32 {
+                if left_raw == 0 || right_raw == 0 {
+                    return 0;
+                }
+                if left_raw == right_raw {
+                    return left_raw;
+                }
+                let (Some(mut cursor), Some(right)) = (
+                    BlockId::new(u64::from(left_raw)),
+                    BlockId::new(u64::from(right_raw)),
+                ) else {
+                    return 0;
+                };
+                let Ok(right_dom) = graph.dominance_of(right) else {
+                    return 0;
+                };
+                loop {
+                    let Ok(cursor_dom) = graph.dominance_of(cursor) else {
+                        return 0;
+                    };
+                    if cursor_dom.dominates(right_dom) {
+                        return u32::try_from(cursor.get()).unwrap_or(0);
+                    }
+                    match graph.immediate_dominator(cursor) {
+                        Ok(Some(parent)) => cursor = parent,
+                        _ => return 0,
                     }
                 }
-                forwarded
-            })
-            .contains((value.get() - 1) as usize)
+            };
+            let mut edges: Vec<(usize, Option<usize>, u32)> = Vec::new();
+            for block in &lowered.blocks {
+                for (target, arguments, _) in block.terminator.successor_arguments() {
+                    let target_raw = u32::try_from(target.get()).unwrap_or(0);
+                    let target_params = lowered
+                        .blocks
+                        .get(usize::try_from(target.get() - 1).unwrap_or(usize::MAX))
+                        .map(|b| b.parameters.as_slice())
+                        .unwrap_or(&[]);
+                    for (pos, &argument) in arguments.iter().enumerate() {
+                        let arg_slot = usize::try_from(argument.get() - 1).unwrap_or(usize::MAX);
+                        if arg_slot >= value_count {
+                            continue;
+                        }
+                        let dst_slot = target_params.get(pos).and_then(|param| {
+                            let slot = usize::try_from(param.id.get() - 1).ok()?;
+                            (slot < value_count).then_some(slot)
+                        });
+                        edges.push((arg_slot, dst_slot, target_raw));
+                    }
+                }
+            }
+            let mut changed = true;
+            while changed {
+                changed = false;
+                for &(arg_slot, dst_slot, target_raw) in &edges {
+                    let dest_lca = dst_slot.map_or(target_raw, |slot| {
+                        let dst = lca[slot];
+                        if dst == 0 {
+                            target_raw
+                        } else {
+                            dom_lca(target_raw, dst)
+                        }
+                    });
+                    let merged = dom_lca(lca[arg_slot], dest_lca);
+                    if merged != lca[arg_slot] {
+                        lca[arg_slot] = merged;
+                        changed = true;
+                    }
+                }
+            }
+            lca.into_boxed_slice()
+        })
+    }
+
+    fn forwards_out_of_scope(
+        &self,
+        lowered: &TerminalMachine,
+        graph: &Graph,
+        tables: &MachineTables,
+        def_block: BlockId,
+        value: ValueId,
+    ) -> bool {
+        let lca = self.forwarded_lca_table(lowered, graph, tables);
+        let Some(slot) = usize::try_from(value.get() - 1).ok() else {
+            return true;
+        };
+        let Some(&reach_raw) = lca.get(slot) else {
+            return true;
+        };
+        let Some(reach_block) = BlockId::new(u64::from(reach_raw)) else {
+            return true;
+        };
+        let (Ok(def_dom), Ok(reach_dom)) = (
+            graph.dominance_of(def_block),
+            graph.dominance_of(reach_block),
+        ) else {
+            return true;
+        };
+        !def_dom.dominates(reach_dom)
     }
 
     pub(super) fn push_block_entry(&mut self, block: BlockId, row_id: KnowledgeId) {
@@ -457,7 +576,14 @@ fn case_guarded_boolean(
     })
 }
 
-type Available<'a> = (Justification, &'a Proposition, bool, &'a [ValueId], PropId);
+type Available<'a> = (
+    Justification,
+    &'a Proposition,
+    bool,
+    &'a [ValueId],
+    PropId,
+    Option<BlockId>,
+);
 
 /// Only empty buffers cross an arrival boundary. The references used by one
 /// description borrow that arrival's decoded rows, never the worker.
@@ -548,7 +674,21 @@ pub(super) fn describe(
             .propositions
             .value_inputs(fact)
             .ok_or_else(|| rename_error("a dominating fact has no value input record"))?;
-        available.push((row.justification, proposition, path, inputs, fact));
+        let inv_block = match row.available_from {
+            ProgramPoint::BlockEntry(block) => Some(block),
+            ProgramPoint::AfterOperation(_)
+            | ProgramPoint::Edge(_)
+            | ProgramPoint::BeforeCleanup { .. }
+            | ProgramPoint::AfterCleanup { .. } => None,
+        };
+        available.push((
+            row.justification,
+            proposition,
+            path,
+            inputs,
+            fact,
+            inv_block,
+        ));
     }
     // Operation equations name immutable scalar results, including computed
     // integers. Storage-read equations come from the write log, so expanding
@@ -595,7 +735,7 @@ pub(super) fn describe(
     equations.extend(available
         .iter()
         .copied()
-        .filter(|&(justification, proposition, _, _, _)| {
+        .filter(|&(justification, proposition, _, _, _, _)| {
             (matches!(justification, Justification::OperationSemantics(_))
                 || call_result_equation(&justification, proposition))
                 && matches!(
@@ -613,7 +753,7 @@ pub(super) fn describe(
                             && !visible_as_itself(subject, proposition)
                 )
         })
-        .map(|(_, proposition, _, _, _)| proposition));
+        .map(|(_, proposition, _, _, _, _)| proposition));
     let mut defined_values = std::mem::take(&mut scratch.defined_values);
     defined_values.clear();
     defined_values.extend(equations.iter().filter_map(|equation| match equation {
@@ -662,7 +802,7 @@ pub(super) fn describe(
         available
             .iter()
             .copied()
-            .filter(|&(justification, proposition, path, _, _)| {
+            .filter(|&(justification, proposition, path, _, _, _)| {
                 path && !matches!(justification, Justification::OperationSemantics(_))
                     && matches!(
                         proposition,
@@ -672,7 +812,7 @@ pub(super) fn describe(
                         ) if defined_values.binary_search(id).is_err()
                     )
             })
-            .map(|(_, proposition, _, _, _)| proposition),
+            .map(|(_, proposition, _, _, _, _)| proposition),
     );
     let operation_equations = equations.len();
     // A checked block predicate can also relate an earlier parameter to its
@@ -688,10 +828,10 @@ pub(super) fn describe(
     pending.extend(
         available
             .iter()
-            .filter(|(justification, _, _, _, _)| {
+            .filter(|(justification, _, _, _, _, _)| {
                 matches!(justification, Justification::BlockInvariant { .. })
             })
-            .map(|&(_, proposition, _, _, _)| proposition),
+            .map(|&(_, proposition, _, _, _, _)| proposition),
     );
     while let Some(proposition) = pending.pop() {
         match proposition {
@@ -837,7 +977,15 @@ pub(super) fn describe(
             )
         });
     let acyclic = !graph.in_cycle(join.id)?;
-    let boolean_join = acyclic
+    let non_loop_head = !graph.predecessors(join.id)?.iter().any(|&pred| {
+        graph
+            .dominates(
+                ProgramPoint::BlockEntry(join.id),
+                ProgramPoint::BlockEntry(pred),
+            )
+            .unwrap_or(false)
+    });
+    let boolean_join = non_loop_head
         && join.parameters.len() == 1
         && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
         && join.structural_parameters.is_empty()
@@ -846,7 +994,7 @@ pub(super) fn describe(
         && !fixed_values.is_empty()
         // Forwarded results must carry alternatives across an outer merge
         // where the guard that selected this arrival may no longer dominate.
-        && !dom_index.forwards(lowered, join.parameters[0].id);
+        && !dom_index.forwards_out_of_scope(lowered, graph, tables, join.id, join.parameters[0].id);
     let mut direct_boolean_binding = false;
     let mut visible_argument = false;
     for binding in scalar_bindings.chain(snapshot_bindings) {
@@ -924,12 +1072,103 @@ pub(super) fn describe(
                             && available_value(lowered, tables, dominating_bindings, join.id, value)
                     }))
         };
-        for &(justification, proposition, path, inputs, _) in &available {
-            let preserve_choice = visible_argument
-                && visible_guards
+        let has_dominating_bool_value = |prop: &Proposition| {
+            prop.any_value_id(|value| {
+                tables
+                    .values
+                    .get(value)
+                    .is_some_and(|row| matches!(row.scalar_type, ScalarType::BooleanBits(_)))
+                    && available_value(lowered, tables, dominating_bindings, join.id, value)
+            })
+        };
+        let dominating_boolean_arg = non_loop_head
+            && join.parameters.len() == 1
+            && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
+            && arguments.first().is_some_and(|&arg| {
+                available_value(lowered, tables, dominating_bindings, join.id, arg)
+            });
+        let is_chained_bool_disjunction = |part: &Proposition| {
+            let Proposition::Disjunction(arms) = part else {
+                return false;
+            };
+            let Some(&arg) = arguments.first() else {
+                return false;
+            };
+            arms.iter().any(|arm| match arm {
+                Proposition::Disjunction(_) => true,
+                Proposition::Conjunction(conjuncts) => conjuncts
+                    .iter()
+                    .any(|item| matches!(item, Proposition::Disjunction(_))),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => false,
+            }) || part.any_value_id(|value| {
+                value != arg
+                    && tables.values.get(value).is_some_and(|row| {
+                        matches!(row.scalar_type, ScalarType::BooleanBits(_))
+                            && matches!(row.origin, ValueOrigin::BlockParameter { .. })
+                    })
+                    && available_value(lowered, tables, dominating_bindings, join.id, value)
+            })
+        };
+        for &(justification, proposition, path, inputs, _, inv_block) in &available {
+            let inv_dominates_uses = non_loop_head
                 && !path
-                && matches!(justification, Justification::BlockInvariant { .. });
-            if preserve_choice && renaming.hits(inputs) && visible_choice(proposition) {
+                && matches!(justification, Justification::BlockInvariant { .. })
+                && inv_block.is_some_and(|def_block| {
+                    join.parameters.iter().all(|param| {
+                        !dom_index
+                            .forwards_out_of_scope(lowered, graph, tables, def_block, param.id)
+                    })
+                });
+            let inv_block_ref =
+                inv_block.and_then(|blk| lowered.blocks.get(super::scope::block_position(blk)));
+            let inv_is_bool_join = inv_block_ref.is_some_and(|b| {
+                b.parameters.len() == 1
+                    && matches!(b.parameters[0].scalar_type, ScalarType::BooleanBits(_))
+            });
+            let arg_is_inv_param = inv_block_ref.is_some_and(|b| {
+                b.parameters
+                    .iter()
+                    .any(|param| arguments.contains(&param.id))
+            });
+            let skip_inv_disjunction = |part: &Proposition| {
+                dominating_boolean_arg
+                    && inv_is_bool_join
+                    && matches!(part, Proposition::Disjunction(_))
+                    && (!arg_is_inv_param
+                        || (inv_dominates_uses && is_chained_bool_disjunction(part)))
+            };
+            let preserve_choice = !path
+                && matches!(justification, Justification::BlockInvariant { .. })
+                && ((visible_argument && visible_guards)
+                    || (dominating_boolean_arg && inv_is_bool_join));
+            if preserve_choice
+                && renaming.hits(inputs)
+                && (visible_choice(proposition) || skip_inv_disjunction(proposition))
+            {
                 continue;
             }
             // A dominating fact about an argument is not yet a fact about the
@@ -948,7 +1187,8 @@ pub(super) fn describe(
                             continue;
                         }
                         if !renaming.mentions_change(part)
-                            || (preserve_choice && visible_choice(part))
+                            || (preserve_choice
+                                && (visible_choice(part) || skip_inv_disjunction(part)))
                         {
                             continue;
                         }
@@ -1002,46 +1242,92 @@ pub(super) fn describe(
                             // simplifies arms (fewer arms, or drops a fixed value out of the
                             // disjunction while not growing arm count); otherwise the dominating
                             // `BlockInvariant` is already in scope at the join.
-                            let keep = if let Proposition::Disjunction(original_arms) = part {
-                                match &denotation {
-                                    Proposition::Disjunction(denoted_arms) => {
-                                        denoted_arms.len() < original_arms.len()
-                                            || (denoted_arms.len() == original_arms.len()
-                                                && !denotation.any_value_id(|value| {
-                                                    fixed_values.binary_search(&value).is_ok()
-                                                }))
+                            if let Proposition::Disjunction(original_arms) = part {
+                                let mut pieces = vec![&denotation];
+                                while let Some(piece) = pieces.pop() {
+                                    match piece {
+                                        Proposition::Conjunction(conjuncts) => {
+                                            pieces.extend(conjuncts.iter().rev());
+                                        }
+                                        Proposition::Disjunction(denoted_arms) => {
+                                            let mentions_dominating_bool =
+                                                has_dominating_bool_value(piece);
+                                            let inv_param_fixed = inv_block.is_some_and(|blk| {
+                                                lowered
+                                                    .blocks
+                                                    .get(super::scope::block_position(blk))
+                                                    .is_some_and(|b| {
+                                                        b.parameters.iter().any(|param| {
+                                                            fixed_values
+                                                                .binary_search(&param.id)
+                                                                .is_ok()
+                                                        })
+                                                    })
+                                            });
+                                            let keep_piece = if mentions_dominating_bool
+                                                && (inv_dominates_uses || !inv_param_fixed)
+                                            {
+                                                false
+                                            } else {
+                                                denoted_arms.len() < original_arms.len()
+                                                    || (denoted_arms.len() == original_arms.len()
+                                                        && !mentions_dominating_bool
+                                                        && !piece.any_value_id(|value| {
+                                                            fixed_values
+                                                                .binary_search(&value)
+                                                                .is_ok()
+                                                        }))
+                                            };
+                                            if keep_piece {
+                                                let piece = rename(piece.clone(), |value| {
+                                                    renaming.target(value)
+                                                })
+                                                .map_err(rename_error)?;
+                                                parts.push(project(piece, &mut |atom| {
+                                                    in_scope_fast(&atom).then_some(atom)
+                                                }));
+                                            }
+                                        }
+                                        other @ (Proposition::Truth
+                                        | Proposition::Falsehood
+                                        | Proposition::Atom(_)
+                                        | Proposition::CpuSupports(_)
+                                        | Proposition::Equal(..)
+                                        | Proposition::LessThan(..)
+                                        | Proposition::LessOrEqual(..)
+                                        | Proposition::IntegerMathEqual(..)
+                                        | Proposition::IntegerMathLessThan(..)
+                                        | Proposition::IntegerMathLessOrEqual(..)
+                                        | Proposition::IeeeFloatComparison { .. }
+                                        | Proposition::ScalarIeeeFloatComparison {
+                                            ..
+                                        }
+                                        | Proposition::StructuralCaseMembership {
+                                            ..
+                                        }
+                                        | Proposition::Implication { .. }
+                                        | Proposition::ContentConservation(_)
+                                        | Proposition::FloatIntegerConversion(_)
+                                        | Proposition::IeeeFloatIntegerExact { .. }
+                                        | Proposition::IntegerIeeeFloatExact { .. }
+                                        | Proposition::DeclarationIdentity(_)
+                                        | Proposition::IsMere(_)
+                                        | Proposition::Squash(_)
+                                        | Proposition::Boxed(_)
+                                        | Proposition::Universal { .. }
+                                        | Proposition::PortWritten { .. }
+                                        | Proposition::ModelSpecificWritten { .. }) => {
+                                            let piece = rename(other.clone(), |value| {
+                                                renaming.target(value)
+                                            })
+                                            .map_err(rename_error)?;
+                                            parts.push(project(piece, &mut |atom| {
+                                                in_scope_fast(&atom).then_some(atom)
+                                            }));
+                                        }
                                     }
-                                    Proposition::Truth
-                                    | Proposition::Falsehood
-                                    | Proposition::Atom(_)
-                                    | Proposition::CpuSupports(_)
-                                    | Proposition::Equal(..)
-                                    | Proposition::LessThan(..)
-                                    | Proposition::LessOrEqual(..)
-                                    | Proposition::IntegerMathEqual(..)
-                                    | Proposition::IntegerMathLessThan(..)
-                                    | Proposition::IntegerMathLessOrEqual(..)
-                                    | Proposition::IeeeFloatComparison { .. }
-                                    | Proposition::ScalarIeeeFloatComparison { .. }
-                                    | Proposition::StructuralCaseMembership { .. }
-                                    | Proposition::Conjunction(_)
-                                    | Proposition::Implication { .. }
-                                    | Proposition::ContentConservation(_)
-                                    | Proposition::FloatIntegerConversion(_)
-                                    | Proposition::IeeeFloatIntegerExact { .. }
-                                    | Proposition::IntegerIeeeFloatExact { .. }
-                                    | Proposition::DeclarationIdentity(_)
-                                    | Proposition::IsMere(_)
-                                    | Proposition::Squash(_)
-                                    | Proposition::Boxed(_)
-                                    | Proposition::Universal { .. }
-                                    | Proposition::PortWritten { .. }
-                                    | Proposition::ModelSpecificWritten { .. } => true,
                                 }
                             } else {
-                                true
-                            };
-                            if keep {
                                 let denotation = rename(denotation, |value| renaming.target(value))
                                     .map_err(rename_error)?;
                                 parts.push(project(denotation, &mut |atom| {
@@ -1089,7 +1375,7 @@ pub(super) fn describe(
     let mut imp_scope_table: Vec<u8> = Vec::new();
     let mut available_by_hash: Option<Vec<(u64, &Proposition)>> = None;
     let mut decided_booleans = None;
-    for &(justification, proposition, path, _, _) in &available {
+    for &(justification, proposition, path, _, _, _) in &available {
         if !path {
             continue;
         }
@@ -1112,7 +1398,7 @@ pub(super) fn describe(
                 let index = available_by_hash.get_or_insert_with(|| {
                     use std::hash::BuildHasher;
                     let mut rows: Vec<(u64, &Proposition)> = Vec::with_capacity(available.len());
-                    for &(_, known, _, _, _) in &available {
+                    for &(_, known, _, _, _, _) in &available {
                         rows.push((hash_builder.hash_one(known), known));
                     }
                     rows.sort_unstable_by_key(|&(hash, _)| hash);
@@ -1154,7 +1440,7 @@ pub(super) fn describe(
                 }
                 let bools = decided_booleans.get_or_insert_with(|| {
                     let mut rows = Vec::new();
-                    for &(_, known, _, _, _) in &available {
+                    for &(_, known, _, _, _, _) in &available {
                         if let Proposition::Equal(
                             ScalarTerm::Value {
                                 id: subject_id,
@@ -1280,7 +1566,7 @@ pub(super) fn describe(
         for fact in &common {
             known_literals.record(fact);
         }
-        for &(_, fact, path, _, _) in &available {
+        for &(_, fact, path, _, _, _) in &available {
             if !path {
                 known_literals.record(fact);
             }
@@ -1375,7 +1661,7 @@ pub(super) fn describe(
         let entries = dominating_conjuncts.get_or_init(|| {
             let mut entries = std::mem::take(&mut scratch.entries);
             let stack = &mut pending;
-            for &(_, proposition, path, _, fact) in &available {
+            for &(_, proposition, path, _, fact, _) in &available {
                 if path {
                     continue;
                 }
