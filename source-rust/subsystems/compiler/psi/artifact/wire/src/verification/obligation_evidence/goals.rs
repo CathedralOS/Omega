@@ -405,6 +405,10 @@ impl WantedObligations<'_> {
 #[derive(Clone, Copy)]
 pub(super) struct GoalTarget<'a, 'module> {
     pub(super) machine: &'module terminal_psi::TerminalMachine,
+    pub(super) body: Option<(
+        &'module terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    )>,
     pub(super) module: &'module terminal_psi::TerminalModule,
     pub(super) declarations: IndexedStructuralTypes<'a>,
     pub(super) wanted: WantedObligations<'a>,
@@ -431,12 +435,16 @@ impl LazyGoalLookups {
     fn ensure_value_types(
         &mut self,
         machine: &terminal_psi::TerminalMachine,
+        body: Option<(
+            &terminal_psi::machines::body_slab::WaveBodySlab,
+            terminal_psi::machines::body_slab::MachineBodySpan,
+        )>,
         epoch: u32,
         dense_value_buf: &mut Vec<EpochValueSlot>,
     ) -> bool {
         if !self.value_types_built {
             self.value_types_built = true;
-            match populate_machine_value_types(machine, epoch, dense_value_buf) {
+            match populate_machine_value_types(machine, body, epoch, dense_value_buf) {
                 Some(MachineValueTypes::Dense { .. }) => self.value_types_valid = true,
                 Some(MachineValueTypes::Sorted(sorted)) => {
                     self.value_types_valid = true;
@@ -451,6 +459,10 @@ impl LazyGoalLookups {
     fn ensure_places<'a>(
         &mut self,
         machine: &terminal_psi::TerminalMachine,
+        body: Option<(
+            &terminal_psi::machines::body_slab::WaveBodySlab,
+            terminal_psi::machines::body_slab::MachineBodySpan,
+        )>,
         epoch: u32,
         dense_place_buf: &'a mut Vec<EpochCarrierSlot>,
         sorted_place_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
@@ -458,7 +470,7 @@ impl LazyGoalLookups {
         if !self.places_built {
             self.places_built = true;
             self.places_use_dense = matches!(
-                populate_machine_places(machine, epoch, dense_place_buf, sorted_place_buf),
+                populate_machine_places(machine, body, epoch, dense_place_buf, sorted_place_buf),
                 MachineCarrierLookup::Dense { .. }
             );
         }
@@ -507,13 +519,18 @@ impl LazyGoalLookups {
         let first = goals.len();
         let place_lookup = self.ensure_places(
             target.machine,
+            target.body,
             target.lookup_epoch,
             dense_place_buf,
             sorted_place_buf,
         );
         let root = place_lookup.lookup(projection_site.projection.root);
-        let value_types_valid =
-            self.ensure_value_types(target.machine, target.lookup_epoch, dense_value_buf);
+        let value_types_valid = self.ensure_value_types(
+            target.machine,
+            target.body,
+            target.lookup_epoch,
+            dense_value_buf,
+        );
         let valid = if let Some(root) = root
             && value_types_valid
         {
@@ -586,8 +603,22 @@ impl LazyGoalLookups {
 }
 
 impl<'module> MachineEvidenceGoals<'module> {
+    #[cfg(test)]
     pub(super) fn new(
         machine: &'module terminal_psi::TerminalMachine,
+        module: &'module terminal_psi::TerminalModule,
+        indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
+        wanted: WantedObligations<'_>,
+    ) -> Self {
+        Self::new_with_body(machine, None, module, indexed_types, wanted)
+    }
+
+    pub(super) fn new_with_body(
+        machine: &'module terminal_psi::TerminalMachine,
+        body: Option<(
+            &'module terminal_psi::machines::body_slab::WaveBodySlab,
+            terminal_psi::machines::body_slab::MachineBodySpan,
+        )>,
         module: &'module terminal_psi::TerminalModule,
         indexed_types: &std::sync::OnceLock<Vec<&'module terminal_psi::StructuralTypeDeclaration>>,
         wanted: WantedObligations<'_>,
@@ -604,6 +635,7 @@ impl<'module> MachineEvidenceGoals<'module> {
         let sites_strictly_unique = Self::populate_into(
             GoalTarget {
                 machine,
+                body,
                 module,
                 declarations,
                 wanted,
@@ -623,6 +655,212 @@ impl<'module> MachineEvidenceGoals<'module> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn inspect_operation(
+        target: GoalTarget<'_, 'module>,
+        operation: &terminal_psi::Operation,
+        preceding: &[terminal_psi::Operation],
+        prev_op_id: &mut Option<semantic_vocabulary::OperationId>,
+        sites_strictly_unique: &mut bool,
+        lookups: &mut LazyGoalLookups,
+        dense_value_buf: &mut Vec<EpochValueSlot>,
+        dense_place_buf: &mut Vec<EpochCarrierSlot>,
+        sorted_place_buf: &mut Vec<(PlaceId, Option<StructuralTypeId>)>,
+        goals: &mut Vec<ExecutionEvidenceGoal>,
+    ) {
+        let machine = target.machine;
+        let body = target.body;
+        let module = target.module;
+        let wanted = target.wanted;
+        let epoch = target.lookup_epoch;
+        let structural_types = &module.types.structural_types;
+        let structural_domains = &module.types.structural_domains;
+        if let Some(prev) = *prev_op_id
+            && operation.id <= prev
+        {
+            *sites_strictly_unique = false;
+        }
+        *prev_op_id = Some(operation.id);
+        let site = ExecutionSite::Operation(operation.id);
+        if let Some(safety_obligation) = operation_safety_obligation(&operation.kind)
+            && wanted.contains(safety_obligation)
+        {
+            if lookups.ensure_value_types(machine, body, epoch, dense_value_buf) {
+                let goal_result = if let Some(sorted) = lookups.value_types_overflow.as_ref() {
+                    terminal_semantics::operation_safety_goal(operation, sorted)
+                } else {
+                    let dense_lookup = MachineValueTypes::Dense {
+                        epoch,
+                        slots: dense_value_buf.as_slice(),
+                    };
+                    terminal_semantics::operation_safety_goal(operation, &dense_lookup)
+                };
+                if let Ok(Some((obligation, proposition))) = goal_result {
+                    goals.push(ExecutionEvidenceGoal {
+                        site,
+                        obligation,
+                        proposition: Some(proposition),
+                    });
+                }
+            }
+        } else if let terminal_psi::OperationKind::EstablishReference {
+            source,
+            storage:
+                Some(terminal_psi::ReferenceStorageView {
+                    window_end: Some((_, obligation)),
+                    ..
+                }),
+        } = &operation.kind
+        {
+            if wanted.contains(*obligation) {
+                let value_types_valid =
+                    lookups.ensure_value_types(machine, body, epoch, dense_value_buf);
+                let place_lookup =
+                    lookups.ensure_places(machine, body, epoch, dense_place_buf, sorted_place_buf);
+                let proposition = (|| {
+                    let root = place_lookup.lookup(source.place)?;
+                    if !value_types_valid {
+                        return None;
+                    }
+                    let result = terminal_semantics::reference_byte_window_goal(
+                        module,
+                        root,
+                        operation,
+                        |id| lookups.value_type(epoch, dense_value_buf.as_slice(), id),
+                    );
+                    result.ok().map(|(_, goal)| goal)
+                })();
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation: *obligation,
+                    proposition,
+                });
+            }
+        } else if let terminal_psi::OperationKind::EstablishElementView {
+            source,
+            element,
+            region:
+                region @ terminal_psi::ElementViewRegion::WholeRepresentation {
+                    source_length,
+                    obligation,
+                },
+            ..
+        } = &operation.kind
+        {
+            // A shared whole-representation view owns its converted-count
+            // goal, which needs the source collection's element layout and an
+            // authenticated u64 count measurement.
+            if wanted.contains(*obligation) {
+                let value_types_valid =
+                    lookups.ensure_value_types(machine, body, epoch, dense_value_buf);
+                let place_lookup =
+                    lookups.ensure_places(machine, body, epoch, dense_place_buf, sorted_place_buf);
+                let proposition = (|| {
+                    let count = semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(
+                            semantic_vocabulary::IntegerSign::Unsigned,
+                            64,
+                        )
+                        .ok()?,
+                    );
+                    if !value_types_valid {
+                        return None;
+                    }
+                    let actual_len_type =
+                        lookups.value_type(epoch, dense_value_buf.as_slice(), *source_length);
+                    if actual_len_type != Some(count) {
+                        return None;
+                    }
+                    let declarations = target.declarations;
+                    let result = operation.result.as_structural()?;
+                    let result_type = declarations.unique_row(result.structural_type)?;
+                    let element_type = declarations.unique_row(*element)?;
+                    terminal_semantics::collection_backing(
+                        [result_type, element_type].into_iter(),
+                        result_type.id,
+                        element_type.id,
+                    )?;
+                    let root = place_lookup.lookup(source.place)?;
+                    let collection = terminal_semantics::runtime_structural_path_tip(
+                        declarations,
+                        root,
+                        &source.path,
+                    )?;
+                    terminal_semantics::whole_representation_region_goal(
+                        structural_types.iter(),
+                        &collection.shape,
+                        *element,
+                        *region,
+                        source.access,
+                    )
+                })();
+                goals.push(ExecutionEvidenceGoal {
+                    site,
+                    obligation: *obligation,
+                    proposition,
+                });
+            }
+        } else if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
+            destination,
+            path,
+            value,
+            range_obligation: Some(obligation),
+        } = &operation.kind
+            && wanted.contains(*obligation)
+        {
+            // A primitive store into a restricted scalar owes the receiving
+            // range, stated over the stored value exactly as the checker
+            // formed it from the destination's declared qualifications.
+            goals.push(ExecutionEvidenceGoal {
+                site,
+                obligation: *obligation,
+                proposition: primitive_store_range_goal(
+                    machine,
+                    structural_types,
+                    structural_domains,
+                    *destination,
+                    path,
+                    *value,
+                ),
+            });
+        }
+        if operation_has_wanted_runtime_index(&operation.kind, wanted) {
+            operation.kind.visit_storage_uses_with_arguments(
+                |_| true,
+                |storage, _| match storage {
+                    terminal_psi::StructuralStorageUse::Projection(projection)
+                    | terminal_psi::StructuralStorageUse::Element {
+                        descriptor: projection,
+                        ..
+                    } => {
+                        if projection.path.iter().any(|segment| {
+                            segment
+                                .runtime_index()
+                                .is_some_and(|(_, obligation)| wanted.contains(obligation))
+                        }) {
+                            lookups.collect_projection_goals(
+                                target,
+                                dense_value_buf,
+                                dense_place_buf,
+                                sorted_place_buf,
+                                goals,
+                                ProjectionSite {
+                                    site,
+                                    preceding,
+                                    projection,
+                                },
+                            );
+                        }
+                    }
+                    terminal_psi::StructuralStorageUse::Place(_)
+                    | terminal_psi::StructuralStorageUse::Canonical { .. }
+                    | terminal_psi::StructuralStorageUse::ObservedField { .. }
+                    | terminal_psi::StructuralStorageUse::Type(_) => {}
+                },
+            );
+        }
+    }
+
     pub(super) fn populate_into(
         target: GoalTarget<'_, 'module>,
         dense_value_buf: &mut Vec<EpochValueSlot>,
@@ -634,260 +872,136 @@ impl<'module> MachineEvidenceGoals<'module> {
         sites.clear();
         goals.clear();
         let machine = target.machine;
-        let module = target.module;
+        let body = target.body;
         let wanted = target.wanted;
-        let epoch = target.lookup_epoch;
-        let structural_types = &module.types.structural_types;
-        let structural_domains = &module.types.structural_domains;
         let mut lookups = LazyGoalLookups::default();
         let mut prev_block_id: Option<semantic_vocabulary::BlockId> = None;
         let mut prev_op_id: Option<semantic_vocabulary::OperationId> = None;
         let mut sites_strictly_unique = true;
-        for block in &machine.blocks {
-            if let Some(prev) = prev_block_id
-                && block.id <= prev
-            {
-                sites_strictly_unique = false;
-            }
-            prev_block_id = Some(block.id);
-            for (position, operation) in block.operations.iter().enumerate() {
-                if let Some(prev) = prev_op_id
-                    && operation.id <= prev
+        if let Some((slab, span)) = body {
+            let mut decoded_ops = Vec::new();
+            for (position, row) in slab.blocks(span).iter().enumerate() {
+                let block_id = slab.block_fields(span, position).id;
+                if let Some(prev) = prev_block_id
+                    && block_id <= prev
                 {
                     sites_strictly_unique = false;
                 }
-                prev_op_id = Some(operation.id);
-                let site = ExecutionSite::Operation(operation.id);
-                if let Some(safety_obligation) = operation_safety_obligation(&operation.kind)
-                    && wanted.contains(safety_obligation)
-                {
-                    if lookups.ensure_value_types(machine, epoch, dense_value_buf) {
-                        let goal_result =
-                            if let Some(sorted) = lookups.value_types_overflow.as_ref() {
-                                terminal_semantics::operation_safety_goal(operation, sorted)
-                            } else {
-                                let dense_lookup = MachineValueTypes::Dense {
-                                    epoch,
-                                    slots: dense_value_buf.as_slice(),
-                                };
-                                terminal_semantics::operation_safety_goal(operation, &dense_lookup)
-                            };
-                        if let Ok(Some((obligation, proposition))) = goal_result {
-                            goals.push(ExecutionEvidenceGoal {
-                                site,
-                                obligation,
-                                proposition: Some(proposition),
-                            });
-                        }
-                    }
-                } else if let terminal_psi::OperationKind::EstablishReference {
-                    source,
-                    storage:
-                        Some(terminal_psi::ReferenceStorageView {
-                            window_end: Some((_, obligation)),
-                            ..
-                        }),
-                } = &operation.kind
-                {
-                    if wanted.contains(*obligation) {
-                        let value_types_valid =
-                            lookups.ensure_value_types(machine, epoch, dense_value_buf);
-                        let place_lookup = lookups.ensure_places(
-                            machine,
-                            epoch,
-                            dense_place_buf,
-                            sorted_place_buf,
-                        );
-                        let proposition = (|| {
-                            let root = place_lookup.lookup(source.place)?;
-                            if !value_types_valid {
-                                return None;
-                            }
-                            let result = terminal_semantics::reference_byte_window_goal(
-                                module,
-                                root,
-                                operation,
-                                |id| lookups.value_type(epoch, dense_value_buf.as_slice(), id),
-                            );
-                            result.ok().map(|(_, goal)| goal)
-                        })();
-                        goals.push(ExecutionEvidenceGoal {
-                            site,
-                            obligation: *obligation,
-                            proposition,
-                        });
-                    }
-                } else if let terminal_psi::OperationKind::EstablishElementView {
-                    source,
-                    element,
-                    region:
-                        region @ terminal_psi::ElementViewRegion::WholeRepresentation {
-                            source_length,
-                            obligation,
-                        },
-                    ..
-                } = &operation.kind
-                {
-                    // A shared whole-representation view owns its converted-count
-                    // goal, which needs the source collection's element layout and an
-                    // authenticated u64 count measurement.
-                    if wanted.contains(*obligation) {
-                        let value_types_valid =
-                            lookups.ensure_value_types(machine, epoch, dense_value_buf);
-                        let place_lookup = lookups.ensure_places(
-                            machine,
-                            epoch,
-                            dense_place_buf,
-                            sorted_place_buf,
-                        );
-                        let proposition = (|| {
-                            let count = semantic_vocabulary::ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    64,
-                                )
-                                .ok()?,
-                            );
-                            if !value_types_valid {
-                                return None;
-                            }
-                            let actual_len_type = lookups.value_type(
-                                epoch,
-                                dense_value_buf.as_slice(),
-                                *source_length,
-                            );
-                            if actual_len_type != Some(count) {
-                                return None;
-                            }
-                            let declarations = target.declarations;
-                            let result = operation.result.as_structural()?;
-                            let result_type = declarations.unique_row(result.structural_type)?;
-                            let element_type = declarations.unique_row(*element)?;
-                            terminal_semantics::collection_backing(
-                                [result_type, element_type].into_iter(),
-                                result_type.id,
-                                element_type.id,
-                            )?;
-                            let root = place_lookup.lookup(source.place)?;
-                            let collection = terminal_semantics::runtime_structural_path_tip(
-                                declarations,
-                                root,
-                                &source.path,
-                            )?;
-                            terminal_semantics::whole_representation_region_goal(
-                                structural_types.iter(),
-                                &collection.shape,
-                                *element,
-                                *region,
-                                source.access,
-                            )
-                        })();
-                        goals.push(ExecutionEvidenceGoal {
-                            site,
-                            obligation: *obligation,
-                            proposition,
-                        });
-                    }
-                } else if let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
-                    destination,
-                    path,
-                    value,
-                    range_obligation: Some(obligation),
-                } = &operation.kind
-                    && wanted.contains(*obligation)
-                {
-                    // A primitive store into a restricted scalar owes the receiving
-                    // range, stated over the stored value exactly as the checker
-                    // formed it from the destination's declared qualifications.
-                    goals.push(ExecutionEvidenceGoal {
-                        site,
-                        obligation: *obligation,
-                        proposition: primitive_store_range_goal(
-                            machine,
-                            structural_types,
-                            structural_domains,
-                            *destination,
-                            path,
-                            *value,
-                        ),
-                    });
-                }
-                if operation_has_wanted_runtime_index(&operation.kind, wanted) {
-                    let preceding = &block.operations[..position];
-                    operation.kind.visit_storage_uses_with_arguments(
-                        |_| true,
-                        |storage, _| match storage {
-                            terminal_psi::StructuralStorageUse::Projection(projection)
-                            | terminal_psi::StructuralStorageUse::Element {
-                                descriptor: projection,
-                                ..
-                            } => {
-                                if projection.path.iter().any(|segment| {
-                                    segment
-                                        .runtime_index()
-                                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
-                                }) {
-                                    lookups.collect_projection_goals(
-                                        target,
-                                        dense_value_buf,
-                                        dense_place_buf,
-                                        sorted_place_buf,
-                                        goals,
-                                        ProjectionSite {
-                                            site,
-                                            preceding,
-                                            projection,
-                                        },
-                                    );
-                                }
-                            }
-                            terminal_psi::StructuralStorageUse::Place(_)
-                            | terminal_psi::StructuralStorageUse::Canonical { .. }
-                            | terminal_psi::StructuralStorageUse::ObservedField { .. }
-                            | terminal_psi::StructuralStorageUse::Type(_) => {}
-                        },
-                    );
-                }
-            }
-            let site = ExecutionSite::Block(block.id);
-            let preceding = block.operations.as_slice();
-            for projection in block.terminator.storage_uses() {
-                if projection.path.iter().any(|segment| {
-                    segment
-                        .runtime_index()
-                        .is_some_and(|(_, obligation)| wanted.contains(obligation))
-                }) {
-                    lookups.collect_projection_goals(
+                prev_block_id = Some(block_id);
+                decoded_ops.clear();
+                for op in slab.block_ops(row) {
+                    let operation = op.decode_operation(slab);
+                    Self::inspect_operation(
                         target,
+                        &operation,
+                        &decoded_ops,
+                        &mut prev_op_id,
+                        &mut sites_strictly_unique,
+                        &mut lookups,
                         dense_value_buf,
                         dense_place_buf,
                         sorted_place_buf,
                         goals,
-                        ProjectionSite {
-                            site,
-                            preceding,
-                            projection,
-                        },
                     );
+                    decoded_ops.push(operation);
+                }
+                let site = ExecutionSite::Block(block_id);
+                let terminator = slab.terminator(row).decode_terminator(slab);
+                for projection in terminator.storage_uses() {
+                    if projection.path.iter().any(|segment| {
+                        segment
+                            .runtime_index()
+                            .is_some_and(|(_, obligation)| wanted.contains(obligation))
+                    }) {
+                        lookups.collect_projection_goals(
+                            target,
+                            dense_value_buf,
+                            dense_place_buf,
+                            sorted_place_buf,
+                            goals,
+                            ProjectionSite {
+                                site,
+                                preceding: &decoded_ops,
+                                projection,
+                            },
+                        );
+                    }
+                }
+            }
+        } else {
+            for block in &machine.blocks {
+                if let Some(prev) = prev_block_id
+                    && block.id <= prev
+                {
+                    sites_strictly_unique = false;
+                }
+                prev_block_id = Some(block.id);
+                for (position, operation) in block.operations.iter().enumerate() {
+                    Self::inspect_operation(
+                        target,
+                        operation,
+                        &block.operations[..position],
+                        &mut prev_op_id,
+                        &mut sites_strictly_unique,
+                        &mut lookups,
+                        dense_value_buf,
+                        dense_place_buf,
+                        sorted_place_buf,
+                        goals,
+                    );
+                }
+                let site = ExecutionSite::Block(block.id);
+                let preceding = block.operations.as_slice();
+                for projection in block.terminator.storage_uses() {
+                    if projection.path.iter().any(|segment| {
+                        segment
+                            .runtime_index()
+                            .is_some_and(|(_, obligation)| wanted.contains(obligation))
+                    }) {
+                        lookups.collect_projection_goals(
+                            target,
+                            dense_value_buf,
+                            dense_place_buf,
+                            sorted_place_buf,
+                            goals,
+                            ProjectionSite {
+                                site,
+                                preceding,
+                                projection,
+                            },
+                        );
+                    }
                 }
             }
         }
         if !sites_strictly_unique {
-            let site_count = machine.blocks.len()
-                + machine
-                    .blocks
-                    .iter()
-                    .map(|block| block.operations.len())
-                    .sum::<usize>();
-            sites.reserve(site_count);
-            for block in &machine.blocks {
-                sites.push(ExecutionSite::Block(block.id));
-                sites.extend(
-                    block
-                        .operations
+            if let Some((slab, span)) = body {
+                sites.reserve(span.blocks_len as usize + span.ops_len as usize);
+                for (position, row) in slab.blocks(span).iter().enumerate() {
+                    sites.push(ExecutionSite::Block(slab.block_fields(span, position).id));
+                    sites.extend(
+                        slab.block_ops(row)
+                            .iter()
+                            .map(|operation| ExecutionSite::Operation(operation.header(slab).id)),
+                    );
+                }
+            } else {
+                let site_count = machine.blocks.len()
+                    + machine
+                        .blocks
                         .iter()
-                        .map(|operation| ExecutionSite::Operation(operation.id)),
-                );
+                        .map(|block| block.operations.len())
+                        .sum::<usize>();
+                sites.reserve(site_count);
+                for block in &machine.blocks {
+                    sites.push(ExecutionSite::Block(block.id));
+                    sites.extend(
+                        block
+                            .operations
+                            .iter()
+                            .map(|operation| ExecutionSite::Operation(operation.id)),
+                    );
+                }
             }
             if sites.len() > 1 && !sites.is_sorted() {
                 sites.sort_unstable();

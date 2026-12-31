@@ -106,7 +106,7 @@ pub(crate) fn prepare(
                 };
                 for scope in [slot, trusted_slot] {
                     let mut found = false;
-                    for value in scope.owner.parameters.iter().chain(&scope.block.parameters) {
+                    for value in scope.owner.parameters.iter().chain(scope.block_parameters) {
                         if value.id == *id {
                             if value.scalar_type != *scalar_type {
                                 return Err(Error::SourceCarrierMismatch);
@@ -341,10 +341,11 @@ mod tests {
             key: (1, 1, 1, 0, 1),
             target: (1, 0),
             owner: &owner,
-            block: &owner.blocks[0],
+            block_parameters: &owner.blocks[0].parameters,
+            block_formals: &owner.blocks[0].erased_proof_formals,
             callee: None,
             formals: &caller,
-            actuals: &[],
+            actuals: std::borrow::Cow::Borrowed(&[]),
         };
         let arguments = [MathematicalArgument::Formal { position: 0 }];
 

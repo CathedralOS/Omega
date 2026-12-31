@@ -71,19 +71,48 @@ pub fn derive_observation_profile_for_validated_module(
     let mut external_event_sites = Vec::new();
     let mut terminal_external_sites = Vec::new();
 
-    for machine in &module.machines {
+    for (slot, machine) in module.machines.iter().enumerate() {
+        let body = module.machine_body(slot);
         // Build the sorted scalar type index lazily per machine so machines without
         // trapping operations or external completions never allocate or sort it.
         let types = OnceCell::new();
         let value_types = || {
             types
                 .get_or_init(|| {
-                    SortedValueTypes::new(
-                        machine
-                            .scalar_values()
-                            .map(|value| (value.id, value.scalar_type))
-                            .collect(),
-                    )
+                    if let Some((slab, span)) = body {
+                        let mut values = Vec::new();
+                        values.extend(
+                            machine
+                                .parameters
+                                .iter()
+                                .map(|value| (value.id, value.scalar_type)),
+                        );
+                        for (position, row) in slab.blocks(span).iter().enumerate() {
+                            let fields = slab.block_fields(span, position);
+                            values.extend(
+                                fields
+                                    .parameters
+                                    .iter()
+                                    .map(|value| (value.id, value.scalar_type)),
+                            );
+                            for operation in slab.block_ops(row) {
+                                if let terminal_psi::machines::body_slab::ResultFields::Scalar(
+                                    result,
+                                ) = operation.header(slab).result
+                                {
+                                    values.push((result.id, result.scalar_type));
+                                }
+                            }
+                        }
+                        SortedValueTypes::new(values)
+                    } else {
+                        SortedValueTypes::new(
+                            machine
+                                .scalar_values()
+                                .map(|value| (value.id, value.scalar_type))
+                                .collect(),
+                        )
+                    }
                 })
                 .as_ref()
                 .ok_or_else(|| {
@@ -93,141 +122,144 @@ pub fn derive_observation_profile_for_validated_module(
                 })
         };
 
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                let site = ObservationOperationSite {
-                    machine: machine.id,
-                    block: block.id,
-                    operation: operation.id,
-                };
-                match classify_operation(&operation.kind) {
-                    OperationObservation::Internal => {}
-                    OperationObservation::Unsupported(kind) => {
-                        return Err(ObservationProfileError::UnsupportedOperation {
-                            kind,
-                            machine: site.machine,
-                            block: site.block,
-                            operation: site.operation,
+        let mut observe_operation = |block_id: semantic_vocabulary::BlockId,
+                                     operation: &terminal_psi::Operation|
+         -> Result<(), ObservationProfileError> {
+            let site = ObservationOperationSite {
+                machine: machine.id,
+                block: block_id,
+                operation: operation.id,
+            };
+            match classify_operation(&operation.kind) {
+                OperationObservation::Internal => {}
+                OperationObservation::Unsupported(kind) => {
+                    return Err(ObservationProfileError::UnsupportedOperation {
+                        kind,
+                        machine: site.machine,
+                        block: site.block,
+                        operation: site.operation,
+                    });
+                }
+                OperationObservation::Boundary(id) => {
+                    let boundary = module.boundary_machine(id).ok_or_else(|| {
+                        ObservationProfileError::MalformedModule("missing observed boundary".into())
+                    })?;
+                    if boundary.completion != BoundaryCompletion::NormalReturn {
+                        return Err(ObservationProfileError::MalformedModule(
+                            "ordinary event calls an externally terminating boundary".into(),
+                        ));
+                    }
+                    if !crash_routes_are_canonical(&boundary.crash_routes)
+                        || validate_crash_route_predicates(&boundary.crash_routes).is_err()
+                    {
+                        return Err(ObservationProfileError::NonCanonicalCrashRoute);
+                    }
+                    let identity = public_identity(module, boundary.identity, "boundary")?;
+                    let arguments = derive_arguments(
+                        &boundary.parameter_order,
+                        boundary.scalar_parameters.iter().copied(),
+                        &boundary.structural_parameters,
+                    )?;
+                    let result = derive_boundary_result(&boundary.result)?;
+                    for route in &boundary.crash_routes {
+                        boundary_crash_sites.push(ObservationBoundaryCrashSite {
+                            site,
+                            boundary: boundary.id,
+                            identity: identity.clone(),
+                            route: route.clone(),
                         });
                     }
-                    OperationObservation::Boundary(id) => {
-                        let boundary = module.boundary_machine(id).ok_or_else(|| {
-                            ObservationProfileError::MalformedModule(
-                                "missing observed boundary".into(),
-                            )
-                        })?;
-                        if boundary.completion != BoundaryCompletion::NormalReturn {
-                            return Err(ObservationProfileError::MalformedModule(
-                                "ordinary event calls an externally terminating boundary".into(),
-                            ));
-                        }
-                        if !crash_routes_are_canonical(&boundary.crash_routes)
-                            || validate_crash_route_predicates(&boundary.crash_routes).is_err()
-                        {
-                            return Err(ObservationProfileError::NonCanonicalCrashRoute);
-                        }
-                        let identity = public_identity(module, boundary.identity, "boundary")?;
-                        let arguments = derive_arguments(
-                            &boundary.parameter_order,
-                            boundary.scalar_parameters.iter().copied(),
-                            &boundary.structural_parameters,
-                        )?;
-                        let result = derive_boundary_result(&boundary.result)?;
-                        for route in &boundary.crash_routes {
-                            boundary_crash_sites.push(ObservationBoundaryCrashSite {
-                                site,
-                                boundary: boundary.id,
-                                identity: identity.clone(),
-                                route: route.clone(),
-                            });
-                        }
-                        external_event_sites.push(ObservationExternalEventSite {
-                            site,
-                            kind: ObservationExternalEventKind::BoundaryCall {
-                                boundary: boundary.id,
-                                identity,
-                            },
-                            arguments,
+                    external_event_sites.push(ObservationExternalEventSite {
+                        site,
+                        kind: ObservationExternalEventKind::BoundaryCall {
+                            boundary: boundary.id,
+                            identity,
+                        },
+                        arguments,
+                        result,
+                    });
+                }
+                OperationObservation::PortWrite(id) => {
+                    let service = module.service(id).ok_or_else(|| {
+                        ObservationProfileError::MalformedModule(
+                            "missing observed port service".into(),
+                        )
+                    })?;
+                    let identity = public_identity(module, service.identity, "port service")?;
+                    external_event_sites.push(ObservationExternalEventSite {
+                        site,
+                        kind: ObservationExternalEventKind::PortWrite {
+                            service: service.id,
+                            identity,
+                        },
+                        arguments: port_write_arguments(),
+                        result: ObservationResultSchema::Unit,
+                    });
+                }
+                OperationObservation::TrappingInteger(primitive) => {
+                    let values = value_types()?;
+                    let semantics =
+                        terminal_semantics::trapping_integer_semantics(operation, values)
+                            .map_err(|error| {
+                                ObservationProfileError::MalformedModule(
+                                    format!(
+                                        "invalid trapping integer at operation {}: {error:?}",
+                                        operation.id.get()
+                                    )
+                                    .into(),
+                                )
+                            })?
+                            .ok_or_else(|| {
+                                ObservationProfileError::MalformedModule(
+                                    "missing trapping integer semantics".into(),
+                                )
+                            })?;
+                    let (result, operand) = semantics.failure_carriers();
+                    require_fixed_integer(result)?;
+                    require_fixed_integer(operand)?;
+                    operation_crash_sites.push(ObservationOperationCrashSite {
+                        site,
+                        cause: CrashCause::Trap,
+                        denotation: ObservationTrapDenotation::Integer {
+                            primitive: primitive.primitive(),
                             result,
-                        });
+                            operand,
+                        },
+                    });
+                }
+                OperationObservation::TrappingNonFiniteFloat(raw) => {
+                    let values = value_types()?;
+                    let Some(ScalarType::IeeeFloat(format)) = values.value_type(raw) else {
+                        return Err(ObservationProfileError::MalformedModule(
+                            "trapping float has no IEEE operand format".into(),
+                        ));
+                    };
+                    if operation.result.scalar().map(|value| value.scalar_type)
+                        != Some(ScalarType::IeeeFloat(format))
+                    {
+                        return Err(ObservationProfileError::MalformedModule(
+                            "trapping float result and operand formats disagree".into(),
+                        ));
                     }
-                    OperationObservation::PortWrite(id) => {
-                        let service = module.service(id).ok_or_else(|| {
-                            ObservationProfileError::MalformedModule(
-                                "missing observed port service".into(),
-                            )
-                        })?;
-                        let identity = public_identity(module, service.identity, "port service")?;
-                        external_event_sites.push(ObservationExternalEventSite {
-                            site,
-                            kind: ObservationExternalEventKind::PortWrite {
-                                service: service.id,
-                                identity,
-                            },
-                            arguments: port_write_arguments(),
-                            result: ObservationResultSchema::Unit,
-                        });
-                    }
-                    OperationObservation::TrappingInteger(primitive) => {
-                        let values = value_types()?;
-                        let semantics =
-                            terminal_semantics::trapping_integer_semantics(operation, values)
-                                .map_err(|error| {
-                                    ObservationProfileError::MalformedModule(
-                                        format!(
-                                            "invalid trapping integer at operation {}: {error:?}",
-                                            operation.id.get()
-                                        )
-                                        .into(),
-                                    )
-                                })?
-                                .ok_or_else(|| {
-                                    ObservationProfileError::MalformedModule(
-                                        "missing trapping integer semantics".into(),
-                                    )
-                                })?;
-                        let (result, operand) = semantics.failure_carriers();
-                        require_fixed_integer(result)?;
-                        require_fixed_integer(operand)?;
-                        operation_crash_sites.push(ObservationOperationCrashSite {
-                            site,
-                            cause: CrashCause::Trap,
-                            denotation: ObservationTrapDenotation::Integer {
-                                primitive: primitive.primitive(),
-                                result,
-                                operand,
-                            },
-                        });
-                    }
-                    OperationObservation::TrappingNonFiniteFloat(raw) => {
-                        let values = value_types()?;
-                        let Some(ScalarType::IeeeFloat(format)) = values.value_type(raw) else {
-                            return Err(ObservationProfileError::MalformedModule(
-                                "trapping float has no IEEE operand format".into(),
-                            ));
-                        };
-                        if operation.result.scalar().map(|value| value.scalar_type)
-                            != Some(ScalarType::IeeeFloat(format))
-                        {
-                            return Err(ObservationProfileError::MalformedModule(
-                                "trapping float result and operand formats disagree".into(),
-                            ));
-                        }
-                        operation_crash_sites.push(ObservationOperationCrashSite {
-                            site,
-                            cause: CrashCause::Trap,
-                            denotation: ObservationTrapDenotation::NonFiniteFloat(format),
-                        });
-                    }
+                    operation_crash_sites.push(ObservationOperationCrashSite {
+                        site,
+                        cause: CrashCause::Trap,
+                        denotation: ObservationTrapDenotation::NonFiniteFloat(format),
+                    });
                 }
             }
+            Ok(())
+        };
 
-            match &block.terminator {
+        let mut observe_terminator = |block_id: semantic_vocabulary::BlockId,
+                                      terminator: &Terminator|
+         -> Result<(), ObservationProfileError> {
+            match terminator {
                 Terminator::Crash { edge, cause, .. } => {
                     crash_sites.push(ObservationCrashSite {
                         site: ObservationEdgeSite {
                             machine: machine.id,
-                            block: block.id,
+                            block: block_id,
                             edge: *edge,
                         },
                         cause: *cause,
@@ -285,7 +317,7 @@ pub fn derive_observation_profile_for_validated_module(
                     terminal_external_sites.push(ObservationTerminalExternalSite {
                         site: ObservationEdgeSite {
                             machine: machine.id,
-                            block: block.id,
+                            block: block_id,
                             edge: *edge,
                         },
                         requirement: requirement.id,
@@ -307,6 +339,26 @@ pub fn derive_observation_profile_for_validated_module(
                 | Terminator::StructuralCase { .. }
                 | Terminator::InvokeNoNormal { .. }
                 | Terminator::EliminateEmpty { .. } => {}
+            }
+            Ok(())
+        };
+
+        if let Some((slab, span)) = body {
+            for (position, row) in slab.blocks(span).iter().enumerate() {
+                let block_id = slab.block_fields(span, position).id;
+                for op in slab.block_ops(row) {
+                    let operation = op.decode_operation(slab);
+                    observe_operation(block_id, &operation)?;
+                }
+                let terminator = slab.terminator(row).decode_terminator(slab);
+                observe_terminator(block_id, &terminator)?;
+            }
+        } else {
+            for block in &machine.blocks {
+                for operation in &block.operations {
+                    observe_operation(block.id, operation)?;
+                }
+                observe_terminator(block.id, &block.terminator)?;
             }
         }
     }

@@ -8,7 +8,7 @@ pub struct TheoremCitationContext<'a> {
     pub owner: &'a terminal_psi::TerminalMachine, // Calling machine that owns `citation.site`.
     pub callee: &'a terminal_psi::TerminalMachine, // Direct callee machine (never a selected public contract).
     pub parameter: &'a terminal_psi::TheoremParameter,
-    pub actuals: &'a [ProofTerm], // `erased_proof_arguments` slice on the invoking call operation.
+    pub actuals: std::borrow::Cow<'a, [ProofTerm]>, // `erased_proof_arguments` on the invoking call operation.
 }
 
 pub fn theorem_citation_context<'a>(
@@ -18,34 +18,72 @@ pub fn theorem_citation_context<'a>(
     let owner = module
         .machine(citation.machine)
         .ok_or("theorem supply has no caller")?;
+    let owner_slot = (owner as *const terminal_psi::TerminalMachine as usize
+        - module.machines.as_ptr() as usize)
+        / std::mem::size_of::<terminal_psi::TerminalMachine>();
     let InvocationSite::Operation(site) = citation.site else {
         return Err("theorem supply needs its exact declared invocation");
     };
-    let mut operations = owner
-        .blocks
-        .iter()
-        .flat_map(|block| &block.operations)
-        .filter(|operation| operation.id == site);
-    let operation = operations
-        .next()
-        .ok_or("theorem supply has no invocation operation")?;
-    if operations.next().is_some() {
-        return Err("theorem supply has ambiguous invocation identity");
-    }
-    if operation.required_contract.is_some() {
-        return Err(
-            "theorem supply through a selected public contract needs its complete logical correspondence",
-        );
-    }
-    let Some(invocation) = operation.module_invocation() else {
-        return Err("theorem supply names no exact declared call");
+    let (callee_id, actuals): (
+        semantic_vocabulary::MachineId,
+        std::borrow::Cow<'a, [ProofTerm]>,
+    ) = if let Some((slab, span)) = module.machine_body(owner_slot) {
+        let mut operations = slab
+            .ops(span)
+            .iter()
+            .filter(|operation| operation.header(slab).id == site);
+        let operation_row = operations
+            .next()
+            .ok_or("theorem supply has no invocation operation")?;
+        if operations.next().is_some() {
+            return Err("theorem supply has ambiguous invocation identity");
+        }
+        let operation = operation_row.decode_operation(slab);
+        if operation.required_contract.is_some() {
+            return Err(
+                "theorem supply through a selected public contract needs its complete logical correspondence",
+            );
+        }
+        let Some(invocation) = operation.module_invocation() else {
+            return Err("theorem supply names no exact declared call");
+        };
+        if matches!(operation.kind, OperationKind::CallStructural { .. }) {
+            return Err("theorem supply names no exact declared call");
+        }
+        (
+            invocation.callee,
+            std::borrow::Cow::Owned(invocation.erased_proof_arguments.to_vec()),
+        )
+    } else {
+        let mut operations = owner
+            .blocks
+            .iter()
+            .flat_map(|block| &block.operations)
+            .filter(|operation| operation.id == site);
+        let operation = operations
+            .next()
+            .ok_or("theorem supply has no invocation operation")?;
+        if operations.next().is_some() {
+            return Err("theorem supply has ambiguous invocation identity");
+        }
+        if operation.required_contract.is_some() {
+            return Err(
+                "theorem supply through a selected public contract needs its complete logical correspondence",
+            );
+        }
+        let Some(invocation) = operation.module_invocation() else {
+            return Err("theorem supply names no exact declared call");
+        };
+        if matches!(operation.kind, OperationKind::CallStructural { .. }) {
+            return Err("theorem supply names no exact declared call");
+        }
+        (
+            invocation.callee,
+            std::borrow::Cow::Borrowed(invocation.erased_proof_arguments),
+        )
     };
-    if matches!(operation.kind, OperationKind::CallStructural { .. }) {
-        return Err("theorem supply names no exact declared call");
-    }
-    let (callee, actuals) = (invocation.callee, invocation.erased_proof_arguments);
     let callee = module
-        .machine(callee)
+        .machine(callee_id)
         .ok_or("theorem supply has no callee")?;
     let parameter =
         terminal_semantics::theorems::parameter(module, callee.id, citation.proof_position)?;
@@ -529,11 +567,15 @@ fn validate_parameters_with(
     }
     let application_rows = &module.proofs.theorem_applications;
     if !application_rows.is_empty() {
-        for machine in &module.machines {
+        for (slot, machine) in module.machines.iter().enumerate() {
             let machine_applications =
                 rows_for_machine(application_rows, machine.id, |row| row.machine);
             if !machine_applications.is_empty() {
-                validate_application_subjects(machine, machine_applications)?;
+                validate_application_subjects(
+                    machine,
+                    module.machine_body(slot),
+                    machine_applications,
+                )?;
             }
         }
     }
@@ -561,14 +603,262 @@ fn find_scalar_declaration(
     .map(|index| declarations[index])
 }
 
+fn slab_checked_dominators(
+    entry: semantic_vocabulary::BlockId,
+    slab: &terminal_psi::machines::body_slab::WaveBodySlab,
+    span: terminal_psi::machines::body_slab::MachineBodySpan,
+) -> Result<
+    (
+        Vec<(semantic_vocabulary::BlockId, usize)>,
+        Vec<Option<usize>>,
+    ),
+    &'static str,
+> {
+    let blocks = slab.blocks(span);
+    let block_count = blocks.len();
+    let mut id_to_slot: Vec<(semantic_vocabulary::BlockId, usize)> = (0..block_count)
+        .map(|index| (slab.block_fields(span, index).id, index))
+        .collect();
+    if id_to_slot.len() > 1 && !id_to_slot.is_sorted_by_key(|(id, _)| *id) {
+        id_to_slot.sort_unstable_by_key(|(id, _)| *id);
+    }
+    if id_to_slot.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("logical application has a malformed control graph");
+    }
+    let lookup = |target: semantic_vocabulary::BlockId| -> Option<usize> {
+        crate::sorted_lookup::find_dense_index_by_key(
+            &id_to_slot,
+            target,
+            |(id, _)| *id,
+            semantic_vocabulary::BlockId::get,
+        )
+        .map(|index| id_to_slot[index].1)
+    };
+    let entry_slot = lookup(entry).ok_or("logical application has a malformed control graph")?;
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for (index, row) in blocks.iter().enumerate() {
+        let terminator = slab.terminator(row).decode_terminator(slab);
+        match terminator {
+            terminal_psi::Terminator::Jump { target, .. } => {
+                let target_slot =
+                    lookup(target).ok_or("logical application has a malformed control graph")?;
+                successors[index].push(target_slot);
+            }
+            terminal_psi::Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                let true_slot = lookup(when_true.target)
+                    .ok_or("logical application has a malformed control graph")?;
+                let false_slot = lookup(when_false.target)
+                    .ok_or("logical application has a malformed control graph")?;
+                successors[index].push(true_slot);
+                successors[index].push(false_slot);
+            }
+            terminal_psi::Terminator::StructuralCase { cases, .. } => {
+                for case in &cases {
+                    let target_slot = lookup(case.target)
+                        .ok_or("logical application has a malformed control graph")?;
+                    successors[index].push(target_slot);
+                }
+            }
+            terminal_psi::Terminator::Return { .. }
+            | terminal_psi::Terminator::ReturnUnit { .. }
+            | terminal_psi::Terminator::ReturnStructural { .. }
+            | terminal_psi::Terminator::Crash { .. }
+            | terminal_psi::Terminator::ExternalCompletion { .. }
+            | terminal_psi::Terminator::InvokeNoNormal { .. }
+            | terminal_psi::Terminator::EliminateEmpty { .. }
+            | terminal_psi::Terminator::PrivilegeExit { .. } => {}
+        }
+    }
+    // Reverse postorder via explicit DFS stack from `entry_slot`.
+    let mut visited = vec![false; block_count];
+    let mut postorder = Vec::with_capacity(block_count);
+    let mut stack: Vec<(usize, usize)> = vec![(entry_slot, 0)];
+    visited[entry_slot] = true;
+    while let Some((node, edge_index)) = stack.last_mut() {
+        let current = *node;
+        if *edge_index < successors[current].len() {
+            let next = successors[current][*edge_index];
+            *edge_index += 1;
+            if !visited[next] {
+                visited[next] = true;
+                stack.push((next, 0));
+            }
+        } else {
+            postorder.push(current);
+            stack.pop();
+        }
+    }
+    let mut rpo_rank = vec![usize::MAX; block_count];
+    let mut rpo = Vec::with_capacity(postorder.len());
+    for (rank, &node) in postorder.iter().rev().enumerate() {
+        rpo_rank[node] = rank;
+        rpo.push(node);
+    }
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    for &node in &rpo {
+        for &succ in &successors[node] {
+            if rpo_rank[succ] != usize::MAX {
+                predecessors[succ].push(node);
+            }
+        }
+    }
+    let mut idom: Vec<Option<usize>> = vec![None; block_count];
+    idom[entry_slot] = Some(entry_slot);
+    let intersect = |mut left: usize, mut right: usize, idom: &[Option<usize>]| -> usize {
+        while left != right {
+            while rpo_rank[left] > rpo_rank[right] {
+                left = idom[left].expect("reachable node has idom");
+            }
+            while rpo_rank[right] > rpo_rank[left] {
+                right = idom[right].expect("reachable node has idom");
+            }
+        }
+        left
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &node in &rpo {
+            if node == entry_slot {
+                continue;
+            }
+            let mut new_idom: Option<usize> = None;
+            for &pred in &predecessors[node] {
+                if idom[pred].is_some() {
+                    new_idom = Some(match new_idom {
+                        None => pred,
+                        Some(current) => intersect(pred, current, &idom),
+                    });
+                }
+            }
+            if idom[node] != new_idom {
+                idom[node] = new_idom;
+                changed = true;
+            }
+        }
+    }
+    Ok((id_to_slot, idom))
+}
+
+fn slab_dominates(
+    id_to_slot: &[(semantic_vocabulary::BlockId, usize)],
+    idom: &[Option<usize>],
+    dominator: semantic_vocabulary::BlockId,
+    target: semantic_vocabulary::BlockId,
+) -> bool {
+    let lookup = |block_id: semantic_vocabulary::BlockId| -> Option<usize> {
+        crate::sorted_lookup::find_dense_index_by_key(
+            id_to_slot,
+            block_id,
+            |(id, _)| *id,
+            semantic_vocabulary::BlockId::get,
+        )
+        .map(|index| id_to_slot[index].1)
+    };
+    let (Some(dom_slot), Some(mut current)) = (lookup(dominator), lookup(target)) else {
+        return false;
+    };
+    if idom[current].is_none() {
+        return false;
+    }
+    loop {
+        if current == dom_slot {
+            return true;
+        }
+        let Some(parent) = idom[current] else {
+            return false;
+        };
+        if parent == current {
+            return false;
+        }
+        current = parent;
+    }
+}
+
 /// Logical operands are absent from executable opcodes, so their received IDs
 /// need the same declared carrier and control-flow availability as runtime IDs.
 fn validate_application_subjects(
     machine: &terminal_psi::TerminalMachine,
+    body: Option<(
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    )>,
     applications: &[terminal_psi::TheoremApplication],
 ) -> Result<(), &'static str> {
     use semantic_vocabulary::ScalarTerm;
     if applications.is_empty() {
+        return Ok(());
+    }
+    if let Some((slab, span)) = body {
+        let mut declarations = Vec::new();
+        declarations.extend(
+            machine
+                .parameters
+                .iter()
+                .chain(&machine.contract.erased_scalar_formals)
+                .map(|value| (value.id, value.scalar_type, machine.entry)),
+        );
+        for (position, row) in slab.blocks(span).iter().enumerate() {
+            let fields = slab.block_fields(span, position);
+            declarations.extend(
+                fields
+                    .parameters
+                    .iter()
+                    .map(|value| (value.id, value.scalar_type, fields.id)),
+            );
+            declarations.extend(slab.block_ops(row).iter().filter_map(|operation| {
+                let terminal_psi::machines::body_slab::ResultFields::Scalar(value) =
+                    operation.header(slab).result
+                else {
+                    return None;
+                };
+                Some((value.id, value.scalar_type, fields.id))
+            }));
+        }
+        if declarations.len() > 1 {
+            if !declarations.is_sorted_by_key(|(value, ..)| *value) {
+                declarations.sort_unstable_by_key(|(value, ..)| *value);
+            }
+            if declarations.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err("logical subjects have ambiguous scalar declarations");
+            }
+        }
+        let (id_to_slot, idom) = slab_checked_dominators(machine.entry, slab, span)?;
+        for application in applications {
+            let source_id = slab
+                .blocks(span)
+                .iter()
+                .enumerate()
+                .find(|(_, row)| {
+                    matches!(
+                        slab.terminator(row).decode_terminator(slab),
+                        terminal_psi::Terminator::Jump { edge, target, .. }
+                        if edge == application.edge && target == application.successor
+                    )
+                })
+                .map(|(position, _)| slab.block_fields(span, position).id)
+                .ok_or("logical application has no source block")?;
+            for argument in &application.arguments {
+                let ScalarTerm::Value {
+                    id: value,
+                    scalar_type,
+                } = argument
+                else {
+                    continue;
+                };
+                let row = find_scalar_declaration(&declarations, *value)
+                    .ok_or("logical subject has no declared fixed scalar")?;
+                if row.1 != *scalar_type || !slab_dominates(&id_to_slot, &idom, row.2, source_id) {
+                    return Err(
+                        "logical subject has another carrier or is unavailable before its application",
+                    );
+                }
+            }
+        }
         return Ok(());
     }
     let declaration_capacity = machine.parameters.len()

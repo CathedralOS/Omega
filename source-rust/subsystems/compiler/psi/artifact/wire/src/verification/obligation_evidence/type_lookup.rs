@@ -165,35 +165,108 @@ pub(super) fn build_dense_structural_types<'a>(
 
 pub(super) fn populate_machine_value_types<'a>(
     machine: &terminal_psi::TerminalMachine,
+    body: Option<(
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    )>,
     epoch: u32,
     dense_buf: &'a mut Vec<EpochValueSlot>,
 ) -> Option<MachineValueTypes<'a>> {
     let mut overflow = false;
-    for value in crate::foundation_validation::values(machine) {
-        let raw = value.id.get();
+    let mut insert = |id: semantic_vocabulary::ValueId,
+                      scalar_type: semantic_vocabulary::ScalarType|
+     -> Result<bool, ()> {
+        let raw = id.get();
         if raw > MAX_DENSE_VALUE_ID {
-            overflow = true;
-            break;
+            return Ok(true);
         }
         let slot = raw as usize;
         if slot >= dense_buf.len() {
             dense_buf.resize(slot + 1, EpochValueSlot::EMPTY);
         }
         if dense_buf[slot].epoch == epoch {
-            return None;
+            return Err(());
         }
         dense_buf[slot] = EpochValueSlot {
             epoch,
-            scalar_type: Some(value.scalar_type),
+            scalar_type: Some(scalar_type),
         };
-    }
-    if overflow {
-        return terminal_semantics::SortedValueTypes::new(
-            crate::foundation_validation::values(machine)
-                .map(|value| (value.id, value.scalar_type))
-                .collect(),
-        )
-        .map(MachineValueTypes::Sorted);
+        Ok(false)
+    };
+    if let Some((slab, span)) = body {
+        'slab: {
+            for value in machine
+                .parameters
+                .iter()
+                .chain(&machine.contract.erased_scalar_formals)
+            {
+                if insert(value.id, value.scalar_type).ok()? {
+                    overflow = true;
+                    break 'slab;
+                }
+            }
+            for (position, row) in slab.blocks(span).iter().enumerate() {
+                let fields = slab.block_fields(span, position);
+                for value in fields.parameters.iter().chain(fields.erased_scalar_formals) {
+                    if insert(value.id, value.scalar_type).ok()? {
+                        overflow = true;
+                        break 'slab;
+                    }
+                }
+                for operation in slab.block_ops(row) {
+                    if let terminal_psi::machines::body_slab::ResultFields::Scalar(value) =
+                        operation.header(slab).result
+                        && insert(value.id, value.scalar_type).ok()?
+                    {
+                        overflow = true;
+                        break 'slab;
+                    }
+                }
+            }
+        }
+        if overflow {
+            let mut all = Vec::new();
+            all.extend(
+                machine
+                    .parameters
+                    .iter()
+                    .chain(&machine.contract.erased_scalar_formals)
+                    .map(|value| (value.id, value.scalar_type)),
+            );
+            for (position, row) in slab.blocks(span).iter().enumerate() {
+                let fields = slab.block_fields(span, position);
+                all.extend(
+                    fields
+                        .parameters
+                        .iter()
+                        .chain(fields.erased_scalar_formals)
+                        .map(|value| (value.id, value.scalar_type)),
+                );
+                for operation in slab.block_ops(row) {
+                    if let terminal_psi::machines::body_slab::ResultFields::Scalar(value) =
+                        operation.header(slab).result
+                    {
+                        all.push((value.id, value.scalar_type));
+                    }
+                }
+            }
+            return terminal_semantics::SortedValueTypes::new(all).map(MachineValueTypes::Sorted);
+        }
+    } else {
+        for value in crate::foundation_validation::values(machine) {
+            if insert(value.id, value.scalar_type).ok()? {
+                overflow = true;
+                break;
+            }
+        }
+        if overflow {
+            return terminal_semantics::SortedValueTypes::new(
+                crate::foundation_validation::values(machine)
+                    .map(|value| (value.id, value.scalar_type))
+                    .collect(),
+            )
+            .map(MachineValueTypes::Sorted);
+        }
     }
     Some(MachineValueTypes::Dense {
         epoch,
@@ -203,6 +276,10 @@ pub(super) fn populate_machine_value_types<'a>(
 
 pub(super) fn populate_machine_places<'a>(
     machine: &terminal_psi::TerminalMachine,
+    body: Option<(
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    )>,
     epoch: u32,
     dense_buf: &'a mut Vec<EpochCarrierSlot>,
     sorted_buf: &'a mut Vec<(PlaceId, Option<StructuralTypeId>)>,
@@ -214,7 +291,7 @@ pub(super) fn populate_machine_places<'a>(
         .max()
         .unwrap_or(0);
     if max_place == 0 || max_place > MAX_DENSE_PLACE_ID {
-        *sorted_buf = machine_place_types(machine);
+        *sorted_buf = machine_place_types(machine, body);
         return MachineCarrierLookup::Sorted(sorted_buf.as_slice());
     }
     let needs_parameters = machine.structural_places.iter().any(|place| {
@@ -235,17 +312,34 @@ pub(super) fn populate_machine_places<'a>(
                 Some(parameter.structural_type),
             ));
         }
-        for block in &machine.blocks {
-            for (position, parameter) in block.structural_parameters.iter().enumerate() {
-                parameters.push((
-                    parameter.place,
-                    StructuralPlaceKind::BlockParameter {
-                        block: block.id,
-                        position: parameter.position,
-                    },
-                    (usize::try_from(parameter.position).ok() == Some(position))
-                        .then_some(parameter.structural_type),
-                ));
+        if let Some((slab, span)) = body {
+            for block_position in 0..slab.blocks(span).len() {
+                let fields = slab.block_fields(span, block_position);
+                for (position, parameter) in fields.structural_parameters.iter().enumerate() {
+                    parameters.push((
+                        parameter.place,
+                        StructuralPlaceKind::BlockParameter {
+                            block: fields.id,
+                            position: parameter.position,
+                        },
+                        (usize::try_from(parameter.position).ok() == Some(position))
+                            .then_some(parameter.structural_type),
+                    ));
+                }
+            }
+        } else {
+            for block in &machine.blocks {
+                for (position, parameter) in block.structural_parameters.iter().enumerate() {
+                    parameters.push((
+                        parameter.place,
+                        StructuralPlaceKind::BlockParameter {
+                            block: block.id,
+                            position: parameter.position,
+                        },
+                        (usize::try_from(parameter.position).ok() == Some(position))
+                            .then_some(parameter.structural_type),
+                    ));
+                }
             }
         }
         if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
@@ -418,6 +512,10 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for IndexedStructuralTyp
 
 pub(super) fn machine_place_types(
     machine: &terminal_psi::TerminalMachine,
+    body: Option<(
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    )>,
 ) -> Vec<(PlaceId, Option<StructuralTypeId>)> {
     let mut parameters = machine
         .structural_parameters
@@ -432,20 +530,39 @@ pub(super) fn machine_place_types(
             )
         })
         .collect::<Vec<_>>();
-    for block in &machine.blocks {
-        parameters.extend(block.structural_parameters.iter().enumerate().map(
-            |(position, parameter)| {
-                (
-                    parameter.place,
-                    StructuralPlaceKind::BlockParameter {
-                        block: block.id,
-                        position: parameter.position,
-                    },
-                    (usize::try_from(parameter.position).ok() == Some(position))
-                        .then_some(parameter.structural_type),
-                )
-            },
-        ));
+    if let Some((slab, span)) = body {
+        for block_position in 0..slab.blocks(span).len() {
+            let fields = slab.block_fields(span, block_position);
+            parameters.extend(fields.structural_parameters.iter().enumerate().map(
+                |(position, parameter)| {
+                    (
+                        parameter.place,
+                        StructuralPlaceKind::BlockParameter {
+                            block: fields.id,
+                            position: parameter.position,
+                        },
+                        (usize::try_from(parameter.position).ok() == Some(position))
+                            .then_some(parameter.structural_type),
+                    )
+                },
+            ));
+        }
+    } else {
+        for block in &machine.blocks {
+            parameters.extend(block.structural_parameters.iter().enumerate().map(
+                |(position, parameter)| {
+                    (
+                        parameter.place,
+                        StructuralPlaceKind::BlockParameter {
+                            block: block.id,
+                            position: parameter.position,
+                        },
+                        (usize::try_from(parameter.position).ok() == Some(position))
+                            .then_some(parameter.structural_type),
+                    )
+                },
+            ));
+        }
     }
     if parameters.len() > 1 && !parameters.is_sorted_by_key(|(place, _, _)| *place) {
         parameters.sort_unstable_by_key(|(place, _, _)| *place);

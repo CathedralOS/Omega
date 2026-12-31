@@ -352,6 +352,92 @@ crate::columns::split_record! {
     }
 }
 
+/// Encodes one machine row into `MACHINES` and its body directly from a packed
+/// `WaveBodySlab` into `BLOCKS` and `OPERATIONS` without materializing `Vec<Block>`.
+pub(crate) fn write_machine_row_from_slab(
+    tables: &mut crate::columns::Tables<Writer>,
+    machine: &TerminalMachine,
+    body: (
+        &terminal_psi::machines::body_slab::WaveBodySlab,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    ),
+) -> Result<(), CodecError> {
+    let (slab, span) = body;
+    let writer = &mut tables[crate::columns::MACHINES];
+    Id::write(writer, &machine.id)?;
+    AssemblyTarget::write(writer, &machine.assembly_target_requirement)?;
+    Flag::write(writer, &machine.assembly_verbatim)?;
+    OptionalId::write(writer, &machine.attachment)?;
+    RankedScc::write(writer, &machine.ranked_scc)?;
+    crate::columns::RangeField::<Place>::write(writer, &machine.structural_places)?;
+    crate::columns::RangeField::<Claim>::write(writer, &machine.block_entry_claims)?;
+    crate::columns::RangeField::<CallFormationRow>::write(writer, &machine.call_formations)?;
+    crate::columns::RangeField::<LoanCompletionRow>::write(writer, &machine.loan_completions)?;
+    crate::columns::RangeField::<super::content_wire::Reshuffle>::write(
+        writer,
+        &machine.content_identity_reshuffles,
+    )?;
+    crate::columns::RangeField::<super::content_wire::PartitionComposition>::write(
+        writer,
+        &machine.content_partition_compositions,
+    )?;
+    Id::write(writer, &machine.entry)?;
+    writer.len("blocks", span.blocks_len as usize)?;
+    super::contract_wire::Contract::write(writer, &machine.contract)?;
+    crate::EncodedPsiTables::write_body_rows_to_tables(tables, slab, span)
+}
+
+/// Decodes one machine row from `MACHINES` and appends its block/operation rows
+/// directly into `builder` without allocating `Vec<Block>`.
+pub(crate) fn read_machine_row_into_slab(
+    tables: &mut crate::columns::Tables<Reader<'_>>,
+    builder: &mut terminal_psi::machines::body_slab::WaveBodyBuilder,
+) -> Result<
+    (
+        TerminalMachine,
+        terminal_psi::machines::body_slab::MachineBodySpan,
+    ),
+    CodecError,
+> {
+    let reader = &mut tables[crate::columns::MACHINES];
+    let id = Id::read(reader)?;
+    let assembly_target_requirement = AssemblyTarget::read(reader)?;
+    let assembly_verbatim = Flag::read(reader)?;
+    let attachment = OptionalId::read(reader)?;
+    let ranked_scc = RankedScc::read(reader)?;
+    let structural_places = crate::columns::RangeField::<Place>::read(reader)?;
+    let block_entry_claims = crate::columns::RangeField::<Claim>::read(reader)?;
+    let call_formations = crate::columns::RangeField::<CallFormationRow>::read(reader)?;
+    let loan_completions = crate::columns::RangeField::<LoanCompletionRow>::read(reader)?;
+    let content_identity_reshuffles =
+        crate::columns::RangeField::<super::content_wire::Reshuffle>::read(reader)?;
+    let content_partition_compositions =
+        crate::columns::RangeField::<super::content_wire::PartitionComposition>::read(reader)?;
+    let entry = Id::read(reader)?;
+    let count = reader.count()? as usize;
+    let contract = super::contract_wire::Contract::read(reader)?;
+    let span = crate::EncodedPsiTables::read_body_rows_from_tables(tables, count, builder)?;
+    Ok((
+        TerminalMachine {
+            id,
+            assembly_target_requirement,
+            assembly_verbatim,
+            attachment,
+            ranked_scc,
+            structural_places,
+            block_entry_claims,
+            call_formations,
+            loan_completions,
+            content_identity_reshuffles,
+            content_partition_compositions,
+            entry,
+            blocks: terminal_psi::SlabRange::default(),
+            contract,
+        },
+        span,
+    ))
+}
+
 wire_record! {
     CallAcknowledgementRow: CallAcknowledgement {
         origin: CallOriginRow,
