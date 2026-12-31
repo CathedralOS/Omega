@@ -1,4 +1,5 @@
 use {backend_target}/target_profile.omg;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bounded_capture;
 use {build_package_review}/policy_and_preparations.omg;
 use {build_planning_product}/checked_product.omg;
 use observations.omg;
@@ -41,6 +42,50 @@ public machine test_native_capture_reserves_cleanup_without_extending_the_deadli
     require_true(|observations|::capture_window(100, 701, 10) in |observations|::CaptureWindow::Expired);
     require_true(|observations|::capture_window(100, 99, 10) in |observations|::CaptureWindow::Expired);
     require_true(|observations|::capture_window(100, 100, 0) in |observations|::CaptureWindow::Expired);
+
+    // Positive parity: `observations.omg` agrees identically with `{bounded_process_capture_and_syscalls}`.
+    require_true(|observations|::installed_native_limits_valid());
+    require_true(|bounded_capture|::classify_capture_window_seconds(
+        100u64,
+        649u64,
+        10u64,
+        |observations|::INSTALLED_TIMEOUT_SECS,
+        |observations|::INSTALLED_KILL_GRACE_SECS
+    ) == |bounded_capture|::CAPTURE_WINDOW_EXECUTING);
+    require_true(|bounded_capture|::classify_capture_window_seconds(
+        100u64,
+        650u64,
+        10u64,
+        |observations|::INSTALLED_TIMEOUT_SECS,
+        |observations|::INSTALLED_KILL_GRACE_SECS
+    ) == |bounded_capture|::CAPTURE_WINDOW_CLEANUP);
+    require_true(|bounded_capture|::classify_capture_window_seconds(
+        100u64,
+        700u64,
+        10u64,
+        |observations|::INSTALLED_TIMEOUT_SECS,
+        |observations|::INSTALLED_KILL_GRACE_SECS
+    ) == |bounded_capture|::CAPTURE_WINDOW_EXPIRED);
+
+    // `native_entry_address_space_bytes` extends safely and fails closed on u64 overflow.
+    let base_space: |observations|::OptU64 = |observations|::native_entry_address_space_bytes(0u64);
+    require_true(base_space.some && base_space.value == |observations|::INSTALLED_ADDRESS_SPACE_BYTES);
+    let extended_space: |observations|::OptU64 = |observations|::native_entry_address_space_bytes(65536u64);
+    require_true(extended_space.some && extended_space.value == |observations|::INSTALLED_ADDRESS_SPACE_BYTES + 65536u64);
+    require_true(!|observations|::native_entry_address_space_bytes(18446744073709551615u64).some);
+
+    // Combined installed capture validation positive & overflow negative twins.
+    require_true(|observations|::validate_installed_combined_capture(|observations|::INSTALLED_STDOUT_LIMIT_BYTES, |observations|::INSTALLED_STDERR_LIMIT_BYTES) == |bounded_capture|::RUN_ERR_NONE);
+    require_true(|observations|::validate_installed_combined_capture(|observations|::INSTALLED_STDOUT_LIMIT_BYTES + 1u64, 0u64) == |bounded_capture|::RUN_ERR_OUTPUT_OVERFLOW);
+    require_true(|observations|::validate_installed_combined_capture(0u64, |observations|::INSTALLED_STDERR_LIMIT_BYTES + 1u64) == |bounded_capture|::RUN_ERR_OUTPUT_OVERFLOW);
+
+    // `exit_obs_from_bounded_status` parity for exited, signaled, and terminated outcomes.
+    let from_exit: |observations|::ProcessExitObservation = |observations|::exit_obs_from_bounded_status(true, 42i32, false, 0i32);
+    require_true(from_exit.kind == |observations|::EXIT_OBS_EXITED && from_exit.value == 42i32);
+    let from_sig: |observations|::ProcessExitObservation = |observations|::exit_obs_from_bounded_status(false, 0i32, true, 9i32);
+    require_true(from_sig.kind == |observations|::EXIT_OBS_SIGNALED && from_sig.value == 9i32);
+    let from_term: |observations|::ProcessExitObservation = |observations|::exit_obs_from_bounded_status(false, 0i32, false, 0i32);
+    require_true(from_term.kind == |observations|::EXIT_OBS_TERMINATED);
 }
 
 public machine test_process_exit_and_trap_observations()

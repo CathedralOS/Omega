@@ -485,3 +485,52 @@ public machine test_seccomp_and_descriptors_unbounded_slices()
         }
     }
 }
+
+public machine test_process_limits_capture_window_and_run_error_twins()
+    satisfies CaptureAndSyscallsTests::run
+    crashes? Trap
+    reaches none
+{
+    // Positive: valid process limits admit cleanly.
+    require_true(|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 1073741824u64, 64u64, 1u64, 1073741824u64, 1073741824u64));
+    // Negative twins: zero cpu/address/file/processes/memory, open_files < 3, aggregate < process memory reject fail-closed.
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(0u64, 1073741824u64, 1073741824u64, 64u64, 1u64, 1073741824u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 0u64, 1073741824u64, 64u64, 1u64, 1073741824u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 0u64, 64u64, 1u64, 1073741824u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 1073741824u64, 2u64, 1u64, 1073741824u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 1073741824u64, 64u64, 0u64, 1073741824u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 1073741824u64, 64u64, 1u64, 0u64, 1073741824u64));
+    require_true(!|capture_and_syscalls|::validate_process_limits_values(60u64, 1073741824u64, 1073741824u64, 64u64, 1u64, 1024u64, 1023u64));
+
+    // Cleanup reserve and capture-window seconds/ns classification.
+    require_true(|capture_and_syscalls|::compute_cleanup_reserve_ns(60u64, 5u64) == 5u64);
+    require_true(|capture_and_syscalls|::compute_cleanup_reserve_ns(60u64, 30u64) == 15u64);
+    require_true(|capture_and_syscalls|::classify_capture_window_seconds(100u64, 649u64, 10u64, 60u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXECUTING);
+    require_true(|capture_and_syscalls|::classify_capture_window_seconds(100u64, 650u64, 10u64, 60u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_CLEANUP);
+    require_true(|capture_and_syscalls|::classify_capture_window_seconds(100u64, 700u64, 10u64, 60u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|capture_and_syscalls|::classify_capture_window_seconds(100u64, 99u64, 10u64, 60u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|capture_and_syscalls|::classify_capture_window_seconds(100u64, 100u64, 0u64, 60u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|capture_and_syscalls|::classify_capture_window_ns(0u64, 0u64, 5u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|capture_and_syscalls|::classify_capture_window_ns(0u64, 60u64, 0u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+    require_true(|capture_and_syscalls|::classify_capture_window_ns(54000000000u64, 60000000000u64, 5000000000u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXECUTING);
+    require_true(|capture_and_syscalls|::classify_capture_window_ns(55000000000u64, 60000000000u64, 5000000000u64) == |capture_and_syscalls|::CAPTURE_WINDOW_CLEANUP);
+    require_true(|capture_and_syscalls|::classify_capture_window_ns(60000000000u64, 60000000000u64, 5000000000u64) == |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED);
+
+    // Exhaustive `classify_run_error` twins + fail-closed unknown tag.
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_NONE, false) == |capture_and_syscalls|::RUN_OUTCOME_OK);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_NONE, true) == |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_SPAWN, false) == |capture_and_syscalls|::RUN_OUTCOME_UNAVAILABLE);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_TIMED_OUT, false) == |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_OUTPUT_OVERFLOW, false) == |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_AGGREGATE_OVERFLOW, false) == |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_INVALID_LIMITS, false) == |capture_and_syscalls|::RUN_OUTCOME_FAILED);
+    require_true(|capture_and_syscalls|::classify_run_error(|capture_and_syscalls|::RUN_ERR_OTHER, false) == |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE);
+    require_true(|capture_and_syscalls|::classify_run_error(99u8, false) == |capture_and_syscalls|::RUN_OUTCOME_FAILED);
+
+    // Combined stdout/stderr capture budget twins (including u64::MAX overflow boundary).
+    require_true(|capture_and_syscalls|::validate_combined_capture_bytes(10u64, 20u64, 64u64, 64u64, 30u64) == |capture_and_syscalls|::RUN_ERR_NONE);
+    require_true(|capture_and_syscalls|::validate_combined_capture_bytes(65u64, 0u64, 64u64, 64u64, 128u64) == |capture_and_syscalls|::RUN_ERR_OUTPUT_OVERFLOW);
+    require_true(|capture_and_syscalls|::validate_combined_capture_bytes(0u64, 65u64, 64u64, 64u64, 128u64) == |capture_and_syscalls|::RUN_ERR_OUTPUT_OVERFLOW);
+    require_true(|capture_and_syscalls|::validate_combined_capture_bytes(20u64, 20u64, 64u64, 64u64, 30u64) == |capture_and_syscalls|::RUN_ERR_AGGREGATE_OVERFLOW);
+    require_true(|capture_and_syscalls|::validate_combined_capture_bytes(18446744073709551615u64, 1u64, 18446744073709551615u64, 64u64, 18446744073709551615u64) == |capture_and_syscalls|::RUN_ERR_AGGREGATE_OVERFLOW);
+}

@@ -14,6 +14,10 @@
 // zero `Unsafe`.
 
 use project_build/native/native_capture.omg;
+use {bounded_process}/host/container_and_windows_job.omg as bp_container;
+use {bounded_process}/host/spawn.omg as bp_spawn;
+use {bounded_process}/policy.omg as bp_policy;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bp_capture;
 use {cli_command_policies}/policy.omg as command_policies;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -39,6 +43,14 @@ const INITIAL_STDIN_BYTES: u64 = 4096u64;
 const INITIAL_PATH_BYTES: u64 = 4096u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const GIT_TOTAL_TIMEOUT_MS: u64 = 600000u64;
+const GIT_TOTAL_TIMEOUT_NS: u64 = 600000000000u64;
+const GIT_COMMAND_TIMEOUT_NS: u64 = 60000000000u64;
+const GIT_CLEANUP_TIMEOUT_NS: u64 = 5000000000u64;
+const GIT_POLL_INTERVAL_NS: u64 = 10000000u64;
+const GIT_PROCESS_CPU_SECONDS: u64 = 60u64;
+const GIT_PROCESS_MEMORY_BYTES: u64 = 1073741824u64;
+const GIT_PROCESS_OPEN_FILES: u64 = 64u64;
+const GIT_PROCESS_ACTIVE_LIMIT: u64 = 16u64;
 const GIT_COMMAND_BUDGET_LIMIT: u64 = 16u64;
 const REPO_CUSTODY_ENTRY_LIMIT: u64 = 65536u64;
 const REPO_CUSTODY_DEPTH_LIMIT: u64 = 32u64;
@@ -90,7 +102,7 @@ data GitAuditBuffersOutcome {
 }
 
 data GitHostWorkspace [linear] {
-    start_ms: u64;
+    start_clock: |bp_spawn|::HostClockSnapshot;
     io: GitIoBuffers;
     tree: GitTreeBuffers;
     audit: GitAuditBuffers;
@@ -107,10 +119,19 @@ data ResolvedGitExec [copy] {
     check: |git_drv|::GitExecutableCheck;
 }
 
-data GitCmdOutcome [copy] {
+public data GitSubprocessPolicy [copy] {
+    process_limits: |bp_policy|::BoundedProcessLimits;
+    capture_limits: |bp_policy|::BoundedCaptureLimits;
+    combined_output_bytes: u64;
+}
+
+public data GitCmdOutcome [copy] {
     ok: bool8;
     timed_out_or_incomplete: bool8;
     spawn_failed: bool8;
+    capture_error_kind: u8;
+    stdout_truncated: bool8;
+    stderr_truncated: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
@@ -198,7 +219,7 @@ machine release_workspace(
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    let { start_ms as _, io, tree, audit } = move ws;
+    let { start_clock as _, io, tree, audit } = move ws;
     release_audit_buffers(move audit);
     release_tree_buffers(move tree);
     release_io_buffers(move io);
@@ -450,7 +471,7 @@ machine allocate_workspace(
                         GitAuditBuffersOutcome::Ok { buffers as audit } ->
                             GitHostWorkspaceOutcome::Ok {
                                 workspace: GitHostWorkspace {
-                                    start_ms: 0u64,
+                                    start_clock: |bp_spawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 0u64 },
                                     io: move io,
                                     tree: move tree,
                                     audit: move audit
@@ -526,17 +547,221 @@ machine emit_stderr_error_with_git_detail(
     };
 }
 
-machine monotonic_now_ms(
-) -> u64
+machine emit_git_cmd_failure(
+    base_reason: @[u8],
+    cmd: GitCmdOutcome,
+    stderr_buf: @|dynamic_buffer|::DynamicBuffer<u8>
+)
+    reaches |process|::StandardError
+{
+    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(stderr_buf);
+    let err_len: u64 = match cmd.stderr_len <= err_slice.length {
+        true -> cmd.stderr_len,
+        false -> err_slice.length
+    };
+    let reason: @[u8] = match {
+        cmd.capture_error_kind == |bp_capture|::RUN_ERR_TIMED_OUT -> "bounded git subprocess reached wall-clock deadline",
+        cmd.capture_error_kind == |bp_capture|::RUN_ERR_OUTPUT_OVERFLOW -> "bounded git subprocess output exceeded capture budget (truncated)",
+        cmd.capture_error_kind == |bp_capture|::RUN_ERR_AGGREGATE_OVERFLOW -> "bounded git subprocess combined stdout/stderr exceeded capture budget",
+        cmd.capture_error_kind == |bp_capture|::RUN_ERR_INVALID_LIMITS -> "bounded git subprocess rejected invalid process or capture limits",
+        cmd.capture_error_kind == |bp_capture|::RUN_ERR_SPAWN -> "bounded git subprocess failed to spawn",
+        cmd.stdout_truncated || cmd.stderr_truncated -> "bounded git subprocess output exceeded capture budget (truncated)",
+        _ -> base_reason
+    };
+    emit_stderr_error_with_git_detail(reason, @err_slice[0u64..err_len]);
+}
+
+machine capture_host_clock(
+) -> |bp_spawn|::HostClockSnapshot
     reaches |time_host|::TimeHost
 {
-    let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-    let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-    let ms: u64 = match freq == 0u64 {
-        true -> 0u64,
-        false -> (ticks / freq) *| 1000u64
+    |bp_spawn|::HostClockSnapshot {
+        monotonic_ticks: |time_host|::TimeHost::monotonic_ticks(),
+        ticks_per_second: |time_host|::TimeHost::monotonic_ticks_per_second()
+    }
+}
+
+public machine build_git_subprocess_policy(
+    output_ceiling: u64,
+    remaining_timeout_ns: u64
+) -> GitSubprocessPolicy
+    reaches none
+{
+    let effective_timeout_ns: u64 = match remaining_timeout_ns < GIT_COMMAND_TIMEOUT_NS {
+        true -> remaining_timeout_ns,
+        false -> GIT_COMMAND_TIMEOUT_NS
     };
-    ms
+    let combined_output_bytes: u64 = match output_ceiling > |bp_spawn|::MAX_U64_VALUE - INITIAL_ERROR_BYTES {
+        true -> 0u64,
+        false -> output_ceiling + INITIAL_ERROR_BYTES
+    };
+    GitSubprocessPolicy {
+        process_limits: |bp_policy|::BoundedProcessLimits {
+            cpu_seconds: GIT_PROCESS_CPU_SECONDS,
+            address_space_bytes: GIT_PROCESS_MEMORY_BYTES,
+            file_size_bytes: GIT_PROCESS_MEMORY_BYTES,
+            open_files: GIT_PROCESS_OPEN_FILES,
+            active_processes: GIT_PROCESS_ACTIVE_LIMIT,
+            process_memory_bytes: GIT_PROCESS_MEMORY_BYTES,
+            aggregate_memory_bytes: GIT_PROCESS_MEMORY_BYTES
+        },
+        capture_limits: |bp_policy|::BoundedCaptureLimits {
+            stdout_bytes: output_ceiling,
+            stderr_bytes: INITIAL_ERROR_BYTES,
+            timeout_ns: effective_timeout_ns,
+            cleanup_timeout_ns: GIT_CLEANUP_TIMEOUT_NS,
+            poll_interval_ns: GIT_POLL_INTERVAL_NS
+        },
+        combined_output_bytes: combined_output_bytes
+    }
+}
+
+public machine admit_git_subprocess_launch(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    environment: @[@[u8]],
+    policy: GitSubprocessPolicy
+) -> u8
+    reaches none
+{
+    let process_status: u8 = |bp_policy|::validate_process_limits(policy.process_limits);
+    let job_status: u8 = |bp_container|::build_windows_job_limits(policy.process_limits).status;
+    let capture_status: u8 = |bp_policy|::validate_capture_limits(policy.capture_limits);
+    let execution_budget_ns: u64 = |bp_capture|::compute_execution_budget_ns(policy.capture_limits.timeout_ns, policy.capture_limits.cleanup_timeout_ns);
+    let config_bytes: u64 = |bp_spawn|::launch_configuration_bytes(executable, arguments);
+    let command_budget_status: u8 = match config_bytes == |bp_spawn|::MAX_U64_VALUE {
+        true -> |bp_policy|::PREP_ERR_CONFIG_BYTES_EXCEEDED,
+        false -> |bp_policy|::validate_prepared_command_budget(true, arguments.length, environment.length, config_bytes)
+    };
+    let output_bounds_ok: bool8 = policy.capture_limits.stdout_bytes > 0u64 && policy.combined_output_bytes >= policy.capture_limits.stdout_bytes
+        && policy.combined_output_bytes >= policy.capture_limits.stderr_bytes;
+    let valid: bool8 = process_status == |bp_policy|::PREP_OK && job_status == |bp_container|::JOB_LIMIT_OK && capture_status == |bp_policy|::CAPTURE_OK
+        && execution_budget_ns > 0u64 && command_budget_status == |bp_policy|::PREP_OK && output_bounds_ok;
+    transition valid {
+        true -> |bp_capture|::RUN_ERR_NONE,
+        false -> |bp_capture|::RUN_ERR_INVALID_LIMITS
+    }
+}
+
+public machine classify_git_observed_outcome(
+    status: |console_process|::ExitStatus,
+    stdout_length: u64,
+    stderr_length: u64,
+    policy: GitSubprocessPolicy,
+    total_elapsed_ns: u64,
+    container: @mutable |bp_container|::ContainerLifecycleState
+) -> GitCmdOutcome
+    reaches none
+{
+    |bp_container|::container_mark_closed(container);
+    |bp_container|::container_mark_reaped(container);
+    let finish_status: u8 = |bp_container|::container_try_finish(container);
+    let total_window: u8 = |bp_capture|::classify_capture_window_ns(total_elapsed_ns, GIT_TOTAL_TIMEOUT_NS, GIT_CLEANUP_TIMEOUT_NS);
+    mutable combined_budget: |bp_policy|::BoundedCaptureBudget = |bp_policy|::budget_init(policy.combined_output_bytes);
+    let stdout_step: |bp_policy|::CaptureChunkOutcome = |bp_policy|::capture_stream_chunk_step(
+        0u64,
+        policy.capture_limits.stdout_bytes,
+        stdout_length,
+        false,
+        @mutable combined_budget
+    );
+    let stderr_step: |bp_policy|::CaptureChunkOutcome = |bp_policy|::capture_stream_chunk_step(
+        0u64,
+        policy.capture_limits.stderr_bytes,
+        stderr_length,
+        false,
+        @mutable combined_budget
+    );
+    let outcome: GitCmdOutcome = match {
+        total_window == |bp_capture|::CAPTURE_WINDOW_EXPIRED ->
+            GitCmdOutcome {
+                ok: false,
+                timed_out_or_incomplete: true,
+                spawn_failed: false,
+                capture_error_kind: |bp_capture|::RUN_ERR_TIMED_OUT,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                exit_code: 1u32,
+                stdout_len: stdout_length,
+                stderr_len: stderr_length
+            },
+        stdout_step.status == |bp_policy|::CAPTURE_ERR_OVERFLOW || stderr_step.status == |bp_policy|::CAPTURE_ERR_OVERFLOW ->
+            GitCmdOutcome {
+                ok: false,
+                timed_out_or_incomplete: true,
+                spawn_failed: false,
+                capture_error_kind: |bp_capture|::RUN_ERR_OUTPUT_OVERFLOW,
+                stdout_truncated: stdout_step.status == |bp_policy|::CAPTURE_ERR_OVERFLOW,
+                stderr_truncated: stderr_step.status == |bp_policy|::CAPTURE_ERR_OVERFLOW,
+                exit_code: 1u32,
+                stdout_len: stdout_length,
+                stderr_len: stderr_length
+            },
+        stdout_step.status == |bp_policy|::CAPTURE_ERR_AGGREGATE_OVERFLOW || stderr_step.status == |bp_policy|::CAPTURE_ERR_AGGREGATE_OVERFLOW ->
+            GitCmdOutcome {
+                ok: false,
+                timed_out_or_incomplete: true,
+                spawn_failed: false,
+                capture_error_kind: |bp_capture|::RUN_ERR_AGGREGATE_OVERFLOW,
+                stdout_truncated: true,
+                stderr_truncated: true,
+                exit_code: 1u32,
+                stdout_len: stdout_length,
+                stderr_len: stderr_length
+            },
+        finish_status != |bp_container|::FINISH_OK || |bp_container|::container_drop_needs_cleanup(@$container) ->
+            GitCmdOutcome {
+                ok: false,
+                timed_out_or_incomplete: true,
+                spawn_failed: false,
+                capture_error_kind: |bp_capture|::RUN_ERR_OTHER,
+                stdout_truncated: false,
+                stderr_truncated: false,
+                exit_code: 1u32,
+                stdout_len: stdout_length,
+                stderr_len: stderr_length
+            },
+        _ ->
+            match status {
+                |console_process|::ExitStatus::Exited { code } ->
+                    GitCmdOutcome {
+                        ok: code == 0u32,
+                        timed_out_or_incomplete: false,
+                        spawn_failed: false,
+                        capture_error_kind: |bp_capture|::RUN_ERR_NONE,
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        exit_code: code,
+                        stdout_len: stdout_length,
+                        stderr_len: stderr_length
+                    },
+                |console_process|::ExitStatus::Signaled { signal as _ } ->
+                    GitCmdOutcome {
+                        ok: false,
+                        timed_out_or_incomplete: false,
+                        spawn_failed: false,
+                        capture_error_kind: |bp_capture|::RUN_ERR_OTHER,
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        exit_code: 1u32,
+                        stdout_len: stdout_length,
+                        stderr_len: stderr_length
+                    },
+                |console_process|::ExitStatus::Unknown ->
+                    GitCmdOutcome {
+                        ok: false,
+                        timed_out_or_incomplete: false,
+                        spawn_failed: false,
+                        capture_error_kind: |bp_capture|::RUN_ERR_OTHER,
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        exit_code: 1u32,
+                        stdout_len: stdout_length,
+                        stderr_len: stderr_length
+                    }
+            }
+    };
+    outcome
 }
 
 machine stat_path_no_follow(
@@ -1189,7 +1414,7 @@ machine run_git_checked(
     working_dir: @[u8],
     allow_test_file: bool8,
     stdin_bytes: @[u8],
-    start_ms: u64,
+    start_clock: |bp_spawn|::HostClockSnapshot,
     budget: @mutable |git_drv|::GitHostBudget,
     phase: u64,
     output_ceiling: u64,
@@ -1220,7 +1445,7 @@ machine run_git_checked(
         true -> @env_test[..],
         false -> @env_prod[..]
     };
-    blocks? run_with_retry(git_exe, args, working_dir, git_env, stdin_bytes, start_ms, budget, phase, output_ceiling, stdout_buf, stderr_buf, 0u64)
+    blocks? run_with_retry(git_exe, args, working_dir, git_env, stdin_bytes, start_clock, budget, phase, output_ceiling, stdout_buf, stderr_buf, 0u64)
 
     machine run_with_retry(
         exe: @[u8],
@@ -1228,7 +1453,7 @@ machine run_git_checked(
         cwd: @[u8],
         envp: @[@[u8]],
         in_bytes: @[u8],
-        origin_ms: u64,
+        origin_clock: |bp_spawn|::HostClockSnapshot,
         bgt: @mutable |git_drv|::GitHostBudget,
         ph: u64,
         ceiling: u64,
@@ -1241,81 +1466,153 @@ machine run_git_checked(
         terminates?
         reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     {
-        let now_ms: u64 = monotonic_now_ms();
-        let elapsed_ms: u64 = match now_ms >= origin_ms {
-            true -> now_ms - origin_ms,
-            false -> 0u64
-        };
-        let launch: |git_drv|::GitHostLaunch = |pm|::pm_git_host_begin_launch(bgt, elapsed_ms, ph);
-        let res: GitCmdOutcome = match !launch.ok {
-            true -> GitCmdOutcome {
+        let now_clock: |bp_spawn|::HostClockSnapshot = capture_host_clock();
+        let elapsed_ns: u64 = |bp_spawn|::host_elapsed_nanoseconds(origin_clock, now_clock);
+        let elapsed_ms: u64 = elapsed_ns / |bp_capture|::NANOSECONDS_PER_MILLISECOND;
+        let res: GitCmdOutcome = match elapsed_ns >= GIT_TOTAL_TIMEOUT_NS {
+            true ->
+                GitCmdOutcome {
                     ok: false,
                     timed_out_or_incomplete: true,
                     spawn_failed: false,
+                    capture_error_kind: |bp_capture|::RUN_ERR_TIMED_OUT,
+                    stdout_truncated: false,
+                    stderr_truncated: false,
                     exit_code: 1u32,
                     stdout_len: 0u64,
                     stderr_len: 0u64
                 },
             false -> {
-                let raw: |native_capture|::Result = blocks? |native_capture|::run_command_with_stdin(
-                    exe,
-                    argv,
-                    cwd,
-                    envp,
-                    in_bytes,
-                    |dynamic_buffer|::as_mut_slice::<u8>(out_buf),
-                    |dynamic_buffer|::as_mut_slice::<u8>(err_buf)
-                );
-                match raw {
-                    |native_capture|::Result::SpawnFailed ->
+                let remaining_timeout_ns: u64 = GIT_TOTAL_TIMEOUT_NS - elapsed_ns;
+                let policy: GitSubprocessPolicy = build_git_subprocess_policy(ceiling, remaining_timeout_ns);
+                let admit_status: u8 = admit_git_subprocess_launch(exe, argv, envp, policy);
+                match admit_status != |bp_capture|::RUN_ERR_NONE {
+                    true ->
                         GitCmdOutcome {
                             ok: false,
-                            timed_out_or_incomplete: false,
-                            spawn_failed: true,
+                            timed_out_or_incomplete: true,
+                            spawn_failed: false,
+                            capture_error_kind: admit_status,
+                            stdout_truncated: false,
+                            stderr_truncated: false,
                             exit_code: 1u32,
                             stdout_len: 0u64,
                             stderr_len: 0u64
                         },
-                    |native_capture|::Result::Incomplete -> {
-                        let cur_len: u64 = |dynamic_buffer|::len::<u8>(out_buf);
-                        let next_len: u64 = match cur_len < ceiling / 2u64 {
-                            true -> cur_len *| 2u64,
-                            false -> ceiling
-                        };
-                        match attempt < 6u64 && next_len > cur_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(out_buf, next_len) {
-                            true -> blocks? run_with_retry(exe, argv, cwd, envp, in_bytes, origin_ms, bgt, ph, ceiling, out_buf, err_buf, attempt + 1u64),
-                            false ->
+                    false -> {
+                        let launch: |git_drv|::GitHostLaunch = |pm|::pm_git_host_begin_launch(bgt, elapsed_ms, ph);
+                        match !launch.ok {
+                            true ->
                                 GitCmdOutcome {
                                     ok: false,
                                     timed_out_or_incomplete: true,
                                     spawn_failed: false,
+                                    capture_error_kind: |bp_capture|::RUN_ERR_TIMED_OUT,
+                                    stdout_truncated: false,
+                                    stderr_truncated: false,
                                     exit_code: 1u32,
                                     stdout_len: 0u64,
                                     stderr_len: 0u64
-                                }
-                        }
-                    },
-                    |native_capture|::Result::Observed { status, stdout_length, stderr_length } ->
-                        match status {
-                            |console_process|::ExitStatus::Exited { code } ->
-                                GitCmdOutcome {
-                                    ok: code == 0u32,
-                                    timed_out_or_incomplete: false,
-                                    spawn_failed: false,
-                                    exit_code: code,
-                                    stdout_len: stdout_length,
-                                    stderr_len: stderr_length
                                 },
-                            _ ->
-                                GitCmdOutcome {
-                                    ok: false,
-                                    timed_out_or_incomplete: false,
-                                    spawn_failed: false,
-                                    exit_code: 1u32,
-                                    stdout_len: stdout_length,
-                                    stderr_len: stderr_length
+                            false -> {
+                                mutable container: |bp_container|::ContainerLifecycleState = |bp_container|::container_init();
+                                let cmd_start_clock: |bp_spawn|::HostClockSnapshot = capture_host_clock();
+                                let raw: |native_capture|::Result = blocks? |native_capture|::run_command_with_stdin(
+                                    exe,
+                                    argv,
+                                    cwd,
+                                    envp,
+                                    in_bytes,
+                                    |dynamic_buffer|::as_mut_slice::<u8>(out_buf),
+                                    |dynamic_buffer|::as_mut_slice::<u8>(err_buf)
+                                );
+                                let cmd_end_clock: |bp_spawn|::HostClockSnapshot = capture_host_clock();
+                                let cmd_elapsed_ns: u64 = |bp_spawn|::host_elapsed_nanoseconds(cmd_start_clock, cmd_end_clock);
+                                let post_total_elapsed_ns: u64 = |bp_spawn|::host_elapsed_nanoseconds(origin_clock, cmd_end_clock);
+                                match raw {
+                                    |native_capture|::Result::SpawnFailed ->
+                                        GitCmdOutcome {
+                                            ok: false,
+                                            timed_out_or_incomplete: false,
+                                            spawn_failed: true,
+                                            capture_error_kind: |bp_capture|::RUN_ERR_SPAWN,
+                                            stdout_truncated: false,
+                                            stderr_truncated: false,
+                                            exit_code: 1u32,
+                                            stdout_len: 0u64,
+                                            stderr_len: 0u64
+                                        },
+                                    |native_capture|::Result::Incomplete -> {
+                                        |bp_container|::container_mark_closed(@mutable container);
+                                        |bp_container|::container_mark_reaped(@mutable container);
+                                        let _finish_status: u8 = |bp_container|::container_try_finish(@mutable container);
+                                        let total_window: u8 = |bp_capture|::classify_capture_window_ns(
+                                            post_total_elapsed_ns,
+                                            GIT_TOTAL_TIMEOUT_NS,
+                                            GIT_CLEANUP_TIMEOUT_NS
+                                        );
+                                        let cmd_window: u8 = |bp_capture|::classify_capture_window_ns(
+                                            cmd_elapsed_ns,
+                                            policy.capture_limits.timeout_ns,
+                                            policy.capture_limits.cleanup_timeout_ns
+                                        );
+                                        match total_window != |bp_capture|::CAPTURE_WINDOW_EXECUTING || cmd_window != |bp_capture|::CAPTURE_WINDOW_EXECUTING {
+                                            true ->
+                                                GitCmdOutcome {
+                                                    ok: false,
+                                                    timed_out_or_incomplete: true,
+                                                    spawn_failed: false,
+                                                    capture_error_kind: |bp_capture|::RUN_ERR_TIMED_OUT,
+                                                    stdout_truncated: false,
+                                                    stderr_truncated: false,
+                                                    exit_code: 1u32,
+                                                    stdout_len: 0u64,
+                                                    stderr_len: 0u64
+                                                },
+                                            false -> {
+                                                let cur_len: u64 = |dynamic_buffer|::len::<u8>(out_buf);
+                                                let next_len: u64 = match cur_len < ceiling / 2u64 {
+                                                    true -> cur_len *| 2u64,
+                                                    false -> ceiling
+                                                };
+                                                match attempt < 6u64 && next_len > cur_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(out_buf, next_len) {
+                                                    true ->
+                                                        blocks? run_with_retry(
+                                                            exe,
+                                                            argv,
+                                                            cwd,
+                                                            envp,
+                                                            in_bytes,
+                                                            origin_clock,
+                                                            bgt,
+                                                            ph,
+                                                            ceiling,
+                                                            out_buf,
+                                                            err_buf,
+                                                            attempt + 1u64
+                                                        ),
+                                                    false ->
+                                                        GitCmdOutcome {
+                                                            ok: false,
+                                                            timed_out_or_incomplete: true,
+                                                            spawn_failed: false,
+                                                            capture_error_kind: |bp_capture|::RUN_ERR_OUTPUT_OVERFLOW,
+                                                            stdout_truncated: true,
+                                                            stderr_truncated: false,
+                                                            exit_code: 1u32,
+                                                            stdout_len: 0u64,
+                                                            stderr_len: 0u64
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    |native_capture|::Result::Observed { status, stdout_length, stderr_length } ->
+                                        classify_git_observed_outcome(status, stdout_length, stderr_length, policy, post_total_elapsed_ns, @mutable container)
                                 }
+                            }
                         }
+                    }
                 }
             }
         };
@@ -1532,7 +1829,7 @@ machine run_quarantined_audit(
         "/tmp",
         allow_test_file,
         "",
-        ws.start_ms,
+        ws.start_clock,
         budget,
         |git_drv|::GIT_PHASE_INIT,
         admission.output_ceiling,
@@ -1541,12 +1838,7 @@ machine run_quarantined_audit(
     );
     let outcome: i32 = match !init_res.ok {
         true -> {
-            let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-            let err_len: u64 = match init_res.stderr_len <= err_slice.length {
-                true -> init_res.stderr_len,
-                false -> err_slice.length
-            };
-            emit_stderr_error_with_git_detail("failed to initialize quarantine Git repository", @err_slice[0u64..err_len]);
+            emit_git_cmd_failure("failed to initialize quarantine Git repository", init_res, @ws.io.stderr_buf);
             |command_policies|::package_source_audit_exit_status(true, true, true, false)
         },
         false -> {
@@ -1600,7 +1892,7 @@ machine run_quarantined_audit(
                 quarantine_dir,
                 allow_test_file,
                 "",
-                ws.start_ms,
+                ws.start_clock,
                 budget,
                 |git_drv|::GIT_PHASE_FETCH,
                 admission.output_ceiling,
@@ -1609,12 +1901,7 @@ machine run_quarantined_audit(
             );
             match !fetch_res.ok {
                 true -> {
-                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                    let err_len: u64 = match fetch_res.stderr_len <= err_slice.length {
-                        true -> fetch_res.stderr_len,
-                        false -> err_slice.length
-                    };
-                    emit_stderr_error_with_git_detail("hardened git fetch failed", @err_slice[0u64..err_len]);
+                    emit_git_cmd_failure("hardened git fetch failed", fetch_res, @ws.io.stderr_buf);
                     |command_policies|::package_source_audit_exit_status(true, true, true, false)
                 },
                 false ->
@@ -1738,7 +2025,7 @@ machine verify_and_inspect_quarantine(
                 quarantine_dir,
                 allow_test_file,
                 "",
-                ws.start_ms,
+                ws.start_clock,
                 budget,
                 |git_drv|::GIT_PHASE_INSPECTION,
                 admission.output_ceiling,
@@ -1747,12 +2034,7 @@ machine verify_and_inspect_quarantine(
             );
             match !rp_res.ok {
                 true -> {
-                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                    let err_len: u64 = match rp_res.stderr_len <= err_slice.length {
-                        true -> rp_res.stderr_len,
-                        false -> err_slice.length
-                    };
-                    emit_stderr_error_with_git_detail("failed to resolve fetched Git commit", @err_slice[0u64..err_len]);
+                    emit_git_cmd_failure("failed to resolve fetched Git commit", rp_res, @ws.io.stderr_buf);
                     |command_policies|::package_source_audit_exit_status(true, true, true, false)
                 },
                 false -> {
@@ -1811,7 +2093,7 @@ machine verify_and_inspect_quarantine(
                                         quarantine_dir,
                                         allow_test_file,
                                         |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
-                                        ws.start_ms,
+                                        ws.start_clock,
                                         budget,
                                         |git_drv|::GIT_PHASE_INSPECTION,
                                         admission.output_ceiling,
@@ -1947,7 +2229,7 @@ machine authenticate_commit_tree_and_blobs(
                 quarantine_dir,
                 allow_test_file,
                 |dynamic_buffer|::as_slice::<u8>(@ws.io.stdin_buf),
-                ws.start_ms,
+                ws.start_clock,
                 budget,
                 |git_drv|::GIT_PHASE_INSPECTION,
                 admission.output_ceiling,
@@ -1956,12 +2238,7 @@ machine authenticate_commit_tree_and_blobs(
             );
             match !commit_cmd.ok {
                 true -> {
-                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                    let err_len: u64 = match commit_cmd.stderr_len <= err_slice.length {
-                        true -> commit_cmd.stderr_len,
-                        false -> err_slice.length
-                    };
-                    emit_stderr_error_with_git_detail("failed to read Git commit object", @err_slice[0u64..err_len]);
+                    emit_git_cmd_failure("failed to read Git commit object", commit_cmd, @ws.io.stderr_buf);
                     |command_policies|::package_source_audit_exit_status(true, true, true, false)
                 },
                 false -> {
@@ -2044,7 +2321,7 @@ machine authenticate_commit_tree_and_blobs(
                                 quarantine_dir,
                                 allow_test_file,
                                 "",
-                                ws.start_ms,
+                                ws.start_clock,
                                 budget,
                                 |git_drv|::GIT_PHASE_INSPECTION,
                                 admission.output_ceiling,
@@ -2053,12 +2330,7 @@ machine authenticate_commit_tree_and_blobs(
                             );
                             match !lt_res.ok {
                                 true -> {
-                                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                                    let err_len: u64 = match lt_res.stderr_len <= err_slice.length {
-                                        true -> lt_res.stderr_len,
-                                        false -> err_slice.length
-                                    };
-                                    emit_stderr_error_with_git_detail("failed to list Git source tree", @err_slice[0u64..err_len]);
+                                    emit_git_cmd_failure("failed to list Git source tree", lt_res, @ws.io.stderr_buf);
                                     |command_policies|::package_source_audit_exit_status(true, true, true, false)
                                 },
                                 false -> {
@@ -2193,6 +2465,9 @@ machine hydrate_and_finalize_blobs(
                                 ok: true,
                                 timed_out_or_incomplete: false,
                                 spawn_failed: false,
+                                capture_error_kind: |bp_capture|::RUN_ERR_NONE,
+                                stdout_truncated: false,
+                                stderr_truncated: false,
                                 exit_code: 0u32,
                                 stdout_len: 0u64,
                                 stderr_len: 0u64
@@ -2205,7 +2480,7 @@ machine hydrate_and_finalize_blobs(
                                 quarantine_dir,
                                 allow_test_file,
                                 @req_slice[0u64..prep.request_len],
-                                ws.start_ms,
+                                ws.start_clock,
                                 budget,
                                 |git_drv|::GIT_PHASE_INSPECTION,
                                 admission.output_ceiling,
@@ -2216,12 +2491,7 @@ machine hydrate_and_finalize_blobs(
                     };
                     match !batch_cmd.ok {
                         true -> {
-                            let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                            let err_len: u64 = match batch_cmd.stderr_len <= err_slice.length {
-                                true -> batch_cmd.stderr_len,
-                                false -> err_slice.length
-                            };
-                            emit_stderr_error_with_git_detail("failed to read Git tree blobs", @err_slice[0u64..err_len]);
+                            emit_git_cmd_failure("failed to read Git tree blobs", batch_cmd, @ws.io.stderr_buf);
                             |command_policies|::package_source_audit_exit_status(true, true, true, false)
                         },
                         false -> {
@@ -2320,7 +2590,7 @@ machine run_git_audit_in_workspace(
             |command_policies|::package_source_audit_exit_status(true, true, true, false)
         },
         false -> {
-            ws.start_ms = monotonic_now_ms();
+            ws.start_clock = capture_host_clock();
             mutable budget: |git_drv|::GitHostBudget = |pm|::pm_git_host_init_budget(GIT_TOTAL_TIMEOUT_MS, GIT_COMMAND_BUDGET_LIMIT);
             let file_proto_cfg: @[u8] = match allow_test_file {
                 true -> "protocol.file.allow=always",
@@ -2360,7 +2630,7 @@ machine run_git_audit_in_workspace(
                 "/tmp",
                 allow_test_file,
                 "",
-                ws.start_ms,
+                ws.start_clock,
                 @mutable budget,
                 |git_drv|::GIT_PHASE_DISCOVERY,
                 admission.output_ceiling,
@@ -2369,12 +2639,7 @@ machine run_git_audit_in_workspace(
             );
             match !ls_res.ok {
                 true -> {
-                    let err_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@ws.io.stderr_buf);
-                    let err_len: u64 = match ls_res.stderr_len <= err_slice.length {
-                        true -> ls_res.stderr_len,
-                        false -> err_slice.length
-                    };
-                    emit_stderr_error_with_git_detail("hardened git ls-remote failed", @err_slice[0u64..err_len]);
+                    emit_git_cmd_failure("hardened git ls-remote failed", ls_res, @ws.io.stderr_buf);
                     |command_policies|::package_source_audit_exit_status(true, true, true, false)
                 },
                 false -> {

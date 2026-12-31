@@ -14,6 +14,21 @@ use linux/spawn_wire.omg;
 use linux/trampoline.omg;
 
 public const PREP_OK: u8 = |policy|::PREP_OK;
+public const CAPTURE_OK: u8 = |policy|::CAPTURE_OK;
+public const RUN_ERR_NONE: u8 = |policy|::RUN_ERR_NONE;
+public const RUN_ERR_SPAWN: u8 = |policy|::RUN_ERR_SPAWN;
+public const RUN_ERR_TIMED_OUT: u8 = |policy|::RUN_ERR_TIMED_OUT;
+public const RUN_ERR_OUTPUT_OVERFLOW: u8 = |policy|::RUN_ERR_OUTPUT_OVERFLOW;
+public const RUN_ERR_AGGREGATE_OVERFLOW: u8 = |policy|::RUN_ERR_AGGREGATE_OVERFLOW;
+public const RUN_ERR_INVALID_LIMITS: u8 = |policy|::RUN_ERR_INVALID_LIMITS;
+public const RUN_ERR_OTHER: u8 = |policy|::RUN_ERR_OTHER;
+public const RUN_OUTCOME_OK: u8 = |policy|::RUN_OUTCOME_OK;
+public const RUN_OUTCOME_FAILED: u8 = |policy|::RUN_OUTCOME_FAILED;
+public const RUN_OUTCOME_INCOMPLETE: u8 = |policy|::RUN_OUTCOME_INCOMPLETE;
+public const RUN_OUTCOME_UNAVAILABLE: u8 = |policy|::RUN_OUTCOME_UNAVAILABLE;
+public const CAPTURE_WINDOW_EXECUTING: u8 = |policy|::CAPTURE_WINDOW_EXECUTING;
+public const CAPTURE_WINDOW_CLEANUP: u8 = |policy|::CAPTURE_WINDOW_CLEANUP;
+public const CAPTURE_WINDOW_EXPIRED: u8 = |policy|::CAPTURE_WINDOW_EXPIRED;
 
 public machine validate_process_limits(
     limits: |policy|::BoundedProcessLimits
@@ -21,6 +36,61 @@ public machine validate_process_limits(
     reaches none
 {
     |policy|::validate_process_limits(limits)
+}
+
+public machine validate_capture_limits(
+    limits: |policy|::BoundedCaptureLimits
+) -> u8
+    reaches none
+{
+    |policy|::validate_capture_limits(limits)
+}
+
+public machine compute_cleanup_reserve_ns(
+    limits: |policy|::BoundedCaptureLimits
+) -> u64
+    reaches none
+{
+    |policy|::compute_cleanup_reserve_ns(limits)
+}
+
+public machine classify_run_error(
+    run_error_kind: u8,
+    has_limit_reached: bool8
+) -> u8
+    reaches none
+{
+    |policy|::classify_run_error(run_error_kind, has_limit_reached)
+}
+
+public machine classify_capture_window_seconds(
+    start_ticks: u64,
+    now_ticks: u64,
+    ticks_per_second: u64,
+    timeout_seconds: u64,
+    cleanup_grace_seconds: u64
+) -> u8
+    reaches none
+{
+    |policy|::classify_capture_window_seconds(start_ticks, now_ticks, ticks_per_second, timeout_seconds, cleanup_grace_seconds)
+}
+
+public machine classify_capture_window_ns(
+    elapsed_ns: u64,
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64
+) -> u8
+    reaches none
+{
+    |policy|::classify_capture_window_ns(elapsed_ns, timeout_ns, cleanup_timeout_ns)
+}
+
+public machine build_windows_job_limits(
+    limits: |policy|::BoundedProcessLimits
+) -> |container_and_windows_job|::WindowsJobLimitsResult
+    reaches none
+{
+    |container_and_windows_job|::build_windows_job_limits(limits)
 }
 
 public machine validate_retained_descriptor(

@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/planning/{observations.rs, native_entry.rs}` 1:1.
 
 use {backend_target}/target_profile.omg;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bounded_capture;
 
 // ProcessExitObservation kinds.
 public const EXIT_OBS_EXITED: u8 = 0u8;
@@ -40,31 +41,89 @@ public const INSTALLED_KILL_GRACE_SECS: u64 = 5u64;
 public const INSTALLED_POLL_MILLIS: u64 = 10u64;
 public const INSTALLED_COMBINED_OUTPUT_BYTES: u64 = 8388608u64; // 8 MiB
 
-// Match bounded_process.rs. A live child must leave time to terminate
-// and reap it. A completed observation can use the full outer budget.
+// Delegates directly to `{bounded_process_capture_and_syscalls}` so live
+// children reserve cleanup grace while completed observations may use the outer timeout.
 public data CaptureWindow [copy] {
     case Executing;
     case Cleanup;
     case Expired;
 }
 
+public data OptU64 [copy] {
+    some: bool8;
+    value: u64;
+}
+
 public machine capture_window(
     start: u64,
     now: u64,
     ticks_per_second: u64
-) -> CaptureWindow {
+) -> CaptureWindow
+    reaches none
+{
+    let classified: u8 = |bounded_capture|::classify_capture_window_seconds(start, now, ticks_per_second, INSTALLED_TIMEOUT_SECS, INSTALLED_KILL_GRACE_SECS);
     let outcome: CaptureWindow = match {
-        ticks_per_second == 0 || now < start -> CaptureWindow::Expired,
-        _ -> {
-            let seconds: u64 = (now - start) / ticks_per_second;
-            match {
-                seconds >= INSTALLED_TIMEOUT_SECS -> CaptureWindow::Expired,
-                seconds >= INSTALLED_TIMEOUT_SECS - INSTALLED_KILL_GRACE_SECS -> CaptureWindow::Cleanup,
-                _ -> CaptureWindow::Executing
-            }
-        }
+        classified == |bounded_capture|::CAPTURE_WINDOW_EXECUTING -> CaptureWindow::Executing,
+        classified == |bounded_capture|::CAPTURE_WINDOW_CLEANUP -> CaptureWindow::Cleanup,
+        classified == |bounded_capture|::CAPTURE_WINDOW_EXPIRED -> CaptureWindow::Expired,
+        _ -> CaptureWindow::Expired
     };
     outcome
+}
+
+// Validates the `INSTALLED_*` process and capture constants through `{bounded_process_capture_and_syscalls}`.
+public machine installed_native_limits_valid(
+) -> bool8
+    reaches none
+{
+    let process_valid: bool8 = |bounded_capture|::validate_process_limits_values(
+        INSTALLED_CPU_SECONDS,
+        INSTALLED_ADDRESS_SPACE_BYTES,
+        INSTALLED_FILE_SIZE_BYTES,
+        INSTALLED_OPEN_FILES,
+        INSTALLED_PROCESSES,
+        INSTALLED_DATA_BYTES,
+        INSTALLED_DATA_BYTES
+    );
+    let capture_valid: bool8 = |bounded_capture|::validate_capture_limits(
+        INSTALLED_TIMEOUT_SECS * |bounded_capture|::NANOSECONDS_PER_SECOND,
+        INSTALLED_KILL_GRACE_SECS * |bounded_capture|::NANOSECONDS_PER_SECOND,
+        INSTALLED_POLL_MILLIS * |bounded_capture|::NANOSECONDS_PER_MILLISECOND
+    );
+    process_valid && capture_valid
+}
+
+// Mirrors `NativeEntryLimits::for_native_entry`: extends address space by `mapping_bytes`
+// with overflow-checked addition, failing closed (`some: false`) on u64 overflow.
+public machine native_entry_address_space_bytes(
+    mapping_bytes: u64
+) -> OptU64
+    reaches none
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    transition mapping_bytes > max_u64 - INSTALLED_ADDRESS_SPACE_BYTES {
+        true -> OptU64 { some: false, value: 0u64 },
+        false -> OptU64 {
+                some: true,
+                value: INSTALLED_ADDRESS_SPACE_BYTES + mapping_bytes
+            }
+    }
+}
+
+// Validates stdout/stderr byte counts against `INSTALLED_*` per-stream and combined ceilings.
+public machine validate_installed_combined_capture(
+    stdout_bytes: u64,
+    stderr_bytes: u64
+) -> u8
+    reaches none
+{
+    |bounded_capture|::validate_combined_capture_bytes(
+        stdout_bytes,
+        stderr_bytes,
+        INSTALLED_STDOUT_LIMIT_BYTES,
+        INSTALLED_STDERR_LIMIT_BYTES,
+        INSTALLED_COMBINED_OUTPUT_BYTES
+    )
 }
 
 public data ProcessExitObservation [copy] {
@@ -102,6 +161,26 @@ public machine exit_obs_terminated(
 public machine exit_obs_wasm_trap(
 ) -> ProcessExitObservation {
     ProcessExitObservation { kind: EXIT_OBS_WASM_TRAP, value: 0i32 }
+}
+
+// Mirrors `impl From<BoundedProcessExitStatus> for ProcessExitObservation` (`observations.rs`).
+public machine exit_obs_from_bounded_status(
+    has_code: bool8,
+    code: i32,
+    has_unix_signal: bool8,
+    unix_signal: i32
+) -> ProcessExitObservation
+    reaches none
+{
+    let outcome: ProcessExitObservation = match has_code {
+        true -> exit_obs_exited(code),
+        false ->
+            match has_unix_signal {
+                true -> exit_obs_signaled(unix_signal),
+                false -> exit_obs_terminated()
+            }
+    };
+    outcome
 }
 
 public machine exit_obs_eq(

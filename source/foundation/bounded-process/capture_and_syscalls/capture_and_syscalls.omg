@@ -17,6 +17,32 @@ public const CAPTURE_OK: u8 = 0u8;
 public const CAPTURE_OVERFLOW: u8 = 1u8;
 public const CAPTURE_AGGREGATE_OVERFLOW: u8 = 2u8;
 
+// Canonical `BoundedProcessRunError` kinds (`bounded_process.rs`)
+public const RUN_ERR_NONE: u8 = 0u8;
+public const RUN_ERR_SPAWN: u8 = 1u8;
+public const RUN_ERR_TIMED_OUT: u8 = 2u8;
+public const RUN_ERR_OUTPUT_OVERFLOW: u8 = 3u8;
+public const RUN_ERR_AGGREGATE_OVERFLOW: u8 = 4u8;
+public const RUN_ERR_INVALID_LIMITS: u8 = 5u8;
+public const RUN_ERR_OTHER: u8 = 6u8;
+
+// Canonical run-error outcome classes (`native.rs` / `bounded_process.rs`)
+public const RUN_OUTCOME_OK: u8 = 0u8;
+public const RUN_OUTCOME_FAILED: u8 = 1u8;
+public const RUN_OUTCOME_INCOMPLETE: u8 = 2u8;
+public const RUN_OUTCOME_UNAVAILABLE: u8 = 3u8;
+
+// Canonical capture-window states (`bounded_process.rs`)
+public const CAPTURE_WINDOW_EXECUTING: u8 = 0u8;
+public const CAPTURE_WINDOW_CLEANUP: u8 = 1u8;
+public const CAPTURE_WINDOW_EXPIRED: u8 = 2u8;
+
+// Canonical time-unit conversion factors and process descriptor floor
+public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+public const NANOSECONDS_PER_MILLISECOND: u64 = 1000000u64;
+public const MILLISECONDS_PER_SECOND: u64 = 1000u64;
+public const MINIMUM_PROCESS_OPEN_FILES: u64 = 3u64;
+
 // Run poll outcomes (`bounded_process.rs`)
 public const POLL_CONTINUE: u8 = 0u8;
 public const POLL_COMPLETE: u8 = 1u8;
@@ -41,27 +67,142 @@ public const SECCOMP_ERRNO_ENOSYS: u32 = 327718u32;
 // 1. Capture limits, cleanup reserve & stream capture (`bounded_process.rs`)
 // ---------------------------------------------------------------------------
 
+public machine validate_process_limits_values(
+    cpu_seconds: u64,
+    address_space_bytes: u64,
+    file_size_bytes: u64,
+    open_files: u64,
+    active_processes: u64,
+    process_memory_bytes: u64,
+    aggregate_memory_bytes: u64
+) -> bool8
+    reaches none
+{
+    cpu_seconds > 0u64 && address_space_bytes > 0u64 && file_size_bytes > 0u64 && open_files >= MINIMUM_PROCESS_OPEN_FILES && active_processes > 0u64
+        && process_memory_bytes > 0u64 && aggregate_memory_bytes >= process_memory_bytes
+}
+
 public machine validate_capture_limits(
     timeout_ns: u64,
     cleanup_timeout_ns: u64,
     poll_interval_ns: u64
-) -> bool8 {
+) -> bool8
+    reaches none
+{
     timeout_ns > 0u64 && cleanup_timeout_ns > 0u64 && poll_interval_ns > 0u64
+}
+
+// Mirrors `limits.cleanup_timeout.min(limits.timeout / 4)` in `capture_child_inner`.
+public machine compute_cleanup_reserve_ns(
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64
+) -> u64
+    ensures result <= timeout_ns
+    reaches none
+{
+    let quarter: u64 = timeout_ns / 4u64;
+    transition cleanup_timeout_ns < quarter {
+        true -> cleanup_timeout_ns,
+        false -> quarter
+    }
 }
 
 public machine compute_execution_budget_ns(
     timeout_ns: u64,
     cleanup_timeout_ns: u64
-) -> u64 {
-    let quarter: u64 = timeout_ns / 4u64;
-    let reserve: u64 = match cleanup_timeout_ns < quarter {
-        true -> cleanup_timeout_ns,
-        _ -> quarter
+) -> u64
+    ensures result <= timeout_ns
+    reaches none
+{
+    let reserve: u64 = compute_cleanup_reserve_ns(timeout_ns, cleanup_timeout_ns);
+    timeout_ns - reserve
+}
+
+// Classifies a wall-clock nanosecond measurement into Executing / Cleanup / Expired.
+// A live child must reserve cleanup grace; a completed observation may use the outer timeout.
+public machine classify_capture_window_ns(
+    elapsed_ns: u64,
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match timeout_ns == 0u64 || cleanup_timeout_ns == 0u64 {
+        true -> CAPTURE_WINDOW_EXPIRED,
+        false -> {
+            let execution_budget_ns: u64 = compute_execution_budget_ns(timeout_ns, cleanup_timeout_ns);
+            match {
+                elapsed_ns >= timeout_ns -> CAPTURE_WINDOW_EXPIRED,
+                elapsed_ns >= execution_budget_ns -> CAPTURE_WINDOW_CLEANUP,
+                _ -> CAPTURE_WINDOW_EXECUTING
+            }
+        }
     };
-    transition reserve > timeout_ns {
-        true -> 0u64,
-        _ -> timeout_ns - reserve
-    }
+    outcome
+}
+
+// Classifies a tick-sampled capture interval into Executing / Cleanup / Expired.
+// Fails closed to Expired on zero frequency, clock rollback, or zero timeout/grace.
+public machine classify_capture_window_seconds(
+    start_ticks: u64,
+    now_ticks: u64,
+    ticks_per_second: u64,
+    timeout_seconds: u64,
+    cleanup_grace_seconds: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match ticks_per_second == 0u64 || now_ticks < start_ticks || timeout_seconds == 0u64 || cleanup_grace_seconds == 0u64 {
+        true -> CAPTURE_WINDOW_EXPIRED,
+        false -> {
+            let elapsed_seconds: u64 = (now_ticks - start_ticks) / ticks_per_second;
+            classify_capture_window_ns(elapsed_seconds, timeout_seconds, cleanup_grace_seconds)
+        }
+    };
+    outcome
+}
+
+// Maps `BoundedProcessRunError` kinds and `limits_reached` flags into canonical outcomes.
+// Unknown error tags fail closed to `RUN_OUTCOME_FAILED`.
+public machine classify_run_error(
+    run_error_kind: u8,
+    has_limit_reached: bool8
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        run_error_kind == RUN_ERR_NONE ->
+            match has_limit_reached {
+                true -> RUN_OUTCOME_INCOMPLETE,
+                false -> RUN_OUTCOME_OK
+            },
+        run_error_kind == RUN_ERR_SPAWN -> RUN_OUTCOME_UNAVAILABLE,
+        run_error_kind == RUN_ERR_TIMED_OUT -> RUN_OUTCOME_INCOMPLETE,
+        run_error_kind == RUN_ERR_OUTPUT_OVERFLOW -> RUN_OUTCOME_INCOMPLETE,
+        run_error_kind == RUN_ERR_AGGREGATE_OVERFLOW -> RUN_OUTCOME_INCOMPLETE,
+        run_error_kind == RUN_ERR_INVALID_LIMITS -> RUN_OUTCOME_FAILED,
+        run_error_kind == RUN_ERR_OTHER -> RUN_OUTCOME_INCOMPLETE,
+        _ -> RUN_OUTCOME_FAILED
+    };
+    outcome
+}
+
+// Overflow-free check of per-stream and combined stdout/stderr byte budgets.
+public machine validate_combined_capture_bytes(
+    stdout_bytes: u64,
+    stderr_bytes: u64,
+    stdout_limit: u64,
+    stderr_limit: u64,
+    combined_limit: u64
+) -> u8
+    reaches none
+{
+    let outcome: u8 = match {
+        stdout_bytes > stdout_limit || stderr_bytes > stderr_limit -> RUN_ERR_OUTPUT_OVERFLOW,
+        stdout_bytes > combined_limit || stderr_bytes > combined_limit - stdout_bytes -> RUN_ERR_AGGREGATE_OVERFLOW,
+        _ -> RUN_ERR_NONE
+    };
+    outcome
 }
 
 public data StreamCaptureState [copy] {
@@ -241,6 +382,7 @@ public machine descriptor_survives_exec_slice(
 // ---------------------------------------------------------------------------
 
 public const PRIVATE_PATH_MAX_BYTES: u64 = 4096u64;
+public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
 public const PRIVATE_SEGMENT_MAX_BYTES: u64 = 255u64;
 public const PRIVATE_FS_MAX_INITIAL_BYTES: u64 = 67108864u64;
 
@@ -363,7 +505,10 @@ machine validate_private_rel_path_loop(
 // length (< 4096), segment length (<= 255), empty segment, and `.`/`..` validator.
 public machine is_valid_private_relative_path(
     path: @[u8]
-) -> bool8 {
+) -> bool8
+    ensures !result || path.length < PRIVATE_PATH_MAX_BYTES
+    reaches none
+{
     transition path.length == 0u64 || path.length >= PRIVATE_PATH_MAX_BYTES {
         true -> false,
         false -> validate_private_rel_path_loop(path, 0u64, 0u64, true)

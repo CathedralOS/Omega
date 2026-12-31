@@ -11,9 +11,9 @@
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 
-public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
-public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
-public const PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
+public const PRIVATE_ROOT_MAX_BYTES: u64 = |capture_and_syscalls|::PRIVATE_FS_MAX_INITIAL_BYTES;
+public const PRIVATE_PATH_MAX_LEN: u64 = |capture_and_syscalls|::PRIVATE_PATH_MAX_LEN;
+public const PRIVATE_SEGMENT_MAX_LEN: u64 = |capture_and_syscalls|::PRIVATE_SEGMENT_MAX_BYTES;
 
 public const MAXIMUM_COMMAND_ARGUMENTS: u64 = 4096u64;
 public const MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES: u64 = 1024u64;
@@ -39,6 +39,23 @@ public const CAPTURE_ERR_INVALID_LIMITS: u8 = 1u8;
 public const CAPTURE_ERR_OVERFLOW: u8 = 2u8;
 public const CAPTURE_ERR_AGGREGATE_OVERFLOW: u8 = 3u8;
 
+public const RUN_ERR_NONE: u8 = |capture_and_syscalls|::RUN_ERR_NONE;
+public const RUN_ERR_SPAWN: u8 = |capture_and_syscalls|::RUN_ERR_SPAWN;
+public const RUN_ERR_TIMED_OUT: u8 = |capture_and_syscalls|::RUN_ERR_TIMED_OUT;
+public const RUN_ERR_OUTPUT_OVERFLOW: u8 = |capture_and_syscalls|::RUN_ERR_OUTPUT_OVERFLOW;
+public const RUN_ERR_AGGREGATE_OVERFLOW: u8 = |capture_and_syscalls|::RUN_ERR_AGGREGATE_OVERFLOW;
+public const RUN_ERR_INVALID_LIMITS: u8 = |capture_and_syscalls|::RUN_ERR_INVALID_LIMITS;
+public const RUN_ERR_OTHER: u8 = |capture_and_syscalls|::RUN_ERR_OTHER;
+
+public const RUN_OUTCOME_OK: u8 = |capture_and_syscalls|::RUN_OUTCOME_OK;
+public const RUN_OUTCOME_FAILED: u8 = |capture_and_syscalls|::RUN_OUTCOME_FAILED;
+public const RUN_OUTCOME_INCOMPLETE: u8 = |capture_and_syscalls|::RUN_OUTCOME_INCOMPLETE;
+public const RUN_OUTCOME_UNAVAILABLE: u8 = |capture_and_syscalls|::RUN_OUTCOME_UNAVAILABLE;
+
+public const CAPTURE_WINDOW_EXECUTING: u8 = |capture_and_syscalls|::CAPTURE_WINDOW_EXECUTING;
+public const CAPTURE_WINDOW_CLEANUP: u8 = |capture_and_syscalls|::CAPTURE_WINDOW_CLEANUP;
+public const CAPTURE_WINDOW_EXPIRED: u8 = |capture_and_syscalls|::CAPTURE_WINDOW_EXPIRED;
+
 // --- Command preparation limits and ceilings ---
 
 public data BoundedProcessLimits [copy] {
@@ -56,11 +73,18 @@ public machine validate_process_limits(
 ) -> u8
     reaches none
 {
-    let inconsistent: bool8 = limits.cpu_seconds == 0u64 || limits.address_space_bytes == 0u64 || limits.file_size_bytes == 0u64 || limits.open_files < 3u64
-        || limits.active_processes == 0u64 || limits.process_memory_bytes == 0u64 || limits.aggregate_memory_bytes < limits.process_memory_bytes;
-    transition inconsistent {
-        true -> PREP_ERR_INVALID_LIMITS,
-        false -> PREP_OK
+    let valid: bool8 = |capture_and_syscalls|::validate_process_limits_values(
+        limits.cpu_seconds,
+        limits.address_space_bytes,
+        limits.file_size_bytes,
+        limits.open_files,
+        limits.active_processes,
+        limits.process_memory_bytes,
+        limits.aggregate_memory_bytes
+    );
+    transition valid {
+        true -> PREP_OK,
+        false -> PREP_ERR_INVALID_LIMITS
     }
 }
 
@@ -350,109 +374,12 @@ public machine rusage_maxrss_bytes(
 
 // --- Single-pass private relative byte path validation ---
 
-machine is_dot_or_dotdot(
-    segment: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match segment.length == 1u64 {
-        true -> segment[0u64] == 46u8,
-        false ->
-            match segment.length == 2u64 {
-                true -> segment[0u64] == 46u8 && segment[1u64] == 46u8,
-                false -> false
-            }
-    };
-    outcome
-}
-
-machine is_valid_segment(
-    segment: @[u8]
-) -> bool8
-    reaches none
-{
-    let outcome: bool8 = match segment.length == 0u64 || segment.length > PRIVATE_SEGMENT_MAX_LEN {
-        true -> false,
-        false -> !is_dot_or_dotdot(segment)
-    };
-    outcome
-}
-
 public machine validate_private_relative_path(
     path: @[u8]
 ) -> bool8
     reaches none
 {
-    transition path.length == 0u64 || path.length > PRIVATE_PATH_MAX_LEN {
-        true -> false,
-        false -> scan(path, 0u64, 0u64)
-    }
-
-    machine scan(
-        position: @[u8],
-        index: u64,
-        segment_start: u64
-    ) -> bool8
-        requires index <= position.length && segment_start <= index
-        terminates by position.length - index
-    {
-        transition index == position.length {
-            true -> is_valid_segment(@position[segment_start..position.length]),
-            false -> scan_advance(position, index, segment_start)
-        }
-
-        machine scan_advance(
-            position: @[u8],
-            index: u64,
-            segment_start: u64
-        ) -> bool8
-            requires index <= position.length && segment_start <= index
-            terminates by position.length - index
-            requires index != position.length
-        {
-            let byte: u8 = position[index];
-            transition byte == 0u8 {
-                true -> false,
-                false -> scan_step_3(position, index, segment_start, byte)
-            }
-
-            machine scan_step_3(
-                position: @[u8],
-                index: u64,
-                segment_start: u64,
-                byte: u8
-            ) -> bool8
-                requires index <= position.length && segment_start <= index
-                terminates by position.length - index
-                requires index != position.length
-                requires byte > 0u8
-            {
-                transition byte == 47u8 {
-                    true -> scan_step_4(position, index, segment_start, byte),
-                    false -> scan(position, index + 1u64, segment_start)
-                }
-
-                machine scan_step_4(
-                    position: @[u8],
-                    index: u64,
-                    segment_start: u64,
-                    byte: u8
-                ) -> bool8
-                    requires index <= position.length && segment_start <= index
-                    terminates by position.length - index
-                    requires index != position.length
-                    requires byte > 0u8
-                    requires byte == 47u8
-                {
-                    let selected_branch: bool8 = is_valid_segment(@position[segment_start..index]);
-                    transition selected_branch {
-                        false -> false,
-                        true -> scan(position, index + 1u64, index + 1u64)
-                    }
-                }
-            }
-        }
-    }
+    |capture_and_syscalls|::is_valid_private_relative_path(path)
 }
 
 // --- Private root contents validation & read-only classification ---
@@ -1020,9 +947,10 @@ public machine validate_capture_limits(
 ) -> u8
     reaches none
 {
-    transition limits.timeout_ns == 0u64 || limits.cleanup_timeout_ns == 0u64 || limits.poll_interval_ns == 0u64 {
-        true -> CAPTURE_ERR_INVALID_LIMITS,
-        false -> CAPTURE_OK
+    let valid: bool8 = |capture_and_syscalls|::validate_capture_limits(limits.timeout_ns, limits.cleanup_timeout_ns, limits.poll_interval_ns);
+    transition valid {
+        true -> CAPTURE_OK,
+        false -> CAPTURE_ERR_INVALID_LIMITS
     }
 }
 
@@ -1032,7 +960,38 @@ public machine compute_cleanup_reserve_ns(
 ) -> u64
     reaches none
 {
-    min_u64(limits.cleanup_timeout_ns, limits.timeout_ns / 4u64)
+    |capture_and_syscalls|::compute_cleanup_reserve_ns(limits.timeout_ns, limits.cleanup_timeout_ns)
+}
+
+public machine classify_run_error(
+    run_error_kind: u8,
+    has_limit_reached: bool8
+) -> u8
+    reaches none
+{
+    |capture_and_syscalls|::classify_run_error(run_error_kind, has_limit_reached)
+}
+
+public machine classify_capture_window_seconds(
+    start_ticks: u64,
+    now_ticks: u64,
+    ticks_per_second: u64,
+    timeout_seconds: u64,
+    cleanup_grace_seconds: u64
+) -> u8
+    reaches none
+{
+    |capture_and_syscalls|::classify_capture_window_seconds(start_ticks, now_ticks, ticks_per_second, timeout_seconds, cleanup_grace_seconds)
+}
+
+public machine classify_capture_window_ns(
+    elapsed_ns: u64,
+    timeout_ns: u64,
+    cleanup_timeout_ns: u64
+) -> u8
+    reaches none
+{
+    |capture_and_syscalls|::classify_capture_window_ns(elapsed_ns, timeout_ns, cleanup_timeout_ns)
 }
 
 // Mirrors `capture_stream` chunk accounting in both strict (`truncate == false`)

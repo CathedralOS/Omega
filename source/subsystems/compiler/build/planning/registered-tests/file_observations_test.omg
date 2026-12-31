@@ -1,3 +1,4 @@
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bounded_capture;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/test-selection/selection.omg;
 use execution_scheduling.omg;
@@ -635,6 +636,22 @@ public machine test_execution_scheduling_capture_and_psi_adapters()
     expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_TIMED_OUT, false) == |result_assessment|::ENGINE_INCOMPLETE);
     expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_NONE, true) == |result_assessment|::ENGINE_INCOMPLETE);
     expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_NONE, false) == |result_assessment|::ENGINE_OK);
+    expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW, false) == |result_assessment|::ENGINE_INCOMPLETE);
+    expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_AGGREGATE_OVERFLOW, false) == |result_assessment|::ENGINE_INCOMPLETE);
+    expect(|execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_OTHER, false) == |result_assessment|::ENGINE_INCOMPLETE);
+    // Negative twin: unknown capture error tag fails closed to ENGINE_FAILED.
+    expect(|execution_scheduling|::classify_native_capture_error(99u8, false) == |result_assessment|::ENGINE_FAILED);
+    // Positive parity: constants match `{bounded_process_capture_and_syscalls}` identically.
+    expect(|execution_scheduling|::TEST_FILE_CAPTURE_BYTES == |bounded_capture|::PRIVATE_FS_MAX_INITIAL_BYTES);
+    expect(|execution_scheduling|::WIN_PRIVATE_PATH_MAX_LEN == |bounded_capture|::PRIVATE_PATH_MAX_BYTES);
+    expect(|execution_scheduling|::WIN_PRIVATE_SEGMENT_MAX_LEN == |bounded_capture|::PRIVATE_SEGMENT_MAX_BYTES);
+    expect(|execution_scheduling|::CAPTURE_ERR_NONE == |bounded_capture|::RUN_ERR_NONE);
+    expect(|execution_scheduling|::CAPTURE_ERR_SPAWN == |bounded_capture|::RUN_ERR_SPAWN);
+    expect(|execution_scheduling|::CAPTURE_ERR_TIMED_OUT == |bounded_capture|::RUN_ERR_TIMED_OUT);
+    expect(|execution_scheduling|::CAPTURE_ERR_OUTPUT_OVERFLOW == |bounded_capture|::RUN_ERR_OUTPUT_OVERFLOW);
+    expect(|execution_scheduling|::CAPTURE_ERR_AGGREGATE_OVERFLOW == |bounded_capture|::RUN_ERR_AGGREGATE_OVERFLOW);
+    expect(|execution_scheduling|::CAPTURE_ERR_INVALID_LIMITS == |bounded_capture|::RUN_ERR_INVALID_LIMITS);
+    expect(|execution_scheduling|::CAPTURE_ERR_OTHER == |bounded_capture|::RUN_ERR_OTHER);
 
     // Psi runtime error & execution status mapping
     expect(|execution_scheduling|::map_psi_runtime_error(true, false, true) == |result_assessment|::ENGINE_INCOMPLETE);

@@ -22,6 +22,10 @@ use {application_test_groups}/admission/native_admission.omg;
 use {application_test_groups}/reporting/results.omg as outcomes;
 use {application_test_groups}/planning/roster.omg;
 use {backend_target}/target_profile.omg as targets;
+use {bounded_process}/host/container_and_windows_job.omg as bp_container;
+use {bounded_process}/host/spawn.omg as bp_spawn;
+use {bounded_process}/policy.omg as bp_policy;
+use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as bp_capture;
 use {build_planning}/observations.omg as limits;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -376,6 +380,133 @@ machine inspect_native_admission(
     outcome
 }
 
+public data BoundedNativeTestPolicy [copy] {
+    process_limits: |bp_policy|::BoundedProcessLimits;
+    capture_limits: |bp_policy|::BoundedCaptureLimits;
+    combined_output_bytes: u64;
+}
+
+public machine installed_native_test_policy(
+) -> BoundedNativeTestPolicy
+    reaches none
+{
+    BoundedNativeTestPolicy {
+        process_limits: |bp_policy|::BoundedProcessLimits {
+            cpu_seconds: |limits|::INSTALLED_CPU_SECONDS,
+            address_space_bytes: |limits|::INSTALLED_ADDRESS_SPACE_BYTES,
+            file_size_bytes: |limits|::INSTALLED_FILE_SIZE_BYTES,
+            open_files: |limits|::INSTALLED_OPEN_FILES,
+            active_processes: |limits|::INSTALLED_PROCESSES,
+            process_memory_bytes: |limits|::INSTALLED_DATA_BYTES,
+            aggregate_memory_bytes: |limits|::INSTALLED_DATA_BYTES
+        },
+        capture_limits: |bp_policy|::BoundedCaptureLimits {
+            stdout_bytes: |limits|::INSTALLED_STDOUT_LIMIT_BYTES,
+            stderr_bytes: |limits|::INSTALLED_STDERR_LIMIT_BYTES,
+            timeout_ns: |limits|::INSTALLED_TIMEOUT_SECS * |bp_capture|::NANOSECONDS_PER_SECOND,
+            cleanup_timeout_ns: |limits|::INSTALLED_KILL_GRACE_SECS * |bp_capture|::NANOSECONDS_PER_SECOND,
+            poll_interval_ns: |limits|::INSTALLED_POLL_MILLIS * |bp_capture|::NANOSECONDS_PER_MILLISECOND
+        },
+        combined_output_bytes: |limits|::INSTALLED_COMBINED_OUTPUT_BYTES
+    }
+}
+
+// Fail-closed pre-spawn validation of process limits, Windows job limits,
+// capture timeouts, and stream/combined output budgets.
+public machine admit_native_test_policy(
+    policy: BoundedNativeTestPolicy,
+    stdout_capacity: u64,
+    stderr_capacity: u64,
+    is_windows_target: bool8
+) -> u8
+    reaches none
+{
+    let process_status: u8 = |bp_policy|::validate_process_limits(policy.process_limits);
+    let capture_status: u8 = |bp_policy|::validate_capture_limits(policy.capture_limits);
+    let execution_budget_ns: u64 = |bp_capture|::compute_execution_budget_ns(policy.capture_limits.timeout_ns, policy.capture_limits.cleanup_timeout_ns);
+    let windows_limits_ok: bool8 = match is_windows_target {
+        true -> |bp_container|::build_windows_job_limits(policy.process_limits).status == |bp_container|::JOB_LIMIT_OK,
+        false -> true
+    };
+    let capture_budget_fits: bool8 = policy.combined_output_bytes > 0u64 && stdout_capacity >= policy.capture_limits.stdout_bytes && stderr_capacity >= policy.capture_limits.stderr_bytes
+        && policy.capture_limits.stdout_bytes <= policy.combined_output_bytes && policy.capture_limits.stderr_bytes <= policy.combined_output_bytes;
+    let valid: bool8 = process_status == |bp_policy|::PREP_OK && capture_status == |bp_policy|::CAPTURE_OK && execution_budget_ns > 0u64 && windows_limits_ok
+        && capture_budget_fits;
+    transition valid {
+        true -> |bp_capture|::RUN_ERR_NONE,
+        false -> |bp_capture|::RUN_ERR_INVALID_LIMITS
+    }
+}
+
+// Enforces bounded-process wall-clock deadline, strict per-stream + combined
+// capture budget, and container lifecycle completion over a native test run.
+public machine finalize_bounded_native_observation(
+    raw: |results|::Native,
+    policy: BoundedNativeTestPolicy,
+    elapsed_ns: u64,
+    container: @mutable |bp_container|::ContainerLifecycleState
+) -> |results|::Native
+    reaches none
+{
+    let outcome: |results|::Native = match raw {
+        |results|::Native::Disabled -> |results|::Native::Disabled,
+        |results|::Native::Unavailable -> |results|::Native::Unavailable,
+        |results|::Native::Unsupported -> |results|::Native::Unsupported,
+        |results|::Native::EmissionFailed -> |results|::Native::EmissionFailed,
+        |results|::Native::StageFailed -> |results|::Native::StageFailed,
+        |results|::Native::SpawnFailed -> |results|::Native::SpawnFailed,
+        |results|::Native::Incomplete -> {
+            |bp_container|::container_mark_closed(container);
+            |bp_container|::container_mark_reaped(container);
+            let _finish_status: u8 = |bp_container|::container_try_finish(container);
+            |results|::Native::Incomplete
+        },
+        |results|::Native::Observed { status, stdout_length, stderr_length } -> {
+            |bp_container|::container_mark_closed(container);
+            |bp_container|::container_mark_reaped(container);
+            let finish_status: u8 = |bp_container|::container_try_finish(container);
+            let window: u8 = |bp_capture|::classify_capture_window_ns(elapsed_ns, policy.capture_limits.timeout_ns, policy.capture_limits.cleanup_timeout_ns);
+            mutable combined_budget: |bp_policy|::BoundedCaptureBudget = |bp_policy|::budget_init(policy.combined_output_bytes);
+            let stdout_step: |bp_policy|::CaptureChunkOutcome = |bp_policy|::capture_stream_chunk_step(
+                0u64,
+                policy.capture_limits.stdout_bytes,
+                stdout_length,
+                false,
+                @mutable combined_budget
+            );
+            let stderr_step: |bp_policy|::CaptureChunkOutcome = |bp_policy|::capture_stream_chunk_step(
+                0u64,
+                policy.capture_limits.stderr_bytes,
+                stderr_length,
+                false,
+                @mutable combined_budget
+            );
+            let within_bounds: bool8 = finish_status == |bp_container|::FINISH_OK && !|bp_container|::container_drop_needs_cleanup(@$container)
+                && window != |bp_capture|::CAPTURE_WINDOW_EXPIRED && stdout_step.status == |bp_policy|::CAPTURE_OK && !stdout_step.truncated && stderr_step.status == |bp_policy|::CAPTURE_OK
+                && !stderr_step.truncated;
+            match within_bounds {
+                true -> |results|::Native::Observed {
+                        status: status,
+                        stdout_length: stdout_length,
+                        stderr_length: stderr_length
+                    },
+                false -> |results|::Native::Incomplete
+            }
+        }
+    };
+    outcome
+}
+
+machine capture_native_clock_snapshot(
+) -> |bp_spawn|::HostClockSnapshot
+    reaches |time_host|::TimeHost
+{
+    |bp_spawn|::HostClockSnapshot {
+        monotonic_ticks: |time_host|::TimeHost::monotonic_ticks(),
+        ticks_per_second: |time_host|::TimeHost::monotonic_ticks_per_second()
+    }
+}
+
 machine run_native_with_stdin(
     groups_streams: @|group_streams|::Expectations,
     registration: u64,
@@ -393,25 +524,56 @@ machine run_native_with_stdin(
     crashes? Trap
     crashes? Abort
 {
-    let stdin_view: |group_streams|::View = |group_streams|::lookup_stdin(groups_streams, registration);
-    let outcome: |results|::Native = match stdin_view {
-        |group_streams|::View::Invalid -> |results|::Native::Incomplete,
-        |group_streams|::View::Omitted -> blocks? |native_test|::run_with_stdin(directory, target, published, emission, artifact_buffer, "", stdout, stderr),
-        |group_streams|::View::Present { start, length } -> {
-            let bytes: @[u8] = |group_streams|::bytes_slice(groups_streams);
-            match start <= bytes.length && length <= bytes.length - start {
-                false -> |results|::Native::Incomplete,
-                true ->
-                    blocks? |native_test|::run_with_stdin(
+    let host_profile: u8 = |hosted|::HostTarget::profile();
+    let is_windows_host: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
+    let policy: BoundedNativeTestPolicy = installed_native_test_policy();
+    let admission_status: u8 = admit_native_test_policy(policy, stdout.length, stderr.length, is_windows_host);
+    let outcome: |results|::Native = match admission_status != |bp_capture|::RUN_ERR_NONE {
+        true -> |results|::Native::Incomplete,
+        false -> {
+            let stdin_view: |group_streams|::View = |group_streams|::lookup_stdin(groups_streams, registration);
+            match stdin_view {
+                |group_streams|::View::Invalid -> |results|::Native::Incomplete,
+                |group_streams|::View::Omitted -> {
+                    mutable container: |bp_container|::ContainerLifecycleState = |bp_container|::container_init();
+                    let start_clock: |bp_spawn|::HostClockSnapshot = capture_native_clock_snapshot();
+                    let raw: |results|::Native = blocks? |native_test|::run_with_stdin(
                         directory,
                         target,
                         published,
                         emission,
                         artifact_buffer,
-                        @bytes[start..start + length],
+                        "",
                         stdout,
                         stderr
-                    )
+                    );
+                    let end_clock: |bp_spawn|::HostClockSnapshot = capture_native_clock_snapshot();
+                    let elapsed_ns: u64 = |bp_spawn|::host_elapsed_nanoseconds(start_clock, end_clock);
+                    finalize_bounded_native_observation(raw, policy, elapsed_ns, @mutable container)
+                },
+                |group_streams|::View::Present { start, length } -> {
+                    let bytes: @[u8] = |group_streams|::bytes_slice(groups_streams);
+                    match start <= bytes.length && length <= bytes.length - start {
+                        false -> |results|::Native::Incomplete,
+                        true -> {
+                            mutable container: |bp_container|::ContainerLifecycleState = |bp_container|::container_init();
+                            let start_clock: |bp_spawn|::HostClockSnapshot = capture_native_clock_snapshot();
+                            let raw: |results|::Native = blocks? |native_test|::run_with_stdin(
+                                directory,
+                                target,
+                                published,
+                                emission,
+                                artifact_buffer,
+                                @bytes[start..start + length],
+                                stdout,
+                                stderr
+                            );
+                            let end_clock: |bp_spawn|::HostClockSnapshot = capture_native_clock_snapshot();
+                            let elapsed_ns: u64 = |bp_spawn|::host_elapsed_nanoseconds(start_clock, end_clock);
+                            finalize_bounded_native_observation(raw, policy, elapsed_ns, @mutable container)
+                        }
+                    }
+                }
             }
         }
     };
