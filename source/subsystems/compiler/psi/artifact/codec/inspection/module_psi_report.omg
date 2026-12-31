@@ -214,10 +214,10 @@ machine inspect_non_scalar_selected_checked(
                         let expanded_len: u64 = tables.expanded.layout.length;
                         let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
                         let max_ids: u64 = expanded_len *| 2u64;
-                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                        match remaining > 0u64 && (expanded_len == 0u64 || row_cap < max_rows || id_cap < max_ids) {
                             false -> ReportWriteResult { ok: false, written: 0 },
                             true -> {
-                                let next_ids: u64 = match id_cap < max_ids {
+                                let next_ids: u64 = match expanded_len == 0u64 || id_cap < max_ids {
                                     true -> id_cap *| 2u64,
                                     false -> id_cap
                                 };
@@ -1192,10 +1192,10 @@ machine verify_publication_checked(
                         let expanded_len: u64 = scratch.tables.expanded.layout.length;
                         let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
                         let max_ids: u64 = expanded_len *| 2u64;
-                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                        match remaining > 0u64 && (expanded_len == 0u64 || row_cap < max_rows || id_cap < max_ids) {
                             false -> 0u64,
                             true -> {
-                                let next_ids: u64 = match id_cap < max_ids {
+                                let next_ids: u64 = match expanded_len == 0u64 || id_cap < max_ids {
                                     true -> id_cap *| 2u64,
                                     false -> id_cap
                                 };
@@ -1451,10 +1451,10 @@ machine reopen_publication_in_checked(
                         let expanded_len: u64 = scratch.tables.expanded.layout.length;
                         let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
                         let max_ids: u64 = expanded_len *| 2u64;
-                        match remaining > 0u64 && expanded_len > 0u64 && (row_cap < max_rows || id_cap < max_ids) {
+                        match remaining > 0u64 && (expanded_len == 0u64 || row_cap < max_rows || id_cap < max_ids) {
                             false -> ReopenedPublication::Refused,
                             true -> {
-                                let next_ids: u64 = match id_cap < max_ids {
+                                let next_ids: u64 = match expanded_len == 0u64 || id_cap < max_ids {
                                     true -> id_cap *| 2u64,
                                     false -> id_cap
                                 };

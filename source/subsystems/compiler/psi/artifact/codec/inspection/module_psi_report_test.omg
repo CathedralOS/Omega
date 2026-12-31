@@ -19,6 +19,7 @@ use {psi_packed_tables}/columns.omg;
 use codec_test.omg as codec_fixtures;
 use inspection/inspection_fixture_test.omg as fixture;
 use {psi_artifact_wire}/verification/operation_evidence.omg;
+use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
 use {psi_declaration_encoding}/wire.omg as declaration_wire;
 use {psi_declaration_encoding}/error.omg as declaration_error;
@@ -2438,4 +2439,131 @@ public machine test_module_report_sync_retry_skips_control_cycle_and_fails_close
     buffers.tables.expanded.bytes[kind_index] = 4u8;
     require_format_fails(buffers, @summary, expanded_length, buffers.report.length);
     buffers.tables.expanded.bytes[kind_index] = 3u8;
+}
+
+// Regression test for Build programs with <= 32 machines and > 128 names:
+// initial id_cap=256 overflows during identity decoding while expanded_len==0.
+// Retry growth must double id_cap even when expanded_len == 0.
+public machine test_many_names_grows_id_cap_from_empty_expanded(
+    buffers: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    mutable identity_text: [u8; 578];
+    mutable live_identities: [|semantic_prefix|::IdentitySlot; 140];
+    let base_names: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
+    copy_base_names(@mutable identity_text[..], base_names, 0u64);
+    live_identities[0u64] = |semantic_prefix|::IdentitySlot { start: 0u64, end: 4u64 };
+    live_identities[1u64] = |semantic_prefix|::IdentitySlot { start: 4u64, end: 12u64 };
+    live_identities[2u64] = |semantic_prefix|::IdentitySlot { start: 12u64, end: 19u64 };
+    live_identities[3u64] = |semantic_prefix|::IdentitySlot { start: 19u64, end: 25u64 };
+    live_identities[4u64] = |semantic_prefix|::IdentitySlot { start: 25u64, end: 34u64 };
+    live_identities[5u64] = |semantic_prefix|::IdentitySlot { start: 34u64, end: 42u64 };
+    fill_many_identities(@mutable identity_text[..], @mutable live_identities[..], 6u64);
+    mutable writer: |declaration_wire|::WireWriter = |declaration_wire|::writer_new();
+    let prefix_write: |codec_bytes|::WriteResult = |semantic_prefix|::write_identity_table(
+        @mutable buffers.semantic[..],
+        @identity_text[..],
+        @live_identities[..]
+    );
+    |fixture|::require_ok(prefix_write.ok);
+    let identity_end: u64 = prefix_write.next_pos;
+    writer.offset = identity_end;
+    |fixture|::require_ok(|semantic_prefix|::write_entry(@mutable buffers.semantic[..], @mutable writer, |semantic_prefix|::CallableEntry::Machine { id: 1u64 }));
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 11u64);
+    |fixture|::put_bool(@mutable writer, @mutable buffers.semantic[..], true);
+    |fixture|::put_string(@mutable writer, @mutable buffers.semantic[..], "linux_x86_64");
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 8u64);
+    |fixture|::put_bytes(@mutable writer, @mutable buffers.semantic[..], "\0\0");
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 8u64);
+    put_report_declarations(ReportFixture::Populated, @mutable writer, @mutable buffers.semantic[..]);
+    |fixture|::put_non_scalar_publication_schema(@mutable writer, @mutable buffers.semantic[..], false);
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 11u64);
+    |fixture|::put_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    |fixture|::put_minimal_machine_contract(@mutable writer, @mutable buffers.semantic[..], 10u64, false, 0u8);
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 10u64);
+    let proofs_start: u64 = writer.offset;
+    |fixture|::put_zero_u32_list(@mutable writer, @mutable buffers.semantic[..], 16u64);
+    |fixture|::put_u32(@mutable writer, @mutable buffers.semantic[..], 1u32);
+    |fixture|::put_id(@mutable writer, @mutable buffers.semantic[..], 1u64);
+    |fixture|::put_id(@mutable writer, @mutable buffers.semantic[..], 5u64);
+    let machines_start: u64 = writer.offset;
+    |fixture|::put_u32(@mutable writer, @mutable buffers.semantic[..], 2u32);
+    put_machine_body(@mutable writer, @mutable buffers.semantic[..], 1u64, ReportFixture::Populated);
+    |fixture|::put_minimal_machine_contract(@mutable writer, @mutable buffers.semantic[..], 100u64, true, 0u8);
+    put_machine_body(@mutable writer, @mutable buffers.semantic[..], 2u64, ReportFixture::Populated);
+    |fixture|::put_minimal_machine_contract(@mutable writer, @mutable buffers.semantic[..], 200u64, false, 0u8);
+    let semantic_byte_length: u64 = |codec_fixtures|::pack_fixture(@mutable buffers.semantic[..], identity_end, proofs_start, machines_start, writer.offset);
+    |fixture|::require_ok(semantic_byte_length <= 4096u64);
+    let artifact_byte_length: u64 = wrap_v4_artifact(buffers, semantic_byte_length, false);
+    let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @buffers.artifact[0u64..artifact_byte_length],
+        |closed_module|::default_load_limits(),
+        @mutable buffers.report[..]
+    );
+    |fixture|::require_ok(inspected.ok && inspected.written > 64u64);
+    mutable reopen_scratch: |report|::ReopenWorkspace;
+    let verified_machines: u64 = |report|::verify_publication(@buffers.artifact[0u64..artifact_byte_length], @mutable reopen_scratch);
+    |fixture|::require_ok(verified_machines == 2u64);
+
+    machine copy_base_names(
+        text: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires text.length == 578u64 && source.length == 42u64 && index <= 42u64
+        terminates by 42u64 - index
+    {
+        transition index == 42u64 {
+            true -> {},
+            false -> copy_base_name_byte(text, source, index)
+        }
+    }
+
+    machine copy_base_name_byte(
+        text: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires text.length == 578u64 && source.length == 42u64 && index < 42u64
+        terminates by 42u64 - index
+    {
+        text[index] = source[index];
+        copy_base_names(text, source, index + 1u64)
+    }
+
+    machine fill_many_identities(
+        text: @mutable [u8],
+        slots: @mutable [|semantic_prefix|::IdentitySlot],
+        index: u64
+    )
+        requires text.length == 578u64 && slots.length == 140u64 && index >= 6u64 && index <= 140u64
+        terminates by 140u64 - index
+    {
+        transition index == 140u64 {
+            true -> {},
+            false -> fill_one_identity(text, slots, index)
+        }
+    }
+
+    machine fill_one_identity(
+        text: @mutable [u8],
+        slots: @mutable [|semantic_prefix|::IdentitySlot],
+        index: u64
+    )
+        requires text.length == 578u64 && slots.length == 140u64 && index >= 6u64 && index < 140u64
+        terminates by 140u64 - index
+    {
+        let base: u64 = 42u64 + ((index - 6u64) * 4u64);
+        let hundreds: u8 = ((index / 100u64) + 48u64) as u8;
+        let tens: u8 = (((index / 10u64) % 10u64) + 48u64) as u8;
+        let ones: u8 = ((index % 10u64) + 48u64) as u8;
+        text[base] = 110u8;
+        text[base + 1u64] = hundreds;
+        text[base + 2u64] = tens;
+        text[base + 3u64] = ones;
+        slots[index] = |semantic_prefix|::IdentitySlot { start: base, end: base + 4u64 };
+        fill_many_identities(text, slots, index + 1u64)
+    }
 }
