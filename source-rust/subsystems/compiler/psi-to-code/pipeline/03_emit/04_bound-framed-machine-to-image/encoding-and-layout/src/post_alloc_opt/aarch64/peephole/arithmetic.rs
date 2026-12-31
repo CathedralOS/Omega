@@ -33,9 +33,67 @@ const S2L_WINDOW: usize = 8;
 const AARCH64_ALL_GPRS: u32 = 0x7fff_ffff;
 const MAX_Q_COPY_SLOTS: usize = 8;
 
+#[derive(Clone, Copy)]
+pub(in crate::post_alloc_opt) struct Aarch64RegionHints {
+    pub(in crate::post_alloc_opt) has_movz_zero: bool,
+    pub(in crate::post_alloc_opt) has_add_imm: bool,
+    pub(in crate::post_alloc_opt) has_add_sub_imm: bool,
+    pub(in crate::post_alloc_opt) has_simd_mem: bool,
+    pub(in crate::post_alloc_opt) mem_op_count: u32,
+}
+
+impl Aarch64RegionHints {
+    #[cfg(test)]
+    pub(in crate::post_alloc_opt) const ALL: Self = Self {
+        has_movz_zero: true,
+        has_add_imm: true,
+        has_add_sub_imm: true,
+        has_simd_mem: true,
+        mem_op_count: 2,
+    };
+
+    pub(in crate::post_alloc_opt) const EMPTY: Self = Self {
+        has_movz_zero: false,
+        has_add_imm: false,
+        has_add_sub_imm: false,
+        has_simd_mem: false,
+        mem_op_count: 0,
+    };
+
+    #[inline(always)]
+    pub(in crate::post_alloc_opt) fn observe_word(&mut self, word: u32) {
+        if (word & 0x7fff_ffe0) == 0x5280_0000 {
+            self.has_movz_zero = true;
+        }
+        if (word & 0xff80_0000) == 0x9100_0000 {
+            self.has_add_imm = true;
+            self.has_add_sub_imm = true;
+        } else if (word & 0xbf80_0000) == 0x9100_0000 {
+            self.has_add_sub_imm = true;
+        }
+        // In ARMv8-A, every load/store has bit 27 = 1, bit 25 = 0 (`(word & 0x0a00_0000) == 0x0800_0000`);
+        // SIMD/FP loads & stores additionally set bit 26 = 1 (`(word & 0x0e00_0000) == 0x0c00_0000`).
+        if (word & 0x0a00_0000) == 0x0800_0000 {
+            self.mem_op_count = self.mem_op_count.saturating_add(1);
+            if (word & 0x0400_0000) != 0 {
+                self.has_simd_mem = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 pub(in crate::post_alloc_opt) fn fold_register_operations_with_liveness(
     words: &mut [Option<u32>],
     live_gpr_at_end: u32,
+) -> bool {
+    fold_register_operations_with_hints(words, live_gpr_at_end, Aarch64RegionHints::ALL)
+}
+
+pub(in crate::post_alloc_opt) fn fold_register_operations_with_hints(
+    words: &mut [Option<u32>],
+    live_gpr_at_end: u32,
+    hints: Aarch64RegionHints,
 ) -> bool {
     let mut previous = None;
     let mut changed = false;
@@ -66,16 +124,24 @@ pub(in crate::post_alloc_opt) fn fold_register_operations_with_liveness(
         }
         previous = Some((index, word));
     }
-    changed |= fold_zero_stores(words, live_gpr_at_end);
-    for _ in 0..4 {
-        if !fold_add_memory_offsets(words, live_gpr_at_end) {
-            break;
-        }
-        changed = true;
+    if hints.has_movz_zero && hints.mem_op_count > 0 {
+        changed |= fold_zero_stores(words, live_gpr_at_end);
     }
-    changed |= fold_address_anchors(words, live_gpr_at_end);
-    changed |= fold_redundant_zero_stores(words);
-    changed |= fold_store_to_load(words);
+    if hints.has_add_imm && hints.mem_op_count > 0 {
+        for _ in 0..4 {
+            if !fold_add_memory_offsets(words, live_gpr_at_end) {
+                break;
+            }
+            changed = true;
+        }
+    }
+    if hints.has_add_sub_imm {
+        changed |= fold_address_anchors(words, live_gpr_at_end);
+    }
+    if hints.mem_op_count >= 2 {
+        changed |= fold_redundant_zero_stores(words);
+        changed |= fold_store_to_load(words);
+    }
     changed
 }
 

@@ -1180,3 +1180,116 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
         }
     }
 }
+
+#[test]
+fn reordered_tail_call_block_keeps_its_epilogue() {
+    // Original layout:
+    //   B0 (entry): cbz x0 -> B2 (taken), fallthrough -> B1
+    //   B1 (cold trap): brk #1
+    //   B2: <frame epilogue> b target (tail call)
+    // Static priors sink B1 to the tail, so B2 moves ahead of it. Frame application
+    // places the shared epilogue before every return AND every tail call, so the
+    // rebuilt layout must carry B2's epilogue along with it.
+    let m = machine(1);
+    let b0 = SelectedBlockId(0);
+    let b1 = SelectedBlockId(1);
+    let b2 = SelectedBlockId(2);
+
+    let cbz_b0 = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(1),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::BranchIfZeroI64,
+            variant: 0,
+        },
+        offset: 0,
+        bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
+        branch: Some(Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::BranchIfZeroI64V1,
+                source_block: b0,
+                when_taken_edge: Some(edge(1)),
+                when_taken_block: b2,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(2)),
+                when_fallthrough_block: b1,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: Arc::from([]),
+                decoded_effects: Arc::new(empty_effects()),
+            },
+        ))),
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(),
+        control: FunctionFragmentControlProvenance::None,
+    };
+    let tail_call = FunctionFragmentInstructionSpan {
+        instruction: SelectedInstructionId(3),
+        alternative: MachineAlternativeKey {
+            family: MachineAlternativeFamily::Load64,
+            variant: 0,
+        },
+        offset: 0,
+        bytes: (0x1400_0000_u32.to_le_bytes().to_vec()).into(), // b target
+        branch: None,
+        internal_machine_fixup: None,
+        normalized_foreign_call_fixup: None,
+        image_address_fixup: None,
+        provenance: empty_provenance(),
+        control: FunctionFragmentControlProvenance::TailCall {
+            target: SelectedCallTarget::Machine(machine(99)),
+            owner: CallSiteOwner::Operation(op(3)),
+            psi_return_edge: edge(9),
+        },
+    };
+
+    let mut fragment = build_fragment(
+        m,
+        vec![
+            (b0, vec![cbz_b0]),
+            (b1, vec![aarch64_trap_row(2, 0)]),
+            (b2, vec![tail_call]),
+        ],
+    );
+    // Lay the epilogue (`ldp x29, x30, [sp], #16`) out ahead of the tail call.
+    let epilogue_bytes = 0xa8c1_7bfd_u32.to_le_bytes();
+    let epilogue_offset = fragment.blocks[2].offset;
+    let epilogue_start = epilogue_offset as usize;
+    fragment
+        .bytes
+        .splice(epilogue_start..epilogue_start, epilogue_bytes);
+    fragment.byte_count += 4;
+    fragment.blocks[2].byte_count += 4;
+    fragment.blocks[2].instructions[0].offset += 4;
+    let mut epilogues = vec![FunctionAppliedFrameEpilogue {
+        block: b2,
+        return_instruction: SelectedInstructionId(3),
+        psi_return_edge: edge(9),
+        function_offset: epilogue_offset,
+        byte_count: 4,
+    }];
+    let controls = make_control_index(vec![(SelectedInstructionId(1), aarch64_cbz_alternatives())]);
+
+    reorder_function_fragment(
+        &mut fragment,
+        &mut epilogues,
+        Architecture::Aarch64,
+        &controls,
+        &PgoProfile::empty(),
+    )
+    .unwrap();
+
+    let order: Vec<SelectedBlockId> = fragment.blocks.iter().map(|block| block.block).collect();
+    assert_eq!(order, vec![b0, b2, b1]);
+    assert_eq!(epilogues.len(), 1);
+    let moved = &fragment.blocks[1];
+    assert_eq!(epilogues[0].block, b2);
+    assert_eq!(epilogues[0].function_offset, moved.offset);
+    let moved_start = moved.offset as usize;
+    assert_eq!(
+        &fragment.bytes[moved_start..moved_start + 4],
+        &epilogue_bytes
+    );
+    assert_eq!(moved.instructions[0].offset, moved.offset + 4);
+}

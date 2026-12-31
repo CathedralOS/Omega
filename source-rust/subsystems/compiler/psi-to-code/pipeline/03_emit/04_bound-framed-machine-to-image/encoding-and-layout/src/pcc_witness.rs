@@ -170,6 +170,9 @@ impl ActiveHomeRun {
 #[derive(Default)]
 pub(crate) struct PccWitnessScratch {
     raw_spans: Vec<OpSpan>,
+    op_spans: Vec<OpSpan>,
+    homes: Vec<HomeEntry>,
+    obligations: Vec<ObligationEntry>,
     occurrences: Vec<OperandOccurrence>,
     eligible: Vec<EligibleSlot>,
     block_inlined: Vec<u8>,
@@ -180,7 +183,9 @@ pub(crate) struct PccWitnessScratch {
 }
 impl PccWitnessScratch {
     pub(crate) fn buffer_bytes(&self) -> usize {
-        self.raw_spans.capacity() * size_of::<OpSpan>()
+        (self.raw_spans.capacity() + self.op_spans.capacity()) * size_of::<OpSpan>()
+            + self.homes.capacity() * size_of::<HomeEntry>()
+            + self.obligations.capacity() * size_of::<ObligationEntry>()
             + self.occurrences.capacity() * size_of::<OperandOccurrence>()
             + self.eligible.capacity() * size_of::<EligibleSlot>()
             + self.block_inlined.capacity() * size_of::<u8>()
@@ -595,8 +600,10 @@ fn capture_function_witness_impl(
     let lazy_mach_insn_map = &mut scratch.lazy_mach_insn_map;
     let lazy_sel_insn_map = &mut scratch.lazy_sel_insn_map;
 
-    let mut homes: Vec<HomeEntry> = Vec::new();
-    let mut obligations: Vec<ObligationEntry> = Vec::new();
+    let homes = &mut scratch.homes;
+    homes.clear();
+    let obligations = &mut scratch.obligations;
+    obligations.clear();
 
     for block in &fragment.blocks {
         if let Some(capture) = placement.as_deref_mut() {
@@ -939,7 +946,7 @@ fn capture_function_witness_impl(
                 span_offset,
                 first_obl,
                 psi_op_id,
-                &mut obligations,
+                obligations,
             )
             .map_err(|position| {
                 crate::FunctionTextLayoutError::InvalidX86Instruction {
@@ -1006,7 +1013,9 @@ fn capture_function_witness_impl(
     if !raw_spans.is_sorted_by_key(|span| (span.code_offset, span.code_len)) {
         raw_spans.sort_unstable_by_key(|span| (span.code_offset, span.code_len));
     }
-    let mut op_spans = Vec::with_capacity(raw_spans.len());
+    let op_spans = &mut scratch.op_spans;
+    op_spans.clear();
+    op_spans.reserve(raw_spans.len());
     let mut cursor = 0u32;
     for &span in raw_spans.iter() {
         if span.code_offset > cursor {
@@ -1175,9 +1184,9 @@ fn capture_function_witness_impl(
         callee_saved_gpr_mask,
         callee_saved_vec_mask,
         function_flags,
-        op_spans: Arc::from(op_spans),
-        homes: Arc::from(homes),
-        obligations: Arc::from(obligations),
+        op_spans: Arc::from(op_spans.as_slice()),
+        homes: Arc::from(homes.as_slice()),
+        obligations: Arc::from(obligations.as_slice()),
     })
 }
 
@@ -1185,7 +1194,20 @@ fn capture_function_witness_impl(
 /// of a trap or its guard. Walk the final instruction boundaries only in
 /// spans that could contain UD2. The verifier decodes the placed text independently.
 fn visit_x86_traps(bytes: &[u8], mut record: impl FnMut(usize, bool)) -> Result<(), usize> {
-    if !bytes.windows(2).any(|pair| pair == [0x0f, 0x0b]) {
+    if bytes.len() < 2 {
+        return Ok(());
+    }
+    let mut has_ud2_bytes = false;
+    let last_pair_start = bytes.len() - 1;
+    let mut scan = 0usize;
+    while scan < last_pair_start {
+        if bytes[scan] == 0x0f && bytes[scan + 1] == 0x0b {
+            has_ud2_bytes = true;
+            break;
+        }
+        scan += 1;
+    }
+    if !has_ud2_bytes {
         return Ok(());
     }
 
@@ -1250,21 +1272,16 @@ fn collect_span_traps(
     match architecture {
         Architecture::X86_64 => visit_x86_traps(bytes, record)?,
         Architecture::Aarch64 => {
-            let mut word_offset = 0usize;
-            while word_offset + 4 <= bytes.len() {
-                let word = u32::from_le_bytes([
-                    bytes[word_offset],
-                    bytes[word_offset + 1],
-                    bytes[word_offset + 2],
-                    bytes[word_offset + 3],
-                ]);
+            let (chunks, _) = bytes.as_chunks::<4>();
+            for (word_index, chunk) in chunks.iter().enumerate() {
+                let word = u32::from_le_bytes(*chunk);
                 if (word & 0xffe0_001f) == 0xd420_0000 {
+                    let word_offset = word_index * 4;
                     record(
                         word_offset,
                         aarch64_trap_is_branch_guarded(bytes, word_offset),
                     );
                 }
-                word_offset += 4;
             }
         }
         Architecture::Alpha

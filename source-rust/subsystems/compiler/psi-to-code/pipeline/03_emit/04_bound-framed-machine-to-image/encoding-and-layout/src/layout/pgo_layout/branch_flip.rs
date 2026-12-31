@@ -162,6 +162,77 @@ pub(crate) const fn family_for_predicate(predicate: Predicate) -> Family {
     }
 }
 
+#[inline]
+fn can_invert_branch_alternative(
+    architecture: Architecture,
+    alt: &EncodedBranchAlternative,
+) -> bool {
+    let bytes = alt.bytes.as_slice();
+    match (architecture, alt.field) {
+        (Architecture::X86_64, BranchDisplacementField::Relative8) => {
+            bytes.len() == 2 && (0x70..=0x7f).contains(&bytes[0])
+        }
+        (Architecture::X86_64, BranchDisplacementField::Relative32) => {
+            bytes.len() == 6 && bytes[0] == 0x0f && (0x80..=0x8f).contains(&bytes[1])
+        }
+        (Architecture::Aarch64, BranchDisplacementField::Aarch64Conditional19) => {
+            bytes.len() == 4
+                && invert_aarch64_cond_word(u32::from_le_bytes([
+                    bytes[0], bytes[1], bytes[2], bytes[3],
+                ]))
+                .is_some()
+        }
+        (Architecture::Aarch64, BranchDisplacementField::Aarch64Branch26) => {
+            bytes.len() == 8
+                && invert_aarch64_cond_word(u32::from_le_bytes([
+                    bytes[0], bytes[1], bytes[2], bytes[3],
+                ]))
+                .is_some()
+        }
+        (
+            Architecture::X86_64
+            | Architecture::Aarch64
+            | Architecture::Riscv64
+            | Architecture::Alpha
+            | Architecture::Wasm32
+            | Architecture::Wasm64,
+            _,
+        ) => false,
+    }
+}
+
+/// Zero-allocation check matching `invert_control_alternatives(...).and_then(|inv| inv.matching(...)).is_some()`.
+pub(crate) fn can_invert_matching_control_alternative(
+    architecture: Architecture,
+    original: &EncodedControlAlternatives,
+    flipped_predicate: Predicate,
+    mut current_alt: selected_instructions::MachineAlternativeKey,
+    byte_len: usize,
+) -> bool {
+    if !can_invert_branch_alternative(architecture, &original.baseline) {
+        return false;
+    }
+    if let Some(widened) = &original.widened
+        && !can_invert_branch_alternative(architecture, widened)
+    {
+        return false;
+    }
+    if let Some(shortened) = &original.shortened
+        && !can_invert_branch_alternative(architecture, shortened)
+    {
+        return false;
+    }
+    current_alt.family = family_for_predicate(flipped_predicate);
+    let matches_flipped = |alt: &EncodedBranchAlternative| {
+        let mut alt_key = alt.alternative;
+        alt_key.family = current_alt.family;
+        alt_key == current_alt && alt.bytes.len() == byte_len
+    };
+    matches_flipped(&original.baseline)
+        || original.widened.as_ref().is_some_and(matches_flipped)
+        || original.shortened.as_ref().is_some_and(matches_flipped)
+}
+
 pub(crate) fn invert_control_alternatives(
     architecture: Architecture,
     original: &EncodedControlAlternatives,

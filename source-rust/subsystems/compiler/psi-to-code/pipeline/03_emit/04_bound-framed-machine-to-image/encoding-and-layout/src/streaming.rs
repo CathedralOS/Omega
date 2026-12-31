@@ -62,8 +62,10 @@ use crate::encoding::body::frame_protocol::{
     append_steps as append_protocol_steps, encode_body_bindings, encode_single_frame_protocol,
 };
 use crate::exit_contract::{StreamedExitCheckContext, check_streamed_function_exits};
-use crate::fragment_emission::emit_function_from_selected;
-use crate::frame_application::{FrameWriter, branch_origins, patch_branches};
+use crate::fragment_emission::{emit_function_from_selected, emit_function_from_selected_taking};
+use crate::frame_application::{
+    BranchPatchScratch, FrameWriter, branch_origins, patch_branches_with_scratch,
+};
 use crate::jump_threading::{self, Destination as JumpDestination};
 use crate::ordinary::{BranchEffectsInternTable, BranchReadsInternTable, OrdinaryOrderScratch};
 use crate::pcc_witness::{
@@ -173,6 +175,7 @@ pub struct EmissionWorkerScratch {
     pgo_scratch: PgoScratch,
     post_alloc_scratch: PostAllocScratch,
     peephole_rewritten: Vec<bool>,
+    branch_patch_scratch: BranchPatchScratch,
     pcc_scratch: PccWitnessScratch,
     layout_blocks: LayoutBlocks,
     fragment_blocks: FragmentBlocks,
@@ -221,6 +224,9 @@ impl EmissionWorkerScratch {
         if self.pgo_scratch.retained_bytes() > limit {
             self.pgo_scratch = Default::default();
         }
+        if self.branch_patch_scratch.buffer_bytes() > limit {
+            self.branch_patch_scratch = Default::default();
+        }
         if self.pcc_scratch.buffer_bytes() > limit {
             self.pcc_scratch = Default::default();
         }
@@ -240,6 +246,7 @@ impl EmissionWorkerScratch {
             pgo_scratch: PgoScratch::default(),
             post_alloc_scratch: PostAllocScratch::default(),
             peephole_rewritten: Vec::new(),
+            branch_patch_scratch: BranchPatchScratch::default(),
             pcc_scratch: PccWitnessScratch::default(),
             layout_blocks: Vec::new(),
             fragment_blocks: Vec::new(),
@@ -635,12 +642,21 @@ impl PreparedEmissionSession {
             &encoded_protocol.epilogue,
         )
         .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
-        let (mut fragment, mut applied_frame) = emit_function_from_selected(
-            selected,
-            &resolved,
-            std::mem::take(&mut scratch.fragment_blocks),
-            writer,
-        )
+        let (mut fragment, mut applied_frame) = if self.retain_readback {
+            emit_function_from_selected(
+                selected,
+                &resolved,
+                std::mem::take(&mut scratch.fragment_blocks),
+                writer,
+            )
+        } else {
+            emit_function_from_selected_taking(
+                selected,
+                &mut resolved,
+                std::mem::take(&mut scratch.fragment_blocks),
+                writer,
+            )
+        }
         .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
 
         let mut resolved_controls = if self.run_pgo_layout && !is_checked_assembly {
@@ -694,11 +710,12 @@ impl PreparedEmissionSession {
         let captured_branch_origins = self
             .check_installed_branches
             .then(|| branch_origins(&fragment, &resolved_controls));
-        let patched = patch_branches(
+        let patched = patch_branches_with_scratch(
             &mut fragment,
             &mut applied_frame.epilogues,
             self.target.architecture,
             &resolved_controls,
+            &mut scratch.branch_patch_scratch,
         )
         .map_err(|error| Ok(StreamedEmissionError::Layout(error.into())))?;
 

@@ -478,8 +478,11 @@ fn admit_realization<'execution>(
     admission: &provider_realization::abstract_lowering::NativeAdmissionRequest<'_, 'execution>,
 ) -> Result<AdmittedRealization<'execution>, Vec<Diagnostic>> {
     let rebound_analyses = shared_analyses.and_then(|carried| {
-        terminal_semantics::ModuleAnalyses::from_reusable(artifact.semantic_module(), carried, &[])
-            .ok()
+        terminal_semantics::ModuleAnalyses::from_reusable_immutable(
+            artifact.semantic_module(),
+            carried,
+        )
+        .ok()
     });
     let admitted = provider_realization::abstract_lowering::lower(
         provider_realization::abstract_lowering::NativeRealizationAdmissionWithAnalyses {

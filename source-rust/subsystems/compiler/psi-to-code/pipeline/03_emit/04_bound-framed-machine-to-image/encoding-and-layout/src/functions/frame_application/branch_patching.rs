@@ -132,116 +132,55 @@ pub(super) fn x86_64_loop_header_blocks(
     function: &FunctionFragment,
     architecture: Architecture,
 ) -> LoopHeaderSet {
-    let block_count = function.blocks.len();
-    let mut headers = LoopHeaderSet::new(block_count);
-    if architecture != Architecture::X86_64 || block_count <= 1 {
-        return headers;
+    let mut scratch = BranchPatchScratch::default();
+    collect_branches_and_loop_headers(
+        function,
+        architecture,
+        function.blocks.is_sorted_by_key(|block| block.block),
+        &mut scratch.block_id_table,
+        &mut scratch.guards,
+        &mut scratch.branch_sites,
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct BranchPatchScratch {
+    block_offsets: Vec<(SelectedBlockId, u64)>,
+    block_id_table: Vec<(SelectedBlockId, usize)>,
+    guards: Vec<usize>,
+    branch_sites: Vec<(usize, usize)>,
+}
+
+impl BranchPatchScratch {
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.block_offsets.capacity() * size_of::<(SelectedBlockId, u64)>()
+            + self.block_id_table.capacity() * size_of::<(SelectedBlockId, usize)>()
+            + self.guards.capacity() * size_of::<usize>()
+            + self.branch_sites.capacity() * size_of::<(usize, usize)>()
     }
-    enum BlockIndex<'a> {
-        Identity,
-        DirectSorted(&'a [machine_code::FunctionFragmentBlockSpan]),
-        Sorted(Vec<(SelectedBlockId, usize)>),
-    }
-    let block_index = if function
-        .blocks
-        .iter()
-        .enumerate()
-        .all(|(block_pos, block)| block.block.0 as usize == block_pos)
-    {
-        BlockIndex::Identity
-    } else if function.blocks.is_sorted_by_key(|block| block.block) {
-        BlockIndex::DirectSorted(&function.blocks)
-    } else {
-        let mut table: Vec<(SelectedBlockId, usize)> = function
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(block_pos, block)| (block.block, block_pos))
-            .collect();
-        table.sort_unstable_by_key(|&(id, _)| id);
-        BlockIndex::Sorted(table)
-    };
-    // A forward guard can skip over a join to an out-of-line arm. Its
-    // jump back to the join is not a loop backedge. Track the guard and
-    // arm entry across adjacent elided jumps, without using block IDs as
-    // physical positions or allocating for straight-line functions.
-    let mut guards: Vec<usize> = Vec::new();
-    let mut arm = None;
-    for (source_index, block) in function.blocks.iter().enumerate() {
-        if let Some(&guard) = guards.get(source_index)
-            && guard < source_index
-        {
-            arm = Some((guard, source_index));
-        }
-        for row in &block.instructions {
-            let Some(branch) = row.branch.as_deref() else {
-                continue;
-            };
-            let target = match branch {
-                ResolvedBranchEvidence::Jump(jump) => jump.target_block,
-                ResolvedBranchEvidence::Conditional(cond) => cond.when_taken_block,
-            };
-            let destination_index = match &block_index {
-                BlockIndex::Identity => {
-                    let candidate = target.0 as usize;
-                    (candidate < block_count).then_some(candidate)
-                }
-                BlockIndex::DirectSorted(blocks) => {
-                    let candidate = target.0 as usize;
-                    if blocks
-                        .get(candidate)
-                        .is_some_and(|block| block.block == target)
-                    {
-                        Some(candidate)
-                    } else {
-                        blocks
-                            .binary_search_by_key(&target, |block| block.block)
-                            .ok()
-                    }
-                }
-                BlockIndex::Sorted(id_to_idx) => id_to_idx
-                    .binary_search_by_key(&target, |&(block_id, _)| block_id)
-                    .ok()
-                    .map(|position| id_to_idx[position].1),
-            };
-            let Some(destination_index) = destination_index else {
-                continue;
-            };
-            if destination_index > source_index + 1
-                && matches!(branch, ResolvedBranchEvidence::Conditional(_))
-            {
-                if guards.is_empty() {
-                    guards.resize(block_count, usize::MAX);
-                }
-                guards[destination_index] = guards[destination_index].min(source_index);
-            } else if destination_index > 0 && destination_index <= source_index {
-                let rejoin = arm.is_some_and(|(guard, entry)| {
-                    guard < destination_index && destination_index < entry
-                });
-                if !rejoin {
-                    headers.set(destination_index);
-                }
-            }
-        }
-        if !block.instructions.last().is_some_and(|row| {
-            row.bytes.is_empty()
-                && matches!(row.branch.as_deref(), Some(ResolvedBranchEvidence::Jump(_)))
-        }) {
-            arm = None;
-        }
-    }
-    headers
 }
 
 pub(crate) struct PatchedSpans {
     pub(crate) monotonic: bool,
     pub(crate) foreign_calls: bool,
 }
+
 pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls<'_>,
+) -> Result<PatchedSpans, FunctionFragmentFrameApplicationError> {
+    let mut scratch = BranchPatchScratch::default();
+    patch_branches_with_scratch(function, epilogues, architecture, controls, &mut scratch)
+}
+
+pub(crate) fn patch_branches_with_scratch(
+    function: &mut FunctionFragment,
+    epilogues: &mut [FunctionAppliedFrameEpilogue],
+    architecture: Architecture,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
+    scratch: &mut BranchPatchScratch,
 ) -> Result<PatchedSpans, FunctionFragmentFrameApplicationError> {
     enum BranchTargets {
         Jump(SelectedBlockId),
@@ -251,13 +190,19 @@ pub(crate) fn patch_branches(
         },
     }
 
-    let loop_headers = x86_64_loop_header_blocks(function, architecture);
     let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
-    let mut block_offsets = if blocks_sorted {
-        Vec::new()
-    } else {
-        Vec::with_capacity(function.blocks.len())
-    };
+    // Collect all `(block_index, row_index)` branch rows AND x86-64 loop headers in ONE scan
+    // using recycled scratch buffers so `widen_out_of_range_branches` never re-scans non-branch rows.
+    let loop_headers = collect_branches_and_loop_headers(
+        function,
+        architecture,
+        blocks_sorted,
+        &mut scratch.block_id_table,
+        &mut scratch.guards,
+        &mut scratch.branch_sites,
+    );
+    let block_offsets = &mut scratch.block_offsets;
+    block_offsets.clear();
     // When blocks are unsorted, `widen_out_of_range_branches` populates
     // `block_offsets` for the final layout on its terminating pass.
     widen_out_of_range_branches(
@@ -267,7 +212,8 @@ pub(crate) fn patch_branches(
         controls,
         &loop_headers,
         blocks_sorted,
-        &mut block_offsets,
+        block_offsets,
+        &scratch.branch_sites,
     )?;
     let mut summary = PatchedSpans {
         monotonic: true,
@@ -298,7 +244,7 @@ pub(crate) fn patch_branches(
             let lookup_offsets = if blocks_sorted {
                 BlockOffsets::Direct(&function.blocks)
             } else {
-                BlockOffsets::Sorted(&block_offsets)
+                BlockOffsets::Sorted(block_offsets)
             };
             let resolved_offsets = match targets {
                 BranchTargets::Jump(target_block) => {
@@ -485,9 +431,134 @@ fn checked_delta(
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)
 }
 
+/// Record every branch row as `(block_index, row_index)` and, on x86-64, select loop-header
+/// alignment candidates: internal blocks (`index > 0`) targeted by a backward branch
+/// (`target_index <= source_index`). One pass serves both, so widening revisits only branch rows.
+fn collect_branches_and_loop_headers(
+    function: &FunctionFragment,
+    architecture: Architecture,
+    blocks_sorted: bool,
+    block_id_table: &mut Vec<(SelectedBlockId, usize)>,
+    guards: &mut Vec<usize>,
+    branch_sites: &mut Vec<(usize, usize)>,
+) -> LoopHeaderSet {
+    let block_count = function.blocks.len();
+    let mut headers = LoopHeaderSet::new(block_count);
+    branch_sites.clear();
+    let find_loops = architecture == Architecture::X86_64 && block_count > 1;
+    if !find_loops {
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            for (row_index, row) in block.instructions.iter().enumerate() {
+                if row.branch.is_some() {
+                    branch_sites.push((block_index, row_index));
+                }
+            }
+        }
+        return headers;
+    }
+    enum BlockIndex<'a> {
+        Identity,
+        DirectSorted(&'a [machine_code::FunctionFragmentBlockSpan]),
+        Sorted(&'a [(SelectedBlockId, usize)]),
+    }
+    block_id_table.clear();
+    let block_index = if function
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(block_pos, block)| block.block.0 as usize == block_pos)
+    {
+        BlockIndex::Identity
+    } else if blocks_sorted {
+        BlockIndex::DirectSorted(&function.blocks)
+    } else {
+        block_id_table.extend(
+            function
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(block_pos, block)| (block.block, block_pos)),
+        );
+        block_id_table.sort_unstable_by_key(|&(id, _)| id);
+        BlockIndex::Sorted(block_id_table)
+    };
+    // A forward guard can skip over a join to an out-of-line arm. Its
+    // jump back to the join is not a loop backedge. Track the guard and
+    // arm entry across adjacent elided jumps, without using block IDs as
+    // physical positions or allocating for straight-line functions.
+    guards.clear();
+    let mut arm = None;
+    for (source_index, block) in function.blocks.iter().enumerate() {
+        if let Some(&guard) = guards.get(source_index)
+            && guard < source_index
+        {
+            arm = Some((guard, source_index));
+        }
+        for (row_index, row) in block.instructions.iter().enumerate() {
+            let Some(branch) = row.branch.as_deref() else {
+                continue;
+            };
+            branch_sites.push((source_index, row_index));
+            let target = match branch {
+                ResolvedBranchEvidence::Jump(jump) => jump.target_block,
+                ResolvedBranchEvidence::Conditional(cond) => cond.when_taken_block,
+            };
+            let destination_index = match block_index {
+                BlockIndex::Identity => {
+                    let candidate = target.0 as usize;
+                    (candidate < block_count).then_some(candidate)
+                }
+                BlockIndex::DirectSorted(blocks) => {
+                    let candidate = target.0 as usize;
+                    if blocks
+                        .get(candidate)
+                        .is_some_and(|block| block.block == target)
+                    {
+                        Some(candidate)
+                    } else {
+                        blocks
+                            .binary_search_by_key(&target, |block| block.block)
+                            .ok()
+                    }
+                }
+                BlockIndex::Sorted(id_to_idx) => id_to_idx
+                    .binary_search_by_key(&target, |&(block_id, _)| block_id)
+                    .ok()
+                    .map(|position| id_to_idx[position].1),
+            };
+            let Some(destination_index) = destination_index else {
+                continue;
+            };
+            if destination_index > source_index + 1
+                && matches!(branch, ResolvedBranchEvidence::Conditional(_))
+            {
+                if guards.is_empty() {
+                    guards.resize(block_count, usize::MAX);
+                }
+                guards[destination_index] = guards[destination_index].min(source_index);
+            } else if destination_index > 0 && destination_index <= source_index {
+                let rejoin = arm.is_some_and(|(guard, entry)| {
+                    guard < destination_index && destination_index < entry
+                });
+                if !rejoin {
+                    headers.set(destination_index);
+                }
+            }
+        }
+        if !block.instructions.last().is_some_and(|row| {
+            row.bytes.is_empty()
+                && matches!(row.branch.as_deref(), Some(ResolvedBranchEvidence::Jump(_)))
+        }) {
+            arm = None;
+        }
+    }
+    headers
+}
+
 // Widening a short branch or inserting 16-byte x86-64 loop-header NOP padding
 // shifts downstream offsets, which can push another branch out of reach; we
 // iterate until a pass produces no new widenings.
+#[allow(clippy::too_many_arguments)]
 fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
@@ -496,14 +567,28 @@ fn widen_out_of_range_branches(
     loop_headers: &LoopHeaderSet,
     blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
+    branch_sites: &[(usize, usize)],
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let align_loops = architecture == Architecture::X86_64 && loop_headers.has_any();
+    if branch_sites.is_empty() && !align_loops {
+        if !blocks_sorted {
+            fill_block_offsets(function, block_offsets);
+        }
+        return Ok(());
+    }
     let mut rows = Vec::new();
     loop {
         if align_loops {
             rebuild_with_x86_64_loop_alignment(function, epilogues, loop_headers)?;
         }
-        out_of_reach_short_rows(function, controls, blocks_sorted, block_offsets, &mut rows)?;
+        out_of_reach_short_rows(
+            function,
+            controls,
+            blocks_sorted,
+            block_offsets,
+            branch_sites,
+            &mut rows,
+        )?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -599,6 +684,7 @@ fn out_of_reach_short_rows<'forms>(
     controls: &'forms crate::pgo_layout::ResolvedControls<'_>,
     blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
+    branch_sites: &[(usize, usize)],
     rows: &mut Vec<BranchWidening<'forms>>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !blocks_sorted {
@@ -610,28 +696,27 @@ fn out_of_reach_short_rows<'forms>(
         BlockOffsets::Sorted(block_offsets)
     };
     rows.clear();
-    for (block_index, block) in function.blocks.iter().enumerate() {
-        for (row_index, row) in block.instructions.iter().enumerate() {
-            let Some(ResolvedBranchEvidence::Conditional(branch)) = row.branch.as_deref() else {
-                continue;
-            };
-            let target = lookup_offsets.lookup(branch.when_taken_block).ok_or(
-                FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
-            )?;
-            if let Some(form) = required_widening(
-                controls,
-                row.instruction,
-                row.alternative,
-                row.bytes.len(),
-                row.offset,
-                target,
-            )? {
-                rows.push(BranchWidening {
-                    block: block_index,
-                    row: row_index,
-                    form,
-                });
-            }
+    for &(block_index, row_index) in branch_sites {
+        let row = &function.blocks[block_index].instructions[row_index];
+        let Some(ResolvedBranchEvidence::Conditional(branch)) = row.branch.as_deref() else {
+            continue;
+        };
+        let target = lookup_offsets.lookup(branch.when_taken_block).ok_or(
+            FunctionFragmentFrameApplicationError::MissingTargetBlock(branch.when_taken_block),
+        )?;
+        if let Some(form) = required_widening(
+            controls,
+            row.instruction,
+            row.alternative,
+            row.bytes.len(),
+            row.offset,
+            target,
+        )? {
+            rows.push(BranchWidening {
+                block: block_index,
+                row: row_index,
+                form,
+            });
         }
     }
     Ok(())

@@ -2512,18 +2512,16 @@ pub(in super::super) fn compile_product_for_extent_target(
                         .collect()
                 };
             if retain_reaches
-                && let Some(mut analyses) = inputs.reusable_analyses.take()
+                && let Some(analyses) = inputs.reusable_analyses.take()
                 && let Some(reach) = settled_reaches.iter().find(|reach| {
                     source
                         .product
                         .realization_targets
                         .contains(&reach.target.as_ref())
                 })
+                && let Ok(mut slot) = reach.analyses.lock()
             {
-                analyses.evict_descriptor_rows();
-                if let Ok(mut slot) = reach.analyses.lock() {
-                    *slot = Some(analyses);
-                }
+                *slot = Some(analyses);
             }
             admissions
         }

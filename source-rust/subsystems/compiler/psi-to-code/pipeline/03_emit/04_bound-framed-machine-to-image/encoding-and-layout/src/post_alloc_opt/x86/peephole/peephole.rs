@@ -86,6 +86,8 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     const OP_AND: u32 = 1 << 4;
     const OP_ZERO_IMM: u32 = 1 << 5;
     const OP_MEM_LOAD: u32 = 1 << 6;
+    const OP_LEA: u32 = 1 << 7;
+    const OP_EXT: u32 = 1 << 8;
 
     let record_op_bits = |ops: &mut u32, bytes: &[u8]| {
         if bytes.is_empty() {
@@ -105,6 +107,12 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
         }
         if first == 0x8b || second == 0x8b {
             *ops |= OP_MEM_LOAD;
+        }
+        if first == 0x8d || second == 0x8d {
+            *ops |= OP_LEA;
+        }
+        if first == 0x0f || second == 0x0f {
+            *ops |= OP_EXT;
         }
         if matches!(first, 0x21 | 0x23 | 0x81 | 0x83) || matches!(second, 0x21 | 0x23 | 0x81 | 0x83)
         {
@@ -354,7 +362,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     // Pass 1b2: Forward `mov %rA, %rB` copy-folding when `%rB` is dead afterward
     // (`mov %rB, %rC`, `mov %rB, mem`, or `cmp`/`test`/`add`/`sub`/`and`/`or`/`xor`
     // reading `%rB` as a non-modified operand).
-    if (region_ops & OP_MOV_REG) != 0 {
+    if len >= 2 && (region_ops & OP_MOV_REG) != 0 {
         let mut pass_changed = false;
         let mut index = 0;
         while index < len {
@@ -486,7 +494,12 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             }
             continue;
         }
-        if let Some((destination, value)) = match_mov_imm_to_gpr(&region[index].bytes) {
+        let first_byte = region[index].bytes[0];
+        let byte_len = region[index].bytes.len();
+        if matches!(first_byte, 0xb8..=0xbf | 0x41 | 0x48 | 0x49)
+            && matches!(byte_len, 5 | 6 | 7 | 10)
+            && let Some((destination, value)) = match_mov_imm_to_gpr(&region[index].bytes)
+        {
             if known_imm[usize::from(destination)] == Some(value) {
                 region[index].bytes.clear();
                 changed = true;
@@ -512,7 +525,10 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             known_imm[usize::from(destination)] = Some(value);
             continue;
         }
-        if let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes) {
+        if byte_len == 3
+            && (first_byte & 0xfa) == 0x48
+            && let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes)
+        {
             let dead = if source == destination {
                 true
             } else if destination != 4 {
@@ -537,13 +553,16 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             known_imm[usize::from(destination)] = known_imm[usize::from(source)];
             continue;
         }
-        if let Some(destination) = match_xor_r32_self(&region[index].bytes) {
+        if matches!(first_byte, 0x31 | 0x33 | 0x45)
+            && let Some(destination) = match_xor_r32_self(&region[index].bytes)
+        {
             known_imm[usize::from(destination)] = Some(0);
             continue;
         }
         // Dead stack-frame GPR load `mov off(%rsp), %r` (cannot fault, does not
         // modify RFLAGS): delete when `%r` is overwritten before any read.
-        if let Some(load) = match_mov_mem_to_gpr(&region[index].bytes)
+        if (first_byte == 0x8b || region[index].bytes.get(1) == Some(&0x8b))
+            && let Some(load) = match_mov_mem_to_gpr(&region[index].bytes)
             && load.dst != 4
             && load.addr.gpr_reads() == (1u16 << 4)
             && query_gpr_dead_after(
@@ -561,20 +580,22 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             pass_changed = true;
             continue;
         }
-        // Dead stack-frame VEX vector load `vmovups/vmovdqu off(%rsp), %vec`.
-        if let Some(vload) = match_vex_vec_load(&region[index].bytes)
-            && vload.addr.gpr_reads() == (1u16 << 4)
-            && is_vec_dead_from(region, index + 1, vload.dst)
-        {
-            region[index].bytes.clear();
-            changed = true;
-            pass_changed = true;
-            continue;
-        }
-        if region[index].bytes.as_slice() == [0xc5, 0xf8, 0x77]
-            || decode_vex_simd_gpr_reads(&region[index].bytes).is_some()
-        {
-            continue;
+        if matches!(first_byte, 0xc4 | 0xc5 | 0x62) {
+            // Dead stack-frame VEX vector load `vmovups/vmovdqu off(%rsp), %vec`.
+            if let Some(vload) = match_vex_vec_load(&region[index].bytes)
+                && vload.addr.gpr_reads() == (1u16 << 4)
+                && is_vec_dead_from(region, index + 1, vload.dst)
+            {
+                region[index].bytes.clear();
+                changed = true;
+                pass_changed = true;
+                continue;
+            }
+            if region[index].bytes.as_slice() == [0xc5, 0xf8, 0x77]
+                || decode_vex_simd_gpr_reads(&region[index].bytes).is_some()
+            {
+                continue;
+            }
         }
         let decoded = decode_x86_64(&region[index].bytes);
         if decoded.is_barrier {
@@ -673,6 +694,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
                 )
             {
                 lea.write_into(&mut region[index].bytes);
+                region_ops |= OP_LEA;
                 changed = true;
                 pass_changed = true;
                 index += 1;
@@ -695,6 +717,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             {
                 region[index].bytes.clear();
                 lea_bytes.write_into(&mut region[next_index].bytes);
+                region_ops |= OP_LEA;
                 changed = true;
                 pass_changed = true;
                 index = next_index + 1;
@@ -708,20 +731,22 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     }
 
     // Pass 2: expose frame operands before forwarding and folding extensions.
-    if fold_scalar_operands(
-        region,
-        flags_dead_at_end,
-        live_gpr_at_end,
-        live_after,
-        &mut liveness_valid,
-    ) {
+    if (region_ops & (OP_LEA | OP_MEM_LOAD | OP_MOV_REG | OP_MOVSLQ | OP_EXT)) != 0
+        && fold_scalar_operands(
+            region,
+            flags_dead_at_end,
+            live_gpr_at_end,
+            live_after,
+            &mut liveness_valid,
+        )
+    {
         region_ops |= OP_VEX | OP_MEM_LOAD;
         changed = true;
         liveness_valid = false;
     }
 
     // Pass 3 (Rule B): `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...`.
-    if (region_ops & OP_VEX) != 0 {
+    if len >= 2 && (region_ops & OP_VEX) != 0 {
         let mut pass_changed = false;
         let mut index = 0;
         while index < len {
@@ -747,7 +772,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
         }
     }
 
-    if (region_ops & OP_MOVSLQ) != 0 {
+    if len >= 2 && (region_ops & OP_MOVSLQ) != 0 {
         changed |= fold_movslq_pair_cmp(
             region,
             flags_dead_at_end,
@@ -759,7 +784,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
     }
 
     // Rule C: regions stop at block entries. Skip only deleted instructions.
-    if (region_ops & OP_MEM_LOAD) != 0 {
+    if len >= 2 && (region_ops & OP_MEM_LOAD) != 0 {
         let rule_c_live_after = if len >= LIVENESS_TABLE_MIN_LEN {
             ensure_region_liveness(
                 region,

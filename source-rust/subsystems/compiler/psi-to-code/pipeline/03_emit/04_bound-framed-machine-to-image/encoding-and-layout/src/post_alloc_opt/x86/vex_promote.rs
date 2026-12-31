@@ -45,13 +45,24 @@ pub(in crate::post_alloc_opt) fn promote_legacy_sse_to_vex(
     let (block_has_avx, block_has_avx2) = if deployment_has_avx2 {
         (vec![true; block_count], vec![true; block_count])
     } else {
+        if !deployment_has_avx {
+            let has_any_vex = fragment.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    matches!(row.bytes.first(), Some(0x62 | 0xc4 | 0xc5))
+                        && classify_vex_vector_prefix(&row.bytes).0
+                })
+            });
+            if !has_any_vex {
+                return false;
+            }
+        }
         let mut local_avx = vec![false; block_count];
         let mut local_avx2 = vec![false; block_count];
         let mut any_local_avx = false;
         let mut any_local_avx2 = false;
         for (block_index, block) in fragment.blocks.iter().enumerate() {
             for row in &block.instructions {
-                if row.bytes.is_empty() {
+                if !matches!(row.bytes.first(), Some(0x62 | 0xc4 | 0xc5)) {
                     continue;
                 }
                 let (is_avx, is_avx2) = classify_vex_vector_prefix(&row.bytes);
