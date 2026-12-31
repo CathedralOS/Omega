@@ -1033,10 +1033,18 @@ fn encode_laid_out_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineI
                     )?;
                 }
             }
-            AuthoredFieldStorage::Fragmented(_) => {
-                return Err(format!(
-                    "exported data `{export_path}` bit-fragmented field at position {field_position} is not yet supported in side-table export encoding"
-                ));
+            AuthoredFieldStorage::Fragmented(fragments) => {
+                encode_fragmented_field_value(
+                    context,
+                    layout,
+                    schema_field,
+                    field_position,
+                    field_type_raw,
+                    fragments,
+                    field_value,
+                    base_offset,
+                    bytes,
+                )?;
             }
         }
     }
@@ -1185,5 +1193,581 @@ fn encode_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>
         other => Err(format!(
             "exported data `{export_path}` unsupported evaluated field value: {other:?}"
         )),
+    }
+}
+
+fn unwrap_scalar_carrier_row(
+    type_pool: &typed_trees::side_table::TypePool,
+    mut type_raw: u32,
+) -> Option<typed_trees::side_table::TypeRow> {
+    use typed_trees::side_table::{TypeId, TypeKind};
+    for _ in 0..16 {
+        let row = type_pool.row(TypeId::new(type_raw)?)?;
+        match row.kind {
+            TypeKind::PolicyInteger | TypeKind::ConstInteger => type_raw = row.data_first,
+            _ => return Some(row),
+        }
+    }
+    None
+}
+
+fn scalar_raw_bits_for_fragment(
+    type_pool: &typed_trees::side_table::TypePool,
+    export_path: &str,
+    field_position: usize,
+    field_type_raw: u32,
+    source_width: u64,
+    value: &crate::compile_time_invocations::BuildTimeValue,
+) -> Result<u64, String> {
+    use crate::compile_time_invocations::BuildTimeValue;
+    use typed_trees::side_table::TypeKind;
+    if source_width == 0 || source_width > 64 {
+        return Err(format!(
+            "exported data `{export_path}` fragmented field at position {field_position} has unsupported bit width {source_width}"
+        ));
+    }
+    let declared_row = (field_type_raw != 0)
+        .then(|| unwrap_scalar_carrier_row(type_pool, field_type_raw))
+        .flatten();
+    match value {
+        BuildTimeValue::Bool(flag) => {
+            if let Some(row) = declared_row
+                && row.kind != TypeKind::Bool
+            {
+                return Err(format!(
+                    "exported data `{export_path}` fragmented field at position {field_position} expected non-boolean scalar, got bool"
+                ));
+            }
+            Ok(u64::from(*flag))
+        }
+        BuildTimeValue::Int(int_val) => {
+            if let Some(row) = declared_row {
+                if row.kind != TypeKind::Int {
+                    return Err(format!(
+                        "exported data `{export_path}` fragmented field at position {field_position} expected non-integer scalar, got integer"
+                    ));
+                }
+                let is_signed = row.data_first != 0;
+                if source_width < 64 {
+                    if is_signed {
+                        let min = -(1i64 << (source_width - 1));
+                        let max = (1i64 << (source_width - 1)) - 1;
+                        if *int_val < min || *int_val > max {
+                            return Err(format!(
+                                "exported data `{export_path}` signed fragmented field at position {field_position} value {int_val} does not fit in {source_width} bits"
+                            ));
+                        }
+                    } else {
+                        let max = (1u64 << source_width) - 1;
+                        if *int_val < 0 || (*int_val as u64) > max {
+                            return Err(format!(
+                                "exported data `{export_path}` unsigned fragmented field at position {field_position} value {int_val} does not fit in {source_width} bits"
+                            ));
+                        }
+                    }
+                }
+            } else if source_width < 64 {
+                let min_signed = -(1i64 << (source_width - 1));
+                let max_unsigned = (1u64 << source_width) - 1;
+                let fits = (*int_val >= 0 && (*int_val as u64) <= max_unsigned)
+                    || (*int_val < 0 && *int_val >= min_signed);
+                if !fits {
+                    return Err(format!(
+                        "exported data `{export_path}` fragmented field at position {field_position} value {int_val} does not fit in {source_width} bits"
+                    ));
+                }
+            }
+            Ok(*int_val as u64)
+        }
+        BuildTimeValue::Float(float_val) => {
+            if let Some(row) = declared_row
+                && row.kind != TypeKind::Float
+            {
+                return Err(format!(
+                    "exported data `{export_path}` fragmented field at position {field_position} expected non-float scalar, got float"
+                ));
+            }
+            match *float_val {
+                semantic_vocabulary::IeeeFloatValue::Binary32(bits) if source_width == 32 => {
+                    Ok(u64::from(bits))
+                }
+                semantic_vocabulary::IeeeFloatValue::Binary64(bits) if source_width == 64 => {
+                    Ok(bits)
+                }
+                _ => Err(format!(
+                    "exported data `{export_path}` fragmented float field at position {field_position} width {source_width} does not match {float_val:?}"
+                )),
+            }
+        }
+        other => Err(format!(
+            "exported data `{export_path}` fragmented field at position {field_position} has unsupported scalar value {other:?}"
+        )),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_fragmented_field_value<F: Fn(SymbolId) -> Option<semantic_vocabulary::MachineId>>(
+    context: ExportEncodingContext<'_, F>,
+    layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
+    schema_field: &typed_trees::side_table::PlanLaidSchemaField,
+    field_position: usize,
+    field_type_raw: u32,
+    fragments: &semantic_vocabulary::AuthoredBitFragments,
+    value: &crate::compile_time_invocations::BuildTimeValue,
+    base_offset: u64,
+    bytes: &mut [u8],
+) -> Result<(), String> {
+    let export_path = context.export_path;
+    let source_width = schema_field.representation_bits.ok_or_else(|| {
+        format!(
+            "exported data `{export_path}` bit-fragmented field at position {field_position} requires a known scalar representation width"
+        )
+    })?;
+    fragments
+        .validate(source_width, layout.byte_size)
+        .map_err(|reason| {
+            format!(
+                "exported data `{export_path}` bit-fragmented field at position {field_position}: {reason}"
+            )
+        })?;
+    let mut intervals: Vec<(u128, u128)> = Vec::with_capacity(fragments.fragments().len());
+    for fragment in fragments.fragments() {
+        let piece_intervals = fragment
+            .destination_intervals(layout.little_endian)
+            .ok_or_else(|| {
+                format!(
+                    "exported data `{export_path}` bit-fragmented field at position {field_position} extends past its transfer container"
+                )
+            })?;
+        intervals.extend(piece_intervals);
+    }
+    intervals.sort_unstable();
+    if intervals.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+        return Err(format!(
+            "exported data `{export_path}` bit-fragmented field at position {field_position} has overlapping destination bit ranges"
+        ));
+    }
+
+    let raw_bits = scalar_raw_bits_for_fragment(
+        &context.typed.typed.type_pool,
+        export_path,
+        field_position,
+        field_type_raw,
+        source_width,
+        value,
+    )?;
+
+    for fragment in fragments.fragments() {
+        let container_bytes = fragment.container_width_bits / 8;
+        let dest_end = fragment
+            .destination_lsb
+            .checked_add(fragment.width)
+            .ok_or_else(|| {
+                format!(
+                    "exported data `{export_path}` bit fragment destination overflows at position {field_position}"
+                )
+            })?;
+        let first_logical_byte = fragment.destination_lsb / 8;
+        let last_logical_byte = (dest_end - 1) / 8;
+        for logical_byte in first_logical_byte..=last_logical_byte {
+            let byte_bit_start = fragment.destination_lsb.max(logical_byte * 8);
+            let byte_bit_end = dest_end.min((logical_byte + 1) * 8);
+            let slice_width = byte_bit_end - byte_bit_start;
+            let dst_shift = (byte_bit_start % 8) as u32;
+            let src_shift =
+                (fragment.source_lsb + (byte_bit_start - fragment.destination_lsb)) as u32;
+            let slice_mask: u8 = if slice_width == 8 {
+                0xFF
+            } else {
+                ((1u16 << slice_width) - 1) as u8
+            };
+            let extracted = ((raw_bits >> src_shift) as u8) & slice_mask;
+            let physical_in_container = if layout.little_endian {
+                logical_byte
+            } else {
+                container_bytes.checked_sub(logical_byte + 1).ok_or_else(|| {
+                    format!(
+                        "exported data `{export_path}` bit fragment container index underflows at position {field_position}"
+                    )
+                })?
+            };
+            let physical_offset = base_offset
+                .checked_add(fragment.container_byte_offset)
+                .and_then(|offset| offset.checked_add(physical_in_container))
+                .ok_or_else(|| {
+                    format!(
+                        "exported data `{export_path}` bit fragment byte offset overflows at position {field_position}"
+                    )
+                })?;
+            let physical_index = usize::try_from(physical_offset)
+                .map_err(|_| "export offset overflow".to_owned())?;
+            if physical_index >= bytes.len() {
+                return Err(format!(
+                    "exported data `{export_path}` bit fragment write at byte {physical_index} exceeds object size {}",
+                    bytes.len()
+                ));
+            }
+            bytes[physical_index] |= extracted << dst_shift;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile_time_invocations::BuildTimeValue;
+    use prepared_source::side_table::{
+        PreparedFieldStorage, PreparedFixedLayoutEntry, PreparedSideTable,
+    };
+    use semantic_vocabulary::{AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage};
+    use typed_trees::side_table::{
+        PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
+    };
+
+    fn empty_typed_program() -> symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram {
+        let syntax = SyntaxTrees::new(source_text::SourceId(1));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved)
+    }
+
+    fn schema_scalar(position: u32, key: u64, bits: u64) -> PlanLaidSchemaField {
+        PlanLaidSchemaField {
+            schema_field: symbols::SymbolHandle::invalid(),
+            declaration_position: position,
+            key,
+            identity: None,
+            byte_size: bits.div_ceil(8).max(1),
+            byte_alignment: 1,
+            representation_bits: Some(bits),
+            kind: PlanLaidSchemaFieldKind::Scalar,
+            layout_source: PlanLaidFieldLayoutSource::Scalar,
+        }
+    }
+
+    fn fragmented_layout(
+        little_endian: bool,
+        byte_size: u64,
+        schema_fields: Vec<PlanLaidSchemaField>,
+        field_storages: Vec<PreparedFieldStorage>,
+    ) -> PreparedFixedLayoutEntry {
+        PreparedFixedLayoutEntry {
+            layout_storage_type: 1,
+            value_symbol_id: 99,
+            policy_symbol_id: 100,
+            policy_const_args: Vec::new(),
+            target_name: Box::from("linux_x86_64"),
+            pointer_size: 8,
+            pointer_alignment: 8,
+            case_tag_size: 4,
+            case_tag_alignment: 4,
+            little_endian,
+            policy_identity: Box::from("TestPolicy"),
+            plan_identity: Box::from("TestPolicy::plan"),
+            schema_fields,
+            retired_field_identities: Vec::new(),
+            byte_size,
+            byte_alignment: 1,
+            field_storages,
+            private_fields: Vec::new(),
+            is_overlay: false,
+            overlay_members: Vec::new(),
+            tagged: None,
+        }
+    }
+
+    #[test]
+    fn encodes_multi_fragment_bitfields_in_little_and_big_endian() {
+        let typed = empty_typed_program();
+        let prepared = PreparedSideTable::default();
+        let root_index = ExportDataRootIndex::new(&typed.ast, &typed.dense_index, &typed.resolved);
+        let resolve = |_: SymbolId| None;
+        let ctx = ExportEncodingContext {
+            typed: &typed,
+            prepared: &prepared,
+            root_index: &root_index,
+            callback_bindings: &[],
+            providers: &[],
+            resolve_machine: &resolve,
+            export_path: "test::HEADER",
+        };
+
+        // 4-byte record with a 16-bit container at byte 0 and a 16-bit container at byte 2:
+        // - field 0 (`u12` = 0xA5C):
+        //     low 4 bits (0xC) in container 0 bits 0..4
+        //     high 8 bits (0xA5) in container 0 bits 8..16
+        // - field 1 (`bool1` = true):
+        //     bit 0 in container 0 bit 4
+        // - field 2 (`i5` = -3 = 0b11101):
+        //     low 3 bits (0b101) in container 0 bits 5..8
+        //     high 2 bits (0b11) in container 2 bits 12..14
+        // Container 0 logical 16-bit value:
+        //   bits 0..4  = 0b1100 (0xC)
+        //   bit  4     = 0b1
+        //   bits 5..8  = 0b101  -> low byte = 0b101_1_1100 = 0xBC
+        //   bits 8..16 = 0xA5   -> high byte = 0xA5
+        // Container 2 logical 16-bit value:
+        //   bits 12..14 = 0b11  -> low byte = 0x00, high byte = 0b0011_0000 = 0x30
+        let schema = vec![
+            schema_scalar(0, 1, 12),
+            schema_scalar(1, 2, 1),
+            schema_scalar(2, 3, 5),
+        ];
+        let storages = vec![
+            PreparedFieldStorage {
+                declaration_position: 0,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 16,
+                        destination_lsb: 0,
+                        source_lsb: 0,
+                        width: 4,
+                    },
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 16,
+                        destination_lsb: 8,
+                        source_lsb: 4,
+                        width: 8,
+                    },
+                ])),
+            },
+            PreparedFieldStorage {
+                declaration_position: 1,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 16,
+                        destination_lsb: 4,
+                        source_lsb: 0,
+                        width: 1,
+                    },
+                ])),
+            },
+            PreparedFieldStorage {
+                declaration_position: 2,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 16,
+                        destination_lsb: 5,
+                        source_lsb: 0,
+                        width: 3,
+                    },
+                    AuthoredBitFragment {
+                        container_byte_offset: 2,
+                        container_width_bits: 16,
+                        destination_lsb: 12,
+                        source_lsb: 3,
+                        width: 2,
+                    },
+                ])),
+            },
+        ];
+        let value = BuildTimeValue::Struct {
+            type_name: Box::from("Header"),
+            fields: vec![
+                (Box::from("code"), BuildTimeValue::Int(0xA5C)),
+                (Box::from("enabled"), BuildTimeValue::Bool(true)),
+                (Box::from("delta"), BuildTimeValue::Int(-3)),
+            ],
+        };
+
+        // Little-endian: container 0 -> [0xBC, 0xA5], container 2 -> [0x00, 0x30].
+        let le_layout = fragmented_layout(true, 4, schema.clone(), storages.clone());
+        let mut le_bytes = vec![0u8; 4];
+        let mut le_relocs = Vec::new();
+        encode_laid_out_value(ctx, &le_layout, &value, 0, &mut le_bytes, &mut le_relocs).unwrap();
+        assert_eq!(le_bytes, [0xBC, 0xA5, 0x00, 0x30]);
+        assert!(le_relocs.is_empty());
+
+        // Big-endian: container 0 -> [0xA5, 0xBC], container 2 -> [0x30, 0x00].
+        let be_layout = fragmented_layout(false, 4, schema, storages);
+        let mut be_bytes = vec![0u8; 4];
+        let mut be_relocs = Vec::new();
+        encode_laid_out_value(ctx, &be_layout, &value, 0, &mut be_bytes, &mut be_relocs).unwrap();
+        assert_eq!(be_bytes, [0xA5, 0xBC, 0x30, 0x00]);
+        assert!(be_relocs.is_empty());
+    }
+
+    #[test]
+    fn encodes_cross_byte_fragment_in_little_and_big_endian() {
+        let typed = empty_typed_program();
+        let prepared = PreparedSideTable::default();
+        let root_index = ExportDataRootIndex::new(&typed.ast, &typed.dense_index, &typed.resolved);
+        let resolve = |_: SymbolId| None;
+        let ctx = ExportEncodingContext {
+            typed: &typed,
+            prepared: &prepared,
+            root_index: &root_index,
+            callback_bindings: &[],
+            providers: &[],
+            resolve_machine: &resolve,
+            export_path: "test::SPLIT",
+        };
+        // Single 12-bit value 0xABC placed at destination_lsb = 4 inside a 16-bit container:
+        // logical container = 0xABC0 -> LE [0xC0, 0xAB], BE [0xAB, 0xC0].
+        let schema = vec![schema_scalar(0, 1, 12)];
+        let storages = vec![PreparedFieldStorage {
+            declaration_position: 0,
+            storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                AuthoredBitFragment {
+                    container_byte_offset: 0,
+                    container_width_bits: 16,
+                    destination_lsb: 4,
+                    source_lsb: 0,
+                    width: 12,
+                },
+            ])),
+        }];
+        let value = BuildTimeValue::Struct {
+            type_name: Box::from("Split"),
+            fields: vec![(Box::from("payload"), BuildTimeValue::Int(0xABC))],
+        };
+
+        let mut le_bytes = vec![0u8; 2];
+        encode_laid_out_value(
+            ctx,
+            &fragmented_layout(true, 2, schema.clone(), storages.clone()),
+            &value,
+            0,
+            &mut le_bytes,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(le_bytes, [0xC0, 0xAB]);
+
+        let mut be_bytes = vec![0u8; 2];
+        encode_laid_out_value(
+            ctx,
+            &fragmented_layout(false, 2, schema, storages),
+            &value,
+            0,
+            &mut be_bytes,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(be_bytes, [0xAB, 0xC0]);
+    }
+
+    #[test]
+    fn rejects_invalid_fragmented_export_recipes_and_values() {
+        let typed = empty_typed_program();
+        let prepared = PreparedSideTable::default();
+        let root_index = ExportDataRootIndex::new(&typed.ast, &typed.dense_index, &typed.resolved);
+        let resolve = |_: SymbolId| None;
+        let ctx = ExportEncodingContext {
+            typed: &typed,
+            prepared: &prepared,
+            root_index: &root_index,
+            callback_bindings: &[],
+            providers: &[],
+            resolve_machine: &resolve,
+            export_path: "test::BAD",
+        };
+
+        // 1. Out-of-bounds container past layout byte_size fails closed.
+        let bad_bounds = fragmented_layout(
+            true,
+            1,
+            vec![schema_scalar(0, 1, 8)],
+            vec![PreparedFieldStorage {
+                declaration_position: 0,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 1,
+                        container_width_bits: 8,
+                        destination_lsb: 0,
+                        source_lsb: 0,
+                        width: 8,
+                    },
+                ])),
+            }],
+        );
+        let val = BuildTimeValue::Struct {
+            type_name: Box::from("Bad"),
+            fields: vec![(Box::from("x"), BuildTimeValue::Int(1))],
+        };
+        assert!(
+            encode_laid_out_value(ctx, &bad_bounds, &val, 0, &mut [0u8; 1], &mut Vec::new())
+                .is_err()
+        );
+
+        // 2. Overlapping destination bits within the same field fail closed.
+        let overlapping = fragmented_layout(
+            true,
+            1,
+            vec![schema_scalar(0, 1, 4)],
+            vec![PreparedFieldStorage {
+                declaration_position: 0,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 8,
+                        destination_lsb: 0,
+                        source_lsb: 0,
+                        width: 2,
+                    },
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 8,
+                        destination_lsb: 1,
+                        source_lsb: 2,
+                        width: 2,
+                    },
+                ])),
+            }],
+        );
+        assert!(
+            encode_laid_out_value(ctx, &overlapping, &val, 0, &mut [0u8; 1], &mut Vec::new())
+                .is_err()
+        );
+
+        // 3. Out-of-range integer value for 3-bit field fails closed.
+        let valid_u3 = fragmented_layout(
+            true,
+            1,
+            vec![schema_scalar(0, 1, 3)],
+            vec![PreparedFieldStorage {
+                declaration_position: 0,
+                storage: AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([
+                    AuthoredBitFragment {
+                        container_byte_offset: 0,
+                        container_width_bits: 8,
+                        destination_lsb: 0,
+                        source_lsb: 0,
+                        width: 3,
+                    },
+                ])),
+            }],
+        );
+        let overflow_val = BuildTimeValue::Struct {
+            type_name: Box::from("Bad"),
+            fields: vec![(Box::from("x"), BuildTimeValue::Int(8))],
+        };
+        assert!(
+            encode_laid_out_value(
+                ctx,
+                &valid_u3,
+                &overflow_val,
+                0,
+                &mut [0u8; 1],
+                &mut Vec::new(),
+            )
+            .is_err()
+        );
+
+        // 4. Non-scalar BuildTimeValue fails closed.
+        let unit_val = BuildTimeValue::Struct {
+            type_name: Box::from("Bad"),
+            fields: vec![(Box::from("x"), BuildTimeValue::Unit)],
+        };
+        assert!(
+            encode_laid_out_value(ctx, &valid_u3, &unit_val, 0, &mut [0u8; 1], &mut Vec::new())
+                .is_err()
+        );
     }
 }

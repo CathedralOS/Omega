@@ -290,6 +290,24 @@ pub(super) fn lower_open_callback_template_forms(
                             (context.reference_access(raw_ty), false)
                         };
                     if let Some(access) = access {
+                        let proof_fields =
+                            if param.relevance == language_core::BindingRelevance::Erased {
+                                if access != language_core::ReferenceAccess::Shared {
+                                    sig_ok = false;
+                                    break;
+                                }
+                                match value_type {
+                                    ValueType::Scalar(scalar, _) => {
+                                        std::sync::Arc::from([(None, scalar)])
+                                    }
+                                    ValueType::Record(..) => {
+                                        sig_ok = false;
+                                        break;
+                                    }
+                                }
+                            } else {
+                                std::sync::Arc::from([])
+                            };
                         let (referent, home) = if is_slice_ref {
                             (crate::body::BorrowedReferent::Slice, None)
                         } else {
@@ -304,7 +322,7 @@ pub(super) fn lower_open_callback_template_forms(
                         };
                         borrowed.push(crate::body::Borrowed {
                             position,
-                            proof_fields: std::sync::Arc::from([]),
+                            proof_fields,
                             access,
                             referent,
                             regions: crate::body::Regions::NONE,
@@ -411,7 +429,7 @@ pub(super) fn lower_open_callback_template_forms(
                 .resolved
                 .item_symbol(input.dense_index, handle)
                 .map_or(idx as u32 + 1, |s| s.raw());
-            let Ok(owner_sig) = declarations::lower_machine_signature(
+            let owner_sig = match declarations::lower_machine_signature(
                 &mut context,
                 declarations::MachineSignatureRequest::new(
                     entry_id,
@@ -419,8 +437,22 @@ pub(super) fn lower_open_callback_template_forms(
                     machine_def,
                     Some(&entry_state),
                 ),
-            ) else {
-                continue;
+            ) {
+                Ok(sig) => sig,
+                Err(refusal) => {
+                    if refusal
+                        .detail
+                        .contains("callback result relation over mutable")
+                    {
+                        forms.push(terminal_check_tables::compilation::GenericForms {
+                            template: symbols::SymbolHandle::from_arena_index(owner_symbol),
+                            name: Box::from(machine_def.name.as_str(input.syntax)),
+                            forms: Err(refusal),
+                            applies: Some(Vec::new()),
+                        });
+                    }
+                    continue;
+                }
             };
             let mut signatures = IdTable::default();
             signatures.push(owner_sig);
@@ -570,17 +602,31 @@ pub(super) fn lower_open_callback_template_forms(
             let mut applied_ops = Vec::new();
             for (offset, (binder_sym, _, req_sig)) in requirement_sigs.iter().enumerate() {
                 let req_id = requirement_ids[offset];
-                if !req_sig.erased.is_empty()
-                    || req_sig.borrowed.iter().any(|b| b.access.is_exclusive())
-                {
+                if req_sig.borrowed.iter().any(|b| b.access.is_exclusive()) {
                     continue;
                 }
+                let formal_values = req_sig.formal_values();
                 let mut values = Vec::new();
-                let mut scalar_count = 0u64;
+                let mut runtime_scalar_count = 0u64;
                 let mut place_count = 0u64;
                 let mut ok = true;
                 for (position, &ty) in req_sig.parameters.iter().enumerate() {
-                    if req_sig.borrowed(position).is_some() {
+                    if req_sig.is_erased(position) {
+                        let ValueType::Scalar(scalar_type, _) = ty else {
+                            ok = false;
+                            break;
+                        };
+                        let Some(value) = formal_values.get(position).copied().flatten() else {
+                            ok = false;
+                            break;
+                        };
+                        values.push(semantic_vocabulary::ClauseValue {
+                            carrier: semantic_vocabulary::ClauseCarrier::Scalar(scalar_type),
+                            operand: semantic_vocabulary::ClauseOperand::Scalar(
+                                semantic_vocabulary::ScalarTerm::value(value, scalar_type),
+                            ),
+                        });
+                    } else if req_sig.borrowed(position).is_some() {
                         let Ok(record) = contracts::callback_subject_record_type(
                             &context, entry_id, req_sig, position, ty,
                         ) else {
@@ -599,9 +645,13 @@ pub(super) fn lower_open_callback_template_forms(
                     } else {
                         match ty {
                             ValueType::Scalar(scalar_type, _) => {
-                                scalar_count += 1;
-                                let value = semantic_vocabulary::ValueId::new(scalar_count)
-                                    .expect("nonzero value");
+                                runtime_scalar_count += 1;
+                                let Some(value) = formal_values.get(position).copied().flatten()
+                                else {
+                                    ok = false;
+                                    break;
+                                };
+                                debug_assert_eq!(value.get(), runtime_scalar_count);
                                 values.push(semantic_vocabulary::ClauseValue {
                                     carrier: semantic_vocabulary::ClauseCarrier::Scalar(
                                         scalar_type,
@@ -634,7 +684,7 @@ pub(super) fn lower_open_callback_template_forms(
                 if let Some(result_ty) = req_sig.result {
                     match result_ty {
                         ValueType::Scalar(scalar_type, _) => {
-                            let value = semantic_vocabulary::ValueId::new(scalar_count + 1)
+                            let value = semantic_vocabulary::ValueId::new(runtime_scalar_count + 1)
                                 .expect("nonzero result value");
                             values.push(semantic_vocabulary::ClauseValue {
                                 carrier: semantic_vocabulary::ClauseCarrier::Scalar(scalar_type),

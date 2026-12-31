@@ -2852,7 +2852,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(predicate)
             }
-            _ => Err(
+            ExpressionNode::Range(_) | ExpressionNode::TypeExpression(_) => Err(
                 Unserved::Expression("expression variant not yet lowered on side-table path")
                     .at_machine(self.machine_id),
             ),

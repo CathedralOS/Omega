@@ -360,8 +360,196 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
     })
 }
 
+struct ReflectedTypePool<'a> {
+    base: &'a typed_trees::side_table::TypePool,
+    extra_rows: Vec<typed_trees::side_table::TypeRow>,
+    extra_arguments: Vec<u32>,
+    extra_extents: Vec<typed_trees::side_table::FixedArrayExtent>,
+}
+
+impl<'a> ReflectedTypePool<'a> {
+    fn new(base: &'a typed_trees::side_table::TypePool) -> Self {
+        Self {
+            base,
+            extra_rows: Vec::new(),
+            extra_arguments: Vec::new(),
+            extra_extents: Vec::new(),
+        }
+    }
+
+    fn row(&self, type_id: TypeId) -> Option<typed_trees::side_table::TypeRow> {
+        let index = type_id.zero_based_index();
+        if let Some(&row) = self.base.rows.get(index) {
+            Some(row)
+        } else {
+            self.extra_rows.get(index - self.base.rows.len()).copied()
+        }
+    }
+
+    fn arguments_slice(&self, start_offset: u32, element_count: u32) -> &[u32] {
+        if element_count == 0 {
+            return &[];
+        }
+        let start = start_offset as usize;
+        let base_len = self.base.arguments.len();
+        if start < base_len {
+            self.base.arguments_slice(start_offset, element_count)
+        } else {
+            let local_start = start - base_len;
+            let Some(local_end) = local_start.checked_add(element_count as usize) else {
+                return &[];
+            };
+            self.extra_arguments
+                .get(local_start..local_end)
+                .unwrap_or(&[])
+        }
+    }
+
+    fn array_extent(&self, type_id: TypeId) -> typed_trees::side_table::FixedArrayExtent {
+        let Some(row) = self.row(type_id) else {
+            return typed_trees::side_table::FixedArrayExtent::Missing;
+        };
+        if row.kind != TypeKind::Array || row.data_second == 0 {
+            return typed_trees::side_table::FixedArrayExtent::Missing;
+        }
+        let index = (row.data_second - 1) as usize;
+        if let Some(&extent) = self.base.array_extents.get(index) {
+            extent
+        } else {
+            self.extra_extents
+                .get(index - self.base.array_extents.len())
+                .copied()
+                .unwrap_or(typed_trees::side_table::FixedArrayExtent::Missing)
+        }
+    }
+
+    fn const_u64_value(&self, type_id: TypeId) -> Option<u64> {
+        let row = self.row(type_id)?;
+        (row.kind == TypeKind::ConstInteger)
+            .then_some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
+    }
+
+    fn is_base_type(&self, type_id: TypeId) -> bool {
+        type_id.zero_based_index() < self.base.rows.len()
+    }
+
+    fn push_extent(&mut self, extent: typed_trees::side_table::FixedArrayExtent) -> u32 {
+        if let Some(pos) = self.base.array_extents.iter().position(|&e| e == extent) {
+            return (pos + 1) as u32;
+        }
+        if let Some(pos) = self.extra_extents.iter().position(|&e| e == extent) {
+            return (self.base.array_extents.len() + pos + 1) as u32;
+        }
+        let id = u32::try_from(self.base.array_extents.len() + self.extra_extents.len() + 1)
+            .expect("reflected array extent pool exceeds u32");
+        self.extra_extents.push(extent);
+        id
+    }
+
+    fn push_arguments(&mut self, arguments: &[u32]) -> (u32, u32) {
+        let start = u32::try_from(self.base.arguments.len() + self.extra_arguments.len())
+            .expect("reflected argument pool exceeds u32");
+        let count = u32::try_from(arguments.len()).expect("reflected argument count exceeds u32");
+        self.extra_arguments.extend_from_slice(arguments);
+        (start, count)
+    }
+
+    fn all_rows(&self) -> impl Iterator<Item = (usize, typed_trees::side_table::TypeRow)> + '_ {
+        self.base
+            .rows
+            .iter()
+            .copied()
+            .chain(self.extra_rows.iter().copied())
+            .enumerate()
+    }
+
+    fn find_or_intern_simple(
+        &mut self,
+        kind: TypeKind,
+        data_first: u32,
+        data_second: u32,
+        data_third: u32,
+    ) -> TypeId {
+        let target_row = typed_trees::side_table::TypeRow {
+            kind,
+            data_first,
+            data_second,
+            data_third,
+        };
+        if let Some((slot, _)) = self.all_rows().find(|&(_, row)| row == target_row) {
+            return TypeId::from_zero_based(slot);
+        }
+        let slot = self.base.rows.len() + self.extra_rows.len();
+        self.extra_rows.push(target_row);
+        TypeId::from_zero_based(slot)
+    }
+
+    fn find_or_intern_tuple(&mut self, elements: &[u32]) -> TypeId {
+        let count = u32::try_from(elements.len()).expect("tuple element count exceeds u32");
+        if let Some((slot, _)) = self.all_rows().find(|&(_, row)| {
+            row.kind == TypeKind::Tuple
+                && row.data_second == count
+                && self.arguments_slice(row.data_first, row.data_second) == elements
+        }) {
+            return TypeId::from_zero_based(slot);
+        }
+        let (start, len) = self.push_arguments(elements);
+        let slot = self.base.rows.len() + self.extra_rows.len();
+        self.extra_rows.push(typed_trees::side_table::TypeRow {
+            kind: TypeKind::Tuple,
+            data_first: start,
+            data_second: len,
+            data_third: 0,
+        });
+        TypeId::from_zero_based(slot)
+    }
+
+    fn find_or_intern_generic_instance(&mut self, owner_symbol: u32, arguments: &[u32]) -> TypeId {
+        let count = u32::try_from(arguments.len()).expect("generic argument count exceeds u32");
+        if let Some((slot, _)) = self.all_rows().find(|&(_, row)| {
+            row.kind == TypeKind::GenericInstance
+                && row.data_first == owner_symbol
+                && row.data_third == count
+                && self.arguments_slice(row.data_second, row.data_third) == arguments
+        }) {
+            return TypeId::from_zero_based(slot);
+        }
+        let (start, len) = self.push_arguments(arguments);
+        let slot = self.base.rows.len() + self.extra_rows.len();
+        self.extra_rows.push(typed_trees::side_table::TypeRow {
+            kind: TypeKind::GenericInstance,
+            data_first: owner_symbol,
+            data_second: start,
+            data_third: len,
+        });
+        TypeId::from_zero_based(slot)
+    }
+
+    fn find_or_intern_machine(&mut self, parameters: &[u32], return_type_raw: u32) -> TypeId {
+        let count = u32::try_from(parameters.len()).expect("machine parameter count exceeds u32");
+        if let Some((slot, _)) = self.all_rows().find(|&(_, row)| {
+            row.kind == TypeKind::Machine
+                && row.data_second == count
+                && row.data_third == return_type_raw
+                && self.arguments_slice(row.data_first, row.data_second) == parameters
+        }) {
+            return TypeId::from_zero_based(slot);
+        }
+        let (start, len) = self.push_arguments(parameters);
+        let slot = self.base.rows.len() + self.extra_rows.len();
+        self.extra_rows.push(typed_trees::side_table::TypeRow {
+            kind: TypeKind::Machine,
+            data_first: start,
+            data_second: len,
+            data_third: return_type_raw,
+        });
+        TypeId::from_zero_based(slot)
+    }
+}
+
 fn side_table_type_geometry_and_source(
     context: &SideTableContext<'_>,
+    pool: &mut ReflectedTypePool<'_>,
     type_id: TypeId,
     target: &LayoutTargetFacts,
 ) -> Result<
@@ -372,10 +560,12 @@ fn side_table_type_geometry_and_source(
     ),
     String,
 > {
-    if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
-        entry.layout_storage_type == type_id.raw()
-            && entry.target_name.as_ref() == target.profile.as_ref()
-    }) {
+    if pool.is_base_type(type_id)
+        && let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
+            entry.layout_storage_type == type_id.raw()
+                && entry.target_name.as_ref() == target.profile.as_ref()
+        })
+    {
         return Ok((
             StorageGeometry {
                 byte_size: entry.byte_size,
@@ -385,11 +575,11 @@ fn side_table_type_geometry_and_source(
             PlanLaidFieldLayoutSource::Explicit,
         ));
     }
-    let (geometry, kind) = side_table_type_geometry(context, type_id, target)?;
+    let (geometry, kind) = side_table_type_geometry_in_pool(context, pool, type_id, target)?;
     let layout_source = match kind {
         PlanLaidSchemaFieldKind::Scalar => PlanLaidFieldLayoutSource::Scalar,
         PlanLaidSchemaFieldKind::Repeated => {
-            if is_scalar_array_type(context, type_id) {
+            if is_scalar_array_type(pool, type_id) {
                 PlanLaidFieldLayoutSource::Scalar
             } else {
                 PlanLaidFieldLayoutSource::Default
@@ -400,56 +590,105 @@ fn side_table_type_geometry_and_source(
     Ok((geometry, kind, layout_source))
 }
 
+#[cfg(test)]
 fn representation_bits(
     context: &SideTableContext<'_>,
     field_type: TypeId,
     target: &LayoutTargetFacts,
 ) -> Option<u64> {
-    let row = context.typed.type_pool.row(field_type)?;
+    let pool = ReflectedTypePool::new(&context.typed.type_pool);
+    representation_bits_in_pool(&pool, field_type, target)
+}
+
+fn representation_bits_in_pool(
+    pool: &ReflectedTypePool<'_>,
+    field_type: TypeId,
+    target: &LayoutTargetFacts,
+) -> Option<u64> {
+    let row = pool.row(field_type)?;
     match row.kind {
         TypeKind::Bool => row.boolean_width(),
-        TypeKind::Int if row.data_second == 0 => target.pointer_size.checked_mul(8),
-        TypeKind::Int => Some(u64::from(row.data_second)),
+        // Only `address` (`data_first == 0, data_second == 0, data_third == 0`)
+        // carries a target pointer bit width; unbounded `i`/`u` (`data_third == 1`)
+        // has no finite storage representation.
+        TypeKind::Int if row.data_second == 0 => (row.data_first == 0 && row.data_third == 0)
+            .then(|| target.pointer_size.checked_mul(8))
+            .flatten(),
+        TypeKind::Int if row.data_third == 0 => Some(u64::from(row.data_second)),
+        TypeKind::Int => None,
         TypeKind::Float => Some(u64::from(row.data_first)),
         TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
-            representation_bits(context, TypeId::new(row.data_first)?, target)
+            representation_bits_in_pool(pool, TypeId::new(row.data_first)?, target)
         }
-        _ => None,
+        TypeKind::Unit
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Reference
+        | TypeKind::Slice
+        | TypeKind::Array
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger => None,
     }
 }
 
-fn is_scalar_array_type(context: &SideTableContext<'_>, type_id: TypeId) -> bool {
-    let Some(row) = context.typed.type_pool.row(type_id) else {
+fn is_scalar_array_type(pool: &ReflectedTypePool<'_>, type_id: TypeId) -> bool {
+    let Some(row) = pool.row(type_id) else {
         return false;
     };
     match row.kind {
         TypeKind::Array => {
-            TypeId::new(row.data_first).is_some_and(|elem| is_scalar_array_type(context, elem))
+            TypeId::new(row.data_first).is_some_and(|elem| is_scalar_array_type(pool, elem))
         }
+        TypeKind::Int => row.data_third == 0 && (row.data_second != 0 || row.data_first == 0),
         TypeKind::Unit
         | TypeKind::Never
         | TypeKind::Bool
-        | TypeKind::Int
         | TypeKind::Float
         | TypeKind::Reference
+        | TypeKind::Machine
         | TypeKind::Slice
         | TypeKind::Str => true,
         TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
-            TypeId::new(row.data_first)
-                .is_some_and(|carrier| is_scalar_array_type(context, carrier))
+            TypeId::new(row.data_first).is_some_and(|carrier| is_scalar_array_type(pool, carrier))
         }
-        _ => false,
+        TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Tuple
+        | TypeKind::GenericInstance
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger => false,
     }
 }
 
+#[cfg(test)]
 fn side_table_type_geometry(
     context: &SideTableContext<'_>,
+    type_id: TypeId,
+    target: &LayoutTargetFacts,
+) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
+    let mut pool = ReflectedTypePool::new(&context.typed.type_pool);
+    side_table_type_geometry_in_pool(context, &mut pool, type_id, target)
+}
+
+fn side_table_type_geometry_in_pool(
+    context: &SideTableContext<'_>,
+    pool: &mut ReflectedTypePool<'_>,
     type_id: TypeId,
     target: &LayoutTargetFacts,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
     let mut visiting = Vec::new();
     side_table_type_geometry_inner(
         context,
+        pool,
         type_id,
         target,
         &mut visiting,
@@ -457,16 +696,46 @@ fn side_table_type_geometry(
     )
 }
 
+fn resolve_array_extent_in_pool(
+    context: &SideTableContext<'_>,
+    pool: &ReflectedTypePool<'_>,
+    array_type: TypeId,
+) -> Option<u64> {
+    match pool.array_extent(array_type) {
+        typed_trees::side_table::FixedArrayExtent::Literal(length) => Some(length),
+        typed_trees::side_table::FixedArrayExtent::ConstParameter { symbol_slot } => {
+            match context.prepared.symbol_const_value(symbol_slot)? {
+                PreparedConstValue::Uint(length) => Some(length),
+                PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+                _ => None,
+            }
+        }
+        typed_trees::side_table::FixedArrayExtent::Expression {
+            expression_slot, ..
+        } => match context.prepared.expression_const_value(expression_slot)? {
+            PreparedConstValue::Uint(length) => Some(length),
+            PreparedConstValue::Int(length) => u64::try_from(length).ok(),
+            _ => None,
+        },
+        typed_trees::side_table::FixedArrayExtent::Missing => {
+            if pool.is_base_type(array_type) {
+                resolve_array_extent_from_side_tables(context, array_type)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 fn side_table_type_geometry_inner(
     context: &SideTableContext<'_>,
+    pool: &mut ReflectedTypePool<'_>,
     type_id: TypeId,
     target: &LayoutTargetFacts,
     visiting: &mut Vec<u32>,
     integer_geometry: fn(u16) -> Option<StorageGeometry>,
 ) -> Result<(StorageGeometry, PlanLaidSchemaFieldKind), String> {
-    let row = context
-        .typed
-        .type_pool
+    let row = pool
         .row(type_id)
         .ok_or("layout field type id is out of bounds")?;
     match row.kind {
@@ -488,12 +757,22 @@ fn side_table_type_geometry_inner(
             Ok((geometry, PlanLaidSchemaFieldKind::Scalar))
         }
         TypeKind::Int => {
-            // Only address-sized integers depend on the pointer layout.
+            // Only `address` (`data_first == 0, data_second == 0, data_third == 0`)
+            // depends on pointer geometry; unbounded `i`/`u` (`data_second == 0,
+            // data_third == 1`) have no fixed storage layout (`numeric_values.md`).
             let geometry = match row.data_second {
-                0 => StorageGeometry {
+                0 if row.data_first == 0 && row.data_third == 0 => StorageGeometry {
                     byte_size: target.pointer_size,
                     byte_alignment: target.pointer_alignment,
                 },
+                0 => {
+                    return Err(
+                        "unbounded integer type (`i`/`u`) has no fixed storage layout".into(),
+                    );
+                }
+                _ if row.data_third != 0 => {
+                    return Err("unsupported layout field integer representation".into());
+                }
                 width => u16::try_from(width)
                     .ok()
                     .and_then(integer_geometry)
@@ -511,7 +790,7 @@ fn side_table_type_geometry_inner(
                 PlanLaidSchemaFieldKind::Scalar,
             ))
         }
-        TypeKind::Reference => Ok((
+        TypeKind::Reference | TypeKind::Machine => Ok((
             StorageGeometry {
                 byte_size: target.pointer_size,
                 byte_alignment: target.pointer_alignment,
@@ -528,17 +807,25 @@ fn side_table_type_geometry_inner(
         TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
             let carrier = TypeId::new(row.data_first)
                 .ok_or("policy/const/classified scalar type has no carrier type")?;
-            side_table_type_geometry_inner(context, carrier, target, visiting, integer_geometry)
+            side_table_type_geometry_inner(
+                context,
+                pool,
+                carrier,
+                target,
+                visiting,
+                integer_geometry,
+            )
         }
         TypeKind::Array => {
             let element_type =
                 TypeId::new(row.data_first).ok_or("array type has no element type")?;
-            let length = resolve_array_extent_from_side_tables(context, type_id)
+            let length = resolve_array_extent_in_pool(context, pool, type_id)
                 .ok_or("array layout field has no evaluated constant extent")?;
             // An array repeats standalone elements, including when the
             // array itself is a record field. Keep direct fields distinct.
             let (element, _) = side_table_type_geometry_inner(
                 context,
+                pool,
                 element_type,
                 target,
                 visiting,
@@ -550,17 +837,17 @@ fn side_table_type_geometry_inner(
             Ok((array.geometry, PlanLaidSchemaFieldKind::Repeated))
         }
         TypeKind::Tuple => {
-            let element_ids = context
-                .typed
-                .type_pool
-                .arguments_slice(row.data_first, row.data_second);
+            let element_ids: Vec<u32> = pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
             let mut offset = 0u64;
             let mut max_align = 1u64;
-            for &element_raw in element_ids {
+            for element_raw in element_ids {
                 let element_type =
                     TypeId::new(element_raw).ok_or("tuple element has invalid type id")?;
                 let (geom, _) = side_table_type_geometry_inner(
                     context,
+                    pool,
                     element_type,
                     target,
                     visiting,
@@ -582,133 +869,15 @@ fn side_table_type_geometry_inner(
             ))
         }
         TypeKind::Data => {
-            let data_symbol_id = row.data_first;
-            if visiting.contains(&data_symbol_id) {
-                return Err(format!(
-                    "recursive data declaration (symbol {data_symbol_id}) cannot have a fixed layout"
-                ));
-            }
-            let data_item = context
-                .syntax
-                .roots
-                .items
-                .iter()
-                .copied()
-                .find(|&item_handle| {
-                    matches!(context.syntax.items.item(item_handle), Item::Data(_))
-                        && context
-                            .resolved
-                            .item_symbol(context.dense_index, item_handle)
-                            .map(|symbol| symbol.raw())
-                            == Some(data_symbol_id)
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "nested layout field references data symbol {data_symbol_id} with no root declaration"
-                    )
-                })?;
-            let Item::Data(data) = context.syntax.items.item(data_item) else {
-                unreachable!();
-            };
-            visiting.push(data_symbol_id);
-            let mut record_offset = 0u64;
-            let mut record_align = 1u64;
-            let mut has_variants = false;
-            let mut max_variant_size = 0u64;
-            let mut max_variant_align = 1u64;
-
-            for member in context.syntax.items.data_members(data.members) {
-                match member {
-                    DataMember::Field(field) if !field.relevance.is_erased() => {
-                        let type_slot = context
-                            .dense_index
-                            .type_reference_slot(field.type_reference)
-                            .ok_or("nested data field type reference is not indexed")?;
-                        let field_type = context
-                            .typed
-                            .type_reference_type(type_slot)
-                            .ok_or("nested data field has no resolved side-table type")?;
-                        let (geom, _) = side_table_type_geometry_inner(
-                            context,
-                            field_type,
-                            target,
-                            visiting,
-                            layout_planning::field_integer_geometry,
-                        )?;
-                        record_offset = align_up(record_offset, geom.byte_alignment)?;
-                        record_offset = record_offset
-                            .checked_add(geom.byte_size)
-                            .ok_or("nested data layout byte size overflows u64")?;
-                        record_align = record_align.max(geom.byte_alignment);
-                    }
-                    DataMember::Variant(variant) => {
-                        has_variants = true;
-                        let mut variant_offset = 0u64;
-                        let mut variant_align = 1u64;
-                        for payload_field in context
-                            .syntax
-                            .items
-                            .data_payload_fields(variant.payload)
-                            .iter()
-                            .filter(|candidate| !candidate.relevance.is_erased())
-                        {
-                            let type_slot = context
-                                .dense_index
-                                .type_reference_slot(payload_field.type_reference)
-                                .ok_or("nested variant payload type reference is not indexed")?;
-                            let field_type = context
-                                .typed
-                                .type_reference_type(type_slot)
-                                .ok_or("nested variant payload has no resolved side-table type")?;
-                            let (geom, _) = side_table_type_geometry_inner(
-                                context,
-                                field_type,
-                                target,
-                                visiting,
-                                layout_planning::field_integer_geometry,
-                            )?;
-                            variant_offset = align_up(variant_offset, geom.byte_alignment)?;
-                            variant_offset = variant_offset
-                                .checked_add(geom.byte_size)
-                                .ok_or("nested variant layout byte size overflows u64")?;
-                            variant_align = variant_align.max(geom.byte_alignment);
-                        }
-                        max_variant_size =
-                            max_variant_size.max(align_up(variant_offset, variant_align)?);
-                        max_variant_align = max_variant_align.max(variant_align);
-                    }
-                    DataMember::Field(_) | DataMember::Retired(_) => {}
-                }
-            }
-            visiting.pop();
-
-            let geometry = if has_variants {
-                let tag_align = target.case_tag_alignment.max(1);
-                let total_align = tag_align.max(max_variant_align);
-                let payload_offset = align_up(target.case_tag_size, max_variant_align)?;
-                let total_size = align_up(
-                    payload_offset
-                        .checked_add(max_variant_size)
-                        .ok_or("nested tagged enum layout byte size overflows u64")?,
-                    total_align,
-                )?;
-                StorageGeometry {
-                    byte_size: total_size,
-                    byte_alignment: total_align,
-                }
-            } else {
-                StorageGeometry {
-                    byte_size: align_up(record_offset, record_align)?,
-                    byte_alignment: record_align,
-                }
-            };
-            Ok((geometry, PlanLaidSchemaFieldKind::Nested))
+            side_table_data_geometry_inner(context, pool, row.data_first, &[], target, visiting)
         }
         TypeKind::GenericInstance => {
-            if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
-                entry.layout_storage_type == type_id.raw()
-                    && entry.target_name.as_ref() == target.profile.as_ref()
-            }) {
+            if pool.is_base_type(type_id)
+                && let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
+                    entry.layout_storage_type == type_id.raw()
+                        && entry.target_name.as_ref() == target.profile.as_ref()
+                })
+            {
                 return Ok((
                     StorageGeometry {
                         byte_size: entry.byte_size,
@@ -720,20 +889,24 @@ fn side_table_type_geometry_inner(
             // Fall back to Data reflection for non-LayoutStorage generic records
             // (e.g. Envelope<'view, T> when T is a reference or scalar).
             let data_symbol_id = row.data_first;
-            let type_arguments = context
-                .typed
-                .type_pool
-                .arguments_slice(row.data_second, row.data_third);
+            let type_arguments: Vec<u32> = pool
+                .arguments_slice(row.data_second, row.data_third)
+                .to_vec();
             side_table_data_geometry_inner(
                 context,
+                pool,
                 data_symbol_id,
-                type_arguments,
+                &type_arguments,
                 target,
                 visiting,
             )
         }
-        _ => Err(format!(
-            "side-table layout reflection does not yet support type kind {:?}",
+        TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::GenericParam
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger => Err(format!(
+            "non-layout type kind {:?} cannot have a fixed storage layout",
             row.kind
         )),
     }
@@ -756,6 +929,7 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, String> {
 
 fn side_table_data_geometry_inner(
     context: &SideTableContext<'_>,
+    pool: &mut ReflectedTypePool<'_>,
     data_symbol_id: u32,
     type_arguments: &[u32],
     target: &LayoutTargetFacts,
@@ -792,75 +966,344 @@ fn side_table_data_geometry_inner(
     visiting.push(data_symbol_id);
     let mut record_offset = 0u64;
     let mut record_align = 1u64;
+    let mut has_variants = false;
+    let mut max_variant_size = 0u64;
+    let mut max_variant_align = 1u64;
+
     for member in context.syntax.items.data_members(data.members) {
-        let DataMember::Field(field) = member else {
-            continue;
-        };
-        if field.relevance.is_erased() {
-            continue;
+        match member {
+            DataMember::Field(field) if !field.relevance.is_erased() => {
+                let type_slot = context
+                    .dense_index
+                    .type_reference_slot(field.type_reference)
+                    .ok_or("nested data field type reference is not indexed")?;
+                let raw_field_type = context
+                    .typed
+                    .type_reference_type(type_slot)
+                    .ok_or("nested data field has no resolved side-table type")?;
+                let field_type = substitute_type_param(
+                    context,
+                    pool,
+                    raw_field_type,
+                    type_parameters,
+                    type_arguments,
+                    0,
+                );
+                let (geom, _) = side_table_type_geometry_inner(
+                    context,
+                    pool,
+                    field_type,
+                    target,
+                    visiting,
+                    layout_planning::field_integer_geometry,
+                )?;
+                record_offset = align_up(record_offset, geom.byte_alignment)?;
+                record_offset = record_offset
+                    .checked_add(geom.byte_size)
+                    .ok_or("nested data layout byte size overflows u64")?;
+                record_align = record_align.max(geom.byte_alignment);
+            }
+            DataMember::Variant(variant) => {
+                has_variants = true;
+                let mut variant_offset = 0u64;
+                let mut variant_align = 1u64;
+                for payload_field in context
+                    .syntax
+                    .items
+                    .data_payload_fields(variant.payload)
+                    .iter()
+                    .filter(|candidate| !candidate.relevance.is_erased())
+                {
+                    let type_slot = context
+                        .dense_index
+                        .type_reference_slot(payload_field.type_reference)
+                        .ok_or("nested variant payload type reference is not indexed")?;
+                    let raw_field_type = context
+                        .typed
+                        .type_reference_type(type_slot)
+                        .ok_or("nested variant payload has no resolved side-table type")?;
+                    let field_type = substitute_type_param(
+                        context,
+                        pool,
+                        raw_field_type,
+                        type_parameters,
+                        type_arguments,
+                        0,
+                    );
+                    let (geom, _) = side_table_type_geometry_inner(
+                        context,
+                        pool,
+                        field_type,
+                        target,
+                        visiting,
+                        layout_planning::field_integer_geometry,
+                    )?;
+                    variant_offset = align_up(variant_offset, geom.byte_alignment)?;
+                    variant_offset = variant_offset
+                        .checked_add(geom.byte_size)
+                        .ok_or("nested variant layout byte size overflows u64")?;
+                    variant_align = variant_align.max(geom.byte_alignment);
+                }
+                max_variant_size = max_variant_size.max(align_up(variant_offset, variant_align)?);
+                max_variant_align = max_variant_align.max(variant_align);
+            }
+            DataMember::Field(_) | DataMember::Retired(_) => {}
         }
-        let type_slot = context
-            .dense_index
-            .type_reference_slot(field.type_reference)
-            .ok_or("nested data field type reference is not indexed")?;
-        let raw_field_type = context
-            .typed
-            .type_reference_type(type_slot)
-            .ok_or("nested data field has no resolved side-table type")?;
-        let field_type =
-            substitute_type_param(context, raw_field_type, type_parameters, type_arguments);
-        let (geom, _) = side_table_type_geometry_inner(
-            context,
-            field_type,
-            target,
-            visiting,
-            layout_planning::field_integer_geometry,
-        )?;
-        record_offset = align_up(record_offset, geom.byte_alignment)?;
-        record_offset = record_offset
-            .checked_add(geom.byte_size)
-            .ok_or("nested data layout byte size overflows u64")?;
-        record_align = record_align.max(geom.byte_alignment);
     }
     visiting.pop();
-    Ok((
+
+    let geometry = if has_variants {
+        let tag_align = target.case_tag_alignment.max(1);
+        let total_align = tag_align.max(max_variant_align);
+        let payload_offset = align_up(target.case_tag_size, max_variant_align)?;
+        let total_size = align_up(
+            payload_offset
+                .checked_add(max_variant_size)
+                .ok_or("nested tagged enum layout byte size overflows u64")?,
+            total_align,
+        )?;
+        StorageGeometry {
+            byte_size: total_size,
+            byte_alignment: total_align,
+        }
+    } else {
         StorageGeometry {
             byte_size: align_up(record_offset, record_align)?,
             byte_alignment: record_align,
-        },
-        PlanLaidSchemaFieldKind::Nested,
-    ))
+        }
+    };
+    Ok((geometry, PlanLaidSchemaFieldKind::Nested))
 }
 
 fn substitute_type_param(
     context: &SideTableContext<'_>,
+    pool: &mut ReflectedTypePool<'_>,
     type_id: TypeId,
     type_parameters: &[syntax_trees::item::TypeParameter],
     type_arguments: &[u32],
+    depth: usize,
 ) -> TypeId {
-    if type_arguments.is_empty() || type_parameters.is_empty() {
+    if type_arguments.is_empty() || type_parameters.is_empty() || depth > 16 {
         return type_id;
     }
-    let Some(row) = context.typed.type_pool.row(type_id) else {
+    let Some(row) = pool.row(type_id) else {
         return type_id;
     };
-    if row.kind == TypeKind::GenericParam {
-        let parameter_symbol = row.data_first;
-        for (parameter_index, parameter) in type_parameters.iter().enumerate() {
-            let matches_sym = context
-                .resolved
-                .parameter_symbol(parameter.name.source_span())
-                .map(|symbol| symbol.raw())
-                == Some(parameter_symbol);
-            if matches_sym
-                && let Some(&arg_raw) = type_arguments.get(parameter_index)
-                && let Some(arg_ty) = TypeId::new(arg_raw)
-            {
-                return arg_ty;
+    match row.kind {
+        TypeKind::GenericParam => {
+            let parameter_symbol = row.data_first;
+            for (parameter_index, parameter) in type_parameters.iter().enumerate() {
+                let matches_sym = context
+                    .resolved
+                    .parameter_symbol(parameter.name.source_span())
+                    .map(|symbol| symbol.raw())
+                    == Some(parameter_symbol);
+                if matches_sym
+                    && let Some(&arg_raw) = type_arguments.get(parameter_index)
+                    && let Some(arg_ty) = TypeId::new(arg_raw)
+                {
+                    return arg_ty;
+                }
             }
+            type_id
         }
+        TypeKind::Reference => {
+            let Some(referent) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_param(
+                context,
+                pool,
+                referent,
+                type_parameters,
+                type_arguments,
+                depth + 1,
+            );
+            if substituted == referent {
+                return type_id;
+            }
+            pool.find_or_intern_simple(TypeKind::Reference, substituted.raw(), row.data_second, 0)
+        }
+        TypeKind::Slice => {
+            let Some(element) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_param(
+                context,
+                pool,
+                element,
+                type_parameters,
+                type_arguments,
+                depth + 1,
+            );
+            if substituted == element {
+                return type_id;
+            }
+            pool.find_or_intern_simple(TypeKind::Slice, substituted.raw(), 0, 0)
+        }
+        TypeKind::Array => {
+            let Some(element) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted_element = substitute_type_param(
+                context,
+                pool,
+                element,
+                type_parameters,
+                type_arguments,
+                depth + 1,
+            );
+            let mut extent_id = row.data_second;
+            if let typed_trees::side_table::FixedArrayExtent::ConstParameter { symbol_slot } =
+                pool.array_extent(type_id)
+            {
+                for (parameter_index, parameter) in type_parameters.iter().enumerate() {
+                    let matches_sym = context
+                        .resolved
+                        .parameter_symbol(parameter.name.source_span())
+                        .map(|symbol| symbol.raw())
+                        == Some(symbol_slot);
+                    if matches_sym
+                        && let Some(&arg_raw) = type_arguments.get(parameter_index)
+                        && let Some(arg_ty) = TypeId::new(arg_raw)
+                        && let Some(const_len) = pool.const_u64_value(arg_ty)
+                    {
+                        extent_id = pool.push_extent(
+                            typed_trees::side_table::FixedArrayExtent::Literal(const_len),
+                        );
+                        break;
+                    }
+                }
+            }
+            if substituted_element == element && extent_id == row.data_second {
+                return type_id;
+            }
+            pool.find_or_intern_simple(TypeKind::Array, substituted_element.raw(), extent_id, 0)
+        }
+        TypeKind::Tuple => {
+            let original: Vec<u32> = pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted = Vec::with_capacity(original.len());
+            for raw_elem in original {
+                if let Some(elem_ty) = TypeId::new(raw_elem) {
+                    let next_ty = substitute_type_param(
+                        context,
+                        pool,
+                        elem_ty,
+                        type_parameters,
+                        type_arguments,
+                        depth + 1,
+                    );
+                    changed |= next_ty != elem_ty;
+                    substituted.push(next_ty.raw());
+                } else {
+                    substituted.push(raw_elem);
+                }
+            }
+            if !changed {
+                return type_id;
+            }
+            pool.find_or_intern_tuple(&substituted)
+        }
+        TypeKind::GenericInstance => {
+            let original: Vec<u32> = pool
+                .arguments_slice(row.data_second, row.data_third)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted = Vec::with_capacity(original.len());
+            for raw_arg in original {
+                if let Some(arg_ty) = TypeId::new(raw_arg) {
+                    let next_ty = substitute_type_param(
+                        context,
+                        pool,
+                        arg_ty,
+                        type_parameters,
+                        type_arguments,
+                        depth + 1,
+                    );
+                    changed |= next_ty != arg_ty;
+                    substituted.push(next_ty.raw());
+                } else {
+                    substituted.push(raw_arg);
+                }
+            }
+            if !changed {
+                return type_id;
+            }
+            pool.find_or_intern_generic_instance(row.data_first, &substituted)
+        }
+        TypeKind::PolicyInteger | TypeKind::ConstInteger | TypeKind::ClassifiedScalar => {
+            let Some(carrier) = TypeId::new(row.data_first) else {
+                return type_id;
+            };
+            let substituted = substitute_type_param(
+                context,
+                pool,
+                carrier,
+                type_parameters,
+                type_arguments,
+                depth + 1,
+            );
+            if substituted == carrier {
+                return type_id;
+            }
+            pool.find_or_intern_simple(row.kind, substituted.raw(), row.data_second, row.data_third)
+        }
+        TypeKind::Machine => {
+            let original_params: Vec<u32> = pool
+                .arguments_slice(row.data_first, row.data_second)
+                .to_vec();
+            let mut changed = false;
+            let mut substituted_params = Vec::with_capacity(original_params.len());
+            for raw_param in original_params {
+                if let Some(param_ty) = TypeId::new(raw_param) {
+                    let next_ty = substitute_type_param(
+                        context,
+                        pool,
+                        param_ty,
+                        type_parameters,
+                        type_arguments,
+                        depth + 1,
+                    );
+                    changed |= next_ty != param_ty;
+                    substituted_params.push(next_ty.raw());
+                } else {
+                    substituted_params.push(raw_param);
+                }
+            }
+            let substituted_return = if let Some(ret_ty) = TypeId::new(row.data_third) {
+                let next_ty = substitute_type_param(
+                    context,
+                    pool,
+                    ret_ty,
+                    type_parameters,
+                    type_arguments,
+                    depth + 1,
+                );
+                changed |= next_ty != ret_ty;
+                next_ty.raw()
+            } else {
+                row.data_third
+            };
+            if !changed {
+                return type_id;
+            }
+            pool.find_or_intern_machine(&substituted_params, substituted_return)
+        }
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger => type_id,
     }
-    type_id
 }
 
 fn type_has_unresolved_generic_param(
@@ -915,6 +1358,7 @@ fn reflect_data_layout_schema_with_args(
         return Err("layout reflection needs the selected quotient representation".into());
     }
     let type_parameters = context.syntax.items.type_parameters(data.type_parameters);
+    let mut pool = ReflectedTypePool::new(&context.typed.type_pool);
     let mut last_key = 0u64;
     let mut next_key = || {
         last_key = last_key
@@ -938,12 +1382,18 @@ fn reflect_data_layout_schema_with_args(
                     .typed
                     .type_reference_type(type_slot)
                     .ok_or("layout field has no resolved side-table type")?;
-                let field_type =
-                    substitute_type_param(context, raw_field_type, type_parameters, type_arguments);
+                let field_type = substitute_type_param(
+                    context,
+                    &mut pool,
+                    raw_field_type,
+                    type_parameters,
+                    type_arguments,
+                    0,
+                );
                 let (geometry, kind, layout_source) =
-                    side_table_type_geometry_and_source(context, field_type, target)?;
+                    side_table_type_geometry_and_source(context, &mut pool, field_type, target)?;
                 let schema_field = PlanLaidSchemaField {
-                    representation_bits: representation_bits(context, field_type, target),
+                    representation_bits: representation_bits_in_pool(&pool, field_type, target),
                     schema_field: SymbolHandle::invalid(),
                     declaration_position: live_field_pos,
                     key: next_key()?,
@@ -982,14 +1432,17 @@ fn reflect_data_layout_schema_with_args(
                         .ok_or("layout variant payload has no resolved side-table type")?;
                     let field_type = substitute_type_param(
                         context,
+                        &mut pool,
                         raw_field_type,
                         type_parameters,
                         type_arguments,
+                        0,
                     );
-                    let (geometry, kind, layout_source) =
-                        side_table_type_geometry_and_source(context, field_type, target)?;
+                    let (geometry, kind, layout_source) = side_table_type_geometry_and_source(
+                        context, &mut pool, field_type, target,
+                    )?;
                     payload_fields.push(PlanLaidSchemaField {
-                        representation_bits: representation_bits(context, field_type, target),
+                        representation_bits: representation_bits_in_pool(&pool, field_type, target),
                         schema_field: SymbolHandle::invalid(),
                         declaration_position: u32::try_from(payload_pos)
                             .map_err(|_| "layout payload field position exceeds u32")?,
@@ -2924,4 +3377,273 @@ fn parallel_layout_settlement_reports_first_rejected_plan() {
     );
     assert!(serial.0.is_empty());
     assert_eq!(serial, settle_policy_fixture(16, 0));
+}
+
+#[test]
+fn reflects_machine_and_rejects_unbounded_and_non_layout_types() {
+    use typed_trees::side_table::{FixedArrayExtent, TypedSideTableCounts};
+    use typed_trees_to_prepared_typed_trees::prepare_syntax_side_table;
+
+    let syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let dense_index = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts::default());
+    let callback = typed.type_pool.intern_machine(&[TypeId::U32], TypeId::U64);
+    let callback_array = typed
+        .type_pool
+        .intern_array(callback, FixedArrayExtent::Literal(3))
+        .unwrap();
+    let unbounded_signed = typed.type_pool.intern(TypeKind::Int, 1, 0, 1);
+    let unbounded_unsigned = typed.type_pool.intern(TypeKind::Int, 0, 0, 1);
+    let generic_param = typed.type_pool.intern(TypeKind::GenericParam, 7, 0, 0);
+    let math_sort = typed.type_pool.intern(TypeKind::MathematicalSort, 8, 0, 0);
+    let math_int = typed
+        .type_pool
+        .intern(TypeKind::MathematicalInteger, 0, 0, 0);
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    let context = SideTableContext {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+    };
+
+    for (pointer_size, pointer_alignment) in [(4u64, 4u64), (8u64, 8u64)] {
+        let target = LayoutTargetFacts {
+            pointer_size,
+            pointer_alignment,
+            ..Default::default()
+        };
+        assert_eq!(representation_bits(&context, callback, &target), None);
+        let (cb_geom, cb_kind) = side_table_type_geometry(&context, callback, &target).unwrap();
+        assert_eq!(
+            (cb_geom.byte_size, cb_geom.byte_alignment, cb_kind),
+            (
+                pointer_size,
+                pointer_alignment,
+                PlanLaidSchemaFieldKind::Scalar
+            )
+        );
+        let mut pool = ReflectedTypePool::new(&context.typed.type_pool);
+        let (arr_geom, arr_kind, arr_src) =
+            side_table_type_geometry_and_source(&context, &mut pool, callback_array, &target)
+                .unwrap();
+        assert_eq!(
+            (
+                arr_geom.byte_size,
+                arr_geom.byte_alignment,
+                arr_kind,
+                arr_src
+            ),
+            (
+                pointer_size * 3,
+                pointer_alignment,
+                PlanLaidSchemaFieldKind::Repeated,
+                PlanLaidFieldLayoutSource::Scalar,
+            )
+        );
+
+        // `address` retains pointer-sized geometry and representation bits.
+        assert_eq!(
+            representation_bits(&context, TypeId::ADDRESS, &target),
+            Some(pointer_size * 8)
+        );
+        let (addr_geom, _) = side_table_type_geometry(&context, TypeId::ADDRESS, &target).unwrap();
+        assert_eq!(
+            (addr_geom.byte_size, addr_geom.byte_alignment),
+            (pointer_size, pointer_alignment)
+        );
+
+        // Unbounded `i`/`u` must fail closed with an explicit non-layout error.
+        for unbounded in [unbounded_signed, unbounded_unsigned] {
+            assert_eq!(representation_bits(&context, unbounded, &target), None);
+            let err = side_table_type_geometry(&context, unbounded, &target).unwrap_err();
+            assert!(err.contains("unbounded"), "unexpected error: {err}");
+        }
+
+        // Explicit non-layout kinds must fail closed.
+        for non_layout in [
+            TypeId::UNTYPED_INT,
+            TypeId::UNTYPED_FLOAT,
+            generic_param,
+            math_sort,
+            math_int,
+        ] {
+            let err = side_table_type_geometry(&context, non_layout, &target).unwrap_err();
+            assert!(err.contains("non-layout"), "unexpected error: {err}");
+        }
+    }
+}
+
+#[test]
+fn reflects_nested_generic_compound_fields_recursively() {
+    let source = r#"
+        data Inner<U> { value: U; tag: u8; }
+        data Holder<T> {
+            ptr: @T;
+            items: [T; 3];
+            nested: Inner<T>;
+        }
+    "#;
+    let tokens = crate::test_support::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let mut syntax = SyntaxTrees::new(source_text::SourceId(99));
+    source_parser::parse_with_shared_source(
+        &mut syntax,
+        source_text::SourceId(99),
+        source_admission::SlabStr::from(source),
+        &tokens,
+    )
+    .unwrap();
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+        syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+    );
+    assert!(resolved.is_ok());
+    let mut program = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+    assert!(program.is_ok(), "{:?}", program.typing_diagnostics());
+
+    let holder_item = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find(|&handle| {
+            matches!(
+                program.ast.root_item(handle),
+                Item::Data(data) if data.name.as_str(&program.ast) == "Holder"
+            )
+        })
+        .unwrap();
+    let holder_param_sym = {
+        let Item::Data(data) = program.ast.root_item(holder_item) else {
+            unreachable!()
+        };
+        let tp = &program.ast.items.type_parameters(data.type_parameters)[0];
+        program
+            .resolved
+            .parameter_symbol(tp.name.source_span())
+            .unwrap()
+            .raw()
+    };
+    let generic_param_ty =
+        program
+            .typed
+            .type_pool
+            .intern(TypeKind::GenericParam, holder_param_sym, 0, 0);
+    let tuple_with_param = program
+        .typed
+        .type_pool
+        .intern_tuple(&[generic_param_ty, TypeId::U8]);
+    let ref_with_param = program.typed.type_pool.intern_reference(
+        generic_param_ty,
+        typed_trees::side_table::REFERENCE_ACCESS_SHARED,
+    );
+
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &program.ast,
+        &program.dense_index,
+        &program.resolved,
+        &program.typed,
+    );
+    let context = SideTableContext {
+        syntax: &program.ast,
+        dense_index: &program.dense_index,
+        resolved: &program.resolved,
+        typed: &program.typed,
+        prepared: &prepared,
+    };
+    let target = LayoutTargetFacts {
+        profile: "linux_x86_64".into(),
+        pointer_size: 8,
+        pointer_alignment: 8,
+        case_tag_size: 4,
+        case_tag_alignment: 4,
+        little_endian: true,
+    };
+
+    // Positive: substituting `T = u64` reflects `@u64` (8,8), `[u64; 3]` (24,8), `Inner<u64>` (16,8).
+    let (schema_u64, names) =
+        reflect_data_layout_schema_with_args(&context, holder_item, &[TypeId::U64.raw()], &target)
+            .unwrap();
+    assert_eq!(names.len(), 3);
+    assert_eq!(
+        (
+            schema_u64.fields[0].byte_size,
+            schema_u64.fields[0].byte_alignment
+        ),
+        (8, 8)
+    );
+    assert_eq!(
+        (
+            schema_u64.fields[1].byte_size,
+            schema_u64.fields[1].byte_alignment
+        ),
+        (24, 8)
+    );
+    assert_eq!(
+        (
+            schema_u64.fields[2].byte_size,
+            schema_u64.fields[2].byte_alignment
+        ),
+        (16, 8)
+    );
+
+    // Positive: substituting `T = u16` inside `Tuple(T, u8)` and `Reference(T)` recursively.
+    let Item::Data(holder_data) = program.ast.root_item(holder_item) else {
+        unreachable!()
+    };
+    let holder_params = program
+        .ast
+        .items
+        .type_parameters(holder_data.type_parameters);
+    let mut pool = ReflectedTypePool::new(&context.typed.type_pool);
+    let substituted_tuple = substitute_type_param(
+        &context,
+        &mut pool,
+        tuple_with_param,
+        holder_params,
+        &[TypeId::U16.raw()],
+        0,
+    );
+    let (tuple_geom, _) =
+        side_table_type_geometry_in_pool(&context, &mut pool, substituted_tuple, &target).unwrap();
+    assert_eq!((tuple_geom.byte_size, tuple_geom.byte_alignment), (4, 2));
+
+    let substituted_ref = substitute_type_param(
+        &context,
+        &mut pool,
+        ref_with_param,
+        holder_params,
+        &[TypeId::U16.raw()],
+        0,
+    );
+    let ref_row = pool.row(substituted_ref).unwrap();
+    assert_eq!(ref_row.kind, TypeKind::Reference);
+    assert_eq!(ref_row.data_first, TypeId::U16.raw());
+
+    // Negative: uninstantiated generic `Holder<T>` fails closed on unresolved `T`.
+    assert!(reflect_data_layout_schema_with_args(&context, holder_item, &[], &target).is_err());
+    // Negative: substituting `T = unbounded i` inside `Holder<T>` fails closed on `[i; 3]`.
+    let mut typed_with_unbounded = program.typed.clone();
+    let unbounded_i = typed_with_unbounded
+        .type_pool
+        .intern(TypeKind::Int, 1, 0, 1);
+    let context_unbounded = SideTableContext {
+        syntax: &program.ast,
+        dense_index: &program.dense_index,
+        resolved: &program.resolved,
+        typed: &typed_with_unbounded,
+        prepared: &prepared,
+    };
+    let err = reflect_data_layout_schema_with_args(
+        &context_unbounded,
+        holder_item,
+        &[unbounded_i.raw()],
+        &target,
+    )
+    .err()
+    .unwrap();
+    assert!(err.contains("unbounded"), "unexpected error: {err}");
 }

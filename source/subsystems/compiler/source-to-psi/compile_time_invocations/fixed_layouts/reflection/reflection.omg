@@ -43,6 +43,7 @@ public const TYPE_KIND_FIXED_ARRAY: u8 = 10u8;
 public const TYPE_KIND_UNIT: u8 = 11u8;
 public const TYPE_KIND_DATA_DEF: u8 = 12u8;
 public const TYPE_KIND_OTHER: u8 = 13u8;
+public const TYPE_KIND_MACHINE: u8 = 14u8;
 
 public data LayoutTargetFacts [copy] {
     pointer_size: u64;
@@ -1041,6 +1042,10 @@ public machine leaf_type_geometry(
         11u8 -> FieldGeometryOutcome {
                 error: REFL_OK,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
+            },
+        14u8 -> FieldGeometryOutcome {
+                error: REFL_OK,
+                geometry: |geom|::storage_geometry(target.pointer_size, target.pointer_alignment)
             },
         _ -> FieldGeometryOutcome {
                 error: REFL_ERR_UNSUPPORTED_TYPE,
