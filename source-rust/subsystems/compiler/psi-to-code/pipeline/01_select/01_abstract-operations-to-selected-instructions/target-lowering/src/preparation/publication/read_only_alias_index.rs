@@ -10,23 +10,26 @@ impl<'a> ReadOnlyAliasIndex<'a> {
         ops: FunctionOperations<'a>,
         escape_facts: &'a SharedBorrowEscapeFacts,
     ) -> Self {
-        let operations: Box<[&'a Operation]> = ops.iter().collect();
-        let mut slot_by_id: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
+        let mut operations_vec: Vec<&'a Operation> =
+            Vec::with_capacity(ops.operation_count().unwrap_or(0));
+        ops.for_each_op(|operation| operations_vec.push(operation));
+        let operations: Box<[&'a Operation]> = operations_vec.into_boxed_slice();
+        let mut slot_by_id: arena::DirectProbeTable<FastId, u32> = arena::DirectProbeTable::new();
         let mut last_touched_op: Vec<u32> = Vec::new();
         let mut touch_pairs: Vec<(u32, u32)> = Vec::new();
         let mut alias_edges: Vec<(u32, u32)> = Vec::new();
 
-        let intern_and_touch = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+        let intern_and_touch = |slot_by_id: &mut arena::DirectProbeTable<FastId, u32>,
                                 last_touched_op: &mut Vec<u32>,
                                 touch_pairs: &mut Vec<(u32, u32)>,
                                 id: PlaceId,
                                 op_index: u32|
          -> u32 {
-            let slot = if let Some(&existing) = slot_by_id.get(&id) {
+            let slot = if let Some(existing) = slot_by_id.get(FastId(id.get())) {
                 existing
             } else {
                 let next_slot = last_touched_op.len() as u32;
-                slot_by_id.insert(id, next_slot);
+                slot_by_id.insert(FastId(id.get()), next_slot);
                 last_touched_op.push(u32::MAX);
                 next_slot
             };
@@ -37,7 +40,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
             slot
         };
 
-        let touch_cleanup = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+        let touch_cleanup = |slot_by_id: &mut arena::DirectProbeTable<FastId, u32>,
                              last_touched_op: &mut Vec<u32>,
                              touch_pairs: &mut Vec<(u32, u32)>,
                              actions: &[CleanupAction],
@@ -67,7 +70,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
             }
         };
 
-        let record_binding = |slot_by_id: &mut DenseIdMap<PlaceId, u32>,
+        let record_binding = |slot_by_id: &mut arena::DirectProbeTable<FastId, u32>,
                               last_touched_op: &mut Vec<u32>,
                               touch_pairs: &mut Vec<(u32, u32)>,
                               alias_edges: &mut Vec<(u32, u32)>,
@@ -855,7 +858,7 @@ impl<'a> ReadOnlyAliasIndex<'a> {
         if self.function.arrival_parameter(root_place).is_some() {
             return false;
         }
-        let Some(&root_slot) = self.slot_by_id.get(&root_place) else {
+        let Some(root_slot) = self.slot_by_id.get(FastId(root_place.get())) else {
             return true;
         };
         if self.query_generation == u32::MAX {
@@ -895,8 +898,8 @@ impl<'a> ReadOnlyAliasIndex<'a> {
 
         let is_alias = |place: &PlaceId| -> bool {
             self.slot_by_id
-                .get(place)
-                .is_some_and(|&slot| self.slot_alias_gen[slot as usize] == active_generation)
+                .get(FastId(place.get()))
+                .is_some_and(|slot| self.slot_alias_gen[slot as usize] == active_generation)
         };
         let check_shared = |arg: &terminal_psi::StructuralArgument| {
             !is_alias(&arg.place) || arg.access == StructuralAccess::SharedBorrow

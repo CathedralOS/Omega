@@ -10,6 +10,29 @@ use super::{
     recompute_psi_optimization_unit_identity,
 };
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FastId(u64);
+
+impl arena::FnvKey for FastId {
+    #[inline(always)]
+    fn fnv1a_hash(self) -> u64 {
+        let mixed = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        mixed ^ (mixed >> 32)
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct FastIdPair(u64, u64);
+
+impl arena::FnvKey for FastIdPair {
+    #[inline(always)]
+    fn fnv1a_hash(self) -> u64 {
+        let mixed =
+            self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ self.1.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^ (mixed >> 32)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizationUnitBuildError {
     MissingBlocks(MachineId),
@@ -124,6 +147,7 @@ fn map_block_parameters(
 fn map_inlining_ranges<Workers: crate::function_ranges::FunctionRanges, Output: Send>(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
+    weight: impl Fn(usize, &AbstractFunction, &PsiOptimizationFunction) -> usize,
     visit: impl Fn(
         usize,
         &mut [AbstractFunction],
@@ -147,18 +171,8 @@ fn map_inlining_ranges<Workers: crate::function_ranges::FunctionRanges, Output: 
         plan.functions
             .iter()
             .zip(&unit.functions)
-            .map(|(function, row)| {
-                if function.blocks.is_empty() {
-                    row.operation_count().max(1)
-                } else {
-                    function
-                        .blocks
-                        .iter()
-                        .map(|block| block.operations.len())
-                        .sum::<usize>()
-                        .max(1)
-                }
-            }),
+            .enumerate()
+            .map(|(index, (function, row))| weight(index, function, row).max(1)),
         Workers::workers(),
     );
     let mut functions = plan.functions.as_mut_slice();
@@ -185,27 +199,32 @@ pub fn take_plan_blocks_for_inlining<Workers: crate::function_ranges::FunctionRa
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
 ) {
-    map_inlining_ranges::<Workers, _>(plan, unit, |_, functions, rows, _| {
-        for (target, source) in functions.iter_mut().zip(rows) {
-            assert_eq!(
-                target.machine, source.machine,
-                "plan and unit machine order must match when taking blocks for inlining"
-            );
-            if !target.blocks.is_empty() || source.blocks.is_empty() {
-                continue;
+    map_inlining_ranges::<Workers, _>(
+        plan,
+        unit,
+        |_, _, row| row.blocks.len().max(1),
+        |_, functions, rows, _| {
+            for (target, source) in functions.iter_mut().zip(rows) {
+                assert_eq!(
+                    target.machine, source.machine,
+                    "plan and unit machine order must match when taking blocks for inlining"
+                );
+                if !target.blocks.is_empty() || source.blocks.is_empty() {
+                    continue;
+                }
+                target.blocks = source
+                    .blocks
+                    .iter_mut()
+                    .map(|block| abstract_operations::AbstractBlock {
+                        block: block.id,
+                        structural_parameters: std::mem::take(&mut block.structural_parameters),
+                        parameters: map_block_parameters(&block.parameters),
+                        operations: std::mem::take(&mut block.operations),
+                    })
+                    .collect();
             }
-            target.blocks = source
-                .blocks
-                .iter_mut()
-                .map(|block| abstract_operations::AbstractBlock {
-                    block: block.id,
-                    structural_parameters: std::mem::take(&mut block.structural_parameters),
-                    parameters: map_block_parameters(&block.parameters),
-                    operations: std::mem::take(&mut block.operations),
-                })
-                .collect();
-        }
-    });
+        },
+    );
 }
 
 pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizationUnit) {
@@ -614,8 +633,49 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
         for (local_index, operation) in operations.iter().enumerate() {
             let node = u32::try_from(local_index)
                 .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
-            let provenance = operation_node_provenance(operation);
-            let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
+            let (provenance, work, ownership, successors) = if let Some(op_id) =
+                operation.psi_operation()
+            {
+                let site = PsiProvenance::Operation(op_id);
+                let ownership = if let AbstractOperation::CallStructural {
+                    claim_transfers, ..
+                } = operation
+                {
+                    if claim_transfers.is_empty() {
+                        InlineList::Empty
+                    } else {
+                        InlineList::One(OwnershipEvent::ClaimTransfer(
+                            claim_transfers
+                                .iter()
+                                .map(|transfer| transfer.claim)
+                                .collect(),
+                        ))
+                    }
+                } else if let AbstractOperation::BoundaryCall {
+                    completion_receipts,
+                    ..
+                } = operation
+                {
+                    InlineList::One(OwnershipEvent::ClaimCompletion(completion_receipts.clone()))
+                } else {
+                    InlineList::Empty
+                };
+                (
+                    InlineList::One(site),
+                    InlineList::One(WorkSettlement { site, units: 1 }),
+                    ownership,
+                    Box::new([]) as Box<[OptimizationEdge]>,
+                )
+            } else {
+                let provenance = operation_node_provenance(operation);
+                let work = provenance.map_ref(|&site| WorkSettlement { site, units: 1 });
+                (
+                    provenance,
+                    work,
+                    operation_ownership(operation),
+                    operation_edges(operation),
+                )
+            };
             let definitions = InlineList::from_option(operation_definition(operation).map(
                 |(value, scalar_type)| ValueDefinition {
                     value,
@@ -634,14 +694,16 @@ fn reconstruct_psi_optimization_function_seed_with<S: AbstractBlockSource>(
                     node,
                 });
             });
-            let uses = InlineList::from_slice_cloned(scratch_uses);
+            let uses = match scratch_uses.as_slice() {
+                [] => InlineList::Empty,
+                [single] => InlineList::One(*single),
+                slice => InlineList::from_slice_cloned(slice),
+            };
             collect_places(operation, &mut declared_places);
             if include_structural_places {
                 collect_operation_structural_places(operation, &mut structural_places);
             }
             collect_fact(operation, &mut facts);
-            let ownership = operation_ownership(operation);
-            let successors = operation_edges(operation);
             metadata.push(OptimizationNodeMetadata {
                 provenance,
                 work,
@@ -2158,45 +2220,63 @@ fn rebuild_rows_taking<Workers: crate::function_ranges::FunctionRanges>(
             modified[index] = true;
         }
     }
-    let parts = map_inlining_ranges::<Workers, _>(plan, unit, |start, functions, rows, digests| {
-        let mut scratch_uses = Vec::new();
-        let mut existing_ids = Vec::new();
-        let mut merged = Vec::new();
-        for (offset, (function, row)) in functions.iter_mut().zip(rows).enumerate() {
-            assert_eq!(
-                function.machine, row.machine,
-                "inlining must preserve machine order"
-            );
-            let index = start + offset;
+    let parts = map_inlining_ranges::<Workers, _>(
+        plan,
+        unit,
+        |index, function, _| {
             if modified[index] {
-                // Release the stale metadata before deriving it for this graph.
-                row.blocks = Vec::new();
-                row.facts = Vec::new();
-                // Digest the intact, rewritten graph before moving its operations.
-                let digest = super::identity::unit_encoding::function_row_digest(function);
-                let replacement = reconstruct_psi_optimization_function_seed_taking_with_scratch(
-                    function,
-                    true,
-                    &mut scratch_uses,
-                )?;
-                install_inlined_function(row, replacement, &mut existing_ids, &mut merged);
-                digests[offset] = digest;
+                let ops: usize = function
+                    .blocks
+                    .iter()
+                    .map(|block| block.operations.len())
+                    .sum();
+                ops.saturating_mul(16).max(16)
             } else {
-                let blocks = std::mem::take(&mut function.blocks);
-                assert_eq!(blocks.len(), row.blocks.len(), "unmodified block roster");
-                for (block, original) in blocks.into_iter().zip(&mut row.blocks) {
-                    assert_eq!(
-                        block.operations.len(),
-                        original.metadata.len(),
-                        "unmodified operation roster"
-                    );
-                    original.structural_parameters = block.structural_parameters;
-                    original.operations = block.operations;
+                function.blocks.len().max(1)
+            }
+        },
+        |start, functions, rows, digests| {
+            let mut scratch_uses = Vec::new();
+            let mut existing_ids: arena::DirectProbeTable<FastId, u8> =
+                arena::DirectProbeTable::new();
+            let mut merged = Vec::new();
+            for (offset, (function, row)) in functions.iter_mut().zip(rows).enumerate() {
+                assert_eq!(
+                    function.machine, row.machine,
+                    "inlining must preserve machine order"
+                );
+                let index = start + offset;
+                if modified[index] {
+                    // Release the stale metadata before deriving it for this graph.
+                    row.blocks = Vec::new();
+                    row.facts = Vec::new();
+                    // Digest the intact, rewritten graph before moving its operations.
+                    let digest = super::identity::unit_encoding::function_row_digest(function);
+                    let replacement =
+                        reconstruct_psi_optimization_function_seed_taking_with_scratch(
+                            function,
+                            true,
+                            &mut scratch_uses,
+                        )?;
+                    install_inlined_function(row, replacement, &mut existing_ids, &mut merged);
+                    digests[offset] = digest;
+                } else {
+                    let blocks = std::mem::take(&mut function.blocks);
+                    assert_eq!(blocks.len(), row.blocks.len(), "unmodified block roster");
+                    for (block, original) in blocks.into_iter().zip(&mut row.blocks) {
+                        assert_eq!(
+                            block.operations.len(),
+                            original.metadata.len(),
+                            "unmodified operation roster"
+                        );
+                        original.structural_parameters = block.structural_parameters;
+                        original.operations = block.operations;
+                    }
                 }
             }
-        }
-        Ok::<_, OptimizationUnitBuildError>(())
-    });
+            Ok::<_, OptimizationUnitBuildError>(())
+        },
+    );
     // Ranges and their first failures are in machine order. Publish the
     // combined identity only once all ranges have succeeded.
     for part in parts {
@@ -2208,7 +2288,7 @@ fn rebuild_rows_taking<Workers: crate::function_ranges::FunctionRanges>(
 fn install_inlined_function(
     previous: &mut PsiOptimizationFunction,
     mut rebuilt: PsiOptimizationFunction,
-    existing_ids: &mut Vec<PlaceId>,
+    existing_ids: &mut arena::DirectProbeTable<FastId, u8>,
     merged: &mut Vec<StructuralPlaceDeclaration>,
 ) {
     if !previous.structural_places.is_empty() {
@@ -2216,14 +2296,13 @@ fn install_inlined_function(
         let indexed = rebuilt.structural_places.len() > 16;
         if indexed {
             existing_ids.clear();
-            existing_ids.extend(rebuilt.structural_places.iter().map(|entry| entry.id));
-            if !existing_ids.is_sorted() {
-                existing_ids.sort_unstable();
+            for entry in rebuilt.structural_places.iter() {
+                existing_ids.insert(FastId(entry.id.get()), 1);
             }
         }
         for prior_place in previous.structural_places.iter() {
             let exists = if indexed {
-                existing_ids.binary_search(&prior_place.id).is_ok()
+                existing_ids.contains_key(FastId(prior_place.id.get()))
             } else {
                 let current = if merged.is_empty() {
                     rebuilt.structural_places.as_ref()
@@ -2305,7 +2384,7 @@ fn rebuild_rows(
         let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
         built.push((unit_index, rebuilt, digest));
     }
-    let mut existing_ids = Vec::new();
+    let mut existing_ids: arena::DirectProbeTable<FastId, u8> = arena::DirectProbeTable::new();
     let mut merged = Vec::new();
     for (index, rebuilt, digest) in built {
         install_inlined_function(
@@ -2327,21 +2406,44 @@ pub fn prune_unreachable_functions_after_abstract_inlining(
     plan: &mut AbstractOperationPlan,
     keep: &[bool],
 ) {
-    prune_unreachable_functions_after_abstract_inlining_inner(unit, plan, keep, true);
+    prune_unreachable_functions_after_abstract_inlining_inner::<crate::function_ranges::SingleRange>(
+        unit, plan, keep, true,
+    );
 }
 
 /// Prunes unreachable functions without recomputing `unit.identity` when the
 /// caller will immediately run `refresh_functions_after_abstract_inlining_taking`,
 /// avoiding rebuilding and hashing dead functions and computing the unit digest twice.
-pub fn prune_unreachable_functions_before_refresh(
+pub fn prune_unreachable_functions_before_refresh<
+    Workers: crate::function_ranges::FunctionRanges,
+>(
     unit: &mut PsiOptimizationUnit,
     plan: &mut AbstractOperationPlan,
     keep: &[bool],
 ) -> bool {
-    prune_unreachable_functions_after_abstract_inlining_inner(unit, plan, keep, false)
+    prune_unreachable_functions_after_abstract_inlining_inner::<Workers>(unit, plan, keep, false)
 }
 
-fn prune_unreachable_functions_after_abstract_inlining_inner(
+fn drop_vec_in_parallel<Workers: crate::function_ranges::FunctionRanges, T: Send>(
+    mut items: Vec<T>,
+) {
+    let workers = Workers::workers();
+    if workers <= 1 || items.len() < 64 {
+        drop(items);
+        return;
+    }
+    let chunk_size = items.len().div_ceil(workers).max(1);
+    let mut chunks: Vec<Vec<T>> = Vec::with_capacity(workers);
+    while !items.is_empty() {
+        let split_at = items.len().saturating_sub(chunk_size);
+        chunks.push(items.split_off(split_at));
+    }
+    let _ = Workers::map(chunks, drop);
+}
+
+fn prune_unreachable_functions_after_abstract_inlining_inner<
+    Workers: crate::function_ranges::FunctionRanges,
+>(
     unit: &mut PsiOptimizationUnit,
     plan: &mut AbstractOperationPlan,
     keep: &[bool],
@@ -2357,22 +2459,39 @@ fn prune_unreachable_functions_after_abstract_inlining_inner(
         plan.functions.len(),
         "reachability mask length must match function count when pruning unreachable functions"
     );
-    if keep.iter().all(|&flag| flag) {
+    let surviving_count = keep.iter().filter(|&&flag| flag).count();
+    if surviving_count == keep.len() {
         return false;
     }
-    let mut plan_cursor = 0usize;
-    plan.functions.retain(|_| {
-        let retain = keep[plan_cursor];
-        plan_cursor += 1;
-        retain
-    });
-    let mut row_cursor = 0usize;
-    unit.functions.rows.retain(|_| {
-        let retain = keep[row_cursor];
-        row_cursor += 1;
-        retain
-    });
-    let mut surviving_digests = Vec::with_capacity(unit.functions.rows.len());
+    let pruned_count = keep.len() - surviving_count;
+
+    // Partition surviving vs pruned rows by move and release the pruned graphs
+    // in parallel so dropping thousands of dead functions does not stall thread 0.
+    let old_plan_functions = std::mem::take(&mut plan.functions);
+    let mut kept_plan = Vec::with_capacity(surviving_count);
+    let mut dead_plan = Vec::with_capacity(pruned_count);
+    for (index, function) in old_plan_functions.into_iter().enumerate() {
+        if keep[index] {
+            kept_plan.push(function);
+        } else {
+            dead_plan.push(function);
+        }
+    }
+    plan.functions = kept_plan;
+
+    let old_unit_rows = std::mem::take(&mut unit.functions.rows);
+    let mut kept_rows = Vec::with_capacity(surviving_count);
+    let mut dead_rows = Vec::with_capacity(pruned_count);
+    for (index, row) in old_unit_rows.into_iter().enumerate() {
+        if keep[index] {
+            kept_rows.push(row);
+        } else {
+            dead_rows.push(row);
+        }
+    }
+    unit.functions.rows = kept_rows;
+
+    let mut surviving_digests = Vec::with_capacity(surviving_count);
     for (index, digest) in unit.functions.row_digests.iter().enumerate() {
         if keep[index] {
             surviving_digests.push(*digest);
@@ -2383,85 +2502,188 @@ fn prune_unreachable_functions_after_abstract_inlining_inner(
         unit.functions.digest =
             super::identity::unit_encoding::combine_function_digests(&unit.functions.row_digests);
     }
+
     if !unit.accepted_obligation_facts.is_empty() {
-        let mut surviving_machines: Vec<MachineId> = plan
-            .functions
-            .iter()
-            .map(|function| function.machine)
-            .collect();
-        if surviving_machines.len() > 1 && !surviving_machines.is_sorted() {
-            surviving_machines.sort_unstable();
-        }
-        let mut inlined_operations: Vec<(MachineId, OperationId)> = Vec::new();
-        let mut inlined_edges: Vec<(MachineId, semantic_vocabulary::EdgeId)> = Vec::new();
-        let mut inlined_blocks: Vec<(MachineId, BlockId)> = Vec::new();
-        let mut inlined_obligations: Vec<(MachineId, ObligationId)> = Vec::new();
+        let mut surviving_machines: arena::DirectProbeTable<FastId, u8> =
+            arena::DirectProbeTable::with_capacity(plan.functions.len());
         for function in &plan.functions {
-            let origins = &function.inlined_origins;
-            for row in origins.operations() {
-                if surviving_machines
-                    .binary_search(&row.origin_machine)
-                    .is_err()
-                {
-                    inlined_operations.push((row.origin_machine, row.origin_operation));
-                }
-            }
-            for row in origins.edges() {
-                if surviving_machines
-                    .binary_search(&row.origin_machine)
-                    .is_err()
-                {
-                    inlined_edges.push((row.origin_machine, row.origin_edge));
-                }
-            }
-            for row in origins.blocks() {
-                if surviving_machines
-                    .binary_search(&row.origin_machine)
-                    .is_err()
-                {
-                    inlined_blocks.push((row.origin_machine, row.origin_block));
-                }
-            }
-            for row in origins.obligations() {
-                if surviving_machines
-                    .binary_search(&row.origin_machine)
-                    .is_err()
-                {
-                    inlined_obligations.push((row.origin_machine, row.origin_obligation));
-                }
-            }
+            surviving_machines.insert(FastId(function.machine.get()), 1);
         }
-        inlined_operations.sort_unstable();
-        inlined_operations.dedup();
-        inlined_edges.sort_unstable();
-        inlined_edges.dedup();
-        inlined_blocks.sort_unstable();
-        inlined_blocks.dedup();
-        inlined_obligations.sort_unstable();
-        inlined_obligations.dedup();
-        unit.accepted_obligation_facts.retain(|fact| {
-            if surviving_machines.binary_search(&fact.machine).is_ok()
-                || inlined_obligations
-                    .binary_search(&(fact.machine, fact.obligation))
-                    .is_ok()
-            {
-                return true;
+        // Only obligations belonging to pruned machines can ever be rescued by
+        // `inlined_origins`. Seed tiny L1-resident wanted sets from those facts
+        // so parallel workers filter out >99% of inlined origin rows immediately
+        // instead of building a huge table of all inlined operations on thread 0.
+        let mut wanted_machines: arena::DirectProbeTable<FastId, u8> =
+            arena::DirectProbeTable::new();
+        let mut wanted_operations: arena::DirectProbeTable<FastIdPair, u8> =
+            arena::DirectProbeTable::new();
+        let mut wanted_edges: arena::DirectProbeTable<FastIdPair, u8> =
+            arena::DirectProbeTable::new();
+        let mut wanted_blocks: arena::DirectProbeTable<FastIdPair, u8> =
+            arena::DirectProbeTable::new();
+        let mut wanted_obligations: arena::DirectProbeTable<FastIdPair, u8> =
+            arena::DirectProbeTable::new();
+        for fact in &unit.accepted_obligation_facts {
+            let machine_raw = fact.machine.get();
+            if surviving_machines.contains_key(FastId(machine_raw)) {
+                continue;
             }
+            wanted_machines.insert(FastId(machine_raw), 1);
+            wanted_obligations.insert(FastIdPair(machine_raw, fact.obligation.get()), 1);
             match fact.owner.sealed_site_owner() {
                 operation_evidence::fact_transport::SealedSiteOwner::Operation(operation) => {
-                    inlined_operations
-                        .binary_search(&(fact.machine, operation))
-                        .is_ok()
+                    wanted_operations.insert(FastIdPair(machine_raw, operation.get()), 1);
                 }
                 operation_evidence::fact_transport::SealedSiteOwner::Edge(edge) => {
-                    inlined_edges.binary_search(&(fact.machine, edge)).is_ok()
+                    wanted_edges.insert(FastIdPair(machine_raw, edge.get()), 1);
                 }
                 operation_evidence::fact_transport::SealedSiteOwner::Terminator(block) => {
-                    inlined_blocks.binary_search(&(fact.machine, block)).is_ok()
+                    wanted_blocks.insert(FastIdPair(machine_raw, block.get()), 1);
                 }
             }
-        });
+        }
+        if !wanted_machines.is_empty() {
+            let ranges = crate::function_ranges::instruction_ranges(
+                plan.functions.iter().map(|function| {
+                    let origins = &function.inlined_origins;
+                    (origins.operations().len()
+                        + origins.edges().len()
+                        + origins.blocks().len()
+                        + origins.obligations().len())
+                    .max(1)
+                }),
+                Workers::workers(),
+            );
+            let plan_functions = plan.functions.as_slice();
+            let wm = &wanted_machines;
+            let wo = &wanted_operations;
+            let we = &wanted_edges;
+            let wb = &wanted_blocks;
+            let wobl = &wanted_obligations;
+            let parts = Workers::map(ranges, |(range, _)| {
+                let mut ops: Vec<FastIdPair> = Vec::new();
+                let mut edges: Vec<FastIdPair> = Vec::new();
+                let mut blocks: Vec<FastIdPair> = Vec::new();
+                let mut obligations: Vec<FastIdPair> = Vec::new();
+                for function in &plan_functions[range] {
+                    let origins = &function.inlined_origins;
+                    if !wo.is_empty() {
+                        for row in origins.operations() {
+                            let origin = row.origin_machine.get();
+                            if wm.contains_key(FastId(origin)) {
+                                let key = FastIdPair(origin, row.origin_operation.get());
+                                if wo.contains_key(key) {
+                                    ops.push(key);
+                                }
+                            }
+                        }
+                    }
+                    if !we.is_empty() {
+                        for row in origins.edges() {
+                            let origin = row.origin_machine.get();
+                            if wm.contains_key(FastId(origin)) {
+                                let key = FastIdPair(origin, row.origin_edge.get());
+                                if we.contains_key(key) {
+                                    edges.push(key);
+                                }
+                            }
+                        }
+                    }
+                    if !wb.is_empty() {
+                        for row in origins.blocks() {
+                            let origin = row.origin_machine.get();
+                            if wm.contains_key(FastId(origin)) {
+                                let key = FastIdPair(origin, row.origin_block.get());
+                                if wb.contains_key(key) {
+                                    blocks.push(key);
+                                }
+                            }
+                        }
+                    }
+                    if !wobl.is_empty() {
+                        for row in origins.obligations() {
+                            let origin = row.origin_machine.get();
+                            if wm.contains_key(FastId(origin)) {
+                                let key = FastIdPair(origin, row.origin_obligation.get());
+                                if wobl.contains_key(key) {
+                                    obligations.push(key);
+                                }
+                            }
+                        }
+                    }
+                }
+                (ops, edges, blocks, obligations)
+            });
+            let mut matched_operations: arena::DirectProbeTable<FastIdPair, u8> =
+                arena::DirectProbeTable::with_capacity(
+                    parts
+                        .iter()
+                        .map(|part| part.0.len())
+                        .sum::<usize>()
+                        .min(wo.len()),
+                );
+            let mut matched_edges: arena::DirectProbeTable<FastIdPair, u8> =
+                arena::DirectProbeTable::with_capacity(
+                    parts
+                        .iter()
+                        .map(|part| part.1.len())
+                        .sum::<usize>()
+                        .min(we.len()),
+                );
+            let mut matched_blocks: arena::DirectProbeTable<FastIdPair, u8> =
+                arena::DirectProbeTable::with_capacity(
+                    parts
+                        .iter()
+                        .map(|part| part.2.len())
+                        .sum::<usize>()
+                        .min(wb.len()),
+                );
+            let mut matched_obligations: arena::DirectProbeTable<FastIdPair, u8> =
+                arena::DirectProbeTable::with_capacity(
+                    parts
+                        .iter()
+                        .map(|part| part.3.len())
+                        .sum::<usize>()
+                        .min(wobl.len()),
+                );
+            for (ops, edges, blocks, obligations) in parts {
+                for key in ops {
+                    matched_operations.insert(key, 1);
+                }
+                for key in edges {
+                    matched_edges.insert(key, 1);
+                }
+                for key in blocks {
+                    matched_blocks.insert(key, 1);
+                }
+                for key in obligations {
+                    matched_obligations.insert(key, 1);
+                }
+            }
+            unit.accepted_obligation_facts.retain(|fact| {
+                let machine_raw = fact.machine.get();
+                if surviving_machines.contains_key(FastId(machine_raw))
+                    || matched_obligations
+                        .contains_key(FastIdPair(machine_raw, fact.obligation.get()))
+                {
+                    return true;
+                }
+                match fact.owner.sealed_site_owner() {
+                    operation_evidence::fact_transport::SealedSiteOwner::Operation(operation) => {
+                        matched_operations.contains_key(FastIdPair(machine_raw, operation.get()))
+                    }
+                    operation_evidence::fact_transport::SealedSiteOwner::Edge(edge) => {
+                        matched_edges.contains_key(FastIdPair(machine_raw, edge.get()))
+                    }
+                    operation_evidence::fact_transport::SealedSiteOwner::Terminator(block) => {
+                        matched_blocks.contains_key(FastIdPair(machine_raw, block.get()))
+                    }
+                }
+            });
+        }
     }
+    drop_vec_in_parallel::<Workers, _>(dead_plan);
+    drop_vec_in_parallel::<Workers, _>(dead_rows);
     if recompute_identity {
         unit.identity = recompute_psi_optimization_unit_identity(unit);
     }

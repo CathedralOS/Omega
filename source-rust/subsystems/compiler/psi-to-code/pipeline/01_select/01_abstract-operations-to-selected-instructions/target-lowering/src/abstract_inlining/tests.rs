@@ -2869,3 +2869,145 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
         "divergent multi-block returns must keep continuation structural parameter"
     );
 }
+
+#[test]
+fn parallel_reachability_fails_closed_only_for_reachable_missing_select_descriptor() {
+    struct TwoWorkers;
+    impl optimization_core::function_ranges::FunctionRanges for TwoWorkers {
+        fn workers() -> usize {
+            2
+        }
+
+        fn map<T: Send, R: Send>(jobs: Vec<T>, run: impl Fn(T) -> R + Sync + Send) -> Vec<R> {
+            std::thread::scope(|scope| {
+                let run_ref = &run;
+                let handles: Vec<_> = jobs
+                    .into_iter()
+                    .map(|job| scope.spawn(move || run_ref(job)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().expect("worker thread"))
+                    .collect()
+            })
+        }
+    }
+
+    let entry_id = MachineId::new(10).unwrap();
+    let live_id = MachineId::new(11).unwrap();
+    let dead_missing_id = MachineId::new(12).unwrap();
+    let contract_id = semantic_vocabulary::CallableContractId::new(1).unwrap();
+    let missing_descriptor = semantic_vocabulary::MachineDescriptorId::new(999).unwrap();
+
+    let mut entry_fn = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            1,
+            vec![
+                AbstractOperation::CallStructural {
+                    psi_operation: test_support::op(1),
+                    callee: AbstractCallTarget::Machine(live_id),
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    claim_transfers: Vec::new(),
+                    opening: None,
+                    suspension_crossing: None,
+                    result: AbstractStructuralCallResult::Unit,
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(1),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    entry_fn.machine = entry_id;
+
+    let mut live_fn = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            2,
+            vec![AbstractOperation::ReturnUnit {
+                psi_edge: test_support::edge(2),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+    );
+    live_fn.machine = live_id;
+
+    let mut dead_missing_fn = test_support::function_with_body(
+        Vec::new(),
+        vec![test_support::entry(
+            3,
+            vec![
+                AbstractOperation::SelectMachine {
+                    psi_operation: test_support::op(2),
+                    descriptor: missing_descriptor,
+                    result: AbstractResult {
+                        value: ValueId::new(1).unwrap(),
+                        scalar_type: ScalarType::Callable(contract_id),
+                    },
+                },
+                AbstractOperation::ReturnUnit {
+                    psi_edge: test_support::edge(3),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    dead_missing_fn.machine = dead_missing_id;
+
+    let callables = terminal_psi::TerminalCallableCatalog {
+        contracts: Vec::new(),
+        descriptors: Vec::new(),
+        machine_envelopes: Vec::new(),
+        boundary_envelopes: Vec::new(),
+        declaration_envelopes: Vec::new(),
+    };
+    let functions = vec![entry_fn, live_fn, dead_missing_fn];
+
+    // Positive: an unreachable function with a missing SelectMachine descriptor
+    // must NOT prevent pruning dead code, and multi-worker agrees with single-worker.
+    let single = compute_reachable_from_roots(&functions, &callables, &[], &[entry_id]);
+    let parallel =
+        compute_reachable_from_roots_in::<TwoWorkers>(&functions, &callables, &[], &[entry_id]);
+    assert_eq!(single, Some(vec![true, true, false]));
+    assert_eq!(parallel, single);
+
+    // Negative twin: once the missing-descriptor function IS reachable, both
+    // single-worker and multi-worker fail closed and return `None`.
+    let fail_single =
+        compute_reachable_from_roots(&functions, &callables, &[], &[entry_id, dead_missing_id]);
+    let fail_parallel = compute_reachable_from_roots_in::<TwoWorkers>(
+        &functions,
+        &callables,
+        &[],
+        &[entry_id, dead_missing_id],
+    );
+    assert_eq!(fail_single, None);
+    assert_eq!(fail_parallel, None);
+}
+
+#[test]
+fn pending_value_substs_resolves_chained_updates_and_resets_cleanly() {
+    let mut pending = PendingValueSubsts::default();
+    let first = ValueId::new(10).unwrap();
+    let second = ValueId::new(20).unwrap();
+    let third = ValueId::new(30).unwrap();
+    let untouched = ValueId::new(5).unwrap();
+
+    pending.insert(first.get(), second.get());
+    pending.insert(second.get(), third.get());
+    assert_eq!(pending.resolve(first), third);
+    assert_eq!(pending.resolve(second), third);
+    assert_eq!(pending.resolve(third), third);
+    assert_eq!(pending.resolve(untouched), untouched);
+
+    // Epoch clear resets both the table and [min_key, max_key] bounds in O(1).
+    pending.clear();
+    assert!(pending.is_empty());
+    assert_eq!(pending.resolve(first), first);
+    assert_eq!(pending.resolve(second), second);
+}

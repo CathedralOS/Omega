@@ -3,6 +3,7 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(super) fn inline_call_site(
     caller: &mut AbstractFunction,
     site: &InlineSite,
@@ -10,6 +11,39 @@ pub(super) fn inline_call_site(
     caller_roots: &mut DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
     allocator: &mut IdAllocator,
+) -> Option<isize> {
+    let mut scratch = InlineScratch::default();
+    for (place, root) in caller_roots.iter() {
+        scratch.caller_roots.insert(place.get(), root.clone());
+    }
+    scratch.caller_roots_ready = true;
+    let delta = inline_call_site_with_scratch(
+        caller,
+        site,
+        callee,
+        callee_has_window_store_ops(callee),
+        callee_has_boundary_call(callee),
+        structural_types,
+        allocator,
+        &mut scratch,
+    )?;
+    apply_pending_caller_substs(caller, &mut scratch);
+    for root in scratch.caller_roots.values_iter() {
+        caller_roots.insert(root.place(), root.clone());
+    }
+    Some(delta)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn inline_call_site_with_scratch(
+    caller: &mut AbstractFunction,
+    site: &InlineSite,
+    callee: &AbstractFunction,
+    callee_has_window_stores: bool,
+    callee_has_boundary_ops: bool,
+    structural_types: &[StructuralTypeDeclaration],
+    allocator: &mut IdAllocator,
+    scratch: &mut InlineScratch,
 ) -> Option<isize> {
     let block_index = site.block_index;
     let op_idx = site.operation_index;
@@ -36,10 +70,18 @@ pub(super) fn inline_call_site(
     };
     let (scalar_args, structural_args) = (arguments.clone(), structural_arguments.clone());
 
-    let scalar_result_pinned = matches!(
-        &outcome,
-        CallOutcome::Scalar { value, .. } if value_pinned_by_boundary_evidence(caller, *value)
-    );
+    let scalar_result_pinned = match &outcome {
+        CallOutcome::Scalar { value, .. } => {
+            if !scratch.boundary_pinned_ready {
+                collect_boundary_pinned_values(caller, &mut scratch.boundary_pinned_values);
+                scratch.boundary_pinned_ready = true;
+            }
+            scratch
+                .boundary_pinned_values
+                .contains_key(FastId(value.get()))
+        }
+        CallOutcome::Unit | CallOutcome::Structural { .. } => false,
+    };
     // This only selects the straight-line splice. Branching helpers use
     // fresh blocks and a continuation with explicit result bindings below.
     let single_block_splice = !scalar_result_pinned
@@ -62,33 +104,39 @@ pub(super) fn inline_call_site(
 
     let call_site_op = caller.blocks[block_index].operations[op_idx].psi_operation();
 
-    let mut value_map: DenseIdMap<ValueId, ValueId> = DenseIdMap::new();
+    scratch.reset_for_site();
     for (param, &arg) in callee.parameters.iter().zip(&scalar_args) {
-        value_map.insert(param.value, arg);
+        let resolved_arg = resolve_pending_value(&scratch.pending_value_substs, arg);
+        scratch
+            .value_map
+            .insert(FastId(param.value.get()), resolved_arg.get());
     }
 
-    let mut place_map: DenseIdMap<PlaceId, PlaceSubst> = DenseIdMap::new();
-    let mut new_window_roots: DenseIdMap<PlaceId, StructuralScalarStoreDestination> =
-        DenseIdMap::new();
     let mut pending_materialized_copies: Vec<(
         OperationId,
         StructuralOperationResult,
         &StructuralArgument,
     )> = Vec::with_capacity(site.copies.count());
-    let call_origin = call_site_op.map(|call_op| {
-        caller
-            .inlined_origins
-            .operations()
-            .iter()
-            .find(|row| row.operation == call_op)
-            .map_or((caller.machine, call_op), |row| {
-                (row.origin_machine, row.origin_operation)
-            })
-    });
+    let call_origin = if site.copies.count() != 0 {
+        call_site_op.map(|call_op| {
+            caller
+                .inlined_origins
+                .operations()
+                .iter()
+                .find(|row| row.operation == call_op)
+                .map_or((caller.machine, call_op), |row| {
+                    (row.origin_machine, row.origin_operation)
+                })
+        })
+    } else {
+        None
+    };
     for (param, arg) in callee.structural_parameters.iter().zip(&structural_args) {
         if let Some(&copy_index) = site.copies.by_parameter.get(&param.place) {
             if let Some((_, existing_result, _)) = pending_materialized_copies.get(copy_index) {
-                place_map.insert(param.place, PlaceSubst::Fresh(existing_result.place));
+                scratch
+                    .place_map
+                    .insert(param.place.get(), PlaceSubst::Fresh(existing_result.place));
                 continue;
             }
             let copy_operation = allocator.alloc_op();
@@ -112,21 +160,30 @@ pub(super) fn inline_call_site(
                 qualification_establishments: Vec::new().into(),
                 claims: Vec::new().into(),
             };
-            place_map.insert(param.place, PlaceSubst::Fresh(copy_place));
-            new_window_roots.insert(
-                copy_place,
-                StructuralScalarStoreDestination::OwnedResult {
-                    producer: copy_operation,
-                    result: copy_result.clone(),
-                },
-            );
+            scratch
+                .place_map
+                .insert(param.place.get(), PlaceSubst::Fresh(copy_place));
+            if callee_has_window_stores {
+                scratch.new_window_roots.insert(
+                    copy_place.get(),
+                    StructuralScalarStoreDestination::OwnedResult {
+                        producer: copy_operation,
+                        result: copy_result.clone(),
+                    },
+                );
+            }
             pending_materialized_copies.push((copy_operation, copy_result, arg));
         } else {
-            place_map.insert(
-                param.place,
+            let root = if callee_has_window_stores || !arg.path.is_empty() {
+                scratch.caller_roots.get(arg.place.get()).cloned()
+            } else {
+                None
+            };
+            scratch.place_map.insert(
+                param.place.get(),
                 PlaceSubst::CallerArg {
                     arg: arg.clone(),
-                    root: caller_roots.get(&arg.place).cloned(),
+                    root,
                 },
             );
         }
@@ -138,20 +195,22 @@ pub(super) fn inline_call_site(
         Some((callee_ret_place, _)),
     ) = (&outcome, direct_return_place)
     {
-        place_map.insert(callee_ret_place, PlaceSubst::Fresh(caller_res.place));
+        scratch
+            .place_map
+            .insert(callee_ret_place.get(), PlaceSubst::Fresh(caller_res.place));
     }
-
-    let mut op_map: DenseIdMap<OperationId, OperationId> = DenseIdMap::new();
-    let mut edge_map: DenseIdMap<EdgeId, EdgeId> = DenseIdMap::new();
-    let mut block_map: DenseIdMap<BlockId, BlockId> = DenseIdMap::new();
 
     let caller_block_id = caller.blocks[block_index].block;
     if single_block_splice {
-        block_map.insert(callee.blocks[0].block, caller_block_id);
+        scratch
+            .block_map
+            .insert(FastId(callee.blocks[0].block.get()), caller_block_id.get());
     } else {
         for block in &callee.blocks {
             let fresh_block = allocator.alloc_block();
-            block_map.insert(block.block, fresh_block);
+            scratch
+                .block_map
+                .insert(FastId(block.block.get()), fresh_block.get());
             let (origin_machine, origin_block) = callee
                 .inlined_origins
                 .resolve_block(callee.machine, block.block);
@@ -165,9 +224,18 @@ pub(super) fn inline_call_site(
 
     let mut new_value_origins: Vec<InlinedValueOrigin> = Vec::new();
     for block in &callee.blocks {
-        let mapped_block = *block_map.get(&block.block).expect("remapped block");
+        let mapped_block = BlockId::new(
+            scratch
+                .block_map
+                .get(FastId(block.block.get()))
+                .expect("remapped block"),
+        )
+        .expect("remapped block id must be nonzero");
         for parameter in &block.parameters {
-            if !value_map.contains_key(&parameter.value) {
+            if !scratch
+                .value_map
+                .contains_key(FastId(parameter.value.get()))
+            {
                 let fresh_value = allocator.alloc_value();
                 let (origin_machine, origin_value) = callee
                     .inlined_origins
@@ -177,35 +245,41 @@ pub(super) fn inline_call_site(
                     origin_machine,
                     origin_value,
                 });
-                value_map.insert(parameter.value, fresh_value);
+                scratch
+                    .value_map
+                    .insert(FastId(parameter.value.get()), fresh_value.get());
             }
         }
         for parameter in &block.structural_parameters {
-            let fresh = match place_map.get(&parameter.place) {
+            let fresh = match scratch.place_map.get(parameter.place.get()) {
                 Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                 Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                 None => {
                     let fresh_place = allocator.alloc_place();
-                    place_map.insert(parameter.place, PlaceSubst::Fresh(fresh_place));
+                    scratch
+                        .place_map
+                        .insert(parameter.place.get(), PlaceSubst::Fresh(fresh_place));
                     fresh_place
                 }
             };
-            let mut remapped_parameter = parameter.clone();
-            remapped_parameter.place = fresh;
-            let root = if parameter.access == StructuralAccess::Owned {
-                StructuralScalarStoreDestination::OwnedBlockParameter {
-                    block: mapped_block,
-                    parameter: remapped_parameter,
-                }
-            } else {
-                StructuralScalarStoreDestination::Parameter(remapped_parameter)
-            };
-            new_window_roots.insert(fresh, root);
+            if callee_has_window_stores {
+                let mut remapped_parameter = parameter.clone();
+                remapped_parameter.place = fresh;
+                let root = if parameter.access == StructuralAccess::Owned {
+                    StructuralScalarStoreDestination::OwnedBlockParameter {
+                        block: mapped_block,
+                        parameter: remapped_parameter,
+                    }
+                } else {
+                    StructuralScalarStoreDestination::Parameter(remapped_parameter)
+                };
+                scratch.new_window_roots.insert(fresh.get(), root);
+            }
         }
         for operation in &block.operations {
             if let Some(op_id) = operation.psi_operation() {
                 let fresh_op = allocator.alloc_op();
-                op_map.insert(op_id, fresh_op);
+                scratch.op_map.insert(FastId(op_id.get()), fresh_op.get());
                 let (origin_machine, origin_operation) = callee
                     .inlined_origins
                     .resolve_operation(callee.machine, op_id);
@@ -218,7 +292,7 @@ pub(super) fn inline_call_site(
                     });
             }
             if let Some((value, _)) = optimization_unit::operation_definition(operation)
-                && !value_map.contains_key(&value)
+                && !scratch.value_map.contains_key(FastId(value.get()))
             {
                 let fresh_value = allocator.alloc_value();
                 let (origin_machine, origin_value) =
@@ -228,33 +302,48 @@ pub(super) fn inline_call_site(
                     origin_machine,
                     origin_value,
                 });
-                value_map.insert(value, fresh_value);
+                scratch
+                    .value_map
+                    .insert(FastId(value.get()), fresh_value.get());
             }
             if let Some((op_id, scalar_result)) = operation_structural_result(operation) {
-                let fresh_place = match place_map.get(&scalar_result.place) {
+                let fresh_place = match scratch.place_map.get(scalar_result.place.get()) {
                     Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                     Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                     None => {
                         let fresh_place = allocator.alloc_place();
-                        place_map.insert(scalar_result.place, PlaceSubst::Fresh(fresh_place));
+                        scratch
+                            .place_map
+                            .insert(scalar_result.place.get(), PlaceSubst::Fresh(fresh_place));
                         fresh_place
                     }
                 };
-                let mut remapped_res = scalar_result.clone();
-                remapped_res.place = fresh_place;
-                new_window_roots.insert(
-                    fresh_place,
-                    StructuralScalarStoreDestination::OwnedResult {
-                        producer: *op_map.get(&op_id).expect("remapped op"),
-                        result: remapped_res,
-                    },
-                );
+                if callee_has_window_stores {
+                    let mut remapped_res = scalar_result.clone();
+                    remapped_res.place = fresh_place;
+                    let producer = OperationId::new(
+                        scratch
+                            .op_map
+                            .get(FastId(op_id.get()))
+                            .expect("remapped op"),
+                    )
+                    .expect("remapped op id must be nonzero");
+                    scratch.new_window_roots.insert(
+                        fresh_place.get(),
+                        StructuralScalarStoreDestination::OwnedResult {
+                            producer,
+                            result: remapped_res,
+                        },
+                    );
+                }
             }
             match operation {
                 AbstractOperation::EstablishByteSequenceLiteral { place, .. }
                 | AbstractOperation::EstablishTrivialAffineLocal { place, .. } => {
-                    if !place_map.contains_key(&place.id) {
-                        place_map.insert(place.id, PlaceSubst::Fresh(allocator.alloc_place()));
+                    if !scratch.place_map.contains_key(place.id.get()) {
+                        scratch
+                            .place_map
+                            .insert(place.id.get(), PlaceSubst::Fresh(allocator.alloc_place()));
                     }
                 }
                 AbstractOperation::ReturnStructural {
@@ -263,7 +352,9 @@ pub(super) fn inline_call_site(
                     ..
                 } => {
                     let fresh_edge = allocator.alloc_edge();
-                    edge_map.insert(*psi_edge, fresh_edge);
+                    scratch
+                        .edge_map
+                        .insert(FastId(psi_edge.get()), fresh_edge.get());
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
                         .resolve_edge(callee.machine, *psi_edge);
@@ -274,7 +365,9 @@ pub(super) fn inline_call_site(
                     });
                     for (local_op, place, _) in trivial_affine_locals {
                         let fresh_op = allocator.alloc_op();
-                        op_map.insert(*local_op, fresh_op);
+                        scratch
+                            .op_map
+                            .insert(FastId(local_op.get()), fresh_op.get());
                         let (origin_machine, origin_operation) = callee
                             .inlined_origins
                             .resolve_operation(callee.machine, *local_op);
@@ -285,8 +378,10 @@ pub(super) fn inline_call_site(
                                 origin_machine,
                                 origin_operation,
                             });
-                        if !place_map.contains_key(&place.id) {
-                            place_map.insert(place.id, PlaceSubst::Fresh(allocator.alloc_place()));
+                        if !scratch.place_map.contains_key(place.id.get()) {
+                            scratch
+                                .place_map
+                                .insert(place.id.get(), PlaceSubst::Fresh(allocator.alloc_place()));
                         }
                     }
                 }
@@ -297,7 +392,9 @@ pub(super) fn inline_call_site(
                 | AbstractOperation::InvokeNoNormal { psi_edge, .. }
                 | AbstractOperation::Crash { psi_edge, .. } => {
                     let fresh_edge = allocator.alloc_edge();
-                    edge_map.insert(*psi_edge, fresh_edge);
+                    scratch
+                        .edge_map
+                        .insert(FastId(psi_edge.get()), fresh_edge.get());
                     let (origin_machine, origin_edge) = callee
                         .inlined_origins
                         .resolve_edge(callee.machine, *psi_edge);
@@ -314,7 +411,9 @@ pub(super) fn inline_call_site(
                 } => {
                     for edge in [when_true.psi_edge, when_false.psi_edge] {
                         let fresh_edge = allocator.alloc_edge();
-                        edge_map.insert(edge, fresh_edge);
+                        scratch
+                            .edge_map
+                            .insert(FastId(edge.get()), fresh_edge.get());
                         let (origin_machine, origin_edge) =
                             callee.inlined_origins.resolve_edge(callee.machine, edge);
                         caller.inlined_origins.push_edge(InlinedEdgeOrigin {
@@ -327,7 +426,9 @@ pub(super) fn inline_call_site(
                 AbstractOperation::StructuralCase { cases, .. } => {
                     for case_edge in cases {
                         let fresh_edge = allocator.alloc_edge();
-                        edge_map.insert(case_edge.psi_edge, fresh_edge);
+                        scratch
+                            .edge_map
+                            .insert(FastId(case_edge.psi_edge.get()), fresh_edge.get());
                         let (origin_machine, origin_edge) = callee
                             .inlined_origins
                             .resolve_edge(callee.machine, case_edge.psi_edge);
@@ -462,10 +563,12 @@ pub(super) fn inline_call_site(
             .obligations()
             .iter()
             .filter_map(|row| {
-                op_map
-                    .get(&row.operation)
-                    .map(|&fresh_op| InlinedObligationOrigin {
-                        operation: fresh_op,
+                scratch
+                    .op_map
+                    .get(FastId(row.operation.get()))
+                    .map(|raw_op| InlinedObligationOrigin {
+                        operation: OperationId::new(raw_op)
+                            .expect("remapped op id must be nonzero"),
                         obligation: row.obligation,
                         origin_machine: row.origin_machine,
                         origin_operation: row.origin_operation,
@@ -476,12 +579,13 @@ pub(super) fn inline_call_site(
 
     let remapper = Remapper {
         structural_types,
-        value_map,
-        place_map,
-        op_map,
-        edge_map,
-        block_map,
-        new_window_roots,
+        value_map: &scratch.value_map,
+        place_map: &scratch.place_map,
+        op_map: &scratch.op_map,
+        edge_map: &scratch.edge_map,
+        block_map: &scratch.block_map,
+        new_window_roots: &scratch.new_window_roots,
+        pending_value_substs: &scratch.pending_value_substs,
         caller_obligation_origins: &caller_obligation_origins,
         current_op: Cell::new(None),
         next_obligation: Cell::new(allocator.next_obligation),
@@ -570,32 +674,50 @@ pub(super) fn inline_call_site(
 
         let spliced_len = spliced_ops.len();
         allocator.next_obligation = remapper.next_obligation.get();
+        let emitted_obligations = remapper.emitted_obligation_origins.into_inner();
         caller
             .inlined_origins
-            .extend_obligations(remapper.emitted_obligation_origins.into_inner());
+            .extend_obligations(emitted_obligations);
         caller.blocks[block_index]
             .operations
             .splice(op_idx..=op_idx, spliced_ops);
 
         for operation in &caller.blocks[block_index].operations[op_idx..op_idx + spliced_len] {
-            if let Some((op_id, result)) = operation_structural_result(operation) {
-                caller_roots.insert(
-                    result.place,
+            if scratch.caller_roots_ready
+                && let Some((op_id, result)) = operation_structural_result(operation)
+            {
+                scratch.caller_roots.insert(
+                    result.place.get(),
                     StructuralScalarStoreDestination::OwnedResult {
                         producer: op_id,
                         result: result.clone(),
                     },
                 );
             }
+            if callee_has_boundary_ops && scratch.boundary_pinned_ready {
+                record_boundary_pinned_values_from_op(
+                    operation,
+                    &mut scratch.boundary_pinned_values,
+                );
+            }
         }
         if let Some((old_val, new_val)) = scalar_subst {
-            substitute_caller_value(caller, old_val, new_val);
+            let resolved_new = resolve_pending_value(&scratch.pending_value_substs, new_val);
+            if old_val != resolved_new {
+                scratch
+                    .pending_value_substs
+                    .insert(old_val.get(), resolved_new.get());
+            }
         }
         if let Some((old_producer, new_root)) = producer_subst {
             if let CallOutcome::Structural { result, .. } = &outcome {
-                caller_roots.insert(result.place, new_root.clone());
+                scratch
+                    .caller_roots
+                    .insert(result.place.get(), new_root.clone());
             }
-            substitute_caller_producer(caller, old_producer, &new_root);
+            scratch
+                .pending_producer_substs
+                .insert(old_producer.get(), new_root);
         }
         return Some(spliced_len as isize - 1);
     }
@@ -652,15 +774,17 @@ pub(super) fn inline_call_site(
     let materialized_copy_count = materialized_copy_ops.len();
     let mut tail_ops = caller.blocks[block_index].operations.split_off(op_idx + 1);
     caller.blocks[block_index].operations.pop();
+    let mut pending_copy_roots: Vec<(PlaceId, StructuralScalarStoreDestination)> =
+        Vec::with_capacity(materialized_copy_ops.len());
     for operation in &materialized_copy_ops {
         if let Some((copy_op_id, copy_result)) = operation_structural_result(operation) {
-            caller_roots.insert(
+            pending_copy_roots.push((
                 copy_result.place,
                 StructuralScalarStoreDestination::OwnedResult {
                     producer: copy_op_id,
                     result: copy_result.clone(),
                 },
-            );
+            ));
         }
     }
     caller.blocks[block_index]
@@ -912,45 +1036,83 @@ pub(super) fn inline_call_site(
         operations: tail_ops,
     });
 
+    allocator.next_obligation = remapper.next_obligation.get();
+    let emitted_obligations = remapper.emitted_obligation_origins.into_inner();
+    for (copy_place, copy_root) in pending_copy_roots {
+        scratch.caller_roots.insert(copy_place.get(), copy_root);
+    }
     let prev_blocks = caller.blocks.len();
+    let callee_block_count = callee.blocks.len();
     let new_ops: usize = new_blocks.iter().map(|block| block.operations.len()).sum();
     let prev_tail_len = new_blocks.last().map_or(0, |block| block.operations.len());
     let op_delta = new_ops as isize - prev_tail_len as isize + materialized_copy_count as isize;
     caller.blocks.extend(new_blocks);
 
-    for block in &caller.blocks[prev_blocks..] {
-        for param in &block.structural_parameters {
-            let root = if param.access == StructuralAccess::Owned {
-                StructuralScalarStoreDestination::OwnedBlockParameter {
-                    block: block.block,
-                    parameter: param.clone(),
+    // Only newly spliced callee blocks introduce fresh operations; the final
+    // continuation block only contributes its own `structural_parameters`
+    // because `tail_ops` were already recorded in `scratch.caller_roots`.
+    if scratch.caller_roots_ready || (callee_has_boundary_ops && scratch.boundary_pinned_ready) {
+        for block in &caller.blocks[prev_blocks..prev_blocks + callee_block_count] {
+            if scratch.caller_roots_ready {
+                for param in &block.structural_parameters {
+                    let root = if param.access == StructuralAccess::Owned {
+                        StructuralScalarStoreDestination::OwnedBlockParameter {
+                            block: block.block,
+                            parameter: param.clone(),
+                        }
+                    } else {
+                        StructuralScalarStoreDestination::Parameter(param.clone())
+                    };
+                    scratch.caller_roots.insert(param.place.get(), root);
                 }
-            } else {
-                StructuralScalarStoreDestination::Parameter(param.clone())
-            };
-            caller_roots.insert(param.place, root);
+            }
+            for operation in &block.operations {
+                if scratch.caller_roots_ready
+                    && let Some((op_id, result)) = operation_structural_result(operation)
+                {
+                    scratch.caller_roots.insert(
+                        result.place.get(),
+                        StructuralScalarStoreDestination::OwnedResult {
+                            producer: op_id,
+                            result: result.clone(),
+                        },
+                    );
+                }
+                if callee_has_boundary_ops && scratch.boundary_pinned_ready {
+                    record_boundary_pinned_values_from_op(
+                        operation,
+                        &mut scratch.boundary_pinned_values,
+                    );
+                }
+            }
         }
-        for operation in &block.operations {
-            if let Some((op_id, result)) = operation_structural_result(operation) {
-                caller_roots.insert(
-                    result.place,
-                    StructuralScalarStoreDestination::OwnedResult {
-                        producer: op_id,
-                        result: result.clone(),
-                    },
-                );
+        if scratch.caller_roots_ready {
+            let continuation_block = &caller.blocks[prev_blocks + callee_block_count];
+            for param in &continuation_block.structural_parameters {
+                let root = if param.access == StructuralAccess::Owned {
+                    StructuralScalarStoreDestination::OwnedBlockParameter {
+                        block: continuation_block.block,
+                        parameter: param.clone(),
+                    }
+                } else {
+                    StructuralScalarStoreDestination::Parameter(param.clone())
+                };
+                scratch.caller_roots.insert(param.place.get(), root);
             }
         }
     }
-    allocator.next_obligation = remapper.next_obligation.get();
     caller
         .inlined_origins
-        .extend_obligations(remapper.emitted_obligation_origins.into_inner());
+        .extend_obligations(emitted_obligations);
     if let Some((old_producer, new_root)) = producer_subst {
         if let CallOutcome::Structural { result, .. } = &outcome {
-            caller_roots.insert(result.place, new_root.clone());
+            scratch
+                .caller_roots
+                .insert(result.place.get(), new_root.clone());
         }
-        substitute_caller_producer(caller, old_producer, &new_root);
+        scratch
+            .pending_producer_substs
+            .insert(old_producer.get(), new_root);
     }
     Some(op_delta)
 }
@@ -1078,16 +1240,35 @@ fn find_direct_return_place(
     Some((callee_return_place, def_op))
 }
 
-fn substitute_caller_producer(
+pub(super) fn apply_pending_caller_substs(
     caller: &mut AbstractFunction,
-    old_producer: OperationId,
-    new_root: &StructuralScalarStoreDestination,
+    scratch: &mut InlineScratch,
+) {
+    if !scratch.pending_value_substs.is_empty() {
+        substitute_caller_values_with_map(caller, &scratch.pending_value_substs);
+        scratch.pending_value_substs.clear();
+    }
+    if !scratch.pending_producer_substs.is_empty() {
+        substitute_caller_producers_with_map(caller, &scratch.pending_producer_substs);
+        scratch.pending_producer_substs.clear();
+    }
+}
+
+fn substitute_caller_producers_with_map(
+    caller: &mut AbstractFunction,
+    pending_producers: &EpochValueMap<StructuralScalarStoreDestination>,
 ) {
     let rewrite = |dest: &mut StructuralScalarStoreDestination| {
-        if let StructuralScalarStoreDestination::OwnedResult { producer, .. } = dest
-            && *producer == old_producer
-        {
-            *dest = new_root.clone();
+        let mut hops = 0usize;
+        while let StructuralScalarStoreDestination::OwnedResult { producer, .. } = dest {
+            let Some(next) = pending_producers.get(producer.get()) else {
+                break;
+            };
+            *dest = next.clone();
+            hops += 1;
+            if hops > pending_producers.len() {
+                break;
+            }
         }
     };
     for block in &mut caller.blocks {
@@ -1204,51 +1385,58 @@ fn substitute_caller_producer(
     }
 }
 
-fn value_pinned_by_boundary_evidence(caller: &AbstractFunction, target: ValueId) -> bool {
-    let path_uses_target = |path: &[StructuralPathSegment]| {
-        path.iter().any(|seg| {
-            matches!(seg, StructuralPathSegment::RuntimeIndex { index, .. } if *index == target)
-        })
-    };
-    for block in &caller.blocks {
-        for operation in &block.operations {
-            if let AbstractOperation::BoundaryCall {
-                arguments,
-                structural_arguments,
-                ..
-            }
-            | AbstractOperation::ExternalCompletion {
-                arguments,
-                structural_arguments,
-                ..
-            } = operation
-                && (arguments.contains(&target)
-                    || structural_arguments
-                        .iter()
-                        .any(|arg| path_uses_target(&arg.path)))
-            {
-                return true;
+#[inline]
+fn record_boundary_pinned_values_from_op(
+    operation: &AbstractOperation,
+    pinned: &mut arena::DirectProbeTable<FastId, u8>,
+) {
+    if let AbstractOperation::BoundaryCall {
+        arguments,
+        structural_arguments,
+        ..
+    }
+    | AbstractOperation::ExternalCompletion {
+        arguments,
+        structural_arguments,
+        ..
+    } = operation
+    {
+        for &arg in arguments {
+            pinned.insert(FastId(arg.get()), 1);
+        }
+        for sarg in structural_arguments {
+            for seg in &sarg.path {
+                if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                    pinned.insert(FastId(index.get()), 1);
+                }
             }
         }
     }
-    false
 }
 
-fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_val: ValueId) {
-    if old_val == new_val {
-        return;
-    }
-    let sub = |value: &mut ValueId| {
-        if *value == old_val {
-            *value = new_val;
+fn collect_boundary_pinned_values(
+    caller: &AbstractFunction,
+    pinned: &mut arena::DirectProbeTable<FastId, u8>,
+) {
+    pinned.clear();
+    for block in &caller.blocks {
+        for operation in &block.operations {
+            record_boundary_pinned_values_from_op(operation, pinned);
         }
+    }
+}
+
+fn substitute_caller_values_with_map(
+    caller: &mut AbstractFunction,
+    pending_values: &PendingValueSubsts,
+) {
+    let sub = |value: &mut ValueId| {
+        *value = resolve_pending_value(pending_values, *value);
     };
     let sub_path = |path: &mut [StructuralPathSegment]| {
         for seg in path {
-            if let StructuralPathSegment::RuntimeIndex { index, .. } = seg
-                && *index == old_val
-            {
-                *index = new_val;
+            if let StructuralPathSegment::RuntimeIndex { index, .. } = seg {
+                *index = resolve_pending_value(pending_values, *index);
             }
         }
     };
@@ -1257,7 +1445,7 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     };
     let sub_bseq = |operand: &mut ByteSequenceOperand| {
         sub_arg(operand.argument_mut());
-        operand.remap_length(&mut |value| if value == old_val { new_val } else { value });
+        operand.remap_length(&mut |value| resolve_pending_value(pending_values, value));
     };
     let sub_fields = |fields: &mut [RecordFieldInitializer]| {
         for field in fields {
@@ -1265,9 +1453,7 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                 RecordFieldValue::Uninitialized => {}
                 RecordFieldValue::PendingScalar { value }
                 | RecordFieldValue::Scalar { value, .. } => {
-                    if *value == old_val {
-                        *value = new_val;
-                    }
+                    *value = resolve_pending_value(pending_values, *value);
                 }
                 RecordFieldValue::Structural(arg) => sub_arg(arg),
             }
@@ -1275,9 +1461,7 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     };
     let sub_bindings = |bindings: &mut [ValueBinding]| {
         for binding in bindings {
-            if binding.argument == old_val {
-                binding.argument = new_val;
-            }
+            binding.argument = resolve_pending_value(pending_values, binding.argument);
         }
     };
     let sub_sbindings = |bindings: &mut [AbstractStructuralBinding]| {
@@ -1633,8 +1817,7 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     }
                 }
                 AbstractOperation::FloatResultPolicy { policy, .. } => {
-                    policy
-                        .map_operands(&mut |value| if value == old_val { new_val } else { value });
+                    policy.map_operands(&mut |value| resolve_pending_value(pending_values, value));
                 }
                 AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
                     left,
@@ -1892,10 +2075,28 @@ fn operation_introduced_places(operation: &AbstractOperation, out: &mut Vec<Plac
     }
 }
 
+#[cfg(test)]
 pub(super) fn fold_impossible_cpu_feature_probes(
     function: &mut AbstractFunction,
     target: target::NativeTarget,
     structural_types: &[StructuralTypeDeclaration],
+) -> bool {
+    let mut scratch = InlineScratch::default();
+    fold_impossible_cpu_feature_probes_with_scratch(
+        function,
+        target,
+        structural_types,
+        true,
+        &mut scratch,
+    )
+}
+
+pub(super) fn fold_impossible_cpu_feature_probes_with_scratch(
+    function: &mut AbstractFunction,
+    target: target::NativeTarget,
+    structural_types: &[StructuralTypeDeclaration],
+    recompute_place_facts: bool,
+    scratch: &mut InlineScratch,
 ) -> bool {
     // Folding a probe changes no edge or storage claim. Record its value now,
     // then materialize it only after the control-flow edits pass the claim check.
@@ -1916,174 +2117,201 @@ pub(super) fn fold_impossible_cpu_feature_probes(
     };
     let mut any_folded_probe = false;
     let mut any_conditional = false;
-    let mut const_bools: DenseIdMap<ValueId, bool> = DenseIdMap::new();
+    let mut any_bool_logic_or_jump_binding = false;
+    scratch.const_bools.clear();
     for block in &function.blocks {
-        if matches!(
-            block.operations.last(),
-            Some(AbstractOperation::Conditional { .. })
-        ) {
+        if let Some(AbstractOperation::Conditional { .. }) = block.operations.last() {
             any_conditional = true;
+        } else if let Some(AbstractOperation::Jump { bindings, .. }) = block.operations.last()
+            && !bindings.is_empty()
+        {
+            any_bool_logic_or_jump_binding = true;
         }
         for operation in &block.operations {
             if let Some((_, result, _)) = impossible_probe(operation) {
-                const_bools.insert(result, false);
+                scratch.const_bools.insert(FastId(result.get()), 0);
                 any_folded_probe = true;
-            } else if let AbstractOperation::BooleanConstant { result, value, .. } = operation
-                && !const_bools.contains_key(result)
-            {
-                const_bools.insert(*result, *value);
+            } else if let AbstractOperation::BooleanConstant { result, value, .. } = operation {
+                if !scratch.const_bools.contains_key(FastId(result.get())) {
+                    scratch
+                        .const_bools
+                        .insert(FastId(result.get()), u8::from(*value));
+                }
+            } else if matches!(
+                operation,
+                AbstractOperation::BooleanNot { .. } | AbstractOperation::BooleanEqual { .. }
+            ) {
+                any_bool_logic_or_jump_binding = true;
             }
         }
     }
-    if const_bools.is_empty() || (!any_folded_probe && !any_conditional) {
+    if scratch.const_bools.is_empty() || (!any_folded_probe && !any_conditional) {
         return false;
+    }
+    // Fast skip: if no probe folded and no boolean logic / jump bindings exist
+    // to derive new constant booleans, check directly whether any Conditional
+    // actually tests a known constant boolean before running CFG passes.
+    if !any_folded_probe && !any_bool_logic_or_jump_binding {
+        let has_const_cond = function.blocks.iter().any(|block| {
+            matches!(
+                block.operations.last(),
+                Some(AbstractOperation::Conditional { condition, .. })
+                    if scratch.const_bools.contains_key(FastId(condition.get()))
+            )
+        });
+        if !has_const_cond {
+            return false;
+        }
     }
     let mut claim_rollback = None;
     let mut any_folded_branch = false;
     let mut targets = Vec::new();
     let mut eliminated_places = Vec::new();
+    let mut pred_counts: Vec<u32> = Vec::new();
     for round in 0..8 {
         let folded_probe = round == 0 && any_folded_probe;
         let mut propagated = false;
-        let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-        for block in &function.blocks {
-            targets.clear();
-            block_successor_targets(block, &mut targets);
-            for target_block in &targets {
-                let count = pred_counts.get(target_block).copied().unwrap_or(0) + 1;
-                pred_counts.insert(*target_block, count);
-            }
-        }
+        let mut pred_counts_built = false;
         for _ in 0..4 {
             let mut inner_progressed = false;
             for block in &function.blocks {
-                for operation in &block.operations {
-                    match operation {
-                        AbstractOperation::BooleanNot {
-                            result, operand, ..
-                        } => {
-                            if !const_bools.contains_key(result)
-                                && let Some(&value) = const_bools.get(operand)
-                            {
-                                const_bools.insert(*result, !value);
-                                inner_progressed = true;
+                if any_bool_logic_or_jump_binding {
+                    for operation in &block.operations {
+                        match operation {
+                            AbstractOperation::BooleanNot {
+                                result, operand, ..
+                            } => {
+                                if !scratch.const_bools.contains_key(FastId(result.get()))
+                                    && let Some(value) =
+                                        scratch.const_bools.get(FastId(operand.get()))
+                                {
+                                    scratch
+                                        .const_bools
+                                        .insert(FastId(result.get()), u8::from(value == 0));
+                                    inner_progressed = true;
+                                }
                             }
-                        }
-                        AbstractOperation::BooleanEqual {
-                            result,
-                            left,
-                            right,
-                            ..
-                        } => {
-                            if !const_bools.contains_key(result)
-                                && let (Some(&left_bool), Some(&right_bool)) =
-                                    (const_bools.get(left), const_bools.get(right))
-                            {
-                                const_bools.insert(*result, left_bool == right_bool);
-                                inner_progressed = true;
+                            AbstractOperation::BooleanEqual {
+                                result,
+                                left,
+                                right,
+                                ..
+                            } => {
+                                if !scratch.const_bools.contains_key(FastId(result.get()))
+                                    && let (Some(left_bool), Some(right_bool)) = (
+                                        scratch.const_bools.get(FastId(left.get())),
+                                        scratch.const_bools.get(FastId(right.get())),
+                                    )
+                                {
+                                    scratch.const_bools.insert(
+                                        FastId(result.get()),
+                                        u8::from(left_bool == right_bool),
+                                    );
+                                    inner_progressed = true;
+                                }
                             }
+                            AbstractOperation::EstablishActivationClaim { .. }
+                            | AbstractOperation::ReleaseActivationClaim { .. }
+                            | AbstractOperation::SplitActivationClaim { .. }
+                            | AbstractOperation::MergeActivationClaim { .. }
+                            | AbstractOperation::EstablishNativeCodeLayout { .. }
+                            | AbstractOperation::MachineAddress { .. }
+                            | AbstractOperation::ActivateTaskRegister { .. }
+                            | AbstractOperation::ReloadSegmentDescriptors { .. }
+                            | AbstractOperation::ReadSegmentSelector { .. }
+                            | AbstractOperation::ReadTaskRegister { .. }
+                            | AbstractOperation::GlobalDescriptorTable { .. }
+                            | AbstractOperation::FxState { .. }
+                            | AbstractOperation::ObserveStorageLocation { .. }
+                            | AbstractOperation::EstablishScalarArray { .. }
+                            | AbstractOperation::EstablishStructuralArray { .. }
+                            | AbstractOperation::EstablishPrimitiveLocal { .. }
+                            | AbstractOperation::PrimitiveLocalStore { .. }
+                            | AbstractOperation::PrimitiveScalarRead { .. }
+                            | AbstractOperation::StructuralCaseMembership { .. }
+                            | AbstractOperation::ByteSequenceSubslice { .. }
+                            | AbstractOperation::ByteSequenceRead { .. }
+                            | AbstractOperation::ByteSequencePredicate { .. }
+                            | AbstractOperation::ByteSequenceEqual { .. }
+                            | AbstractOperation::ByteSequenceWrite { .. }
+                            | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                            | AbstractOperation::ByteSequenceStore { .. }
+                            | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                            | AbstractOperation::StructuralByteViewFieldStore { .. }
+                            | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                            | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                            | AbstractOperation::ByteSequenceLength { .. }
+                            | AbstractOperation::EstablishElementView { .. }
+                            | AbstractOperation::ElementViewLength { .. }
+                            | AbstractOperation::ElementViewRead { .. }
+                            | AbstractOperation::ElementViewWrite { .. }
+                            | AbstractOperation::ElementViewSubslice { .. }
+                            | AbstractOperation::ElementViewFixedArray { .. }
+                            | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                            | AbstractOperation::StructuralScalarFieldStore { .. }
+                            | AbstractOperation::MoveStructuralField { .. }
+                            | AbstractOperation::MoveStructuralValue { .. }
+                            | AbstractOperation::DecomposeStructuralValue { .. }
+                            | AbstractOperation::TransformContent { .. }
+                            | AbstractOperation::PackedIntegerUnary { .. }
+                            | AbstractOperation::PackedIntegerBinary { .. }
+                            | AbstractOperation::PackedFloatUnary { .. }
+                            | AbstractOperation::PackedFloatBinary { .. }
+                            | AbstractOperation::PackedIntegerTernary { .. }
+                            | AbstractOperation::PackedFloatTernary { .. }
+                            | AbstractOperation::StructuralLeafCopy { .. }
+                            | AbstractOperation::StoreStructuralField { .. }
+                            | AbstractOperation::AtomicEvent { .. }
+                            | AbstractOperation::EstablishCase { .. }
+                            | AbstractOperation::EstablishByteSequenceConcatenation { .. }
+                            | AbstractOperation::EstablishByteSequenceLiteral { .. }
+                            | AbstractOperation::EstablishTrivialAffineLocal { .. }
+                            | AbstractOperation::EstablishZeroedStructural { .. }
+                            | AbstractOperation::EstablishStructuralLocal { .. }
+                            | AbstractOperation::EstablishRecord { .. }
+                            | AbstractOperation::CallStructural { .. }
+                            | AbstractOperation::SelectMachine { .. }
+                            | AbstractOperation::BoundaryCall { .. }
+                            | AbstractOperation::PortWrite { .. }
+                            | AbstractOperation::RegisterAccess { .. }
+                            | AbstractOperation::IntegerConstant { .. }
+                            | AbstractOperation::IeeeFloatConstant { .. }
+                            | AbstractOperation::FloatResultPolicy { .. }
+                            | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                            | AbstractOperation::IeeeFloatCompare { .. }
+                            | AbstractOperation::BooleanConstant { .. }
+                            | AbstractOperation::StructuralScalarFieldRead { .. }
+                            | AbstractOperation::IntegerEqual { .. }
+                            | AbstractOperation::IntegerLessThan { .. }
+                            | AbstractOperation::IntegerLessOrEqual { .. }
+                            | AbstractOperation::IntegerBitwiseNot { .. }
+                            | AbstractOperation::IntegerBitOp { .. }
+                            | AbstractOperation::IntegerWiden { .. }
+                            | AbstractOperation::IntegerExactCast { .. }
+                            | AbstractOperation::ScalarRepresentationView { .. }
+                            | AbstractOperation::IntegerBitwiseAnd { .. }
+                            | AbstractOperation::IntegerBitwiseOr { .. }
+                            | AbstractOperation::IntegerBitwiseXor { .. }
+                            | AbstractOperation::IntegerShift { .. }
+                            | AbstractOperation::IntegerArithmetic { .. }
+                            | AbstractOperation::TrappingInteger { .. }
+                            | AbstractOperation::Jump { .. }
+                            | AbstractOperation::Conditional { .. }
+                            | AbstractOperation::StructuralCase { .. }
+                            | AbstractOperation::Return { .. }
+                            | AbstractOperation::ReturnUnit { .. }
+                            | AbstractOperation::ReturnStructural { .. }
+                            | AbstractOperation::EstablishAccessReference { .. }
+                            | AbstractOperation::BorrowAt { .. }
+                            | AbstractOperation::UpgradeMutability { .. }
+                            | AbstractOperation::EstablishReference { .. }
+                            | AbstractOperation::ReleaseReference { .. }
+                            | AbstractOperation::EliminateEmpty { .. }
+                            | AbstractOperation::InvokeNoNormal { .. }
+                            | AbstractOperation::ExternalCompletion { .. }
+                            | AbstractOperation::Crash { .. }
+                            | AbstractOperation::PrivilegeExit { .. } => {}
                         }
-                        AbstractOperation::EstablishActivationClaim { .. }
-                        | AbstractOperation::ReleaseActivationClaim { .. }
-                        | AbstractOperation::SplitActivationClaim { .. }
-                        | AbstractOperation::MergeActivationClaim { .. }
-                        | AbstractOperation::EstablishNativeCodeLayout { .. }
-                        | AbstractOperation::MachineAddress { .. }
-                        | AbstractOperation::ActivateTaskRegister { .. }
-                        | AbstractOperation::ReloadSegmentDescriptors { .. }
-                        | AbstractOperation::ReadSegmentSelector { .. }
-                        | AbstractOperation::ReadTaskRegister { .. }
-                        | AbstractOperation::GlobalDescriptorTable { .. }
-                        | AbstractOperation::FxState { .. }
-                        | AbstractOperation::ObserveStorageLocation { .. }
-                        | AbstractOperation::EstablishScalarArray { .. }
-                        | AbstractOperation::EstablishStructuralArray { .. }
-                        | AbstractOperation::EstablishPrimitiveLocal { .. }
-                        | AbstractOperation::PrimitiveLocalStore { .. }
-                        | AbstractOperation::PrimitiveScalarRead { .. }
-                        | AbstractOperation::StructuralCaseMembership { .. }
-                        | AbstractOperation::ByteSequenceSubslice { .. }
-                        | AbstractOperation::ByteSequenceRead { .. }
-                        | AbstractOperation::ByteSequencePredicate { .. }
-                        | AbstractOperation::ByteSequenceEqual { .. }
-                        | AbstractOperation::ByteSequenceWrite { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
-                        | AbstractOperation::ByteSequenceStore { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldStore { .. }
-                        | AbstractOperation::StructuralByteViewFieldStore { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldRead { .. }
-                        | AbstractOperation::StructuralByteSequenceFieldLength { .. }
-                        | AbstractOperation::ByteSequenceLength { .. }
-                        | AbstractOperation::EstablishElementView { .. }
-                        | AbstractOperation::ElementViewLength { .. }
-                        | AbstractOperation::ElementViewRead { .. }
-                        | AbstractOperation::ElementViewWrite { .. }
-                        | AbstractOperation::ElementViewSubslice { .. }
-                        | AbstractOperation::ElementViewFixedArray { .. }
-                        | AbstractOperation::WriteOnlyPrimitiveStore { .. }
-                        | AbstractOperation::StructuralScalarFieldStore { .. }
-                        | AbstractOperation::MoveStructuralField { .. }
-                        | AbstractOperation::MoveStructuralValue { .. }
-                        | AbstractOperation::DecomposeStructuralValue { .. }
-                        | AbstractOperation::TransformContent { .. }
-                        | AbstractOperation::PackedIntegerUnary { .. }
-                        | AbstractOperation::PackedIntegerBinary { .. }
-                        | AbstractOperation::PackedFloatUnary { .. }
-                        | AbstractOperation::PackedFloatBinary { .. }
-                        | AbstractOperation::PackedIntegerTernary { .. }
-                        | AbstractOperation::PackedFloatTernary { .. }
-                        | AbstractOperation::StructuralLeafCopy { .. }
-                        | AbstractOperation::StoreStructuralField { .. }
-                        | AbstractOperation::AtomicEvent { .. }
-                        | AbstractOperation::EstablishCase { .. }
-                        | AbstractOperation::EstablishByteSequenceConcatenation { .. }
-                        | AbstractOperation::EstablishByteSequenceLiteral { .. }
-                        | AbstractOperation::EstablishTrivialAffineLocal { .. }
-                        | AbstractOperation::EstablishZeroedStructural { .. }
-                        | AbstractOperation::EstablishStructuralLocal { .. }
-                        | AbstractOperation::EstablishRecord { .. }
-                        | AbstractOperation::CallStructural { .. }
-                        | AbstractOperation::SelectMachine { .. }
-                        | AbstractOperation::BoundaryCall { .. }
-                        | AbstractOperation::PortWrite { .. }
-                        | AbstractOperation::RegisterAccess { .. }
-                        | AbstractOperation::IntegerConstant { .. }
-                        | AbstractOperation::IeeeFloatConstant { .. }
-                        | AbstractOperation::FloatResultPolicy { .. }
-                        | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
-                        | AbstractOperation::IeeeFloatCompare { .. }
-                        | AbstractOperation::BooleanConstant { .. }
-                        | AbstractOperation::StructuralScalarFieldRead { .. }
-                        | AbstractOperation::IntegerEqual { .. }
-                        | AbstractOperation::IntegerLessThan { .. }
-                        | AbstractOperation::IntegerLessOrEqual { .. }
-                        | AbstractOperation::IntegerBitwiseNot { .. }
-                        | AbstractOperation::IntegerBitOp { .. }
-                        | AbstractOperation::IntegerWiden { .. }
-                        | AbstractOperation::IntegerExactCast { .. }
-                        | AbstractOperation::ScalarRepresentationView { .. }
-                        | AbstractOperation::IntegerBitwiseAnd { .. }
-                        | AbstractOperation::IntegerBitwiseOr { .. }
-                        | AbstractOperation::IntegerBitwiseXor { .. }
-                        | AbstractOperation::IntegerShift { .. }
-                        | AbstractOperation::IntegerArithmetic { .. }
-                        | AbstractOperation::TrappingInteger { .. }
-                        | AbstractOperation::Jump { .. }
-                        | AbstractOperation::Conditional { .. }
-                        | AbstractOperation::StructuralCase { .. }
-                        | AbstractOperation::Return { .. }
-                        | AbstractOperation::ReturnUnit { .. }
-                        | AbstractOperation::ReturnStructural { .. }
-                        | AbstractOperation::EstablishAccessReference { .. }
-                        | AbstractOperation::BorrowAt { .. }
-                        | AbstractOperation::UpgradeMutability { .. }
-                        | AbstractOperation::EstablishReference { .. }
-                        | AbstractOperation::ReleaseReference { .. }
-                        | AbstractOperation::EliminateEmpty { .. }
-                        | AbstractOperation::InvokeNoNormal { .. }
-                        | AbstractOperation::ExternalCompletion { .. }
-                        | AbstractOperation::Crash { .. }
-                        | AbstractOperation::PrivilegeExit { .. } => {}
                     }
                 }
                 if let Some(AbstractOperation::Jump {
@@ -2091,15 +2319,53 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                     bindings,
                     ..
                 }) = block.operations.last()
+                    && !bindings.is_empty()
                     && *jump_target != function.entry
-                    && pred_counts.get(jump_target).copied().unwrap_or(0) == 1
+                    && bindings.iter().any(|binding| {
+                        !scratch
+                            .const_bools
+                            .contains_key(FastId(binding.parameter.get()))
+                            && scratch
+                                .const_bools
+                                .contains_key(FastId(binding.argument.get()))
+                    })
                 {
-                    for binding in bindings {
-                        if !const_bools.contains_key(&binding.parameter)
-                            && let Some(&value) = const_bools.get(&binding.argument)
-                        {
-                            const_bools.insert(binding.parameter, value);
-                            inner_progressed = true;
+                    if !pred_counts_built {
+                        scratch.block_pos.clear();
+                        for (idx, b) in function.blocks.iter().enumerate() {
+                            scratch.block_pos.insert(FastId(b.block.get()), idx as u32);
+                        }
+                        pred_counts.clear();
+                        pred_counts.resize(function.blocks.len(), 0);
+                        for b in &function.blocks {
+                            targets.clear();
+                            block_successor_targets(b, &mut targets);
+                            for target_block in &targets {
+                                if let Some(idx) = scratch.block_pos.get(FastId(target_block.get()))
+                                {
+                                    pred_counts[idx as usize] += 1;
+                                }
+                            }
+                        }
+                        pred_counts_built = true;
+                    }
+                    if scratch
+                        .block_pos
+                        .get(FastId(jump_target.get()))
+                        .is_some_and(|idx| pred_counts[idx as usize] == 1)
+                    {
+                        for binding in bindings {
+                            if !scratch
+                                .const_bools
+                                .contains_key(FastId(binding.parameter.get()))
+                                && let Some(value) =
+                                    scratch.const_bools.get(FastId(binding.argument.get()))
+                            {
+                                scratch
+                                    .const_bools
+                                    .insert(FastId(binding.parameter.get()), value);
+                                inner_progressed = true;
+                            }
                         }
                     }
                 }
@@ -2113,8 +2379,9 @@ pub(super) fn fold_impossible_cpu_feature_probes(
         for block_index in 0..function.blocks.len() {
             if let Some(AbstractOperation::Conditional { condition, .. }) =
                 function.blocks[block_index].operations.last()
-                && let Some(&cond) = const_bools.get(condition)
+                && let Some(cond_u8) = scratch.const_bools.get(FastId(condition.get()))
             {
+                let cond = cond_u8 != 0;
                 if !any_folded_branch && !function.block_entry_claims.is_empty() {
                     claim_rollback =
                         Some((function.blocks.clone(), function.inlined_origins.clone()));
@@ -2141,25 +2408,29 @@ pub(super) fn fold_impossible_cpu_feature_probes(
             }
         }
         if folded_branch {
-            let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+            scratch.block_pos.clear();
             for (block_index, block) in function.blocks.iter().enumerate() {
-                block_pos.insert(block.block, block_index);
+                scratch
+                    .block_pos
+                    .insert(FastId(block.block.get()), block_index as u32);
             }
             let mut reachable = vec![false; function.blocks.len()];
-            let mut worklist = Vec::new();
-            if let Some(&entry_idx) = block_pos.get(&function.entry) {
-                reachable[entry_idx] = true;
-                worklist.push(entry_idx);
+            let mut worklist: Vec<usize> = Vec::new();
+            if let Some(entry_idx) = scratch.block_pos.get(FastId(function.entry.get())) {
+                let idx = entry_idx as usize;
+                reachable[idx] = true;
+                worklist.push(idx);
             }
             while let Some(block_index) = worklist.pop() {
                 targets.clear();
                 block_successor_targets(&function.blocks[block_index], &mut targets);
                 for target_block in &targets {
-                    if let Some(&next_idx) = block_pos.get(target_block)
-                        && !reachable[next_idx]
-                    {
-                        reachable[next_idx] = true;
-                        worklist.push(next_idx);
+                    if let Some(next_idx_u32) = scratch.block_pos.get(FastId(target_block.get())) {
+                        let next_idx = next_idx_u32 as usize;
+                        if !reachable[next_idx] {
+                            reachable[next_idx] = true;
+                            worklist.push(next_idx);
+                        }
                     }
                 }
             }
@@ -2195,7 +2466,7 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                     keep
                 });
             }
-            merge_trivial_jump_blocks(function);
+            merge_trivial_jump_blocks_with_scratch(function, scratch);
         }
         if !folded_probe && !propagated && !folded_branch {
             break;
@@ -2224,7 +2495,9 @@ pub(super) fn fold_impossible_cpu_feature_probes(
     {
         function.blocks.sort_by_key(|block| block.block);
     }
-    function.place_facts = compute_function_place_facts(function, structural_types);
+    if recompute_place_facts {
+        function.place_facts = compute_function_place_facts(function, structural_types);
+    }
     true
 }
 
@@ -2232,19 +2505,54 @@ pub(super) fn fold_impossible_cpu_feature_probes(
 /// exactly one predecessor (`A`), has no block parameters, and the jump carries
 /// no bindings or cleanup actions. Preserves `StructuralCase.psi_block` and
 /// `inlined_origins` so terminator obligation resolution remains exact.
+#[cfg(test)]
 pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
+    let mut scratch = InlineScratch::default();
+    merge_trivial_jump_blocks_with_scratch(function, &mut scratch);
+}
+
+pub(super) fn merge_trivial_jump_blocks_with_scratch(
+    function: &mut AbstractFunction,
+    scratch: &mut InlineScratch,
+) {
     let block_count = function.blocks.len();
     if block_count <= 1 {
         return;
     }
-    let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-    let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    // Fast skip: if no block ends with a trivial non-self, non-entry jump, no
+    // merge is possible and we skip building `block_pos` and `pred_counts`.
+    let has_trivial_jump_candidate = function.blocks.iter().any(|block| {
+        matches!(
+            block.operations.last(),
+            Some(AbstractOperation::Jump {
+                target,
+                bindings,
+                structural_bindings,
+                cleanup_actions,
+                ..
+            }) if bindings.is_empty()
+                && structural_bindings.is_empty()
+                && cleanup_actions.is_empty()
+                && *target != function.entry
+                && *target != block.block
+        )
+    });
+    if !has_trivial_jump_candidate {
+        return;
+    }
+    scratch.block_pos.clear();
     for (block_index, block) in function.blocks.iter().enumerate() {
-        block_pos.insert(block.block, block_index);
+        scratch
+            .block_pos
+            .insert(FastId(block.block.get()), block_index as u32);
+    }
+    let mut pred_counts = vec![0u32; block_count];
+    for block in &function.blocks {
         match block.operations.last() {
             Some(AbstractOperation::Jump { target, .. }) => {
-                let count = pred_counts.get(target).copied().unwrap_or(0) + 1;
-                pred_counts.insert(*target, count);
+                if let Some(target_idx) = scratch.block_pos.get(FastId(target.get())) {
+                    pred_counts[target_idx as usize] += 1;
+                }
             }
             Some(AbstractOperation::Conditional {
                 when_true,
@@ -2252,14 +2560,17 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                 ..
             }) => {
                 for target in [when_true.target, when_false.target] {
-                    let count = pred_counts.get(&target).copied().unwrap_or(0) + 1;
-                    pred_counts.insert(target, count);
+                    if let Some(target_idx) = scratch.block_pos.get(FastId(target.get())) {
+                        pred_counts[target_idx as usize] += 1;
+                    }
                 }
             }
             Some(AbstractOperation::StructuralCase { cases, .. }) => {
                 for case_edge in cases {
-                    let count = pred_counts.get(&case_edge.target).copied().unwrap_or(0) + 1;
-                    pred_counts.insert(case_edge.target, count);
+                    if let Some(target_idx) = scratch.block_pos.get(FastId(case_edge.target.get()))
+                    {
+                        pred_counts[target_idx as usize] += 1;
+                    }
                 }
             }
             Some(
@@ -2386,16 +2697,19 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                     && structural_bindings.is_empty()
                     && cleanup_actions.is_empty()
                     && *target != function.entry
-                    && *target != pred_block_id
-                    && pred_counts.get(target).copied().unwrap_or(0) == 1 =>
+                    && *target != pred_block_id =>
                 {
                     *target
                 }
                 _ => break,
             };
-            let Some(&succ_idx) = block_pos.get(&succ_target) else {
+            let Some(succ_idx_u32) = scratch.block_pos.get(FastId(succ_target.get())) else {
                 break;
             };
+            let succ_idx = succ_idx_u32 as usize;
+            if pred_counts[succ_idx] != 1 {
+                break;
+            }
             if removed[succ_idx] || succ_idx == pred_index {
                 break;
             }
