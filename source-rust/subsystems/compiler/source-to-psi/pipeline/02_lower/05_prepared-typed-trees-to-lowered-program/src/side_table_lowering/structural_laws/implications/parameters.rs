@@ -463,7 +463,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         symbol: SymbolId,
         arguments: &[TypeReferenceHandle],
     ) -> Option<TermHandle> {
-        let position = self.ensure_definition(symbol)?;
+        let position = self.lookup_definition(symbol)?;
         let definition = self.definitions[position].1.as_ref()?;
         let declaration = definition.index;
         let layout_range = definition.layout.clone();
@@ -486,7 +486,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         symbol: SymbolId,
         arguments: &[StaticMachineArgument],
     ) -> Option<TermHandle> {
-        let position = self.ensure_definition(symbol)?;
+        let position = self.lookup_definition(symbol)?;
         let definition = self.definitions[position].1.as_ref()?;
         let declaration = definition.index;
         let layout_range = definition.layout.clone();

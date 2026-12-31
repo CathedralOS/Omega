@@ -4170,3 +4170,193 @@ public boundary let bad_axiom<
         "ill-formed boundary let signature must be rejected: {bad_axiom_report}"
     );
 }
+
+#[test]
+fn mathematical_definitions_identity_dependency_order_and_single_elaboration() {
+    // 1. Unused ill-typed non-generic definition (no foundation ops, no generic params)
+    //    and its generic equivalent are both elaborated and rejected.
+    let unused_non_generic_bad_rec = r#"
+use {omega}/language/core/math/nat.omg as nat;
+
+public let bad_unused_nat(x: |nat|::Nat): |nat|::Nat =
+    match x {
+        |nat|::Nat::Zero -> x,
+        |nat|::Nat::Succ { prev as _ } -> bad_unused_nat(x)
+    };
+"#;
+    let (out, report) = invoke(unused_non_generic_bad_rec, &["--check", "--verify"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "unused ill-typed non-generic recursive def must reject:\n{report}"
+    );
+
+    let unused_non_generic_type_mismatch = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Color {
+    case Red;
+    case Blue;
+}
+
+public let bad_color_eq(c: Color): |proof|::Identity::<Color>(c, Color::Red) =
+    |proof|::reflexivity(Color::Red);
+"#;
+    let (out, report) = invoke(unused_non_generic_type_mismatch, &["--check", "--verify"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "unused ill-typed non-generic identity def must reject:\n{report}"
+    );
+    assert!(
+        report.contains("mathematical declaration `bad_color_eq` is not well formed"),
+        "expected kernel type error on unused non-generic def:\n{report}"
+    );
+
+    let unused_generic_type_mismatch = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public let bad_generic<u: |proof|::Level, A: |proof|::Type<u>, B: |proof|::Type<u>>(
+    first: A,
+    second: B
+): A = second;
+"#;
+    let (out, report) = invoke(unused_generic_type_mismatch, &["--check", "--verify"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "unused ill-typed generic def must reject:\n{report}"
+    );
+    assert!(
+        report.contains("mathematical declaration `bad_generic` is not well formed"),
+        "expected kernel type error on unused generic def:\n{report}"
+    );
+
+    // 2. Cross-module wrapper, transparent alias, forward-ordered dependency in same file,
+    //    partial application, dependent arrow, ordinary parameter domains (Nat, Pair, bool),
+    //    and proof-machine reuse of elaborated recursive mathematical definitions without
+    //    duplicate downstream body interpretation.
+    let scratch =
+        platform_custody::temporary_directory::TemporaryDirectory::create("math-defs-30675", false)
+            .unwrap();
+    let wrapper_mod = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let wrapped_box(claim: |proof|::Strict<0>): |proof|::Type<0> = |proof|::Box::<claim>;
+
+public let add_nat(right: |nat|::Nat, left: |nat|::Nat): |nat|::Nat =
+    match left {
+        |nat|::Nat::Zero -> right,
+        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: add_nat(right, prev) }
+    };
+"#;
+    let main_mod = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+use wrapper.omg;
+
+public data NatPair {
+    left: |nat|::Nat;
+    right: |nat|::Nat;
+}
+
+public data Flag {
+    case Off;
+    case On;
+}
+
+// Forward-ordered dependency: `outer_step` declared before `inner_step` in the same file.
+public let outer_step(value: |nat|::Nat): |nat|::Nat = inner_step(value);
+public let inner_step(value: |nat|::Nat): |nat|::Nat = |nat|::Nat::Succ { prev: value };
+
+// Ordinary parameter domains (plain record `NatPair` and plain sum `Flag`) with no foundation ops.
+public let swap_pair(pair: NatPair): NatPair = NatPair { left: pair.right, right: pair.left };
+public let keep_flag(flag: Flag): Flag = flag;
+
+// Transparent alias over cross-module recursive definition.
+public let add_alias(right: |nat|::Nat, left: |nat|::Nat): |nat|::Nat = |wrapper|::add_nat(right, left);
+
+// Partial application of an ordinary mathematical definition.
+public let apply_unary(func: |nat|::Nat -> |nat|::Nat, arg: |nat|::Nat): |nat|::Nat = func(arg);
+public let partial_zero_eq(
+    state: |nat|::Nat
+): |proof|::Identity::<|nat|::Nat>(apply_unary(add_alias(state), |nat|::Nat::Zero), state) =
+    |proof|::reflexivity(state);
+
+// Dependent arrow over an ordinary parameter domain.
+public let all_zero_right(): |proof|::Type<0> =
+    (n: |nat|::Nat) -> |proof|::Identity::<|nat|::Nat>(add_alias(n, |nat|::Nat::Zero), n);
+
+// Cross-module wrapper hiding `|proof|::Box` agrees with direct use.
+public let box_via_wrapper(claim: |proof|::Strict<0>, witness: claim): |wrapper|::wrapped_box(claim) =
+    |proof|::box(witness);
+
+public let box_direct(claim: |proof|::Strict<0>, witness: claim): |proof|::Box<claim> =
+    |proof|::box(witness);
+
+// Proof machine consuming the already-elaborated recursive `let` alias in `ensures`
+// without re-interpreting its body in `reader.rs`.
+public machine proof_add_alias_zero(value: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(add_alias(value, |nat|::Nat::Zero), value)
+{
+}
+
+public machine proof_outer_step_agrees(value: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(outer_step(value), |nat|::Nat::Succ { prev: value })
+{
+}
+"#;
+    std::fs::write(scratch.path().join("wrapper.omg"), wrapper_mod).unwrap();
+    let main_path = scratch.path().join("main.omg");
+    std::fs::write(&main_path, main_mod).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", main_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success(),
+        "30675 multi-module positive suite failed:\n{report}"
+    );
+
+    // Negative twin: false equation through the elaborated recursive alias rejects.
+    let bad_proof_path = scratch.path().join("bad_proof.omg");
+    let bad_proof = main_mod.replace(
+        "ensures |proof|::Identity::<|nat|::Nat>(add_alias(value, |nat|::Nat::Zero), value)",
+        "ensures |proof|::Identity::<|nat|::Nat>(add_alias(value, |nat|::Nat::Zero), |nat|::Nat::Zero)",
+    );
+    std::fs::write(&bad_proof_path, bad_proof).unwrap();
+    let bad_out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", bad_proof_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(
+        bad_out.status.code(),
+        Some(1),
+        "false equation on elaborated recursive alias must reject"
+    );
+
+    // Negative twin: executable machine calling a mathematical `let` stays rejected.
+    let bad_exec = r#"
+use {omega}/language/core/math/nat.omg as nat;
+
+public let step_nat(value: |nat|::Nat): |nat|::Nat = |nat|::Nat::Succ { prev: value };
+
+public machine main() -> |nat|::Nat
+    reaches none
+{
+    step_nat(|nat|::Nat::Zero)
+}
+"#;
+    let (exec_out, exec_report) = invoke(bad_exec, &["--check", "--verify"]);
+    assert_eq!(
+        exec_out.status.code(),
+        Some(1),
+        "executable use of mathematical definition must remain rejected:\n{exec_report}"
+    );
+}

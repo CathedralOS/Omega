@@ -1,3 +1,4 @@
+use mathematical_definitions.omg;
 use rankings.omg;
 use rankings_and_theorems.omg;
 use theorems.omg;
@@ -1255,4 +1256,101 @@ public machine test_generic_identity_law_admission_twins()
         is_callable_generic_proof: false
     };
     assert_true(|theorems|::classify_generic_identity_law_admission(instantiated_struct) == |theorems|::GENERIC_IDENTITY_INSTANTIATED);
+}
+
+public machine test_mathematical_definition_eligibility_and_dependency_order()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // 0: wrapper declared before target in same file (depends on 1)
+    // 1: recursive non-generic definition (self-edge 1 -> 1 ignored)
+    // 2: runtime/machine predicate (directly ineligible)
+    // 3: wrapper over runtime predicate 2 (transitively ineligible)
+    // 4: cross-module target (file_rank 0, independent)
+    let defs: [|mathematical_definitions|::MathDefinitionInfo; 5] = [
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 10u32,
+            file_rank: 1u32,
+            decl_ordinal: 0u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 11u32,
+            file_rank: 1u32,
+            decl_ordinal: 1u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 12u32,
+            file_rank: 1u32,
+            decl_ordinal: 2u32,
+            directly_eligible: false
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 13u32,
+            file_rank: 1u32,
+            decl_ordinal: 3u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 14u32,
+            file_rank: 0u32,
+            decl_ordinal: 0u32,
+            directly_eligible: true
+        }
+    ];
+    let deps: [|mathematical_definitions|::MathDependencyEdge; 3] = [
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 0u32, dependency_index: 1u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 1u32, dependency_index: 1u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 3u32, dependency_index: 2u32 }
+    ];
+    mutable eligible: [bool8; 5] = [false, false, false, false, false];
+    mutable in_degree: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable emitted: [bool8; 5] = [false, false, false, false, false];
+    mutable ordered: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions(
+        @defs[..],
+        @deps[..],
+        @mutable eligible[..],
+        @mutable in_degree[..],
+        @mutable emitted[..],
+        @mutable ordered[..]
+    );
+    assert_true(outcome.status == |mathematical_definitions|::PLAN_OK);
+    // 2 and 3 excluded; 4 (file_rank 0), then 1 (dependency of 0), then 0 (wrapper).
+    assert_true(outcome.emitted_count == 3u64 && outcome.cyclic_count == 0u64);
+    assert_true(!eligible[2u64] && !eligible[3u64]);
+    assert_true(ordered[0u64] == 4u32 && ordered[1u64] == 1u32 && ordered[2u64] == 0u32);
+
+    // Negative twin: mutual dependency cycle (0 <-> 1) is detected as cyclic_count == 2 and retained deterministically.
+    let cyclic_defs: [|mathematical_definitions|::MathDefinitionInfo; 2] = [
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 20u32,
+            file_rank: 0u32,
+            decl_ordinal: 0u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 21u32,
+            file_rank: 0u32,
+            decl_ordinal: 1u32,
+            directly_eligible: true
+        }
+    ];
+    let cyclic_deps: [|mathematical_definitions|::MathDependencyEdge; 2] = [
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 0u32, dependency_index: 1u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 1u32, dependency_index: 0u32 }
+    ];
+    let cyclic_outcome: |mathematical_definitions|::MathDefinitionPlanOutcome = |mathematical_definitions|::plan_eligible_mathematical_definitions(
+        @cyclic_defs[..],
+        @cyclic_deps[..],
+        @mutable eligible[0u64..2u64],
+        @mutable in_degree[0u64..2u64],
+        @mutable emitted[0u64..2u64],
+        @mutable ordered[0u64..2u64]
+    );
+    assert_true(cyclic_outcome.status == |mathematical_definitions|::PLAN_OK);
+    assert_true(cyclic_outcome.emitted_count == 2u64 && cyclic_outcome.cyclic_count == 2u64);
+    assert_true(ordered[0u64] == 0u32 && ordered[1u64] == 1u32);
 }

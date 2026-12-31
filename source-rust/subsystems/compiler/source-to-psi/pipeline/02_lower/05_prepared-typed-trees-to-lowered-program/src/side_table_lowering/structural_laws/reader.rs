@@ -255,6 +255,37 @@ impl Reader<'_, '_, '_> {
         if arguments.len() < parameters.len() {
             return Some(Value::Partial { symbol, arguments });
         }
+        // Reuse the kernel declaration already elaborated by `implications::append`
+        // rather than re-interpreting the definition's syntax body downstream.
+        let symbol_handle = SymbolHandle::from_parts(symbol, 1);
+        if let Some(position) = self.signature.entries.iter().position(|entry| {
+            matches!(
+                &entry.kind,
+                SignatureEntryKind::Function { machine, .. }
+                    | SignatureEntryKind::Assumption {
+                        declaration: machine
+                    } if *machine == symbol_handle
+            )
+        }) {
+            let mut operand_args = Vec::with_capacity(arguments.len());
+            let mut all_terms = true;
+            for argument in &arguments {
+                match argument {
+                    Value::Term(term) => operand_args.push(term.clone()),
+                    Value::Input(_)
+                    | Value::Family(_)
+                    | Value::Partial { .. }
+                    | Value::Case { .. }
+                    | Value::CarrierFunction(_) => {
+                        all_terms = false;
+                        break;
+                    }
+                }
+            }
+            if all_terms && let Ok(declaration) = u32::try_from(position) {
+                return Some(Value::Term(Operand::Apply(declaration, operand_args)));
+            }
+        }
         let locals = parameters
             .iter()
             .zip(arguments)
