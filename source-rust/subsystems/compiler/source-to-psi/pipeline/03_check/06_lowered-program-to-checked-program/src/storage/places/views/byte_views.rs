@@ -2616,6 +2616,7 @@ impl<'a> Storage<'a> {
                                 | super::super::Reached::Cycle
                                 | super::super::Reached::ErasedTerm(_)
                                 | super::super::Reached::Zero(_)
+                                | super::super::Reached::PackedLane { .. }
                                 | super::super::Reached::BytePredicate(_)
                                 | super::super::Reached::Case(_)
                                 | super::super::Reached::ExcludedCase

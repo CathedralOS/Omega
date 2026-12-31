@@ -61,6 +61,8 @@ pub(super) enum Reached {
     Zero(ScalarType),
     /// An extent defined by this exact reaching descriptor producer.
     Extent(OperationId),
+    /// A fixed lane defined by this exact reaching packed SIMD producer.
+    PackedLane { producer: OperationId, lane: u64 },
     /// The observed byte predicate has this value on every incoming path.
     BytePredicate(bool),
     /// Asked of a sum: the one case every path establishes it as.
@@ -105,6 +107,7 @@ impl Reached {
             | reached @ Self::ErasedTerm(_)
             | reached @ Self::Zero(_)
             | reached @ Self::Extent(_)
+            | reached @ Self::PackedLane { .. }
             | reached @ Self::BytePredicate(_)
             | reached @ Self::Case(_)
             | reached @ Self::ExcludedCase
@@ -142,6 +145,7 @@ impl Reached {
             | Self::ErasedTerm(_)
             | Self::Zero(_)
             | Self::Extent(_)
+            | Self::PackedLane { .. }
             | Self::BytePredicate(_)
             | Self::Case(_)
             | Self::ExcludedCase
@@ -163,6 +167,7 @@ impl Reached {
             | Self::ErasedTerm(_)
             | Self::Zero(_)
             | Self::Extent(_)
+            | Self::PackedLane { .. }
             | Self::BytePredicate(_)
             | Self::Case(_)
             | Self::ExcludedCase
@@ -1024,6 +1029,7 @@ impl Reaching {
                     | Reached::ErasedTerm(_)
                     | Reached::Zero(_)
                     | Reached::Extent(_)
+                    | Reached::PackedLane { .. }
                     | Reached::BytePredicate(_)
                     | Reached::Case(_)
                     | Reached::ExcludedCase

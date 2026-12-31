@@ -75,6 +75,7 @@ impl<'a> Storage<'a> {
                     | Reached::ErasedTerm(_)
                     | Reached::Zero(_)
                     | Reached::Extent(_)
+                    | Reached::PackedLane { .. }
                     | Reached::BytePredicate(_)
                     | Reached::Case(_)
                     | Reached::ExcludedCase
@@ -100,6 +101,7 @@ impl<'a> Storage<'a> {
                     | reached @ Reached::ErasedTerm(_)
                     | reached @ Reached::Zero(_)
                     | reached @ Reached::Extent(_)
+                    | reached @ Reached::PackedLane { .. }
                     | reached @ Reached::BytePredicate(_)
                     | reached @ Reached::Case(_)
                     | reached @ Reached::ExcludedCase
@@ -138,7 +140,9 @@ impl<'a> Storage<'a> {
             let fallback = trace.fallbacks[position];
             let arrival = match trace.equations[fallback.upstream].direct {
                 Reached::Unknown | Reached::Established(_) => Reached::Value(fallback.value),
-                Reached::Extent(producer) if !self.current_extent(producer, trace)? => {
+                Reached::Extent(producer) | Reached::PackedLane { producer, .. }
+                    if !self.current_extent(producer, trace)? =>
+                {
                     Reached::Value(fallback.value)
                 }
                 other @ Reached::Input(_)
@@ -148,6 +152,7 @@ impl<'a> Storage<'a> {
                 | other @ Reached::ErasedTerm(_)
                 | other @ Reached::Zero(_)
                 | other @ Reached::Extent(_)
+                | other @ Reached::PackedLane { .. }
                 | other @ Reached::BytePredicate(_)
                 | other @ Reached::Case(_)
                 | other @ Reached::ExcludedCase
@@ -206,6 +211,7 @@ impl<'a> Storage<'a> {
             | reached @ Reached::ErasedTerm(_)
             | reached @ Reached::Zero(_)
             | reached @ Reached::Extent(_)
+            | reached @ Reached::PackedLane { .. }
             | reached @ Reached::BytePredicate(_)
             | reached @ Reached::Case(_)
             | reached @ Reached::ExcludedCase

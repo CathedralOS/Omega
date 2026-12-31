@@ -300,6 +300,11 @@ impl<'a> Storage<'a> {
             let eq = self.extent_equation(references, tables, operation, producer, &budget)?;
             pool.recycle(budget);
             eq
+        } else if let Reached::PackedLane { producer, lane } = reached {
+            let eq =
+                self.packed_lane_equation(references, tables, operation, producer, lane, &budget)?;
+            pool.recycle(budget);
+            eq
         } else {
             pool.recycle(budget);
             self.finish_read_equation(
@@ -463,6 +468,10 @@ impl<'a> Storage<'a> {
         )?;
         if let Reached::Extent(producer) = reached {
             return self.extent_equation(references, tables, operation, producer, &budget);
+        }
+        if let Reached::PackedLane { producer, lane } = reached {
+            return self
+                .packed_lane_equation(references, tables, operation, producer, lane, &budget);
         }
         self.finish_read_equation(
             references,
@@ -833,6 +842,7 @@ impl<'a> Storage<'a> {
                 | Reached::ErasedTerm(_)
                 | Reached::Zero(_)
                 | Reached::Extent(_)
+                | Reached::PackedLane { .. }
                 | Reached::BytePredicate(_)
                 | Reached::Case(_)
                 | Reached::ExcludedCase
@@ -1145,6 +1155,7 @@ impl<'a> Storage<'a> {
             | Reached::ErasedTerm(_)
             | Reached::Zero(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::Case(_)
             | Reached::ExcludedCase
@@ -1185,7 +1196,20 @@ impl<'a> Storage<'a> {
                 &mut budget,
                 concerns,
             )?;
-            if let Some((held, held_type)) =
+            if let Reached::PackedLane { producer, lane } = slot_reached {
+                let at = self.block_point(point.0, point.1)?;
+                if let Some(term) = self.packed_lane_contents(
+                    references,
+                    tables,
+                    producer,
+                    lane,
+                    at,
+                    result_type,
+                    &budget,
+                )? {
+                    element = Some(term);
+                }
+            } else if let Some((held, held_type)) =
                 self.reached_scalar_term(tables, slot_reached, concerns)?
                 && held_type == result_type
             {
@@ -1359,6 +1383,7 @@ impl<'a> Storage<'a> {
                 | Reached::Zero(_)
                 | Reached::ErasedTerm(_)
                 | Reached::Extent(_)
+                | Reached::PackedLane { .. }
                 | Reached::BytePredicate(_)
                 | Reached::Unestablished
                 | Reached::Cycle
@@ -1454,6 +1479,7 @@ impl<'a> Storage<'a> {
             | Reached::Zero(_)
             | Reached::ErasedTerm(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::Unestablished
             | Reached::Cycle
@@ -1759,6 +1785,7 @@ impl<'a> Storage<'a> {
             | Reached::ErasedTerm(_)
             | Reached::Zero(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::ExcludedCase
             | Reached::Established(_)
