@@ -758,3 +758,72 @@ fn abstract_trait_law_rejects_supertrait_argument_for_subtrait_helper() {
     );
     assert!(!accepted, "{report}");
 }
+
+#[test]
+fn abstract_trait_law_cross_module_helper_citation_checks_and_refuses_cycles() {
+    const MAIN_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use group_lib.omg as group_lib;
+
+public machine cross_module_inverse_unique<T, const Structure: |group_lib|::Group<T>>(
+    value: T,
+    candidate: T
+)
+    requires |proof|::Identity::<T>(Structure::mul(value, candidate), Structure::one())
+    ensures |proof|::Identity::<T>(candidate, Structure::inv(value))
+{
+    Structure::mul_inv_right(value);
+    |group_lib|::group_left_cancel::<T, Structure>(value, candidate, Structure::inv(value));
+}
+"#;
+    let (accepted, report) = project::check(
+        "trait_law_cross_module_helper_pass",
+        &[
+            ("group_lib.omg", ABSTRACT_GROUP_HIERARCHY),
+            ("main.omg", MAIN_PASS),
+        ],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(accepted, "{report}");
+
+    let main_missing_premise = MAIN_PASS.replacen("    Structure::mul_inv_right(value);\n", "", 1);
+    let (accepted, report) = project::check(
+        "trait_law_cross_module_helper_missing_premise",
+        &[
+            ("group_lib.omg", ABSTRACT_GROUP_HIERARCHY),
+            ("main.omg", &main_missing_premise),
+        ],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted && report.contains("a cited law's premise is not established at its citation"),
+        "{report}"
+    );
+
+    const MUTUAL_CYCLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use group_lib.omg as group_lib;
+
+public machine cycle_a<T, const Structure: |group_lib|::Group<T>>(x: T)
+    ensures |proof|::Identity::<T>(x, Structure::one())
+{
+    cycle_b::<T, Structure>(x);
+}
+
+public machine cycle_b<T, const Structure: |group_lib|::Group<T>>(x: T)
+    ensures |proof|::Identity::<T>(x, Structure::one())
+{
+    cycle_a::<T, Structure>(x);
+}
+"#;
+    let (accepted, report) = project::check(
+        "trait_law_mutual_cycle_refused",
+        &[
+            ("group_lib.omg", ABSTRACT_GROUP_HIERARCHY),
+            ("main.omg", MUTUAL_CYCLE),
+        ],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert!(
+        !accepted && report.contains("unsupported generic algebraic law"),
+        "{report}"
+    );
+}
