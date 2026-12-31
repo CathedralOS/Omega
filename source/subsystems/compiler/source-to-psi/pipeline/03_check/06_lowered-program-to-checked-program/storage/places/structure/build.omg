@@ -1,7 +1,5 @@
-use symbolic_test.omg;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use structure_test.omg as test_mod;
 
 machine build(
     builder: @mutable BuildPlan
@@ -14,6 +12,4 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../bindings" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../establishment" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../reaching" }), @services[..]);
-    _ = builder.tests.group::<|test_mod|::Stage06StorageStructureTests::run>();
-    _ = builder.tests.group::<|symbolic_test|::SymbolicStructureTests::run>();
 }

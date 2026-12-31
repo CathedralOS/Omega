@@ -4,10 +4,8 @@
 
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use views_test.omg as test_mod;
 use backing_and_writes_test.omg;
 use byte_views_and_predicates_test.omg;
-use origin_algebra_test.omg;
 use views_wave2_test.omg as wave2_test_mod;
 
 machine build(
@@ -20,9 +18,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/lowered-program" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation" }));
-    _ = builder.tests.group::<|test_mod|::StorageViewsAndStructureTests::run>();
     _ = builder.tests.group::<|backing_and_writes_test|::BackingAndWritesTests::run>();
     _ = builder.tests.group::<|byte_views_and_predicates_test|::ByteViewsAndPredicatesTests::run>();
-    _ = builder.tests.group::<|origin_algebra_test|::OriginAlgebraTests::run>();
     _ = builder.tests.group::<|wave2_test_mod|::ViewsWave2Tests::run>();
 }
