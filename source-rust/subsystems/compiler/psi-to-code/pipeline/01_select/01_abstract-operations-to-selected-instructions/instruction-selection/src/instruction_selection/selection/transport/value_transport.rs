@@ -243,19 +243,18 @@ pub(crate) fn analyze_demand(
                 // every other use, including pinned and effectful producers.
                 if allow_scalar_cleanup
                     && can_fold
-                    && instruction.is_compare()
-                    && let kind = instruction.kind()
+                    && let Some((_, operand_type, right_operand_type, _, _)) = instruction.compare()
                     && matches!(
-                        *kind,
-                        LegalizedScalarInstructionKind::Compare {
-                            operand_type: ClosedScalarType::Integer(_),
-                            right_operand_type: ClosedScalarType::Integer(_),
-                            ..
-                        }
+                        (operand_type, right_operand_type),
+                        (ClosedScalarType::Integer(_), ClosedScalarType::Integer(_))
                     )
                     && ranges.is_some_and(|ranges| {
                         ranges
-                            .decided_comparison(&kind, instruction.result)
+                            .decided_comparison_types(
+                                operand_type,
+                                right_operand_type,
+                                instruction.result,
+                            )
                             .is_some()
                     })
                 {

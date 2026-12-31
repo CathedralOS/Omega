@@ -782,12 +782,16 @@ impl VectorSsaPlan {
                     .with_implied()
             })
             .collect();
+        let has_packed_op = source
+            .blocks
+            .first()
+            .is_none_or(|block| block.instructions.slab().has_packed_op);
         let block_features: Vec<X86FeatureSet> = source
             .blocks
             .iter()
             .zip(&proved_block_features)
             .map(|(block, &proved)| {
-                if !has_256 || proved.contains(X86TargetFeature::Avx2) {
+                if !has_256 || !has_packed_op || proved.contains(X86TargetFeature::Avx2) {
                     return proved;
                 }
                 let mut features = proved;
@@ -840,10 +844,30 @@ impl VectorSsaPlan {
         // chunks when a single wider transfer can carry multiple rows.
         for block in &source.blocks {
             for row in block.instructions.iter() {
-                if row.is_call() || row.foreign_call().is_some() {
+                if let Some(const_value) = row.imm_u64_nonnegative() {
+                    if let Some(def) = row.result {
+                        const_u64_values.push((def.value, const_value));
+                    }
                     continue;
                 }
-                match &*row.kind() {
+                match row.op_kind() {
+                    legalized_operations::control_flow::slab::NativeOpKind::ExactBinary {
+                        operator: legalized_operations::LegalizedExactIntegerOperator::Add,
+                        left,
+                        right,
+                        ..
+                    }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingAdd {
+                        left,
+                        right,
+                    } => {
+                        if let Some(def) = row.result {
+                            add_u64_ops.push((def.value, left, right));
+                        }
+                        continue;
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::Structural(kind) => {
+                match kind {
                     LegalizedScalarInstructionKind::PackedIntegerUnary {
                         result,
                         source: input,
@@ -1179,6 +1203,22 @@ impl VectorSsaPlan {
                     | LegalizedScalarInstructionKind::BitwiseNot { .. }
                     | LegalizedScalarInstructionKind::BitOp { .. }
                     | LegalizedScalarInstructionKind::Compare { .. } => {}
+                }
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::Constant(_)
+                    | legalized_operations::control_flow::slab::NativeOpKind::Call(_)
+                    | legalized_operations::control_flow::slab::NativeOpKind::NormalizedForeignCall(_)
+                    | legalized_operations::control_flow::slab::NativeOpKind::BooleanNot { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseNot { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingSubtract { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingMultiply { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingShiftLeft { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingShiftRight { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseAnd { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseOr { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseXor { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::Compare { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::ExactBinary { .. } => {}
                 }
             }
             for succ in terminator_structural_successors(&block.terminator) {

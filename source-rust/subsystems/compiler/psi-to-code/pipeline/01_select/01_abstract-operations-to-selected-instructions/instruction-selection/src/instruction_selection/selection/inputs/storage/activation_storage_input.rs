@@ -35,13 +35,13 @@ pub(crate) fn local_shape(
     if producers.next().is_some() {
         return None;
     }
-    let K::EstablishActivationClaim {
+    let Some(K::EstablishActivationClaim {
         result,
         bound,
         backing_type,
         layout,
         ..
-    } = &*row.kind()
+    }) = row.structural()
     else {
         return Some(ordinary);
     };

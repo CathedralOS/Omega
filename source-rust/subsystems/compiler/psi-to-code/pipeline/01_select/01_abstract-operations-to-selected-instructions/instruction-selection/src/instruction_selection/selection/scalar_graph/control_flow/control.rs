@@ -454,11 +454,7 @@ pub(crate) fn build(
                 U64LessOrEqual,
             }
             let (predicate, operand_type) = if let Some(row) = comparison
-                && let LegalizedScalarInstructionKind::Compare {
-                    predicate,
-                    operand_type,
-                    ..
-                } = *row.kind()
+                && let Some((predicate, operand_type, _, _, _)) = row.compare()
             {
                 if let Some((decided, compare_provenance)) = builder.static_branch_result.take() {
                     let taken = decided ^ inverted;
@@ -495,8 +491,9 @@ pub(crate) fn build(
                 };
                 (branch_predicate, operand_type)
             } else if let Some(row) = comparison
+                && let Some(kind) = row.structural()
                 && let Some((_, cmp)) = super::super::ieee_float_arithmetic::fusable_branch_compare(
-                    &row.kind(),
+                    kind,
                     environment.target(),
                 )
             {
@@ -1149,6 +1146,15 @@ pub(crate) struct BranchPlan<'a> {
     guards: Box<[legalized_operations::native_geometry::NativeRow<'a>]>, // Absorbed `BooleanNot` / `BooleanGuard` rows in source order.
 }
 
+impl<'a> BranchPlan<'a> {
+    pub(crate) fn none(start: usize) -> Self {
+        Self {
+            start,
+            ..Self::default()
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn plan_branch<'a>(
     guards: &BooleanGuards,
@@ -1262,37 +1268,29 @@ pub(crate) fn plan_branch_with_uses<'a>(
         {
             (Some(operand), Some((constant, constant_operation)), invert)
         } else {
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-            )]
-            match &*row.kind() {
-                LegalizedScalarInstructionKind::Compare {
-                    operand_type,
-                    right_operand_type,
-                    ..
-                } if operand_type == right_operand_type
-                    && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.bits() > 64) =>
-                {
-                    (None, None, false)
-                }
-                kind @ LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
-                    if float_branch_target.is_some_and(|target| {
-                        super::super::ieee_float_arithmetic::fusable_branch_compare(kind, target)
-                            .is_some()
-                    }) =>
-                {
-                    (None, None, false)
-                }
-                LegalizedScalarInstructionKind::BooleanNot { operand }
-                    if matches!(
-                        result.scalar_type,
-                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-                    ) =>
-                {
-                    (Some(*operand), None, true)
-                }
-                _ => break,
+            if let Some((_, operand_type, right_operand_type, _, _)) = row.compare()
+                && operand_type == right_operand_type
+                && !matches!(operand_type, semantic_vocabulary::ClosedScalarType::Integer(integer) if integer.bits() > 64)
+            {
+                (None, None, false)
+            } else if let Some(operand) = row.boolean_not_operand()
+                && matches!(
+                    result.scalar_type,
+                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                )
+            {
+                (Some(operand), None, true)
+            } else if let Some(
+                kind @ LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. },
+            ) = row.structural()
+                && float_branch_target.is_some_and(|target| {
+                    super::super::ieee_float_arithmetic::fusable_branch_compare(kind, target)
+                        .is_some()
+                })
+            {
+                (None, None, false)
+            } else {
+                break;
             }
         };
         if uses.has_external_live_use(
@@ -1357,18 +1355,10 @@ fn materialized_branch_compare_index(
     if !row.is_compare() {
         return None;
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
-    match *row.kind() {
-        LegalizedScalarInstructionKind::Compare {
-            predicate: Comparison::LessOrEqual,
-            operand_type,
-            right_operand_type,
-            ..
-        } if operand_type == right_operand_type
-            && row.result.is_some_and(|result| result.value == base) =>
+    match row.compare() {
+        Some((Comparison::LessOrEqual, operand_type, right_operand_type, _, _))
+            if operand_type == right_operand_type
+                && row.result.is_some_and(|result| result.value == base) =>
         {
             Some(index)
         }

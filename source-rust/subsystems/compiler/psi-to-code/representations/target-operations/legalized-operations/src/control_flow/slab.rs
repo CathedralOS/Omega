@@ -47,11 +47,23 @@ pub struct LegalizedSlab {
         optimization_core::AcceptedObligationFactIdentity,
     )>,
     pub has_float_result: bool,
+    pub has_float_param: bool,
     pub has_unsigned_power_of_two: bool,
     pub has_interrupt_install: bool,
     pub has_constants: bool,
     pub has_conversion_candidate: bool,
     pub has_packed_op: bool,
+    pub has_byte_slice_op: bool,
+    pub has_establish_scalar_array: bool,
+    pub has_byte_sequence_read: bool,
+    pub has_scalar_field_read: bool,
+    pub has_byte_bound_op: bool,
+    pub has_compare: bool,
+    pub has_ranged_scalar_result: bool,
+    pub has_ranged_scalar_param: bool,
+    pub has_conditional_terminator: bool,
+    pub has_invoke_or_cleanup_terminator: bool,
+    pub has_structural_place: bool,
     pub ops: Vec<LegalizedOp32>,
     pub block_ranges: Vec<Range<u32>>,
     pub args: Vec<ValueId>,
@@ -105,6 +117,80 @@ macro_rules! legalized_tags {
                 Kind::ExactBinary { .. } => Tag::ExactBinary,
                 Kind::BoundarySettlement(_) => Tag::BoundarySettlement,
                 $(Kind::$structural { .. } => Tag::$structural,)*
+            }
+        }
+
+        impl<'a> NativeOpKind<'a> {
+            #[inline]
+            pub fn from_kind(kind: &'a LegalizedScalarInstructionKind) -> Self {
+                match kind {
+                    Kind::Constant(value) => Self::Constant(*value),
+                    Kind::Call(call) => Self::Call(call.as_ref()),
+                    Kind::NormalizedForeignCall(call) => Self::NormalizedForeignCall(call.as_ref()),
+                    Kind::BooleanNot { operand } => Self::BooleanNot { operand: *operand },
+                    Kind::BitwiseNot { operand } => Self::BitwiseNot { operand: *operand },
+                    Kind::WrappingAdd { left, right } => Self::WrappingAdd {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::WrappingSubtract { left, right } => Self::WrappingSubtract {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::WrappingMultiply { left, right } => Self::WrappingMultiply {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::WrappingShiftLeft { value, count } => Self::WrappingShiftLeft {
+                        value: *value,
+                        count: *count,
+                    },
+                    Kind::WrappingShiftRight { value, count } => Self::WrappingShiftRight {
+                        value: *value,
+                        count: *count,
+                    },
+                    Kind::BitwiseAnd { left, right } => Self::BitwiseAnd {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::BitwiseOr { left, right } => Self::BitwiseOr {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::BitwiseXor { left, right } => Self::BitwiseXor {
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::Compare {
+                        predicate,
+                        operand_type,
+                        right_operand_type,
+                        left,
+                        right,
+                    } => Self::Compare {
+                        predicate: *predicate,
+                        operand_type,
+                        right_operand_type,
+                        left: *left,
+                        right: *right,
+                    },
+                    Kind::ExactBinary {
+                        operator,
+                        left,
+                        right,
+                        obligation,
+                        accepted_fact,
+                    } => Self::ExactBinary {
+                        operator: *operator,
+                        left: *left,
+                        right: *right,
+                        obligation: *obligation,
+                        accepted_fact,
+                    },
+                    Kind::BoundarySettlement(_) $(| Kind::$structural { .. })* => {
+                        Self::Structural(kind)
+                    }
+                }
             }
         }
     }
@@ -287,8 +373,67 @@ impl LegalizedSlab {
             self.block_ranges.last().map_or(0, |range| range.end),
             offset(self.ops.len())
         );
+        self.has_structural_place = header.structural.is_some();
+        for parameter in &header.parameters {
+            if matches!(
+                parameter.scalar_type,
+                semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+            ) {
+                self.has_float_param = true;
+            }
+            if is_ranged_scalar_type(parameter.scalar_type) {
+                self.has_ranged_scalar_param = true;
+            }
+        }
+        for block in &header.blocks {
+            for parameter in &block.parameters {
+                if matches!(
+                    parameter.scalar_type,
+                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+                ) {
+                    self.has_float_param = true;
+                }
+                if is_ranged_scalar_type(parameter.scalar_type) {
+                    self.has_ranged_scalar_param = true;
+                }
+            }
+            match &block.terminator {
+                LegalizedScalarTerminator::Conditional { .. } => {
+                    self.has_conditional_terminator = true;
+                }
+                LegalizedScalarTerminator::InvokeNoNormal { .. }
+                | LegalizedScalarTerminator::ExternalCompletion { .. }
+                | LegalizedScalarTerminator::ReturnCleanup { .. } => {
+                    self.has_invoke_or_cleanup_terminator = true;
+                }
+                LegalizedScalarTerminator::StructuralCase { cases, .. } => {
+                    if !self.has_ranged_scalar_param {
+                        self.has_ranged_scalar_param = cases.iter().any(|case| {
+                            case.payloads
+                                .iter()
+                                .any(|payload| is_ranged_scalar_type(payload.parameter.scalar_type))
+                        });
+                    }
+                }
+                LegalizedScalarTerminator::Jump { .. }
+                | LegalizedScalarTerminator::EliminateEmpty { .. }
+                | LegalizedScalarTerminator::Crash { .. }
+                | LegalizedScalarTerminator::PrivilegeExit { .. }
+                | LegalizedScalarTerminator::Return(_) => {}
+            }
+        }
         self.header = Some(header);
         self
+    }
+
+    #[inline]
+    pub fn has_structural_ops(&self) -> bool {
+        !self.cold_structural.is_empty()
+    }
+
+    #[inline]
+    pub fn op_count(&self) -> usize {
+        self.ops.len()
     }
 
     pub fn push(&mut self, instruction: &LegalizedScalarInstruction) {
@@ -320,11 +465,44 @@ impl LegalizedSlab {
                 | Tag::PackedFloatBinary
                 | Tag::PackedFloatTernary
         );
+        self.has_byte_slice_op |= matches!(
+            tag,
+            Tag::EstablishByteSequenceLiteral
+                | Tag::EstablishByteSequenceConcatenation
+                | Tag::ByteSequenceSubslice
+                | Tag::ByteSequenceWrite
+                | Tag::ByteSequenceRead
+                | Tag::ByteSequenceLength
+                | Tag::ByteSequencePredicate
+                | Tag::ByteSequenceEqual
+                | Tag::ByteSequenceStore
+                | Tag::StructuralByteSequenceFieldRead
+                | Tag::StructuralByteSequenceFieldLength
+                | Tag::StructuralByteSequenceFieldStore
+                | Tag::StructuralByteViewFieldStore
+                | Tag::StructuralByteSequenceFieldByteStore
+        );
+        self.has_establish_scalar_array |= matches!(tag, Tag::EstablishScalarArray);
+        self.has_byte_sequence_read |= matches!(tag, Tag::ByteSequenceRead);
+        self.has_scalar_field_read |= matches!(
+            tag,
+            Tag::StructuralScalarFieldRead | Tag::PrimitiveScalarRead
+        );
+        self.has_byte_bound_op |= matches!(
+            tag,
+            Tag::ByteSequenceRead
+                | Tag::ByteSequenceWrite
+                | Tag::StructuralByteSequenceFieldRead
+                | Tag::StructuralByteSequenceFieldByteStore
+                | Tag::ByteSequenceLength
+        );
+        self.has_compare |= matches!(tag, Tag::Compare);
         if let Some(result) = instruction.result {
             self.has_float_result |= matches!(
                 result.scalar_type,
                 semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
             );
+            self.has_ranged_scalar_result |= is_ranged_scalar_type(result.scalar_type);
             self.has_unsigned_power_of_two |=
                 matches!(tag, Tag::Constant) && flags == 2 && payload_or_imm.is_power_of_two();
         }
@@ -618,10 +796,97 @@ impl<'a> NativeRows<'a> {
             row,
         }
     }
+    #[inline]
+    pub fn slab(self) -> &'a LegalizedSlab {
+        self.0
+    }
     pub fn iter(self) -> impl DoubleEndedIterator<Item = NativeRow<'a>> + ExactSizeIterator {
         (0..self.len()).map(move |index| self.at(index))
     }
 }
+
+#[inline]
+fn is_ranged_scalar_type(scalar_type: semantic_vocabulary::ClosedScalarType) -> bool {
+    match scalar_type {
+        semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        ) => true,
+        semantic_vocabulary::ClosedScalarType::Integer(integer) => {
+            integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed && integer.bits() <= 64
+        }
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => false,
+    }
+}
+
+/// Zero-decode, `Copy` view over a legalized operation's kind.
+/// Inline scalar variants carry operands directly from `LegalizedOp32` and side
+/// tables without cloning `Arc` calls or materializing a full `Kind` enum;
+/// structural variants borrow directly from `LegalizedSlab::cold_structural`.
+#[derive(Clone, Copy)]
+pub enum NativeOpKind<'a> {
+    Constant(IntegerValue),
+    Call(&'a LegalizedScalarCall),
+    NormalizedForeignCall(&'a LegalizedNormalizedForeignCall),
+    BooleanNot {
+        operand: ValueId,
+    },
+    BitwiseNot {
+        operand: ValueId,
+    },
+    WrappingAdd {
+        left: ValueId,
+        right: ValueId,
+    },
+    WrappingSubtract {
+        left: ValueId,
+        right: ValueId,
+    },
+    WrappingMultiply {
+        left: ValueId,
+        right: ValueId,
+    },
+    WrappingShiftLeft {
+        value: ValueId,
+        count: ValueId,
+    },
+    WrappingShiftRight {
+        value: ValueId,
+        count: ValueId,
+    },
+    BitwiseAnd {
+        left: ValueId,
+        right: ValueId,
+    },
+    BitwiseOr {
+        left: ValueId,
+        right: ValueId,
+    },
+    BitwiseXor {
+        left: ValueId,
+        right: ValueId,
+    },
+    Compare {
+        predicate: LegalizedScalarComparison,
+        operand_type: &'a semantic_vocabulary::ClosedScalarType,
+        right_operand_type: &'a semantic_vocabulary::ClosedScalarType,
+        left: ValueId,
+        right: ValueId,
+    },
+    ExactBinary {
+        operator: crate::LegalizedExactIntegerOperator,
+        left: ValueId,
+        right: ValueId,
+        obligation: semantic_vocabulary::ObligationId,
+        accepted_fact: &'a optimization_core::AcceptedObligationFactIdentity,
+    },
+    Structural(&'a LegalizedScalarInstructionKind),
+}
+
+const _: () = assert!(
+    !std::mem::needs_drop::<NativeOpKind<'_>>() && std::mem::size_of::<NativeOpKind<'_>>() <= 48
+);
 
 #[derive(Clone, Copy)]
 pub struct NativeRow<'a> {
@@ -655,6 +920,374 @@ impl<'a> NativeRow<'a> {
     #[inline]
     pub fn is_compare(self) -> bool {
         self.op_tag() == Tag::Compare as u16
+    }
+    #[inline]
+    pub fn is_const(self) -> bool {
+        self.is_constant()
+    }
+    #[inline]
+    pub fn is_foreign_call(self) -> bool {
+        self.op_tag() == Tag::NormalizedForeignCall as u16
+    }
+    #[inline]
+    pub fn is_structural(self) -> bool {
+        self.op_tag() >= Tag::BoundarySettlement as u16
+    }
+    #[inline]
+    pub fn scalar_result(self) -> Option<LegalizedValueDefinition> {
+        self.result
+    }
+    #[inline]
+    pub fn args(self) -> &'a [ValueId] {
+        self.slab.op_args(self.row)
+    }
+    #[inline]
+    pub fn imm_u64(self) -> Option<u64> {
+        (self.row.op_tag == Tag::Constant as u16 && self.row.flags == 2)
+            .then_some(self.row.payload_or_imm)
+    }
+    #[inline]
+    pub fn imm_u64_nonnegative(self) -> Option<u64> {
+        if self.row.op_tag != Tag::Constant as u16 {
+            return None;
+        }
+        match self.row.flags {
+            1 => u64::try_from(self.row.payload_or_imm as i64).ok(),
+            2 => Some(self.row.payload_or_imm),
+            3 => match self.slab.wide_constants[self.row.payload_or_imm as usize] {
+                IntegerValue::Unsigned(value) => u64::try_from(value).ok(),
+                IntegerValue::Signed(value) => u64::try_from(value).ok(),
+            },
+            _ => None,
+        }
+    }
+    #[inline]
+    pub fn boolean_not_operand(self) -> Option<ValueId> {
+        (self.row.op_tag == Tag::BooleanNot as u16).then(|| self.args()[0])
+    }
+    #[inline]
+    pub fn compare(
+        self,
+    ) -> Option<(
+        LegalizedScalarComparison,
+        semantic_vocabulary::ClosedScalarType,
+        semantic_vocabulary::ClosedScalarType,
+        ValueId,
+        ValueId,
+    )> {
+        if self.row.op_tag != Tag::Compare as u16 {
+            return None;
+        }
+        let (predicate, operand_type, right_operand_type) =
+            self.slab.comparisons[self.row.payload_or_imm as usize];
+        let args = self.args();
+        Some((
+            predicate,
+            operand_type,
+            right_operand_type,
+            args[0],
+            args[1],
+        ))
+    }
+    #[inline]
+    pub fn exact_binary(
+        self,
+    ) -> Option<(
+        crate::LegalizedExactIntegerOperator,
+        ValueId,
+        ValueId,
+        semantic_vocabulary::ObligationId,
+        optimization_core::AcceptedObligationFactIdentity,
+    )> {
+        if self.row.op_tag != Tag::ExactBinary as u16 {
+            return None;
+        }
+        let (operator, obligation, accepted_fact) =
+            self.slab.exact[self.row.payload_or_imm as usize];
+        let args = self.args();
+        Some((operator, args[0], args[1], obligation, accepted_fact))
+    }
+    #[inline]
+    pub fn bitwise_and_or_xor(self) -> Option<(ValueId, ValueId, bool)> {
+        let tag = self.row.op_tag;
+        if tag == Tag::BitwiseAnd as u16 {
+            let args = self.args();
+            Some((args[0], args[1], true))
+        } else if tag == Tag::BitwiseOr as u16 || tag == Tag::BitwiseXor as u16 {
+            let args = self.args();
+            Some((args[0], args[1], false))
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn is_packed_op(self) -> bool {
+        (Tag::PackedIntegerUnary as u16..=Tag::PackedFloatTernary as u16).contains(&self.op_tag())
+    }
+    #[inline]
+    pub fn is_byte_sequence_length(self) -> bool {
+        self.op_tag() == Tag::ByteSequenceLength as u16
+    }
+    #[inline]
+    pub fn is_byte_sequence_read(self) -> bool {
+        self.op_tag() == Tag::ByteSequenceRead as u16
+    }
+    #[inline]
+    pub fn is_scalar_field_read(self) -> bool {
+        let tag = self.op_tag();
+        tag == Tag::StructuralScalarFieldRead as u16 || tag == Tag::PrimitiveScalarRead as u16
+    }
+    #[inline]
+    pub fn is_exact_or_wrapping_div_rem(self) -> bool {
+        let tag = self.op_tag();
+        tag == Tag::ExactBinary as u16
+            || tag == Tag::ExactShiftLeft as u16
+            || tag == Tag::ExactShiftRight as u16
+            || tag == Tag::WrappingDivide as u16
+            || tag == Tag::WrappingRemainder as u16
+    }
+    #[inline]
+    pub fn is_pure_alu_or_indexed_read(self) -> bool {
+        let tag = self.op_tag();
+        (Tag::BitwiseNot as u16..=Tag::Compare as u16).contains(&tag)
+            || tag == Tag::BitOp as u16
+            || tag == Tag::SaturatingBinary as u16
+            || tag == Tag::TrappingBinary as u16
+            || tag == Tag::IntegerWiden as u16
+            || tag == Tag::IntegerExactCast as u16
+            || tag == Tag::PrimitiveScalarRead as u16
+            || tag == Tag::StructuralScalarFieldRead as u16
+            || tag == Tag::ByteSequenceRead as u16
+            || tag == Tag::StructuralByteSequenceFieldRead as u16
+            || tag == Tag::ElementViewRead as u16
+    }
+    /// Conservative check for whether this row can mutate pre-existing memory or
+    /// invoke a callee. Fails closed (returns `true`) for any unrecognized tag.
+    #[inline]
+    pub fn is_mem_or_call(self) -> bool {
+        let opcode = self.row.op_tag;
+        // Fast path for inline scalar ops (`Constant`..=`ExactBinary`).
+        if opcode < Tag::BoundarySettlement as u16 {
+            return opcode == Tag::Call as u16 || opcode == Tag::NormalizedForeignCall as u16;
+        }
+        // Exhaustive over every structural `Kind` variant so any new variant
+        // must be explicitly classified at compile time.
+        let Some(kind) = self.structural() else {
+            return true;
+        };
+        match kind {
+            Kind::ProgramImageAddress { .. }
+            | Kind::MachineAddress { .. }
+            | Kind::ReadSegmentSelector { .. }
+            | Kind::ReadTaskRegister { .. }
+            | Kind::SelectMachine { .. }
+            | Kind::FloatResultPolicy { .. }
+            | Kind::IeeeFloatCompare { .. }
+            | Kind::NearestIeeeFloatArithmetic { .. }
+            | Kind::IeeeFloatClassify { .. }
+            | Kind::BoundarySettlement(_)
+            | Kind::Constant(_)
+            | Kind::BooleanNot { .. }
+            | Kind::IntegerWiden { .. }
+            | Kind::ScalarRepresentationView { .. }
+            | Kind::IntegerExactCast { .. }
+            | Kind::SaturatingBinary { .. }
+            | Kind::TrappingBinary { .. }
+            | Kind::TrappingConvert { .. }
+            | Kind::WrappingRemainder { .. }
+            | Kind::WrappingDivide { .. }
+            | Kind::WrappingAdd { .. }
+            | Kind::WrappingSubtract { .. }
+            | Kind::WrappingMultiply { .. }
+            | Kind::WrappingShiftLeft { .. }
+            | Kind::WrappingShiftRight { .. }
+            | Kind::ExactShiftLeft { .. }
+            | Kind::ExactShiftRight { .. }
+            | Kind::ExactBinary { .. }
+            | Kind::BitwiseAnd { .. }
+            | Kind::BitwiseOr { .. }
+            | Kind::BitwiseXor { .. }
+            | Kind::BitwiseNot { .. }
+            | Kind::BitOp { .. }
+            | Kind::Compare { .. }
+            | Kind::StructuralScalarFieldRead { .. }
+            | Kind::PrimitiveScalarRead { .. }
+            | Kind::StructuralCaseMembership { .. }
+            | Kind::StructuralByteSequenceFieldRead { .. }
+            | Kind::StructuralByteSequenceFieldLength { .. }
+            | Kind::ByteSequenceRead { .. }
+            | Kind::ByteSequenceLength { .. }
+            | Kind::ByteSequenceEqual { .. }
+            | Kind::ByteSequencePredicate { .. }
+            | Kind::ElementViewRead { .. }
+            | Kind::ElementViewLength { .. }
+            | Kind::StructuralLeafCopy { .. }
+            | Kind::EstablishRecord { .. }
+            | Kind::EstablishCase { .. }
+            | Kind::EstablishStructuralArray { .. }
+            | Kind::EstablishScalarArray { .. }
+            | Kind::EstablishZeroedStructural { .. }
+            | Kind::EstablishStructuralLocal { .. }
+            | Kind::EstablishPrimitiveLocal { .. }
+            | Kind::EstablishByteSequenceLiteral { .. }
+            | Kind::EstablishByteSequenceConcatenation { .. }
+            | Kind::EstablishTrivialAffineLocal { .. }
+            | Kind::EstablishNativeCodeLayout { .. }
+            | Kind::PackedIntegerUnary { .. }
+            | Kind::PackedFloatUnary { .. }
+            | Kind::PackedIntegerBinary { .. }
+            | Kind::PackedFloatBinary { .. }
+            | Kind::PackedIntegerTernary { .. }
+            | Kind::PackedFloatTernary { .. } => false,
+            Kind::Call(_)
+            | Kind::NormalizedForeignCall(_)
+            | Kind::StoreStructuralField { .. }
+            | Kind::StructuralScalarFieldStore { .. }
+            | Kind::WriteOnlyPrimitiveStore { .. }
+            | Kind::PrimitiveLocalStore { .. }
+            | Kind::ByteSequenceStore { .. }
+            | Kind::StructuralByteSequenceFieldStore { .. }
+            | Kind::StructuralByteViewFieldStore { .. }
+            | Kind::StructuralByteSequenceFieldByteStore { .. }
+            | Kind::ByteSequenceWrite { .. }
+            | Kind::ElementViewWrite { .. }
+            | Kind::EstablishReference { .. }
+            | Kind::EstablishAccessReference { .. }
+            | Kind::ElementViewFixedArray { .. }
+            | Kind::UpgradeMutability { .. }
+            | Kind::ByteSequenceSubslice { .. }
+            | Kind::ElementViewSubslice { .. }
+            | Kind::SplitActivationClaim { .. }
+            | Kind::CoreResidentStore { .. }
+            | Kind::CoreResidentLoad { .. }
+            | Kind::CoreResidentProject { .. }
+            | Kind::EstablishElementView { .. }
+            | Kind::BorrowAt { .. }
+            | Kind::EstablishActivationClaim { .. }
+            | Kind::HostedWriteByteI32 { .. }
+            | Kind::AlphaConsoleReadByte { .. }
+            | Kind::AlphaConsoleWriteByte { .. }
+            | Kind::MergeActivationClaim { .. }
+            | Kind::ReleaseActivationClaim { .. }
+            | Kind::ReleaseReference { .. }
+            | Kind::ObserveStorageLocation { .. }
+            | Kind::GlobalDescriptorTable { .. }
+            | Kind::FxState { .. }
+            | Kind::DecomposeStructuralValue { .. }
+            | Kind::InstallStaticInterrupt { .. }
+            | Kind::StaticInterrupt { .. }
+            | Kind::AccessLifecycle { .. }
+            | Kind::ActivateTaskRegister { .. }
+            | Kind::ReloadSegmentDescriptors { .. }
+            | Kind::AccessorScalarAccess { .. }
+            | Kind::AtomicAccess { .. }
+            | Kind::AtomicFence { .. }
+            | Kind::RegisterAccess { .. }
+            | Kind::PortWrite { .. } => true,
+        }
+    }
+    #[inline]
+    pub fn op_kind(self) -> NativeOpKind<'a> {
+        let Self { slab, row, .. } = self;
+        let opcode = row.op_tag;
+        if opcode >= Tag::BoundarySettlement as u16 {
+            return NativeOpKind::Structural(&slab.cold_structural[row.payload_or_imm as usize]);
+        }
+        let index = row.payload_or_imm as usize;
+        match opcode {
+            tag if tag == Tag::Constant as u16 => {
+                NativeOpKind::Constant(slab.constant(row).expect("constant tag"))
+            }
+            tag if tag == Tag::Call as u16 => NativeOpKind::Call(slab.cold_calls[index].as_ref()),
+            tag if tag == Tag::NormalizedForeignCall as u16 => {
+                NativeOpKind::NormalizedForeignCall(slab.cold_foreign_calls[index].as_ref())
+            }
+            tag if tag == Tag::BooleanNot as u16 => NativeOpKind::BooleanNot {
+                operand: self.args()[0],
+            },
+            tag if tag == Tag::BitwiseNot as u16 => NativeOpKind::BitwiseNot {
+                operand: self.args()[0],
+            },
+            tag if tag == Tag::WrappingAdd as u16 => {
+                let args = self.args();
+                NativeOpKind::WrappingAdd {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::WrappingSubtract as u16 => {
+                let args = self.args();
+                NativeOpKind::WrappingSubtract {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::WrappingMultiply as u16 => {
+                let args = self.args();
+                NativeOpKind::WrappingMultiply {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::WrappingShiftLeft as u16 => {
+                let args = self.args();
+                NativeOpKind::WrappingShiftLeft {
+                    value: args[0],
+                    count: args[1],
+                }
+            }
+            tag if tag == Tag::WrappingShiftRight as u16 => {
+                let args = self.args();
+                NativeOpKind::WrappingShiftRight {
+                    value: args[0],
+                    count: args[1],
+                }
+            }
+            tag if tag == Tag::BitwiseAnd as u16 => {
+                let args = self.args();
+                NativeOpKind::BitwiseAnd {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::BitwiseOr as u16 => {
+                let args = self.args();
+                NativeOpKind::BitwiseOr {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::BitwiseXor as u16 => {
+                let args = self.args();
+                NativeOpKind::BitwiseXor {
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::Compare as u16 => {
+                let (predicate, ref operand_type, ref right_operand_type) = slab.comparisons[index];
+                let args = self.args();
+                NativeOpKind::Compare {
+                    predicate,
+                    operand_type,
+                    right_operand_type,
+                    left: args[0],
+                    right: args[1],
+                }
+            }
+            tag if tag == Tag::ExactBinary as u16 => {
+                let (operator, obligation, ref accepted_fact) = slab.exact[index];
+                let args = self.args();
+                NativeOpKind::ExactBinary {
+                    operator,
+                    left: args[0],
+                    right: args[1],
+                    obligation,
+                    accepted_fact,
+                }
+            }
+            invalid => panic!("invalid legalized op tag {invalid}"),
+        }
     }
     #[inline]
     pub fn is_elidable_pure_scalar(self) -> bool {
@@ -822,5 +1455,210 @@ mod tests {
             assert_eq!(slab.view(slab.ops.len() - 1).materialize(), instruction);
         }
         assert_eq!(slab.view(0).args, &[left, right]);
+    }
+
+    #[test]
+    fn zero_decode_queries_and_body_facts_match_materialized_rows() {
+        for function in [
+            crate::tests::call_aware_fixture(),
+            crate::tests::scalar_call_unit_fixture(),
+        ] {
+            let slab = crate::tests::fixture_slab(function.clone());
+            assert_eq!(slab.has_structural_place, function.structural.is_some());
+            assert_eq!(
+                slab.has_conditional_terminator,
+                function.blocks.iter().any(|block| matches!(
+                    block.terminator,
+                    LegalizedScalarTerminator::Conditional { .. }
+                ))
+            );
+            assert_eq!(
+                slab.has_invoke_or_cleanup_terminator,
+                function.blocks.iter().any(|block| matches!(
+                    block.terminator,
+                    LegalizedScalarTerminator::InvokeNoNormal { .. }
+                        | LegalizedScalarTerminator::ExternalCompletion { .. }
+                        | LegalizedScalarTerminator::ReturnCleanup { .. }
+                ))
+            );
+            for (block_index, block) in function.blocks.iter().enumerate() {
+                let rows = slab.rows(block_index);
+                assert!(std::ptr::eq(rows.slab(), &slab));
+                for (row, original) in rows.iter().zip(&block.instructions) {
+                    assert_eq!(row.scalar_result(), original.result);
+                    assert_eq!(row.is_const(), matches!(original.kind, Kind::Constant(_)));
+                    assert_eq!(
+                        row.is_mem_or_call(),
+                        matches!(
+                            original.kind,
+                            Kind::Call(_) | Kind::NormalizedForeignCall(_)
+                        ) || (row.is_structural() && row.is_mem_or_call())
+                    );
+                    match (row.op_kind(), &original.kind) {
+                        (NativeOpKind::Constant(got), Kind::Constant(expected)) => {
+                            assert_eq!(got, *expected);
+                            let expected_u64 = match expected {
+                                IntegerValue::Unsigned(value) => u64::try_from(*value).ok(),
+                                IntegerValue::Signed(_) => None,
+                            };
+                            assert_eq!(row.imm_u64(), expected_u64);
+                        }
+                        (NativeOpKind::Call(got), Kind::Call(expected)) => {
+                            assert!(std::ptr::eq(got, expected.as_ref()));
+                            assert!(row.is_mem_or_call());
+                        }
+                        (
+                            NativeOpKind::Compare {
+                                predicate,
+                                operand_type,
+                                right_operand_type,
+                                left,
+                                right,
+                            },
+                            Kind::Compare {
+                                predicate: exp_pred,
+                                operand_type: exp_lhs_ty,
+                                right_operand_type: exp_rhs_ty,
+                                left: exp_left,
+                                right: exp_right,
+                            },
+                        ) => {
+                            assert!(slab.has_compare);
+                            assert_eq!(
+                                row.compare(),
+                                Some((*exp_pred, *exp_lhs_ty, *exp_rhs_ty, *exp_left, *exp_right))
+                            );
+                            assert_eq!(
+                                (predicate, operand_type, right_operand_type, left, right),
+                                (*exp_pred, exp_lhs_ty, exp_rhs_ty, *exp_left, *exp_right)
+                            );
+                        }
+                        (NativeOpKind::Structural(got), expected) => {
+                            assert!(slab.has_structural_ops());
+                            assert_eq!(got, expected);
+                        }
+                        (got_op, expected) => {
+                            assert_eq!(
+                                std::mem::discriminant(&got_op),
+                                std::mem::discriminant(&NativeOpKind::from_kind(expected))
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inline_scalar_queries_cover_bitwise_compare_exact_and_fail_closed_header() {
+        let operation = OperationId::new(1).unwrap();
+        let left = ValueId::new(2).unwrap();
+        let right = ValueId::new(3).unwrap();
+        let u64_type = semantic_vocabulary::ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(
+                semantic_vocabulary::IntegerSign::Unsigned,
+                64,
+            )
+            .unwrap(),
+        );
+        let bool_type = semantic_vocabulary::ClosedScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        );
+        let obligation = semantic_vocabulary::ObligationId::new(7).unwrap();
+        let accepted_fact =
+            optimization_core::AcceptedObligationFactIdentity::from_bytes([7u8; 32]);
+
+        let mut slab = LegalizedSlab::default();
+        for (idx, kind) in [
+            Kind::Constant(IntegerValue::Unsigned(42)),
+            Kind::Constant(IntegerValue::Signed(-5)),
+            Kind::BooleanNot { operand: left },
+            Kind::BitwiseAnd { left, right },
+            Kind::BitwiseOr { left, right },
+            Kind::BitwiseXor { left, right },
+            Kind::Compare {
+                predicate: LegalizedScalarComparison::LessThan,
+                operand_type: u64_type,
+                right_operand_type: u64_type,
+                left,
+                right,
+            },
+            Kind::ExactBinary {
+                operator: crate::LegalizedExactIntegerOperator::Add,
+                left,
+                right,
+                obligation,
+                accepted_fact,
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            slab.push_owned(LegalizedScalarInstruction {
+                operation: OperationId::new((idx + 1) as u64).unwrap(),
+                result: Some(LegalizedValueDefinition {
+                    value: ValueId::new((idx + 10) as u64).unwrap(),
+                    scalar_type: if idx == 2 || idx == 6 {
+                        bool_type
+                    } else {
+                        u64_type
+                    },
+                    definition_site: operation_evidence::provenance::ValueDefinitionSite::Node {
+                        block: semantic_vocabulary::BlockId::new(1).unwrap(),
+                        node: idx as u32,
+                    },
+                }),
+                kind,
+                effect: EffectLink {
+                    input: idx as u64,
+                    output: (idx + 1) as u64,
+                },
+                work: Arc::from([]),
+                ownership: Arc::from([]),
+            });
+        }
+        slab.finish_block();
+        let rows = slab.rows(0);
+        assert_eq!(rows.at(0).imm_u64(), Some(42));
+        assert_eq!(rows.at(0).imm_u64_nonnegative(), Some(42));
+        assert!(!rows.at(0).is_mem_or_call());
+        assert_eq!(rows.at(1).imm_u64(), None);
+        assert_eq!(rows.at(1).imm_u64_nonnegative(), None);
+        assert_eq!(rows.at(2).boolean_not_operand(), Some(left));
+        assert_eq!(rows.at(3).bitwise_and_or_xor(), Some((left, right, true)));
+        assert_eq!(rows.at(4).bitwise_and_or_xor(), Some((left, right, false)));
+        assert_eq!(rows.at(5).bitwise_and_or_xor(), Some((left, right, false)));
+        assert_eq!(
+            rows.at(6).compare(),
+            Some((
+                LegalizedScalarComparison::LessThan,
+                u64_type,
+                u64_type,
+                left,
+                right,
+            ))
+        );
+        assert_eq!(
+            rows.at(7).exact_binary(),
+            Some((
+                crate::LegalizedExactIntegerOperator::Add,
+                left,
+                right,
+                obligation,
+                accepted_fact,
+            ))
+        );
+        assert!(rows.at(7).is_exact_or_wrapping_div_rem());
+        assert!(!rows.at(7).is_mem_or_call());
+        assert!(slab.has_constants);
+        assert!(slab.has_compare);
+        assert!(slab.has_ranged_scalar_result);
+        assert!(!slab.has_structural_ops());
+        assert!(!slab.has_establish_scalar_array);
+        assert!(!slab.has_byte_sequence_read);
+        assert!(!slab.has_scalar_field_read);
+        // Fail-closed negative twin: a slab without finish(header) must refuse checked_header.
+        assert!(slab.checked_header().is_none());
+        let _ = operation;
     }
 }

@@ -269,19 +269,35 @@ fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
         count: ValueId::new(2).unwrap(),
     };
     assert_eq!(
-        decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(13)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+            64,
+            IntegerValue::Unsigned(13)
+        ),
         Some(13)
     );
     assert_eq!(
-        decode_shift_constant(&wrap_left, 64, IntegerValue::Unsigned(64)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+            64,
+            IntegerValue::Unsigned(64)
+        ),
         Some(0)
     );
     assert_eq!(
-        decode_shift_constant(&wrap_left, 8, IntegerValue::Unsigned(11)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+            8,
+            IntegerValue::Unsigned(11)
+        ),
         Some(3)
     );
     assert_eq!(
-        decode_shift_constant(&wrap_left, 24, IntegerValue::Signed(-1)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+            24,
+            IntegerValue::Signed(-1)
+        ),
         Some(23)
     );
     let minimum = i128::from(i64::MIN);
@@ -293,10 +309,21 @@ fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
         (IntegerValue::Unsigned(maximum), Some(15)),
         (IntegerValue::Unsigned(maximum + 1), None),
     ] {
-        assert_eq!(decode_shift_constant(&wrap_left, 24, count), expected);
+        assert_eq!(
+            decode_shift_constant(
+                legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+                24,
+                count
+            ),
+            expected
+        );
     }
     assert_eq!(
-        decode_shift_constant(&wrap_left, 64, IntegerValue::Signed(minimum)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&wrap_left),
+            64,
+            IntegerValue::Signed(minimum)
+        ),
         Some(0)
     );
 
@@ -309,19 +336,35 @@ fn decode_shift_constant_handles_wrapping_and_exact_bounds() {
         ),
     };
     assert_eq!(
-        decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(51)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&exact_right),
+            64,
+            IntegerValue::Unsigned(51)
+        ),
         Some(51)
     );
     assert_eq!(
-        decode_shift_constant(&exact_right, 64, IntegerValue::Unsigned(64)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&exact_right),
+            64,
+            IntegerValue::Unsigned(64)
+        ),
         None
     );
     assert_eq!(
-        decode_shift_constant(&exact_right, 64, IntegerValue::Signed(-1)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&exact_right),
+            64,
+            IntegerValue::Signed(-1)
+        ),
         None
     );
     assert_eq!(
-        decode_shift_constant(&exact_right, 8, IntegerValue::Unsigned(8)),
+        decode_shift_constant(
+            legalized_operations::control_flow::slab::NativeOpKind::from_kind(&exact_right),
+            8,
+            IntegerValue::Unsigned(8)
+        ),
         None
     );
 }

@@ -76,7 +76,20 @@ pub(crate) fn referent_used(
             | legalized_operations::LegalizedScalarTerminator::Conditional { .. } => false,
         };
         terminator_uses
-            || block.instructions.iter().any(|row| match &*row.kind() {
+            || block.instructions.iter().any(|row| {
+                if let Some(call) = row.call_ref() {
+                    return call_uses_referent(call, place);
+                }
+                if let Some(call) = row.foreign_call() {
+                    return call
+                        .structural_arguments
+                        .iter()
+                        .any(|argument| argument.place == place);
+                }
+                let Some(kind) = row.structural() else {
+                    return false;
+                };
+                match kind {
                 LegalizedScalarInstructionKind::RegisterAccess {
                     event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. }, ..
                 } => *source == place,
@@ -286,6 +299,7 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                         | target_vocabulary::CoreResidentAddressSource::Slice { .. },
                     ..
                 } => false,
+                }
             })
     })
 }

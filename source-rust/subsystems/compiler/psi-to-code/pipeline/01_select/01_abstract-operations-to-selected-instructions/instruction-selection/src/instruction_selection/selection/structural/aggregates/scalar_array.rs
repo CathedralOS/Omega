@@ -173,6 +173,12 @@ impl ByteSliceArrayAliasPlan {
         let Some(structural) = function.structural.as_ref() else {
             return Self::default();
         };
+        if function.blocks.first().is_some_and(|block| {
+            let slab = block.instructions.slab();
+            !slab.has_establish_scalar_array || !slab.has_byte_sequence_read
+        }) {
+            return Self::default();
+        }
 
         // Collect places backed by an immutable shared `@[u8]` parameter first
         // (O(params)) so functions without shared byte slices bail immediately
@@ -219,8 +225,16 @@ impl ByteSliceArrayAliasPlan {
         let mut written_byte_seqs: Vec<PlaceId> = Vec::new();
         for block in &function.blocks {
             for row in block.instructions.iter() {
-                let kind = row.kind();
-                match &*kind {
+                if let Some(const_value) = row.imm_u64() {
+                    if let Some(result) = row.result {
+                        constants.push((result.value, const_value));
+                    }
+                    continue;
+                }
+                let Some(kind) = row.structural() else {
+                    continue;
+                };
+                match kind {
                     Kind::EstablishScalarArray {
                         elements, storage, ..
                     } if !elements.is_empty()
@@ -410,8 +424,10 @@ impl ByteSliceArrayAliasPlan {
             block_reads.clear();
             let mut block_reads_sorted = true;
             for row in block.instructions.iter() {
-                let kind = row.kind();
-                match &*kind {
+                let Some(kind) = row.structural() else {
+                    continue;
+                };
+                match kind {
                     Kind::ByteSequenceRead {
                         source,
                         indices,
@@ -647,6 +663,12 @@ impl ByteSliceArrayAliasPlan {
         if ctx.source.structural.is_none() || !ctx.allow_vector128_copy {
             return;
         }
+        if ctx.source.blocks.first().is_some_and(|block| {
+            let slab = block.instructions.slab();
+            !slab.has_establish_scalar_array || !slab.has_scalar_field_read
+        }) {
+            return;
+        }
         let arch = ctx.target_env.architecture;
         let has_128 = matches!(
             arch,
@@ -690,11 +712,13 @@ impl ByteSliceArrayAliasPlan {
                 has_512_join && block_features.contains(target::X86TargetFeature::Avx512f);
 
             for row in block.instructions.iter() {
-                let kind = row.kind();
+                let Some(kind) = row.structural() else {
+                    continue;
+                };
                 if let Kind::StructuralScalarFieldRead { .. } | Kind::PrimitiveScalarRead { .. } =
-                    &*kind
+                    kind
                 {
-                    let indices_empty = if let Kind::PrimitiveScalarRead { indices, .. } = &*kind {
+                    let indices_empty = if let Kind::PrimitiveScalarRead { indices, .. } = kind {
                         indices.is_empty()
                     } else {
                         true
@@ -751,7 +775,7 @@ impl ByteSliceArrayAliasPlan {
                     }
                     let byte_width = codec.byte_size();
                     let deref_referent = matches!(
-                        &*kind,
+                        kind,
                         Kind::StructuralScalarFieldRead { source, .. }
                             if matches!(
                                 source.path.first(),
@@ -774,7 +798,7 @@ impl ByteSliceArrayAliasPlan {
                     result,
                     elements,
                     storage,
-                } = &*kind
+                } = kind
                 {
                     let total_bytes = storage.shape().byte_size;
                     let dest_spec = ctx.vector_ssa.spec(result.place);
@@ -938,7 +962,7 @@ impl ByteSliceArrayAliasPlan {
                     continue;
                 }
 
-                if !instruction_preserves_scalar_reads(&kind) {
+                if !instruction_preserves_scalar_reads(kind) {
                     block_reads.clear();
                 }
             }

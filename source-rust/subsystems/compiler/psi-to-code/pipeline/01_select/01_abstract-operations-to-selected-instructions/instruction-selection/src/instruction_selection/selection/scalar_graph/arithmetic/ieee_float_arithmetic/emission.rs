@@ -3,9 +3,7 @@
 use super::super::super::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind, VirtualRegisterId,
 };
-use super::{
-    NativeFloatRegKeys, SupportedFloatOp, classify_supported_float_op, encodable_float_constant,
-};
+use super::{NativeFloatRegKeys, SupportedFloatOp, classify_supported_float_op};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::{
     obligation_provenance, operation_provenance,
@@ -144,8 +142,15 @@ pub(crate) fn try_emit_immediate_constant(
     if !state.scalar_float_plan.is_vec_only(result.value) {
         return Ok(false);
     }
-    let Some((format, bits)) = encodable_float_constant(
-        operation.payload(),
+    let constant = if let legalized_operations::control_flow::slab::NativeOpKind::Constant(value) =
+        operation.op_kind()
+    {
+        Some(value)
+    } else {
+        None
+    };
+    let Some((format, bits)) = super::encodable_float_constant_value(
+        constant,
         operation.result,
         state.environment.target().architecture,
     ) else {

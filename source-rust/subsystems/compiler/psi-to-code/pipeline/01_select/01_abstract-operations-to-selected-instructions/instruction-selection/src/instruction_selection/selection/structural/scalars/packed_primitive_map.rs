@@ -1160,7 +1160,9 @@ pub(crate) fn packed_consumer_admits_vector<'op>(
     x86_features: target::X86FeatureSet,
 ) -> bool {
     let instruction = instruction.into();
-    let kind = instruction.kind();
+    let Some(kind) = instruction.structural() else {
+        return false;
+    };
     // An eight-byte resident value need not have zeroes in the upper half.
     // Require the zero-extending load when those bits are part of the result.
     if matches!(
@@ -1169,7 +1171,7 @@ pub(crate) fn packed_consumer_admits_vector<'op>(
             operation: PackedIntegerUnaryOperation::LoadI16x4ZeroExtend,
             ..
         }
-    ) || !packed_register_path_supported(target_env, x86_features, &kind)
+    ) || !packed_register_path_supported(target_env, x86_features, kind)
     {
         return false;
     }
@@ -1186,7 +1188,7 @@ pub(crate) fn packed_consumer_admits_vector<'op>(
                     expected_bytes,
                 ))
     };
-    let Some(operation) = packed_operation(&kind, keys) else {
+    let Some(operation) = packed_operation(kind, keys) else {
         return false;
     };
     operation.result.place != target
