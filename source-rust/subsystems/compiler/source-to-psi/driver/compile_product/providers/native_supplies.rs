@@ -36,8 +36,60 @@ pub(in super::super) fn validate_foreign_crash_routes(
                 "foreign export `{path}` may unwind `Trap` across foreign frames. Declare `crashes none` or use abort-only boundary handling."
             )).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]);
         }
+        let has_unsized_bool_parameter = machine.parameters.iter().any(|parameter| {
+            parameter.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+        }) || machine
+            .structural_parameters
+            .iter()
+            .any(|parameter| structural_type_is_unsized_boolean(module, parameter.structural_type));
+        if has_unsized_bool_parameter {
+            return Err(vec![Diagnostic::error(format!(
+                "foreign export `{path}` takes unsized `bool` across a foreign ABI boundary; use a sized Boolean such as `bool8`"
+            ))
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]);
+        }
+        let has_unsized_bool_result = match &machine.result {
+            terminal_psi::TerminalMachineResult::Scalar(result) => {
+                result.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            }
+            terminal_psi::TerminalMachineResult::Structural(result) => {
+                structural_type_is_unsized_boolean(module, result.structural_type)
+            }
+            terminal_psi::TerminalMachineResult::Unit => false,
+        };
+        if has_unsized_bool_result {
+            return Err(vec![Diagnostic::error(format!(
+                "foreign export `{path}` returns unsized `bool` across a foreign ABI boundary; use a sized Boolean such as `bool8`"
+            ))
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)]);
+        }
     }
     Ok(())
+}
+
+fn structural_type_is_unsized_boolean(
+    module: &terminal_psi::Psi,
+    type_id: semantic_vocabulary::StructuralTypeId,
+) -> bool {
+    let Some(declaration) = module.structural_type(type_id) else {
+        return false;
+    };
+    match declaration.shape {
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(
+            semantic_vocabulary::ScalarType::UnsizedBoolean,
+        ) => true,
+        terminal_psi::StructuralTypeShape::Reference { referent, .. } => module
+            .structural_type(referent)
+            .is_some_and(|referent_decl| {
+                matches!(
+                    referent_decl.shape,
+                    terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                        semantic_vocabulary::ScalarType::UnsizedBoolean
+                    )
+                )
+            }),
+        _ => false,
+    }
 }
 
 /// Close each function-field application against its typed signature. All

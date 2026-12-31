@@ -120,6 +120,25 @@ pub(crate) fn emit_wasm_module(
                 spec.export_name
             ))]);
         }
+        if let Some(abstract_function) = request
+            .plan
+            .functions
+            .iter()
+            .find(|abstract_function| abstract_function.machine == spec.machine_id)
+        {
+            let has_unsized_param = abstract_function.parameters.iter().any(|parameter| {
+                parameter.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            });
+            let has_unsized_result = abstract_function.result.scalar().is_some_and(|result| {
+                result.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            });
+            if has_unsized_param || has_unsized_result {
+                return Err(vec![Diagnostic::error(format!(
+                    "WebAssembly export `{}` uses unsized `bool` across a foreign ABI boundary; use a sized Boolean such as `bool8`",
+                    spec.export_name
+                ))]);
+            }
+        }
         let exported_function_index = request
             .plan
             .functions

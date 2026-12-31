@@ -1059,6 +1059,166 @@ public machine is_erased_data_type(
     |typed_syntax_side_table|::is_erased_data_type(typed, type_id)
 }
 
+public machine is_unsized_boolean(
+    pool: @|typed_syntax_side_table|::TypePool,
+    type_id: u32
+) -> bool8 {
+    |typed_syntax_side_table|::type_kind(pool, type_id) == |typed_syntax_side_table|::TY_KIND_BOOL && |typed_syntax_side_table|::boolean_width(pool, type_id) == 0u64
+}
+
+public machine reject_unsized_boolean_storage(
+    type_id: u32,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) -> bool8 {
+    let rejected: bool8 = is_unsized_boolean(@typed.pool, type_id);
+    match rejected {
+        true -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, 0u32, type_id),
+        false -> {}
+    };
+    rejected
+}
+
+machine check_unsized_boolean_storage_application(
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    application: u32,
+    fuel: u64,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+)
+    terminates by fuel
+{
+    match {
+        fuel == 0u64 || application == |typed_syntax_side_table|::TYPE_NONE || !|typed_syntax_side_table|::is_ok(typed) -> {},
+        is_unsized_boolean(@typed.pool, application) -> {
+            _ = reject_unsized_boolean_storage(application, 0u64, 0u64, typed);
+        },
+        _ -> {
+            let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, application);
+            let is_element_container: bool8 = kind == |typed_syntax_side_table|::TY_KIND_ARRAY || kind == |typed_syntax_side_table|::TY_KIND_SLICE
+                || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC;
+            match is_element_container {
+                true -> {
+                    let element_type: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, application);
+                    check_unsized_boolean_storage_application(resolved, element_type, fuel - 1u64, typed);
+                },
+                false ->
+                    match kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
+                        true -> {
+                            let owner: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, application);
+                            let layout_kind: u8 = |resolved_syntax_side_table|::layout_type(resolved, owner);
+                            let is_layout_wrapper: bool8 = layout_kind == |resolved_syntax_side_table|::LAYOUT_STORAGE || layout_kind == |resolved_syntax_side_table|::LAYOUT_ACCESSOR;
+                            match is_layout_wrapper {
+                                true -> {
+                                    let arg_start: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, application);
+                                    let arg_count: u32 = |typed_syntax_side_table|::type_data_c(@typed.pool, application);
+                                    match arg_count > 0u32 && (arg_start as u64) < (typed.pool.args_count as u64) {
+                                        true -> {
+                                            let first_arg: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, arg_start as u64);
+                                            check_unsized_boolean_storage_application(resolved, first_arg, fuel - 1u64, typed);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false ->
+                                    match lookup_symbol_kind(resolved, owner) == |resolved_syntax_side_table|::KIND_DATA && !is_erased_data_type(
+                                            typed,
+                                            application
+                                        ) {
+                                        true -> {
+                                            let first_child: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, owner);
+                                            walk_owner_members(resolved, owner, application, first_child, fuel - 1u64, typed);
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                        },
+                        false -> {}
+                    }
+            };
+        }
+    };
+
+    machine walk_owner_members(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        application: u32,
+        child: u32,
+        fuel: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by fuel
+    {
+        let child_id: u64 = child as u64;
+        match {
+            child_id == 0u64 || fuel == 0u64 || !|typed_syntax_side_table|::is_ok(typed) -> {},
+            child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length -> {},
+            |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) != owner -> {},
+            _ -> {
+                let next_sibling: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, child);
+                let child_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                match child_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64) {
+                    true -> {
+                        let raw_field_type: u32 = get_sym_type(typed, child);
+                        match raw_field_type != |typed_syntax_side_table|::TYPE_NONE {
+                            true -> {
+                                let substituted: u32 = |substitution|::instantiate(resolved, application, raw_field_type, typed);
+                                check_unsized_boolean_storage_application(resolved, substituted, fuel - 1u64, typed);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false ->
+                        match child_kind == |resolved_syntax_side_table|::KIND_VARIANT {
+                            true -> {
+                                let first_payload: u32 = |resolved_syntax_side_table|::first_child_symbol(resolved, child);
+                                walk_variant_payload(resolved, child, application, first_payload, fuel - 1u64, typed);
+                            },
+                            false -> {}
+                        }
+                };
+                walk_owner_members(resolved, owner, application, next_sibling, fuel - 1u64, typed);
+            }
+        };
+    }
+
+    machine walk_variant_payload(
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        variant_symbol: u32,
+        application: u32,
+        payload_child: u32,
+        fuel: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        terminates by fuel
+    {
+        let child_id: u64 = payload_child as u64;
+        match {
+            child_id == 0u64 || fuel == 0u64 || !|typed_syntax_side_table|::is_ok(typed) -> {},
+            child_id >(resolved.symbol_count as u64) || child_id > resolved.symbol_kind.length -> {},
+            |resolved_syntax_side_table|::symbol_parent_get(resolved, child_id - 1u64) != variant_symbol -> {},
+            _ -> {
+                let next_payload: u32 = |resolved_syntax_side_table|::next_sibling_symbol(resolved, payload_child);
+                let payload_kind: u8 = |resolved_syntax_side_table|::symbol_kind_get(resolved, child_id - 1u64);
+                match payload_kind == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(resolved, child_id - 1u64) {
+                    true -> {
+                        let raw_payload_type: u32 = get_sym_type(typed, payload_child);
+                        match raw_payload_type != |typed_syntax_side_table|::TYPE_NONE {
+                            true -> {
+                                let substituted: u32 = |substitution|::instantiate(resolved, application, raw_payload_type, typed);
+                                check_unsized_boolean_storage_application(resolved, substituted, fuel - 1u64, typed);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                walk_variant_payload(resolved, variant_symbol, application, next_payload, fuel - 1u64, typed);
+            }
+        };
+    }
+}
+
 machine push_sibling_value_field(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     field_symbol: u32,
@@ -1406,6 +1566,10 @@ machine atomic_element(
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |typed_syntax_side_table|::TYPE_NONE
         },
+        is_unsized_boolean(@typed.pool, carrier) -> {
+            _ = reject_unsized_boolean_storage(carrier, 0u64, 0u64, typed);
+            |typed_syntax_side_table|::TYPE_NONE
+        },
         unsigned_128(@typed.pool, carrier) && (match |types|::tref_nodes_get(@tables.type_references, index - 1) { |types|::TypeReferenceNode::Constrained { .. } -> true, _ -> false }) -> {
             |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, carrier);
             |typed_syntax_side_table|::TYPE_NONE
@@ -1558,7 +1722,15 @@ machine instance_type(
             }
         }
     };
-    outcome
+    match outcome != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
+        true -> check_unsized_boolean_storage_application(resolved, outcome, 128u64, typed),
+        false -> {}
+    };
+    let typed_ok: bool8 = |typed_syntax_side_table|::is_ok(typed);
+    transition typed_ok {
+        true -> outcome,
+        false -> |typed_syntax_side_table|::TYPE_NONE
+    }
 }
 
 machine close_deferred_provider_alias(
@@ -2890,51 +3062,65 @@ machine lower_type_worklist(
                                                     },
                                                     |types|::TypeReferenceNode::Slice { element_type } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        let slice_type: u32 = |typed_syntax_side_table|::intern_type(
-                                                            @mutable typed.pool,
-                                                            |typed_syntax_side_table|::TY_KIND_SLICE,
-                                                            elem_ty,
-                                                            0u32,
-                                                            0u32
-                                                        );
-                                                        match slice_type == |typed_syntax_side_table|::TYPE_NONE {
-                                                            true -> {
-                                                                |typed_syntax_side_table|::record_refusal(
-                                                                    typed,
-                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
-                                                                    0u64,
-                                                                    0u64,
+                                                        match reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
+                                                            true -> |typed_syntax_side_table|::TYPE_NONE,
+                                                            false -> {
+                                                                let slice_type: u32 = |typed_syntax_side_table|::intern_type(
+                                                                    @mutable typed.pool,
+                                                                    |typed_syntax_side_table|::TY_KIND_SLICE,
+                                                                    elem_ty,
                                                                     0u32,
                                                                     0u32
                                                                 );
-                                                                |typed_syntax_side_table|::TYPE_NONE
-                                                            },
-                                                            false -> slice_type
+                                                                match slice_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                                    true -> {
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        );
+                                                                        |typed_syntax_side_table|::TYPE_NONE
+                                                                    },
+                                                                    false -> slice_type
+                                                                }
+                                                            }
                                                         }
                                                     },
                                                     |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
                                                         let elem_ty: u32 = get_type_ref_type(typed, element_type);
-                                                        let extent: |typed_syntax_side_table|::FixedArrayLength = lower_extent(
-                                                            tables,
-                                                            resolved,
-                                                            work.handle,
-                                                            length,
-                                                            typed
-                                                        );
-                                                        let array_type: u32 = |typed_syntax_side_table|::intern_array(@mutable typed.pool, elem_ty, extent);
-                                                        match array_type == |typed_syntax_side_table|::TYPE_NONE {
-                                                            true -> {
-                                                                |typed_syntax_side_table|::record_refusal(
-                                                                    typed,
-                                                                    |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
-                                                                    0u64,
-                                                                    0u64,
-                                                                    0u32,
-                                                                    0u32
+                                                        match reject_unsized_boolean_storage(elem_ty, 0u64, 0u64, typed) {
+                                                            true -> |typed_syntax_side_table|::TYPE_NONE,
+                                                            false -> {
+                                                                let extent: |typed_syntax_side_table|::FixedArrayLength = lower_extent(
+                                                                    tables,
+                                                                    resolved,
+                                                                    work.handle,
+                                                                    length,
+                                                                    typed
                                                                 );
-                                                                |typed_syntax_side_table|::TYPE_NONE
-                                                            },
-                                                            false -> array_type
+                                                                let array_type: u32 = |typed_syntax_side_table|::intern_array(
+                                                                    @mutable typed.pool,
+                                                                    elem_ty,
+                                                                    extent
+                                                                );
+                                                                match array_type == |typed_syntax_side_table|::TYPE_NONE {
+                                                                    true -> {
+                                                                        |typed_syntax_side_table|::record_refusal(
+                                                                            typed,
+                                                                            |typed_syntax_side_table|::TYPE_REFUSAL_CAPACITY,
+                                                                            0u64,
+                                                                            0u64,
+                                                                            0u32,
+                                                                            0u32
+                                                                        );
+                                                                        |typed_syntax_side_table|::TYPE_NONE
+                                                                    },
+                                                                    false -> array_type
+                                                                }
+                                                            }
                                                         }
                                                     },
                                                     |types|::TypeReferenceNode::Generic { base_name, arguments, lifetime_arguments } -> {
@@ -4564,6 +4750,17 @@ public machine type_data_definition(
                             typed
                         );
                         check_erased_data_field(is_erased_owner, value.is_erased, true, field_type, value.name.source_span.span, typed);
+                        match !is_erased_owner && !value.is_erased {
+                            true -> {
+                                _ = reject_unsized_boolean_storage(
+                                    field_type,
+                                    value.name.source_span.span.start as u64,
+                                    value.name.source_span.span.end as u64,
+                                    typed
+                                );
+                            },
+                            false -> {}
+                        };
                         let field_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                             resolved,
                             data_sym,
@@ -4685,6 +4882,17 @@ public machine type_data_definition(
                     let empty: [SiblingValueField; 0] = [];
                     let field_type: u32 = lower_reference_reusing(tables, resolved, field.type_reference, @empty[..], stack, typed);
                     check_erased_data_field(is_erased_owner, field.is_erased, false, field_type, field.name.source_span.span, typed);
+                    match !is_erased_owner && !field.is_erased {
+                        true -> {
+                            _ = reject_unsized_boolean_storage(
+                                field_type,
+                                field.name.source_span.span.start as u64,
+                                field.name.source_span.span.end as u64,
+                                typed
+                            );
+                        },
+                        false -> {}
+                    };
                     let field_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
                         resolved,
                         variant_sym,

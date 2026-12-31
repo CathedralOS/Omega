@@ -1309,13 +1309,24 @@ impl<'input> SideTableTyper<'input> {
             // If Stage 02 resolved the call to a builtin / proof-kernel symbol (not a user Machine),
             // type its arguments cleanly without emitting a spurious NotCallable refusal.
             if let Some(target) = target_symbol {
+                let mut typed_arguments = Vec::with_capacity(argument_handles.len());
                 for &arg in argument_handles {
-                    let _ = self.type_expression(arg, None);
+                    typed_arguments.push((arg, self.type_expression(arg, None)));
                 }
                 if matches!(
                     route.map(|route| route.kind),
                     Some(CallRouteKind::DataLayout(_))
                 ) {
+                    for (arg_handle, arg_type) in typed_arguments {
+                        if let Some(arg_ty) = arg_type {
+                            let peeled = self.typed.type_pool.peel_references(arg_ty);
+                            self.reject_unsized_boolean_storage(
+                                peeled,
+                                "layout query (`size_of` / `align_of`)",
+                                self.ast.expressions.source_span(arg_handle),
+                            );
+                        }
+                    }
                     let arguments = if call.machine_arguments.is_empty()
                         && call.callee.is_valid()
                         && let ExpressionNode::Name {

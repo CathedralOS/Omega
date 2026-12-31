@@ -141,8 +141,10 @@ impl<'input> SideTableTyper<'input> {
         for application in applications {
             self.validate_data_const_trait_bounds(application, span);
             self.validate_classified_scalar_type(application, span);
+            self.validate_unsized_boolean_generic_instantiation(application, span);
         }
         self.validate_classified_scalar_type(result, span);
+        self.validate_unsized_boolean_generic_instantiation(result, span);
         result
     }
 

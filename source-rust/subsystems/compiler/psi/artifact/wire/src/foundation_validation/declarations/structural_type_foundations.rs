@@ -356,6 +356,14 @@ fn validate_field_decl(
         StructuralFieldType::Scalar(semantic_vocabulary::ScalarType::UnsizedBoolean) => {
             malformed("unsized Boolean cannot occupy a stored field")
         }
+        StructuralFieldType::Atomic(semantic_vocabulary::ScalarType::UnsizedBoolean) => {
+            malformed("unsized Boolean cannot occupy an atomic field")
+        }
+        StructuralFieldType::RefinedScalar(refinement)
+            if refinement.carrier() == semantic_vocabulary::ScalarType::UnsizedBoolean =>
+        {
+            malformed("unsized Boolean cannot occupy a refined stored field")
+        }
         StructuralFieldType::Scalar(_)
         | StructuralFieldType::Atomic(_)
         | StructuralFieldType::AtomicBoundedInteger(_)
@@ -717,5 +725,93 @@ mod authored_storage_envelope_tests {
             extent!(&super::StructuralCatalog::from(&module) => &field => &storage => u64::MAX)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn unsized_boolean_is_rejected_in_primitive_scalar_atomic_and_refined_fields() {
+        let mut module = TerminalModule::for_entry(MachineId::new(1).expect("entry"));
+        module.identities = identity_table(3);
+
+        // PrimitiveScalar(UnsizedBoolean) must fail independent structural validation.
+        let primitive = affine_type(
+            1,
+            1,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::UnsizedBoolean),
+        );
+        let primitive_err = super::validate_catalog_type_shape(
+            &super::StructuralCatalog::from(&module),
+            &primitive,
+            &[],
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            primitive_err.to_string().contains("unsized Boolean"),
+            "{primitive_err}"
+        );
+
+        // Stored scalar, atomic, and refined fields with UnsizedBoolean must fail.
+        for (field_type, expected_fragment) in [
+            (
+                StructuralFieldType::Scalar(ScalarType::UnsizedBoolean),
+                "unsized Boolean",
+            ),
+            (
+                StructuralFieldType::Atomic(ScalarType::UnsizedBoolean),
+                "atomic field requires",
+            ),
+            (
+                StructuralFieldType::RefinedScalar(std::sync::Arc::new(
+                    semantic_vocabulary::ScalarRefinement::new(
+                        ScalarType::UnsizedBoolean,
+                        semantic_vocabulary::Proposition::Truth,
+                    )
+                    .expect("valid boolean refinement"),
+                )),
+                "unsized Boolean",
+            ),
+        ] {
+            let record = affine_type(
+                2,
+                1,
+                StructuralTypeShape::Record {
+                    fields: vec![plain_structural_field(1, 2, field_type)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            );
+            let err = super::validate_catalog_type_shape(
+                &super::StructuralCatalog::from(&module),
+                &record,
+                &[],
+                true,
+                None,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(expected_fragment), "{err}");
+        }
+
+        // Paired positive: BooleanBits(BYTE) passes independent structural validation.
+        let byte_bool = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+        let valid_record = affine_type(
+            3,
+            1,
+            StructuralTypeShape::Record {
+                fields: vec![plain_structural_field(
+                    1,
+                    2,
+                    StructuralFieldType::Scalar(byte_bool),
+                )],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        super::validate_catalog_type_shape(
+            &super::StructuralCatalog::from(&module),
+            &valid_record,
+            &[],
+            true,
+            None,
+        )
+        .expect("sized bool8 stored field must pass independent validation");
     }
 }

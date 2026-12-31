@@ -297,6 +297,11 @@ impl<'input> SideTableTyper<'input> {
                 self.check_data_implementation(required, supplied, span);
             }
         }
+        if let Some(applications) = self.pending_generic_storage_checks.take() {
+            for (application, span) in applications {
+                self.check_generic_data_unsized_boolean_storage(application, span);
+            }
+        }
         let pending = std::mem::take(&mut self.pending_operational_refinement_checks);
         for (supplied, required, span) in pending {
             self.check_operational_refinements(supplied, required, span);

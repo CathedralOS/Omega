@@ -657,6 +657,21 @@ impl<'input> SideTableTyper<'input> {
                     && let (Some(src_ty), Some(dst_ty)) = (value_type, target_type)
                 {
                     let is_recast = cast.form.recast_access().is_some();
+                    if is_recast {
+                        let peeled_source = self.typed.type_pool.peel_references(src_ty);
+                        let peeled_target = self.typed.type_pool.peel_references(dst_ty);
+                        if !self.reject_unsized_boolean_storage(
+                            peeled_source,
+                            "raw view or representation recast",
+                            span,
+                        ) {
+                            self.reject_unsized_boolean_storage(
+                                peeled_target,
+                                "raw view or representation recast",
+                                span,
+                            );
+                        }
+                    }
                     self.validate_classified_cast(src_ty, dst_ty, is_recast, span);
                 }
                 target_type
@@ -1112,6 +1127,13 @@ impl<'input> SideTableTyper<'input> {
                         })
                     {
                         if let Some(actual_ty) = self.type_expression(field.value, None) {
+                            if !field_is_mathematical_evidence {
+                                self.reject_unsized_boolean_storage(
+                                    actual_ty,
+                                    "generic field storage",
+                                    self.ast.expressions.source_span(field.value),
+                                );
+                            }
                             bindings.push((exp_row.data_first, actual_ty));
                         }
                     } else if let Some(exp_ty) = expected_field_type
@@ -1134,14 +1156,53 @@ impl<'input> SideTableTyper<'input> {
                     } else if field_is_mathematical_evidence && self.in_mathematical_definition {
                         let _ = self.type_expression(field.value, None);
                     } else {
-                        let _ = self.type_at_destination(
+                        let raw_actual_field_type = self.type_expression_in_context(
                             field.value,
                             expected_field_type,
-                            Destination::Field {
-                                owner: owner_symbol,
-                                declared: raw_expected_field_type,
-                            },
+                            field_destination,
                         );
+                        if let (Some(exp_ty), Some(actual_ty)) =
+                            (expected_field_type, raw_actual_field_type)
+                        {
+                            let _ = self.apply_at_destination(
+                                field.value,
+                                exp_ty,
+                                actual_ty,
+                                field_destination,
+                            );
+                            // Reject unsized `bool` supplied as the concrete witness of a `some` package.
+                            let mut expected_cursor = exp_ty;
+                            let mut actual_cursor = actual_ty;
+                            while let (Some(exp_row), Some(act_row)) = (
+                                self.typed.type_pool.row(expected_cursor),
+                                self.typed.type_pool.row(actual_cursor),
+                            ) {
+                                if exp_row.kind == TypeKind::Reference
+                                    && act_row.kind == TypeKind::Reference
+                                    && let (Some(next_exp), Some(next_act)) = (
+                                        TypeId::new(exp_row.data_first),
+                                        TypeId::new(act_row.data_first),
+                                    )
+                                {
+                                    expected_cursor = next_exp;
+                                    actual_cursor = next_act;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if let Some(exp_row) = self.typed.type_pool.row(expected_cursor)
+                                && exp_row.kind == TypeKind::GenericParam
+                                && self
+                                    .generic_params
+                                    .is_witness_or_synthetic(exp_row.data_first)
+                            {
+                                self.reject_unsized_boolean_storage(
+                                    actual_cursor,
+                                    "`some` package witness",
+                                    self.ast.expressions.source_span(field.value),
+                                );
+                            }
+                        }
                     }
                 }
                 nominal_type
@@ -1166,6 +1227,15 @@ impl<'input> SideTableTyper<'input> {
                             }
                         };
                     }
+                }
+                if !element_handles.is_empty()
+                    && let Some(element_type) = unified_element
+                {
+                    self.reject_unsized_boolean_storage(
+                        element_type,
+                        "array element storage",
+                        span,
+                    );
                 }
                 let final_element = unified_element.unwrap_or(TypeId::UNIT);
                 self.typed.type_pool.intern_array(

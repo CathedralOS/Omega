@@ -438,6 +438,292 @@ impl<'input> SideTableTyper<'input> {
         true
     }
 
+    fn type_mentions_unsized_boolean(&self, type_id: TypeId, depth: usize) -> bool {
+        if depth >= 16 {
+            return true;
+        }
+        if self
+            .typed
+            .type_pool
+            .is_truth_only_boolean_or_classified(type_id)
+        {
+            return true;
+        }
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::Bool => false,
+            TypeKind::ClassifiedScalar => TypeId::new(row.data_first)
+                .is_some_and(|carrier| self.type_mentions_unsized_boolean(carrier, depth + 1)),
+            TypeKind::Array | TypeKind::Slice => TypeId::new(row.data_first)
+                .is_some_and(|element| self.type_mentions_unsized_boolean(element, depth + 1)),
+            TypeKind::GenericInstance | TypeKind::Tuple => {
+                let count = row.data_third as usize;
+                for offset in 0..count {
+                    let arg = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(row.data_second, row.data_third)[offset];
+                    if let Some(arg_type) = TypeId::new(arg)
+                        && self.type_mentions_unsized_boolean(arg_type, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+                false
+            }
+            TypeKind::Unit
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => false,
+        }
+    }
+
+    /// Defers generic data/container unsized-Boolean storage checks until all
+    /// declaration field tables are registered, then checks body uses directly.
+    pub(super) fn validate_unsized_boolean_generic_instantiation(
+        &mut self,
+        application: TypeId,
+        span: SourceSpan,
+    ) {
+        if !self.type_mentions_unsized_boolean(application, 0) {
+            return;
+        }
+        if let Some(pending) = &mut self.pending_generic_storage_checks {
+            pending.push((application, span));
+        } else {
+            self.check_generic_data_unsized_boolean_storage(application, span);
+        }
+    }
+
+    /// Rejects any generic data instantiation, storage container (`LayoutStorage`,
+    /// `Atomic`, `Accessor`), array, or slice whose non-erased storage transitively
+    /// requires layout for unsized `bool` or `Classified<bool, _>`.
+    pub(super) fn check_generic_data_unsized_boolean_storage(
+        &mut self,
+        application: TypeId,
+        span: SourceSpan,
+    ) {
+        if !self.type_mentions_unsized_boolean(application, 0) {
+            return;
+        }
+        let mut visited = Vec::new();
+        if let Some((unsized_type, context_label)) =
+            self.find_unsized_boolean_storage_violation(application, &mut visited, 0)
+        {
+            self.reject_unsized_boolean_storage(unsized_type, &context_label, span);
+        }
+    }
+
+    fn find_unsized_boolean_storage_violation(
+        &mut self,
+        type_id: TypeId,
+        visited: &mut Vec<TypeId>,
+        depth: usize,
+    ) -> Option<(TypeId, String)> {
+        if depth >= 16 || visited.contains(&type_id) {
+            return None;
+        }
+        let row = self.typed.type_pool.row(type_id)?;
+        match row.kind {
+            TypeKind::Array => {
+                let element_type = TypeId::new(row.data_first)?;
+                if self
+                    .typed
+                    .type_pool
+                    .is_truth_only_boolean_or_classified(element_type)
+                {
+                    return Some((element_type, "array element storage".to_owned()));
+                }
+                visited.push(type_id);
+                self.find_unsized_boolean_storage_violation(element_type, visited, depth + 1)
+            }
+            TypeKind::Slice => {
+                let element_type = TypeId::new(row.data_first)?;
+                if self
+                    .typed
+                    .type_pool
+                    .is_truth_only_boolean_or_classified(element_type)
+                {
+                    return Some((element_type, "slice element storage".to_owned()));
+                }
+                visited.push(type_id);
+                self.find_unsized_boolean_storage_violation(element_type, visited, depth + 1)
+            }
+            TypeKind::GenericInstance => {
+                let owner_symbol_id = row.data_first;
+                let args: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                if matches!(
+                    self.resolved.intrinsic(owner_symbol_id),
+                    Some(
+                        IntrinsicDeclaration::Atomic
+                            | IntrinsicDeclaration::LayoutStorage
+                            | IntrinsicDeclaration::Accessor
+                    )
+                ) {
+                    let first_arg = args.first().copied().and_then(TypeId::new)?;
+                    if self
+                        .typed
+                        .type_pool
+                        .is_truth_only_boolean_or_classified(first_arg)
+                    {
+                        return Some((first_arg, "storage container".to_owned()));
+                    }
+                    visited.push(type_id);
+                    return self.find_unsized_boolean_storage_violation(
+                        first_arg,
+                        visited,
+                        depth + 1,
+                    );
+                }
+                let owner_symbol = SymbolId::new(owner_symbol_id)?;
+                let data_definition = self.data_definition_by_symbol(owner_symbol)?;
+                if data_definition.properties.erased {
+                    return None;
+                }
+                let data_name = data_definition.name.as_str(self.ast);
+                let bindings =
+                    generic_bindings_for_owner(&self.generic_params, owner_symbol_id, &args);
+                if bindings.is_empty() {
+                    return None;
+                }
+                visited.push(type_id);
+                let mut field_ordinal: u32 = 0;
+                let mut variant_ordinal: u32 = 0;
+                for member in self.ast.items.data_members(data_definition.members) {
+                    match member {
+                        syntax_trees::item::DataMember::Field(field) => {
+                            let current_field = field_ordinal;
+                            field_ordinal = field_ordinal.saturating_add(1);
+                            if field.relevance == language_core::BindingRelevance::Erased
+                                || field.mathematical_type.is_some()
+                            {
+                                continue;
+                            }
+                            let Some(&entry_index) = self
+                                .data_field_by_position
+                                .get((owner_symbol_id, current_field))
+                            else {
+                                continue;
+                            };
+                            let raw_field_type = self.data_fields[entry_index].field_type;
+                            let substituted = substitute_type(
+                                &mut self.typed.type_pool,
+                                raw_field_type,
+                                &bindings,
+                            );
+                            if self
+                                .typed
+                                .type_pool
+                                .is_truth_only_boolean_or_classified(substituted)
+                            {
+                                return Some((
+                                    substituted,
+                                    format!("generic storage instantiation `{data_name}`"),
+                                ));
+                            }
+                            if let Some(violation) = self.find_unsized_boolean_storage_violation(
+                                substituted,
+                                visited,
+                                depth + 1,
+                            ) {
+                                return Some(violation);
+                            }
+                        }
+                        syntax_trees::item::DataMember::Variant(variant) => {
+                            let current_variant = variant_ordinal;
+                            variant_ordinal = variant_ordinal.saturating_add(1);
+                            let Some(&variant_index) = self
+                                .data_variant_by_ordinal
+                                .get((owner_symbol_id, current_variant))
+                            else {
+                                continue;
+                            };
+                            let recorded_payloads: Vec<TypeId> = self.data_variants[variant_index]
+                                .fields
+                                .iter()
+                                .map(|payload| payload.field_type)
+                                .collect();
+                            for (payload_field, raw_payload_type) in self
+                                .ast
+                                .items
+                                .data_payload_fields(variant.payload)
+                                .iter()
+                                .zip(recorded_payloads)
+                            {
+                                if payload_field.relevance
+                                    == language_core::BindingRelevance::Erased
+                                {
+                                    continue;
+                                }
+                                let substituted = substitute_type(
+                                    &mut self.typed.type_pool,
+                                    raw_payload_type,
+                                    &bindings,
+                                );
+                                if self
+                                    .typed
+                                    .type_pool
+                                    .is_truth_only_boolean_or_classified(substituted)
+                                {
+                                    return Some((
+                                        substituted,
+                                        format!("generic storage instantiation `{data_name}`"),
+                                    ));
+                                }
+                                if let Some(violation) = self
+                                    .find_unsized_boolean_storage_violation(
+                                        substituted,
+                                        visited,
+                                        depth + 1,
+                                    )
+                                {
+                                    return Some(violation);
+                                }
+                            }
+                        }
+                        syntax_trees::item::DataMember::Retired(_) => {}
+                    }
+                }
+                None
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Data
+            | TypeKind::GenericParam
+            | TypeKind::Reference
+            | TypeKind::Tuple
+            | TypeKind::Machine
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger
+            | TypeKind::ClassifiedScalar => None,
+        }
+    }
+
     /// Combines two scalar modalities under `secret_data.md` rules:
     /// - Public + Public -> Public
     /// - Public + M | M + Public -> M

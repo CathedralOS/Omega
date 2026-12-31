@@ -248,6 +248,24 @@ fn collect_foreign_export_specs(
                 inbound_ordinals,
             });
         } else {
+            if body.parameters.iter().any(|parameter| {
+                parameter.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            }) {
+                return Err(realization_error(
+                    "foreign export entry ABI",
+                    "exported machine parameter uses unsized `bool` across a foreign ABI boundary; use a sized Boolean such as `bool8`",
+                ));
+            }
+            if matches!(
+                body.result,
+                terminal_psi::TerminalMachineResult::Scalar(ref result)
+                    if result.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            ) {
+                return Err(realization_error(
+                    "foreign export entry ABI",
+                    "exported machine result uses unsized `bool` across a foreign ABI boundary; use a sized Boolean such as `bool8`",
+                ));
+            }
             body.validate_parameter_order()
                 .map_err(|reason| realization_error("foreign export entry ABI", reason))?;
             specs.push(ForeignExportInboundSpec::Plain {

@@ -10,6 +10,7 @@ use expressions/walk/work_stack.omg as work;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types/types.omg;
+use types/checks/type_compatibility.omg as compatibility;
 use types/domains/domain_bindings_and_casts.omg as domain_casts;
 use types/domains/domain_membership.omg;
 use types/type_declarations.omg;
@@ -22,6 +23,7 @@ use expressions/walk/pattern_checks.omg as patterns;
 use expressions/walk/statement_and_expression_worklist.omg as worklist;
 use expressions/calls/inferred_call_types.omg as inference;
 use expressions/calls/call_resolution.omg as calls;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {symbol_table}/resolved_syntax_side_table.omg;
@@ -2766,6 +2768,153 @@ public machine test_named_machine_callback_const_implementation_twins()
     );
     |type_declarations|::check_type_bounds(@resolved, create_sym, formals, inst_bad, 0u32, @mutable typed);
     assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |trees|::syntax_tree_tables_release(move tables);
+}
+
+public machine test_unsized_boolean_storage_recast_and_generic_refusals()
+    satisfies SemanticFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = make_resolved();
+    mutable tables: |trees|::SyntaxTreeTables = make_tables();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = make_typed();
+
+    let bool8_type: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 8u64);
+    let bool1_type: u32 = |typed_syntax_side_table|::intern_boolean(@mutable typed.pool, 1u64);
+    let ref_bool: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        |typed_syntax_side_table|::TYPE_BOOL,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_bool8: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        bool8_type,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let ref_u8: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        |typed_syntax_side_table|::TYPE_U8,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let byte_slice: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_SLICE,
+        |typed_syntax_side_table|::TYPE_U8,
+        0u32,
+        0u32
+    );
+
+    // 1. Direct unsized-bool detection distinguishes bare `bool` from `bool8` and `bool1`.
+    assert_ok(|type_declarations|::is_unsized_boolean(@typed.pool, |typed_syntax_side_table|::TYPE_BOOL));
+    assert_ok(!|type_declarations|::is_unsized_boolean(@typed.pool, bool8_type));
+    assert_ok(!|type_declarations|::is_unsized_boolean(@typed.pool, bool1_type));
+    assert_ok(|type_declarations|::reject_unsized_boolean_storage(|typed_syntax_side_table|::TYPE_BOOL, 0u64, 4u64, @mutable typed));
+    assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    reset_refusal(@mutable typed);
+    assert_ok(!|type_declarations|::reject_unsized_boolean_storage(bool8_type, 0u64, 5u64, @mutable typed));
+    assert_ok(!|type_declarations|::reject_unsized_boolean_storage(bool1_type, 0u64, 5u64, @mutable typed));
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    // 2. View recasts reject `@bool as @[u8]`, `@bool as @u8`, and `@u8 as @bool`,
+    //    while allowing `@bool8 as @u8` and `@bool8 as @[u8]`.
+    let shared_recast: |exprs|::TableCastExpression = |exprs|::TableCastExpression {
+        domain: |numeric|::ARITH_EXACT,
+        form: |semantics|::cast_form_recast(|semantics|::REF_SHARED),
+        ..
+    };
+    assert_ok(!|compatibility|::view_recast_admitted(@typed.pool, shared_recast, ref_bool, byte_slice));
+    assert_ok(!|compatibility|::view_recast_admitted(@typed.pool, shared_recast, ref_bool, |typed_syntax_side_table|::TYPE_U8));
+    assert_ok(!|compatibility|::view_recast_admitted(@typed.pool, shared_recast, ref_u8, |typed_syntax_side_table|::TYPE_BOOL));
+    assert_ok(|compatibility|::view_recast_admitted(@typed.pool, shared_recast, ref_bool8, |typed_syntax_side_table|::TYPE_U8));
+    assert_ok(|compatibility|::view_recast_admitted(@typed.pool, shared_recast, ref_bool8, byte_slice));
+
+    // 3. Generic data instantiation `Boxed<T> { value: T }` rejects `Boxed<bool>`
+    //    and accepts `Boxed<bool8>` and `Boxed<bool1>`.
+    let boxed_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Boxed");
+    let param_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "T");
+    let field_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "value");
+    let boxed_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_DATA,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        boxed_name,
+        true,
+        0u32,
+        0u64,
+        5u64
+    );
+    let param_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        boxed_sym,
+        param_name,
+        false,
+        0u32,
+        6u64,
+        7u64
+    );
+    let field_sym: u32 = |resolved_syntax_side_table|::insert_symbol_raw(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_FIELD,
+        boxed_sym,
+        field_name,
+        false,
+        0u32,
+        10u64,
+        15u64
+    );
+    assert_ok(boxed_sym > 0u32 && param_sym > 0u32 && field_sym > 0u32);
+    let param_type: u32 = |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM, param_sym, 0u32, 0u32);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (param_sym - 1u32) as u64, param_type);
+    |typed_syntax_side_table|::sym_types_set(@mutable typed, (field_sym - 1u32) as u64, param_type);
+    |resolved_syntax_side_table|::type_parameters_set(@mutable resolved, (boxed_sym - 1u32) as u64, make_test_span(0u64, 1u64));
+
+    let bad_arg_start: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, |typed_syntax_side_table|::TYPE_BOOL));
+    let boxed_bool: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        boxed_sym,
+        bad_arg_start,
+        1u32
+    );
+    |type_declarations|::check_unsized_boolean_storage_application(@resolved, boxed_bool, 16u64, @mutable typed);
+    assert_ok(!|typed_syntax_side_table|::is_ok(@typed) && typed.refusal.kind == |typed_syntax_side_table|::TYPE_REFUSAL_TYPE_MISMATCH);
+    reset_refusal(@mutable typed);
+
+    let ok8_arg_start: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, bool8_type));
+    let boxed_bool8: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        boxed_sym,
+        ok8_arg_start,
+        1u32
+    );
+    |type_declarations|::check_unsized_boolean_storage_application(@resolved, boxed_bool8, 16u64, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
+
+    let ok1_arg_start: u32 = typed.pool.args_count;
+    assert_ok(|typed_syntax_side_table|::append_type_arg(@mutable typed.pool, bool1_type));
+    let boxed_bool1: u32 = |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE,
+        boxed_sym,
+        ok1_arg_start,
+        1u32
+    );
+    |type_declarations|::check_unsized_boolean_storage_application(@resolved, boxed_bool1, 16u64, @mutable typed);
+    assert_ok(|typed_syntax_side_table|::is_ok(@typed));
 
     |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);

@@ -918,10 +918,39 @@ machine finish_expression_type_with_narrowing(
                                         }
                                     };
                                     match layout_arguments.count == 1u32 {
-                                        true -> |calls|::lower_static_type_refs(tables, resolved, layout_arguments, typed),
+                                        true -> {
+                                            |calls|::lower_static_type_refs(tables, resolved, layout_arguments, typed);
+                                            let static_index: u64 = layout_arguments.start.arena_index as u64;
+                                            match static_index > 0u64 && static_index <= typed.static_types.length {
+                                                true -> {
+                                                    let queried_type: u32 = |typed_syntax_side_table|::static_types_get(typed, static_index - 1u64);
+                                                    _ = |type_declarations|::reject_unsized_boolean_storage(queried_type, span_start, span_end, typed);
+                                                },
+                                                false -> {}
+                                            };
+                                        },
                                         false -> {}
                                     };
-                                    |typed_syntax_side_table|::TYPE_U64
+                                    let first_value_index: u64 = value.arguments.start.arena_index as u64;
+                                    match value.arguments.count > 0u32 && first_value_index > 0u64 && first_value_index <= (tables.expressions.handle_count as u64)
+                                            && first_value_index <= tables.expressions.expression_handles.length {
+                                        true -> {
+                                            let raw_arg_type: u32 = |queries|::get_expr_type(
+                                                typed,
+                                                |exprs|::expr_expression_handles_get(@tables.expressions, first_value_index - 1u64)
+                                            );
+                                            let peeled_arg_type: u32 = match |typed_syntax_side_table|::type_kind(@typed.pool, raw_arg_type) == |typed_syntax_side_table|::TY_KIND_REFERENCE {
+                                                true -> |typed_syntax_side_table|::type_data_a(@typed.pool, raw_arg_type),
+                                                false -> raw_arg_type
+                                            };
+                                            _ = |type_declarations|::reject_unsized_boolean_storage(peeled_arg_type, span_start, span_end, typed);
+                                        },
+                                        false -> {}
+                                    };
+                                    match |typed_syntax_side_table|::is_ok(typed) {
+                                        true -> |typed_syntax_side_table|::TYPE_U64,
+                                        false -> |typed_syntax_side_table|::TYPE_NONE
+                                    }
                                 },
                                 |members|::is_embed_builtin(resolved, call_symbol) -> {
                                     |typed_syntax_side_table|::record_refusal(

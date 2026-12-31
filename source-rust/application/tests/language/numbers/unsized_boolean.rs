@@ -257,14 +257,6 @@ fn unsized_bool_refuses_layout_queries_integer_casts_implicit_coercions_and_fore
             "erased proof materialization via as bool",
             "machine bad(erased witness: bool) -> bool { witness as bool }",
         ),
-        (
-            "foreign ABI parameter bool",
-            "extern \"C\" machine foreign_take(flag: bool) -> u8; machine main() { let _: u8 = foreign_take(true); }",
-        ),
-        (
-            "foreign ABI return bool",
-            "extern \"C\" machine foreign_give() -> bool; machine main() { let _: bool = foreign_give(); }",
-        ),
     ] {
         let (output, report) = program::invoke(source, &["--check"]);
         assert!(
@@ -272,6 +264,441 @@ fn unsized_bool_refuses_layout_queries_integer_casts_implicit_coercions_and_fore
             "expected `--check` refusal for {label}, got success:\n{report}"
         );
     }
+}
+
+#[test]
+fn unsized_bool_refuses_storage_generics_recasts_queries_and_zero_width_with_width_suggestion() {
+    for (label, source, expected_context_fragments) in [
+        (
+            "stored record field bool",
+            "data Holder { flag: bool; } machine main() {}",
+            &["record field storage", "bool8"][..],
+        ),
+        (
+            "domain-qualified stored field bool",
+            "domain bool::Active requires self; data Holder { flag: bool in Active; } machine main() {}",
+            &["record field storage", "bool8"][..],
+        ),
+        (
+            "variant payload bool",
+            "data Choice { case Flag(flag: bool); case Empty; } machine main() {}",
+            &["variant payload storage", "bool8"][..],
+        ),
+        (
+            "fixed array of bool",
+            "machine take(items: [bool; 2]) {} machine main() {}",
+            &["array element storage", "bool8"][..],
+        ),
+        (
+            "slice of bool",
+            "machine take(items: @[bool]) {} machine main() {}",
+            &["slice element storage", "bool8"][..],
+        ),
+        (
+            "array literal of bare bool",
+            "machine consume<T>(x: T) {} machine bad(flag: bool) { consume([flag, flag]); } machine main() {}",
+            &["array element storage", "bool8"][..],
+        ),
+        (
+            "generic data instantiation Boxed<bool>",
+            "data Boxed<T> { value: T; } machine take(b: Boxed<bool>) -> bool { b.value } machine main() {}",
+            &["Boxed", "bool8"][..],
+        ),
+        (
+            "nested generic data instantiation Outer<bool>",
+            "data Inner<T> { value: T; } data Outer<T> { inner: Inner<T>; } machine take(o: Outer<bool>) -> bool { o.inner.value } machine main() {}",
+            &["Inner", "bool8"][..],
+        ),
+        (
+            "generic variant instantiation Maybe<bool>",
+            "data Maybe<T> { case Some(value: T); case None; } machine make(x: bool) -> Maybe<bool> { Maybe::Some { value: x } } machine main() {}",
+            &["Maybe", "bool8"][..],
+        ),
+        (
+            "generic array field instantiation ArrayBox<bool>",
+            "data ArrayBox<T> { items: [T; 2]; } machine take(a: ArrayBox<bool>) {} machine main() {}",
+            &["array element storage", "bool8"][..],
+        ),
+        (
+            "CLayout<bool> alias expansion",
+            "use {omega}/language/core/memory/c_layout.omg as cl;\ndata Wrap = |cl|::CLayout<bool>;\nmachine main() {}",
+            &["storage container", "bool8"][..],
+        ),
+        (
+            "Atomic<bool> storage container",
+            "data Cell { flag: Atomic<bool>; } machine main() {}",
+            &["storage container", "bool8"][..],
+        ),
+        (
+            "some package concrete witness bool",
+            "data Read<S> = machine(state: @S) -> u8 reaches none;\ndata Reader<'a, some S> { state: @'a S; read: Read<S>; }\nmachine read_flag(state: @bool) -> u8 reaches none { transition $state { true -> 1u8, false -> 0u8 } }\nmachine main() { let flag: bool = true; let r: Reader = Reader { state: @flag, read: read_flag }; let _: u8 = invoke r.read(r.state); }",
+            &["witness", "bool8"][..],
+        ),
+        (
+            "size_of::<bool>()",
+            "machine bad() -> u64 { size_of::<bool>() } machine main() {}",
+            &["size_of", "bool8"][..],
+        ),
+        (
+            "align_of::<bool>()",
+            "machine bad() -> u64 { align_of::<bool>() } machine main() {}",
+            &["align_of", "bool8"][..],
+        ),
+        (
+            "value-form align_of(flag)",
+            "machine bad(flag: bool) -> u64 { align_of(flag) } machine main() {}",
+            &["align_of", "bool8"][..],
+        ),
+        (
+            "reference value-form align_of(@flag)",
+            "machine bad(flag: @bool) -> u64 { align_of(flag) } machine main() {}",
+            &["align_of", "bool8"][..],
+        ),
+        (
+            "generic size_of::<T>() instantiated with bool",
+            "machine measure<T>() -> u64 { size_of::<T>() } machine main() { let _: u64 = measure::<bool>(); }",
+            &["bool8"][..],
+        ),
+        (
+            "scalar representation recast @bool as @u8",
+            "machine bad(flag: bool) -> u8 { $(@flag as @u8) } machine main() {}",
+            &["recast", "bool8"][..],
+        ),
+        (
+            "raw byte view recast @bool as @[u8]",
+            "machine bad(flag: bool) -> u64 { let bytes: @[u8] = @flag as @[u8]; bytes.length } machine main() {}",
+            &["recast", "bool8"][..],
+        ),
+        (
+            "raw representation recast @u8 as @bool",
+            "machine bad(byte: u8) -> bool { $(@byte as @bool) } machine main() {}",
+            &["recast", "bool8"][..],
+        ),
+        (
+            "generic raw recast instantiated with bool",
+            "machine raw_byte<T>(value: @T) -> u8 { $(value as @u8) } machine main() { let flag: bool = true; let _: u8 = raw_byte::<bool>(@flag); }",
+            &["recast", "bool8"][..],
+        ),
+        (
+            "zero-width bool0",
+            "data Bad { flag: bool0; } machine main() {}",
+            &["bool0"][..],
+        ),
+        (
+            "zero-width bool<0>",
+            "data Bad { flag: bool<0>; } machine main() {}",
+            &["InvalidConstructorApplication"][..],
+        ),
+        (
+            "zero-width parametric bool<W> with W=0",
+            "machine make<const W: u64>() -> bool<W> requires W > 0u64 { true } machine main() { let _: bool8 = make::<0u64>() as bool8; }",
+            &[][..],
+        ),
+    ] {
+        let (output, report) = program::invoke(source, &["--check"]);
+        assert!(
+            !output.status.success(),
+            "expected `--check` refusal for {label}, got success:\n{report}"
+        );
+        for fragment in expected_context_fragments {
+            assert!(
+                report.contains(fragment),
+                "expected diagnostic for {label} to contain `{fragment}`, got:\n{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sized_booleans_and_zero_sized_data_succeed_across_generic_nested_and_packed_layouts() {
+    let source = r"
+data Empty [copy] {}
+data Boxed<T [copy]> [copy] { value: T; }
+data Inner<T [copy]> [copy] { value: T; }
+data Outer<T [copy]> [copy] { inner: Inner<T>; }
+data Maybe<T [copy]> [copy] {
+    case Some(value: T);
+    case None;
+}
+data ArrayBox<T [copy]> [copy] { items: [T; 2]; }
+
+machine measure<T>() -> u64 {
+    size_of::<T>()
+}
+
+machine main() crashes? Trap {
+    // Zero-sized data has a concrete layout (size 0, align 1), distinct from unsized `bool`.
+    let empty_size: u64 = size_of::<Empty>();
+    let empty_align: u64 = align_of::<Empty>();
+    let empty_generic: u64 = measure::<Empty>();
+    let _: Boxed<Empty> = Boxed { value: Empty {} };
+
+    // Sized `bool8` in generic, nested generic, variant, and array-box storage.
+    let boxed: Boxed<bool8> = Boxed { value: true };
+    let outer: Outer<bool8> = Outer { inner: Inner { value: true } };
+    let maybe: Maybe<bool8> = Maybe::Some { value: true };
+    let arr_box: ArrayBox<bool8> = ArrayBox { items: [true, false] };
+    let maybe_ok: bool = match maybe {
+        Maybe::Some { value } -> value as bool,
+        Maybe::None -> false,
+    };
+    let bool8_size: u64 = measure::<bool8>();
+    let bool8_align: u64 = align_of::<bool8>();
+    let byte_value: u8 = $(@boxed.value as @u8);
+
+    // Internal local mutable `bool` and internal calls remain valid without leaking a storage width.
+    mutable running: bool = false;
+    running = outer.inner.value as bool;
+
+    match empty_size == 0u64
+        && empty_align == 1u64
+        && empty_generic == 0u64
+        && bool8_size == 1u64
+        && bool8_align == 1u64
+        && byte_value == 1u8
+        && maybe_ok
+        && arr_box.items[0]
+        && !arr_box.items[1]
+        && running
+    {
+        true -> {},
+        false -> { crash Trap; },
+    };
+}
+";
+    program::assert_silent_return(source);
+}
+
+#[test]
+fn foreign_abi_exports_and_imports_reject_unsized_bool_and_accept_bool8() {
+    let target_name = target::TargetProfile::host().target_name();
+    let export_locator = |symbol: &str| match target::TargetProfile::host() {
+        target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => {
+            format!("|native|::ForeignExport::PeByName {{ export: \"{symbol}\", section: \"\" }}")
+        }
+        target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64 => format!(
+            "|native|::ForeignExport::MachOSymbol {{ symbol: \"_{symbol}\", section: \"\" }}"
+        ),
+        _ => format!(
+            "|native|::ForeignExport::ElfVersioned {{ symbol: \"{symbol}\", version: \"\", section: \"\" }}"
+        ),
+    };
+    let import_locator = |symbol: &str| match target::TargetProfile::host() {
+        target::TargetProfile::WindowsX64 | target::TargetProfile::WindowsArm64 => format!(
+            "|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::PeByName {{ library: \"kernel32.dll\", export: \"{symbol}\" }} }}"
+        ),
+        target::TargetProfile::MacosArm64 | target::TargetProfile::MacosX64 => format!(
+            "|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::MachODylibSymbol {{ install_name: \"/usr/lib/libSystem.B.dylib\", symbol: \"_{symbol}\" }} }}"
+        ),
+        _ => format!(
+            "|native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{ object: \"libc.so.6\", symbol: \"{symbol}\", version: \"GLIBC_2.2.5\" }} }}"
+        ),
+    };
+
+    // 1. Foreign export (`Build::export_native`) refuses unsized `bool` parameter and return.
+    for (label, main_source, symbol) in [
+        (
+            "export-param-bool",
+            "public machine take_flag(flag: bool) -> u8 reaches none { transition flag { true -> 1u8, false -> 0u8 } }",
+            "take_flag",
+        ),
+        (
+            "export-return-bool",
+            "public machine give_flag(value: u32) -> bool reaches none { value > 0u32 }",
+            "give_flag",
+        ),
+    ] {
+        let build_source = format!(
+            "use {{omega}}/language/core/process/external_binding.omg as native;\nuse main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::SharedLibrary {{ name: \"probe\" }};\n    Build::export_native::<|app|::{symbol}>(builder, {target_name}, {});\n}}\n",
+            export_locator(symbol)
+        );
+        let scratch = program::project::stage(
+            &format!("unsized-bool-foreign-{label}"),
+            &[("main.omg", main_source), ("build.omg", &build_source)],
+        );
+        let out_dir = scratch.path().join("out");
+        let output = program::project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target_name,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        let (succeeded, report) = program::project::status(&output);
+        assert!(
+            !succeeded,
+            "expected foreign export refusal for {label}, got success:\n{report}"
+        );
+        assert!(
+            report.contains("bool8"),
+            "expected foreign export diagnostic for {label} to suggest `bool8`, got:\n{report}"
+        );
+    }
+
+    // 2. Foreign import (`Build::bind_native`) refuses unsized `bool` parameter and return.
+    for (label, main_source, member) in [
+        (
+            "import-param-bool",
+            "public boundary trait Host { machine take_flag(flag: bool) -> u8 reaches none; }\npublic machine main() reaches Host { let _: u8 = Host::take_flag(true); }",
+            "take_flag",
+        ),
+        (
+            "import-return-bool",
+            "public boundary trait Host { machine give_flag() -> bool reaches none; }\npublic machine main() reaches Host { let _: bool = Host::give_flag(); }",
+            "give_flag",
+        ),
+    ] {
+        let build_source = format!(
+            "use {{omega}}/language/core/process/external_binding.omg as native;\nuse main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::Application {{ name: \"probe\" }};\n    Build::bind_native::<|app|::Host::{member}>(builder, {target_name}, {});\n    Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n}}\n",
+            import_locator(member)
+        );
+        let scratch = program::project::stage(
+            &format!("unsized-bool-foreign-{label}"),
+            &[("main.omg", main_source), ("build.omg", &build_source)],
+        );
+        let out_dir = scratch.path().join("out");
+        let output = program::project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target_name,
+                "--build-dir",
+                out_dir.to_str().unwrap(),
+                "build.omg",
+            ],
+        );
+        let (succeeded, report) = program::project::status(&output);
+        assert!(
+            !succeeded,
+            "expected foreign import refusal for {label}, got success:\n{report}"
+        );
+        assert!(
+            report.contains("bool8"),
+            "expected foreign import diagnostic for {label} to suggest `bool8`, got:\n{report}"
+        );
+    }
+
+    // 3. Paired positive case: `bool8` crosses both `Build::export_native` and `Build::bind_native`.
+    let export_ok_build = format!(
+        "use {{omega}}/language/core/process/external_binding.omg as native;\nuse main.omg as app;\n\nmachine build(builder: @mutable BuildPlan) {{\n    builder.product = BuildProduct::SharedLibrary {{ name: \"probe\" }};\n    Build::export_native::<|app|::invert_flag>(builder, {target_name}, {});\n}}\n",
+        export_locator("invert_flag")
+    );
+    let scratch_ok = program::project::stage(
+        "unsized-bool-foreign-export-bool8-ok",
+        &[
+            (
+                "main.omg",
+                "public machine invert_flag(flag: bool8) -> bool8 reaches none { !flag }",
+            ),
+            ("build.omg", &export_ok_build),
+        ],
+    );
+    let out_ok = scratch_ok.path().join("out");
+    let output_ok = program::project::omega(
+        scratch_ok.path(),
+        &[
+            "build",
+            "--target",
+            target_name,
+            "--build-dir",
+            out_ok.to_str().unwrap(),
+            "build.omg",
+        ],
+    );
+    let (succeeded_ok, report_ok) = program::project::status(&output_ok);
+    assert!(
+        succeeded_ok,
+        "expected `bool8` foreign export to succeed:\n{report_ok}"
+    );
+}
+
+#[test]
+fn internal_mutable_bool_and_calls_leak_no_sized_boolean_into_published_psi() {
+    let source = r"
+machine flip(flag: bool) -> bool {
+    !flag
+}
+
+machine main() crashes? Trap {
+    mutable state: bool = false;
+    state = flip(state);
+    match state {
+        true -> {},
+        false -> { crash Trap; },
+    };
+}
+";
+    program::assert_silent_return(source);
+    let scratch = program::project::stage("omega-unsized-bool-no-leak", &[("main.omg", source)]);
+    let output = program::project::omega(
+        scratch.path(),
+        &[
+            "psi",
+            "inspect",
+            "--machine",
+            "main",
+            "--target",
+            target::TargetProfile::host().target_name(),
+            "--output",
+            "program.psi",
+            "main.omg",
+        ],
+    );
+    let (succeeded, report) = program::project::status(&output);
+    assert!(succeeded, "psi inspect failed:\n{report}");
+    let bytes = std::fs::read(scratch.path().join("program.psi")).unwrap();
+    let artifact = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+    let module = artifact.semantic_module();
+
+    let entry_id = match module.entry {
+        Some(semantic_vocabulary::TargetMachineCallable::Machine(id)) => id,
+        other => panic!("expected machine entry in published Psi, got {other:?}"),
+    };
+    let mut user_machine_ids = vec![entry_id];
+    if let Some(entry_machine) = module.machine(entry_id) {
+        for block in &entry_machine.blocks {
+            for operation in &block.operations {
+                if let terminal_psi::OperationKind::Call { callee, .. } = operation.kind {
+                    user_machine_ids.push(callee);
+                }
+            }
+        }
+    }
+
+    let mut saw_unsized_param = false;
+    let mut saw_unsized_result = false;
+    for machine_id in user_machine_ids {
+        let machine = module.machine(machine_id).expect("user machine in module");
+        for parameter in &machine.parameters {
+            assert!(
+                !matches!(parameter.scalar_type, ScalarType::BooleanBits(_)),
+                "temporary/internal `bool` leaked sized BooleanBits into parameter: {:?}",
+                parameter.scalar_type
+            );
+            if parameter.scalar_type == ScalarType::UnsizedBoolean {
+                saw_unsized_param = true;
+            }
+        }
+        if let Some(result) = machine.result.scalar() {
+            assert!(
+                !matches!(result.scalar_type, ScalarType::BooleanBits(_)),
+                "temporary/internal `bool` leaked sized BooleanBits into result: {:?}",
+                result.scalar_type
+            );
+            if result.scalar_type == ScalarType::UnsizedBoolean {
+                saw_unsized_result = true;
+            }
+        }
+    }
+    assert!(
+        saw_unsized_param && saw_unsized_result,
+        "expected internal `bool` calls to remain ScalarType::UnsizedBoolean in published Psi"
+    );
 }
 
 #[test]

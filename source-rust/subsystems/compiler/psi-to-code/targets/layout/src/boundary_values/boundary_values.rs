@@ -521,7 +521,10 @@ where
                 return Err("local machine value requires an admitted boundary proxy".into());
             }
             ClosedScalarType::UnsizedBoolean => {
-                return Err("boundary Boolean requires an explicit storage width".into());
+                return Err(
+                    "boundary Boolean requires an explicit storage width; use a sized Boolean such as `bool8`"
+                        .into(),
+                );
             }
             ClosedScalarType::BooleanBits(width) => BoundaryValueRecipe::Integer {
                 byte_size: width.bytes(),

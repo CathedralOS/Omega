@@ -281,6 +281,7 @@ impl BuildTypeDeclarations {
         if !typer.typed.is_ok()
             || !typer.inferred_constants.is_empty()
             || typer.pending_data_implementations.is_some()
+            || typer.pending_generic_storage_checks.is_some()
         {
             return None;
         }
