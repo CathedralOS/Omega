@@ -336,6 +336,27 @@ impl SideTableSymbolIndex {
                 SideTableSymbolKind::BuiltinType if name == "MachineControl" => {
                     Intrinsic::MachineControl
                 }
+                SideTableSymbolKind::FixedCore
+                    if record
+                        .parent()
+                        .is_some_and(|scope| self.is_proof_foundation_module(scope)) =>
+                {
+                    match name {
+                        "Type" => Intrinsic::TypeWitness,
+                        "Strict" => Intrinsic::Strict,
+                        "Level" => Intrinsic::UniverseLevel,
+                        "Empty" => Intrinsic::ProofEmpty,
+                        "Squash" | "Box" => Intrinsic::Proposition,
+                        "Identity" => Intrinsic::Identity,
+                        "absurd" => Intrinsic::ProofAbsurd,
+                        "box" => Intrinsic::ProofBoxIntro,
+                        "unbox" => Intrinsic::ProofUnbox,
+                        "open_box" => Intrinsic::ProofOpenBox,
+                        "squash" => Intrinsic::ProofSquashIntro,
+                        "open_squash" => Intrinsic::ProofOpenSquash,
+                        _ => continue,
+                    }
+                }
                 SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore => match name {
                     "Type" => Intrinsic::TypeWitness,
                     "Int" => Intrinsic::MathematicalInteger,
@@ -579,6 +600,15 @@ impl SideTableSymbolIndex {
                 .installed
                 .as_ref()
                 .is_some_and(|prefix| prefix.layout_modules.contains(&module))
+    }
+
+    #[inline]
+    pub(crate) fn is_proof_foundation_module(&self, module: SymbolId) -> bool {
+        self.local.proof_foundation_modules.contains(&module)
+            || self
+                .installed
+                .as_ref()
+                .is_some_and(|prefix| prefix.proof_foundation_modules.contains(&module))
     }
 
     pub(crate) fn insert_build_member(

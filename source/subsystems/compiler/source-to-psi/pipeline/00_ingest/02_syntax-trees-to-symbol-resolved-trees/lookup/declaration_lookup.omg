@@ -3017,9 +3017,13 @@ public machine resolve_named_path(
                         let owner: u64 = selected.scope as u64;
                         let member: @[u8] = @spelling[position + 2..];
                         let leaf: u32 = |resolved_syntax_side_table|::lookup_name_id(@resolved.names, member);
+                        let foundation_decl: u8 = |builtin|::core_decl_from_foundation_member(member);
+                        let is_foundation_call: bool8 = foundation_decl == |builtin|::CORE_IDENTITY || foundation_decl == |builtin|::CORE_ABSURD
+                            || foundation_decl == |builtin|::CORE_BOX_INTRO || foundation_decl == |builtin|::CORE_UNBOX || foundation_decl == |builtin|::CORE_OPEN_BOX
+                            || foundation_decl == |builtin|::CORE_SQUASH_INTRO || foundation_decl == |builtin|::CORE_OPEN_SQUASH;
                         match {
-                            owner > 0 && owner <= resolved.module_is_foundation.length && |resolved_syntax_side_table|::module_is_foundation_get(resolved, owner - 1) && |builtin|::core_decl_from_foundation_member(member) == |builtin|::CORE_IDENTITY ->
-                                fixed_member(resolved, |builtin|::CORE_IDENTITY),
+                            owner > 0 && owner <= resolved.module_is_foundation.length && |resolved_syntax_side_table|::module_is_foundation_get(resolved, owner - 1) && is_foundation_call ->
+                                fixed_member(resolved, foundation_decl),
                             imported_declaration(resolved, selected, leaf, |resolved_syntax_side_table|::NS_VALUE | |resolved_syntax_side_table|::NS_TYPE) != 0 ->
                                 0,
                             _ -> {

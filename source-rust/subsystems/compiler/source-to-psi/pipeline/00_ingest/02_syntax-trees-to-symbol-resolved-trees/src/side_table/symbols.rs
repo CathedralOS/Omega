@@ -636,6 +636,8 @@ pub(super) struct DeclarationTables {
     pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
+    /// Selected modules authenticated against the installed core proof foundation.
+    pub(super) proof_foundation_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
     pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
 }

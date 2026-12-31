@@ -229,7 +229,7 @@ fn remap_free_vars(
     }
 }
 
-fn term_mentions_var(
+pub(super) fn term_mentions_var(
     arena: &mathematical_kernel::TermArena,
     root: TermHandle,
     target: u32,
@@ -704,12 +704,14 @@ impl<'syntax> Reader<'_, 'syntax> {
 
     pub(super) fn named_unit_constructor(
         &mut self,
+        binders: &[Binder<'syntax>],
         expected: Option<TermHandle>,
         owner: SymbolId,
         case: usize,
     ) -> Checked<TermHandle> {
         let sum = if let Some(ty) = expected {
-            self.applied_sum(ty).ok_or_else(|| {
+            let normalized = self.whnf_in_context(binders, ty).unwrap_or(ty);
+            self.applied_sum(normalized).ok_or_else(|| {
                 Unserved::Expression("sum needs its declared generic inductive family")
                     .at_machine(self.entry)
             })?
@@ -765,11 +767,12 @@ impl<'syntax> Reader<'_, 'syntax> {
             Unserved::Expression("a sum value needs a case").at_machine(self.entry)
         })?;
         let (ty, sum) = if let Some(ty) = expected {
-            let sum = self.applied_sum(ty).ok_or_else(|| {
+            let normalized = self.whnf_in_context(binders, ty).unwrap_or(ty);
+            let sum = self.applied_sum(normalized).ok_or_else(|| {
                 Unserved::Expression("sum needs its declared generic inductive family")
                     .at_machine(self.entry)
             })?;
-            (ty, sum)
+            (normalized, sum)
         } else {
             self.plain_sum(owner).ok_or_else(|| {
                 Unserved::Expression("constructor needs its expected mathematical type")
@@ -829,7 +832,7 @@ impl<'syntax> Reader<'_, 'syntax> {
             .apply_arguments(constructor, &arguments))
     }
 
-    fn open_strict_result(
+    pub(super) fn open_strict_result(
         &mut self,
         ty: TermHandle,
         boxed: TermHandle,
@@ -1355,17 +1358,6 @@ impl<'syntax> Reader<'_, 'syntax> {
             Unserved::Expression("mathematical match needs the type of its subject")
                 .at_machine(self.entry)
         })?;
-        if matches!(self.signature.arena.get(subject_ty), Term::Empty) {
-            if !expressions.match_arms(matched.arms).is_empty() {
-                return Err(
-                    Unserved::Expression("empty match cannot have arms").at_machine(self.entry)
-                );
-            }
-            return Ok(self.signature.arena.insert(Term::EmptyElim {
-                ty: result,
-                scrutinee: subject,
-            }));
-        }
         let result_sort = mathematical_kernel::infer_sort(
             &mut self.signature.arena,
             &kernel_context,
