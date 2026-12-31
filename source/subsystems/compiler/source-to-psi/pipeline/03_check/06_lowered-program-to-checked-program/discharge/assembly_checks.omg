@@ -174,12 +174,106 @@ machine tighten_scalar_from_prop(
         false ->
             match {
                 lk.node.kind == |sa|::PROP_NODE_CONJUNCTION -> walk_conj_l1(arena, lk.node, param_val_id, param_place_id, carrier, cur, 0u32),
-                lk.node.kind == |sa|::PROP_NODE_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_THAN ->
-                    tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
+                is_scalar_or_math_rel(lk.node.kind) ->
+                    tighten_from_prop_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
                 _ -> cur
             }
     };
     outcome
+
+    machine is_scalar_or_math_rel(
+        kind: u8
+    ) -> bool8
+        reaches none
+    {
+        kind == |sa|::PROP_NODE_EQUAL || kind == |sa|::PROP_NODE_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_LESS_THAN || kind == |sa|::PROP_NODE_MATH_EQUAL
+            || kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_THAN
+    }
+
+    machine unwrap_math_scalar(
+        arena: @|sa|::SymbolicPropArena,
+        math_id: u32
+    ) -> u32
+        reaches none
+    {
+        let math_lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+        transition math_lookup.found && math_lookup.node.kind == |st|::MATH_KIND_EMBED {
+            true -> math_lookup.node.a,
+            false -> |sa|::SYMBOLIC_NONE
+        }
+    }
+
+    machine is_math_unsigned_lit(
+        arena: @|sa|::SymbolicPropArena,
+        math_id: u32
+    ) -> bool8
+        reaches none
+    {
+        let math_lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+        transition {
+            !math_lookup.found -> false,
+            math_lookup.node.kind == |st|::MATH_KIND_LITERAL && math_lookup.node.flags == |sa|::MATH_LIT_INLINE && math_lookup.node.sign_flag == 0u8 -> true,
+            math_lookup.node.kind == |st|::MATH_KIND_EMBED -> is_unsigned_lit(arena, math_lookup.node.a),
+            _ -> false
+        }
+    }
+
+    machine read_math_unsigned_lit(
+        arena: @|sa|::SymbolicPropArena,
+        math_id: u32
+    ) -> u64
+        reaches none
+    {
+        let math_lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+        transition {
+            !math_lookup.found -> 0u64,
+            math_lookup.node.kind == |st|::MATH_KIND_LITERAL && math_lookup.node.flags == |sa|::MATH_LIT_INLINE && math_lookup.node.sign_flag == 0u8 ->
+                (math_lookup.node.a as u64) | ((math_lookup.node.b as u64) << 32u64),
+            math_lookup.node.kind == |st|::MATH_KIND_EMBED -> read_unsigned_lit(arena, math_lookup.node.a),
+            _ -> 0u64
+        }
+    }
+
+    machine tighten_from_prop_rel(
+        arena: @|sa|::SymbolicPropArena,
+        kind: u8,
+        lhs: u32,
+        rhs: u32,
+        param_val_id: u32,
+        param_place_id: u32,
+        carrier: u32,
+        cur: |scalar|::Value
+    ) -> |scalar|::Value
+        reaches none
+    {
+        let is_math: bool8 = kind == |sa|::PROP_NODE_MATH_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+        let res: |scalar|::Value = match !is_math {
+            true -> tighten_from_rel(arena, kind, lhs, rhs, param_val_id, param_place_id, carrier, cur),
+            false -> {
+                let norm_kind: u8 = match {
+                    kind == |sa|::PROP_NODE_MATH_EQUAL -> |sa|::PROP_NODE_EQUAL,
+                    kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> |sa|::PROP_NODE_LESS_OR_EQUAL,
+                    kind == |sa|::PROP_NODE_MATH_LESS_THAN -> |sa|::PROP_NODE_LESS_THAN,
+                    _ -> 0u8
+                };
+                let left_scalar: u32 = unwrap_math_scalar(arena, lhs);
+                let right_scalar: u32 = unwrap_math_scalar(arena, rhs);
+                let left_is_param: bool8 = left_scalar != |sa|::SYMBOLIC_NONE && is_param_term(arena, left_scalar, param_val_id, param_place_id);
+                let right_is_param: bool8 = right_scalar != |sa|::SYMBOLIC_NONE && is_param_term(arena, right_scalar, param_val_id, param_place_id);
+                match {
+                    norm_kind == 0u8 -> cur,
+                    left_is_param && is_math_unsigned_lit(arena, rhs) ->
+                        tighten_param_against_const(carrier, cur, norm_kind, true, read_math_unsigned_lit(arena, rhs)),
+                    right_is_param && is_math_unsigned_lit(arena, lhs) ->
+                        tighten_param_against_const(carrier, cur, norm_kind, false, read_math_unsigned_lit(arena, lhs)),
+                    left_scalar != |sa|::SYMBOLIC_NONE && right_scalar != |sa|::SYMBOLIC_NONE ->
+                        tighten_from_rel(arena, norm_kind, left_scalar, right_scalar, param_val_id, param_place_id, carrier, cur),
+                    _ -> cur
+                }
+            }
+        };
+        res
+    }
 
     machine tighten_leaf_prop(
         arena: @|sa|::SymbolicPropArena,
@@ -192,8 +286,8 @@ machine tighten_scalar_from_prop(
         reaches none
     {
         let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
-        let res: |scalar|::Value = match lk.found && (lk.node.kind == |sa|::PROP_NODE_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_THAN) {
-            true -> tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
+        let res: |scalar|::Value = match lk.found && is_scalar_or_math_rel(lk.node.kind) {
+            true -> tighten_from_prop_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
             false -> cur
         };
         res
@@ -250,8 +344,8 @@ machine tighten_scalar_from_prop(
                         match {
                             !sub.found -> cur,
                             sub.node.kind == |sa|::PROP_NODE_CONJUNCTION -> walk_conj_l2(arena, sub.node, param_val_id, param_place_id, carrier, cur, 0u32),
-                            sub.node.kind == |sa|::PROP_NODE_EQUAL || sub.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || sub.node.kind == |sa|::PROP_NODE_LESS_THAN ->
-                                tighten_from_rel(arena, sub.node.kind, sub.node.a, sub.node.b, param_val_id, param_place_id, carrier, cur),
+                            is_scalar_or_math_rel(sub.node.kind) ->
+                                tighten_from_prop_rel(arena, sub.node.kind, sub.node.a, sub.node.b, param_val_id, param_place_id, carrier, cur),
                             _ -> cur
                         }
                     }
@@ -295,8 +389,19 @@ machine tighten_scalar_from_prop(
         reaches none
     {
         let sk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
-        sk.found && ((sk.node.kind == |st|::SCALAR_KIND_VALUE && sk.node.a == param_val_id) || (param_place_id != 0u32 && sk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ
-            && sk.node.a == param_place_id && sk.node.b == 0u32))
+        let res: bool8 = match !sk.found {
+            true -> false,
+            false ->
+                match {
+                    sk.node.kind == |st|::SCALAR_KIND_VALUE && sk.node.a == param_val_id -> true,
+                    param_place_id != 0u32 && (sk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ || sk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD) -> {
+                        let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, sk.node.a);
+                        cold_lookup.found && cold_lookup.row.span_len == 0u32 && cold_lookup.row.primary_id == (param_place_id as u64)
+                    },
+                    _ -> false
+                }
+        };
+        res
     }
 
     machine tighten_from_bitmask_eq(
@@ -355,6 +460,35 @@ machine tighten_scalar_from_prop(
         res
     }
 
+    machine tighten_param_against_const(
+        carrier: u32,
+        cur: |scalar|::Value,
+        kind: u8,
+        param_on_left: bool8,
+        constant_value: u64
+    ) -> |scalar|::Value
+        reaches none
+    {
+        let res: |scalar|::Value = match param_on_left {
+            true ->
+                match {
+                    kind == |sa|::PROP_NODE_EQUAL -> apply_interval(carrier, cur, constant_value, constant_value),
+                    kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> apply_interval(carrier, cur, cur.minimum, constant_value),
+                    kind == |sa|::PROP_NODE_LESS_THAN && constant_value > 0u64 -> apply_interval(carrier, cur, cur.minimum, constant_value - 1u64),
+                    _ -> cur
+                },
+            false ->
+                match {
+                    kind == |sa|::PROP_NODE_EQUAL -> apply_interval(carrier, cur, constant_value, constant_value),
+                    kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> apply_interval(carrier, cur, constant_value, cur.maximum),
+                    kind == |sa|::PROP_NODE_LESS_THAN && constant_value < 18446744073709551615u64 ->
+                        apply_interval(carrier, cur, constant_value + 1u64, cur.maximum),
+                    _ -> cur
+                }
+        };
+        res
+    }
+
     machine tighten_from_rel(
         arena: @|sa|::SymbolicPropArena,
         kind: u8,
@@ -372,24 +506,8 @@ machine tighten_scalar_from_prop(
         let l_lit: bool8 = is_unsigned_lit(arena, lhs);
         let r_lit: bool8 = is_unsigned_lit(arena, rhs);
         let res: |scalar|::Value = match {
-            l_param && r_lit -> {
-                let k: u64 = read_unsigned_lit(arena, rhs);
-                match {
-                    kind == |sa|::PROP_NODE_EQUAL -> apply_interval(carrier, cur, k, k),
-                    kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> apply_interval(carrier, cur, cur.minimum, k),
-                    kind == |sa|::PROP_NODE_LESS_THAN && k > 0u64 -> apply_interval(carrier, cur, cur.minimum, k - 1u64),
-                    _ -> cur
-                }
-            },
-            r_param && l_lit -> {
-                let k: u64 = read_unsigned_lit(arena, lhs);
-                match {
-                    kind == |sa|::PROP_NODE_EQUAL -> apply_interval(carrier, cur, k, k),
-                    kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> apply_interval(carrier, cur, k, cur.maximum),
-                    kind == |sa|::PROP_NODE_LESS_THAN && k < 18446744073709551615u64 -> apply_interval(carrier, cur, k + 1u64, cur.maximum),
-                    _ -> cur
-                }
-            },
+            l_param && r_lit -> tighten_param_against_const(carrier, cur, kind, true, read_unsigned_lit(arena, rhs)),
+            r_param && l_lit -> tighten_param_against_const(carrier, cur, kind, false, read_unsigned_lit(arena, lhs)),
             kind == |sa|::PROP_NODE_EQUAL -> {
                 let after_l: |scalar|::Value = tighten_from_bitmask_eq(arena, lhs, rhs, param_val_id, param_place_id, cur);
                 tighten_from_bitmask_eq(arena, rhs, lhs, param_val_id, param_place_id, after_l)
