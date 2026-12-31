@@ -30,12 +30,14 @@ impl TerminalExecution<'_> {
         place: PlaceId,
     ) -> Result<(MutableByteSequenceStorage, u64), TerminalInterpretError> {
         let types = self.structural_types();
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let result = machine
             .structural_place(place)
             .and_then(|declaration| declaration.kind.as_operation_result());
-        let owned_type = machine
-            .structural_parameter(place)
+        let owned_type = body
+            .structural_parameter(machine, place)
             .filter(|parameter| parameter.access == StructuralAccess::Owned)
             .map(|parameter| parameter.structural_type)
             .or_else(|| result.map(|(_, structural_type)| structural_type));
@@ -48,7 +50,7 @@ impl TerminalExecution<'_> {
         }
         let (structural_type, qualifications, projected_qualifications) =
             if let Some((producer, structural_type)) = result {
-                let operation = machine.operation(producer).ok_or(malformed())?;
+                let operation = body.operation_by_id(producer).ok_or(malformed())?;
                 let result = operation.result.structural().ok_or(malformed())?;
                 if result_access(types, result) != Some(StructuralAccess::MutableBorrow)
                     || result.place != place
@@ -64,11 +66,13 @@ impl TerminalExecution<'_> {
                 }
                 (
                     structural_type,
-                    &result.qualifications,
-                    &result.projected_qualifications,
+                    result.qualifications.clone(),
+                    result.projected_qualifications.clone(),
                 )
             } else {
-                let parameter = machine.structural_parameter(place).ok_or(malformed())?;
+                let parameter = body
+                    .structural_parameter(machine, place)
+                    .ok_or(malformed())?;
                 if parameter.access != StructuralAccess::MutableBorrow
                     || (parameter.multiplicity != StructuralMultiplicity::Unrestricted
                         && !view_descriptor_parameter(parameter, types))
@@ -77,8 +81,8 @@ impl TerminalExecution<'_> {
                 }
                 (
                     parameter.structural_type,
-                    &parameter.qualifications,
-                    &parameter.projected_qualifications,
+                    parameter.qualifications.clone(),
+                    parameter.projected_qualifications.clone(),
                 )
             };
         let declaration = types.get(&structural_type);
@@ -87,7 +91,7 @@ impl TerminalExecution<'_> {
         if terminal_semantics::byte_qualification_predicates_in(
             self.program.catalogs.types.structural_domains.iter(),
             structural_type,
-            qualifications,
+            &qualifications,
         )
         .is_none()
             || !projected_qualifications.is_empty()
@@ -160,23 +164,25 @@ impl TerminalExecution<'_> {
         &self,
         place: PlaceId,
     ) -> Result<(MutableByteSequenceStorage, u64), TerminalInterpretError> {
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let (structural_type, qualifications, projected_qualifications, multiplicity) =
-            if let Some(parameter) = machine.structural_parameter(place) {
+            if let Some(parameter) = body.structural_parameter(machine, place) {
                 if parameter.access != StructuralAccess::Owned {
                     return Err(malformed());
                 }
                 (
                     parameter.structural_type,
-                    &parameter.qualifications,
-                    &parameter.projected_qualifications,
+                    parameter.qualifications.clone(),
+                    parameter.projected_qualifications.clone(),
                     parameter.multiplicity,
                 )
             } else {
                 let declaration = machine.structural_place(place).ok_or(malformed())?;
                 let (producer, structural_type) =
                     declaration.kind.as_operation_result().ok_or(malformed())?;
-                let operation = machine.operation(producer).ok_or(malformed())?;
+                let operation = body.operation_by_id(producer).ok_or(malformed())?;
                 let result = operation.result.structural().ok_or(malformed())?;
                 if !matches!(
                     operation.kind,
@@ -190,8 +196,8 @@ impl TerminalExecution<'_> {
                 }
                 (
                     structural_type,
-                    &result.qualifications,
-                    &result.projected_qualifications,
+                    result.qualifications.clone(),
+                    result.projected_qualifications.clone(),
                     result.multiplicity,
                 )
             };
@@ -199,14 +205,14 @@ impl TerminalExecution<'_> {
         if multiplicity != StructuralMultiplicity::Unrestricted
             || !projected_qualifications.is_empty()
             || value.structural_type != structural_type
-            || &value.qualifications != qualifications
+            || value.qualifications.as_slice() != qualifications.as_slice()
             || !value.path.is_empty()
             || crate::engine::custody::place_is_claimed(&self.live_claims, place)
             || self.live_affine_discard_at(place).is_some()
             || terminal_semantics::byte_qualification_predicates_in(
                 self.program.catalogs.types.structural_domains.iter(),
                 structural_type,
-                qualifications,
+                &qualifications,
             )
             .is_none()
         {

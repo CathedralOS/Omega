@@ -160,32 +160,31 @@ pub(super) fn program_structural_type_is_claim_free(
 }
 
 #[inline]
-fn machine_or_block_structural_parameter(
-    machine: &terminal_psi::TerminalMachine,
+fn machine_or_block_structural_parameter<'a>(
+    machine: &'a terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'a>,
     has_block_structural_params: bool,
     place: PlaceId,
-) -> Option<&terminal_psi::StructuralParameterDeclaration> {
-    machine.structural_parameter(place).or_else(|| {
-        if !has_block_structural_params {
-            return None;
-        }
-        machine
-            .blocks
+) -> Option<&'a terminal_psi::StructuralParameterDeclaration> {
+    if !has_block_structural_params {
+        return machine
+            .structural_parameters
             .iter()
-            .flat_map(|block| block.structural_parameters.iter())
-            .find(|parameter| parameter.place == place)
-    })
+            .find(|parameter| parameter.place == place);
+    }
+    body.structural_parameter(machine, place)
 }
 
 pub(super) fn can_fast_borrow_descriptor(
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     has_block_structural_params: bool,
     place: PlaceId,
     expected_type: StructuralTypeId,
     requested: StructuralAccess,
 ) -> bool {
     if let Some(parameter) =
-        machine_or_block_structural_parameter(machine, has_block_structural_params, place)
+        machine_or_block_structural_parameter(machine, body, has_block_structural_params, place)
     {
         if parameter.structural_type != expected_type {
             return false;
@@ -204,10 +203,15 @@ pub(super) fn can_fast_borrow_descriptor(
         .structural_place(place)
         .is_some_and(|declared| match declared.kind {
             semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. } => true,
-            semantic_vocabulary::StructuralPlaceKind::OperationResult { producer, .. } => machine
-                .operation(producer)
-                .and_then(|operation| operation.result.structural())
-                .is_some_and(|result| result.multiplicity == StructuralMultiplicity::Unrestricted),
+            semantic_vocabulary::StructuralPlaceKind::OperationResult { producer, .. } => body
+                .operation_by_id(producer)
+                .and_then(|operation| {
+                    operation
+                        .result
+                        .structural()
+                        .map(|result| result.multiplicity)
+                })
+                .is_some_and(|multiplicity| multiplicity == StructuralMultiplicity::Unrestricted),
             semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
             | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
             | semantic_vocabulary::StructuralPlaceKind::Result
@@ -439,10 +443,10 @@ impl CompiledProgram {
         &self,
         machine_id: MachineId,
         block_id: BlockId,
-        machine: &terminal_psi::TerminalMachine,
+        body: crate::embedding::program::body_view::MachineBodyView<'_>,
     ) -> Option<(&CompiledMachine, &CompiledBlock)> {
         let compiled_machine = self.compiled_machine_if_ready(machine_id)?;
-        let block_idx = compiled_machine.block_index(machine, block_id)?;
+        let block_idx = compiled_machine.block_index(body, block_id)?;
         let compiled_block = compiled_machine.blocks.get(block_idx)?;
         Some((compiled_machine, compiled_block))
     }
@@ -648,23 +652,30 @@ impl CompiledProgram {
     ) -> CompiledMachine {
         let module = &*program.catalogs;
         let machine = &module.machines[machine_index];
+        let body =
+            crate::embedding::program::body_view::machine_body_in_module(module, machine_index)
+                .expect("admitted machine has body");
+        let block_count = body.block_count();
         let types = program.structural_types();
         let mut needs_package_sites = false;
-        let block_slots = BlockSlots::new(machine);
+        let block_slots = BlockSlots::new(body);
         let find_block_index = |id| block_slots.lookup(id);
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
         let mut pools = CompiledMachinePoolsBuilder::new();
         let mut has_primitive_locals = false;
         let mut primitive_local_places_vec: Vec<PlaceId> = Vec::new();
-        let mut plans = Vec::with_capacity(machine.blocks.len());
+        let mut plans = Vec::with_capacity(block_count);
         let mut all_op_places = Vec::new();
         let mut has_block_structural_params = false;
-        for block in &machine.blocks {
+        for block_index in 0..block_count {
+            let block_fields = body
+                .block_fields(block_index)
+                .expect("block index within body");
             let parameter_start =
                 u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
             let mut all_dense = true;
-            for parameter in &block.parameters {
+            for parameter in block_fields.parameters {
                 if let Some(slot) = ScalarSlots::dense_index(parameter.id) {
                     let _ = pools.param_slots.push((slot, parameter.scalar_type));
                 } else {
@@ -684,7 +695,11 @@ impl CompiledProgram {
             };
             let op_places_start = all_op_places.len();
             let mut primitive_local = false;
-            for op in &block.operations {
+            let op_count = body.block_operation_count(block_index);
+            for operation_index in 0..op_count {
+                let op = body
+                    .operation_at(block_index, operation_index)
+                    .expect("operation index within block");
                 needs_package_sites = needs_package_sites
                     || matches!(
                         &op.kind,
@@ -713,7 +728,7 @@ impl CompiledProgram {
                     }
                 }
             }
-            has_block_structural_params |= !block.structural_parameters.is_empty();
+            has_block_structural_params |= !block_fields.structural_parameters.is_empty();
             plans.push(BlockPlan {
                 scalar_parameters: all_dense.then_some(scalar_parameters),
                 operation_places: op_places_start..all_op_places.len(),
@@ -729,86 +744,38 @@ impl CompiledProgram {
 
         // Without structural values there is nothing to retire. A single
         // returning block also has no incoming edge, even with locals.
-        if (has_block_structural_params || !all_op_places.is_empty())
-            && !matches!(&machine.blocks[..], [block] if matches!(block.terminator,
-                Terminator::Return { .. } | Terminator::ReturnUnit { .. } | Terminator::ReturnStructural { .. }))
-        {
-            let block_count = machine.blocks.len();
+        let single_returning_block = block_count == 1
+            && matches!(
+                body.terminator_tag_at(0),
+                Some(
+                    terminal_psi::machines::body_slab::TermTag::Return
+                        | terminal_psi::machines::body_slab::TermTag::ReturnUnit
+                        | terminal_psi::machines::body_slab::TermTag::ReturnStructural
+                )
+            );
+        if (has_block_structural_params || !all_op_places.is_empty()) && !single_returning_block {
             let mut pred_offsets = vec![0u32; block_count + 1];
-            for block in &machine.blocks {
-                match &block.terminator {
-                    Terminator::Jump { target, .. } => {
-                        if let Some(target_idx) = find_block_index(*target) {
-                            pred_offsets[target_idx + 1] += 1;
-                        }
+            for block_index in 0..block_count {
+                body.visit_successor_targets(block_index, |target| {
+                    if let Some(target_idx) = find_block_index(target) {
+                        pred_offsets[target_idx + 1] += 1;
                     }
-                    Terminator::Conditional {
-                        when_true,
-                        when_false,
-                        ..
-                    } => {
-                        if let Some(target_idx) = find_block_index(when_true.target) {
-                            pred_offsets[target_idx + 1] += 1;
-                        }
-                        if let Some(target_idx) = find_block_index(when_false.target) {
-                            pred_offsets[target_idx + 1] += 1;
-                        }
-                    }
-                    Terminator::StructuralCase { cases, .. } => {
-                        for case_edge in cases {
-                            if let Some(target_idx) = find_block_index(case_edge.target) {
-                                pred_offsets[target_idx + 1] += 1;
-                            }
-                        }
-                    }
-                    Terminator::EliminateEmpty { .. }
-                    | Terminator::InvokeNoNormal { .. }
-                    | Terminator::ExternalCompletion { .. }
-                    | Terminator::Return { .. }
-                    | Terminator::ReturnUnit { .. }
-                    | Terminator::ReturnStructural { .. }
-                    | Terminator::Crash { .. }
-                    | Terminator::PrivilegeExit { .. } => {}
-                }
+                });
             }
             for target_idx in 0..block_count {
                 pred_offsets[target_idx + 1] += pred_offsets[target_idx];
             }
             let total_edges = pred_offsets[block_count] as usize;
             let mut pred_slots = vec![0u32; total_edges];
-            for (source_idx, block) in machine.blocks.iter().enumerate() {
+            for source_idx in 0..block_count {
                 let source_u32 = u32::try_from(source_idx).expect("block index fits in u32");
-                let mut record_pred = |target: BlockId| {
+                body.visit_successor_targets(source_idx, |target| {
                     if let Some(target_idx) = find_block_index(target) {
                         let write_idx = pred_offsets[target_idx] as usize;
                         pred_slots[write_idx] = source_u32;
                         pred_offsets[target_idx] = (write_idx + 1) as u32;
                     }
-                };
-                match &block.terminator {
-                    Terminator::Jump { target, .. } => record_pred(*target),
-                    Terminator::Conditional {
-                        when_true,
-                        when_false,
-                        ..
-                    } => {
-                        record_pred(when_true.target);
-                        record_pred(when_false.target);
-                    }
-                    Terminator::StructuralCase { cases, .. } => {
-                        for case_edge in cases {
-                            record_pred(case_edge.target);
-                        }
-                    }
-                    Terminator::EliminateEmpty { .. }
-                    | Terminator::InvokeNoNormal { .. }
-                    | Terminator::ExternalCompletion { .. }
-                    | Terminator::Return { .. }
-                    | Terminator::ReturnUnit { .. }
-                    | Terminator::ReturnStructural { .. }
-                    | Terminator::Crash { .. }
-                    | Terminator::PrivilegeExit { .. } => {}
-                }
+                });
             }
             pred_offsets.copy_within(0..block_count, 1);
             pred_offsets[0] = 0;
@@ -854,7 +821,9 @@ impl CompiledProgram {
             let mut structural_mask = vec![0u64; words_per_row];
             for (index, plan) in plans.iter().enumerate() {
                 if !plan.operation_places.is_empty()
-                    || !machine.blocks[index].structural_parameters.is_empty()
+                    || body
+                        .block_fields(index)
+                        .is_some_and(|fields| !fields.structural_parameters.is_empty())
                 {
                     structural_mask[index >> 6] |= 1u64 << (index & 63);
                 }
@@ -863,15 +832,12 @@ impl CompiledProgram {
                 let row_offset = to_idx * words_per_row;
                 (can_reach[row_offset + (from_idx >> 6)] & (1u64 << (from_idx & 63))) != 0
             };
-            let dominators =
-                (block_count > 1).then(|| terminal_semantics::control_graph::dominators(machine));
+            let dominators = (block_count > 1).then(|| body.dominators(machine.entry));
             let dom_positions: Vec<Option<usize>> = dominators
                 .as_ref()
                 .map(|tree| {
-                    machine
-                        .blocks
-                        .iter()
-                        .map(|block| tree.position_of(block.id))
+                    (0..block_count)
+                        .map(|block_index| tree.position_of_slot(block_index))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -917,12 +883,14 @@ impl CompiledProgram {
                             let bit = bits.trailing_zeros() as usize;
                             bits &= bits - 1;
                             let other_idx = (word << 6) + bit;
-                            retire.extend(
-                                machine.blocks[other_idx]
-                                    .structural_parameters
-                                    .iter()
-                                    .map(|parameter| parameter.place),
-                            );
+                            if let Some(other_fields) = body.block_fields(other_idx) {
+                                retire.extend(
+                                    other_fields
+                                        .structural_parameters
+                                        .iter()
+                                        .map(|parameter| parameter.place),
+                                );
+                            }
                             let plan = &plans[other_idx];
                             retire.extend_from_slice(&all_op_places[plan.operation_places.clone()]);
                             retire_primitive_local |= plan.has_primitive_local;
@@ -983,14 +951,22 @@ impl CompiledProgram {
             ),
             TerminalMachineResult::Unit | TerminalMachineResult::Scalar(_) => false,
         };
-        let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
-        for (block_index, block) in machine.blocks.iter().enumerate() {
+        let mut compiled_blocks = Vec::with_capacity(block_count);
+        for block_index in 0..block_count {
+            let block_fields = body
+                .block_fields(block_index)
+                .expect("block index within body");
             let ops_start = u32::try_from(pools.ops.len()).expect("VM ops index fits in u32");
             let mut straight_line_op_units = Some(0u64);
-            for op in &block.operations {
+            let op_count = body.block_operation_count(block_index);
+            for operation_index in 0..op_count {
+                let op = body
+                    .operation_at(block_index, operation_index)
+                    .expect("operation index within block");
                 let compiled_op = compile_op(
-                    op,
+                    op.as_ref(),
                     machine,
+                    body,
                     program,
                     module,
                     &types,
@@ -1021,12 +997,16 @@ impl CompiledProgram {
                 }
             };
 
-            let terminator = if block.assembly_exit.is_some() {
+            let terminator = if block_fields.assembly_exit.is_some() {
                 CompiledTerminator::Cold
             } else {
+                let block_terminator = body
+                    .terminator_at(block_index)
+                    .expect("block terminator exists");
                 compile_terminator(
-                    &block.terminator,
+                    block_terminator.as_ref(),
                     machine,
+                    body,
                     program,
                     self,
                     &qual_change_edges,
@@ -1163,6 +1143,7 @@ fn array_type(
 pub(super) fn compile_op(
     operation: &Operation,
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     program: &AdmittedTerminalProgram<'_>,
     module: &terminal_psi::TerminalModule,
     types: &crate::embedding::program::ProgramDeclarations<
@@ -1527,6 +1508,7 @@ pub(super) fn compile_op(
                         && let Some(plain_fields) = compile_plain_aggregate_fields(
                             compiled_program,
                             machine,
+                            body,
                             types,
                             live_decls.iter().map(|&field| {
                                 (
@@ -1594,6 +1576,7 @@ pub(super) fn compile_op(
                     let descriptor_kind = if decl.shape.is_borrowed_byte_carrier()
                         && can_fast_borrow_descriptor(
                             machine,
+                            body,
                             has_block_structural_params,
                             *source,
                             expected_source_type,
@@ -1603,6 +1586,7 @@ pub(super) fn compile_op(
                     } else if matches!(decl.shape, StructuralTypeShape::ElementView { .. })
                         && can_fast_borrow_descriptor(
                             machine,
+                            body,
                             has_block_structural_params,
                             *source,
                             expected_source_type,
@@ -1688,7 +1672,7 @@ pub(super) fn compile_op(
                 )
                 && let Some(expected_source_type) = machine.structural_place_type(value.place)
                 && let Some(expected_destination_type) = machine.structural_place_type(*destination)
-                && let Some(source_mult) = place_multiplicity(machine, value.place)
+                && let Some(source_mult) = place_multiplicity(machine, body, value.place)
                 && source_mult != StructuralMultiplicity::Linear
                 && package_sites.is_some_and(|sites| {
                     sites.projected_field(machine.id, operation.id).is_none()
@@ -1698,6 +1682,7 @@ pub(super) fn compile_op(
                 let Some((destination_is_affine, is_local)) =
                     machine_or_block_structural_parameter(
                         machine,
+                        body,
                         has_block_structural_params,
                         *destination,
                     )
@@ -1717,7 +1702,7 @@ pub(super) fn compile_op(
                         )
                     })
                     .or_else(|| {
-                        let (producer, _) = machine.producing_operation(*destination)?;
+                        let (producer, _) = body.producing_operation(machine, *destination)?;
                         let result = producer.result.structural()?;
                         (result.place == *destination
                             && result.multiplicity != StructuralMultiplicity::Linear
@@ -1748,7 +1733,7 @@ pub(super) fn compile_op(
                     && field.is_none()
                     && expected_destination_type == expected_source_type
                     && !returns_references
-                    && let Some((producer, _)) = machine.producing_operation(value.place)
+                    && let Some((producer, _)) = body.producing_operation(machine, value.place)
                     && !producer
                         .kind
                         .constructor_fields()
@@ -1857,6 +1842,7 @@ pub(super) fn compile_op(
                 && let Some(expected_source_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    body,
                     has_block_structural_params,
                     source.place,
                     expected_source_type,
@@ -1922,7 +1908,7 @@ pub(super) fn compile_op(
                     None
                 };
                 if let Some(kind) = kind {
-                    let owns_unrestricted = machine.producing_operation(*source).is_some_and(
+                    let owns_unrestricted = body.producing_operation(machine, *source).is_some_and(
                         |(producer, produced_type)| {
                             produced_type == expected_type
                                 && producer.result.structural().is_some_and(|result| {
@@ -1937,7 +1923,7 @@ pub(super) fn compile_op(
                         .result
                         .structural()
                         .is_some_and(|signature| !signature.reference_sources.is_empty())
-                        && machine.producing_operation(*source).is_some();
+                        && body.producing_operation(machine, *source).is_some();
                     return CompiledOp::FastReleaseDescriptor {
                         source: *source,
                         expected_type,
@@ -1961,6 +1947,7 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    body,
                     has_block_structural_params,
                     source.place,
                     expected_type,
@@ -2005,6 +1992,7 @@ pub(super) fn compile_op(
                 && let Some(expected_type) = machine.structural_place_type(source.place)
                 && can_fast_borrow_descriptor(
                     machine,
+                    body,
                     has_block_structural_params,
                     source.place,
                     expected_type,
@@ -2039,6 +2027,7 @@ pub(super) fn compile_op(
                         StructuralAccess::SharedBorrow,
                     ) && can_fast_borrow_descriptor(
                         machine,
+                        body,
                         has_block_structural_params,
                         source.place,
                         expected_type,
@@ -2067,6 +2056,7 @@ pub(super) fn compile_op(
                 && !matches!(
                     machine_or_block_structural_parameter(
                         machine,
+                        body,
                         has_block_structural_params,
                         *source,
                     ),
@@ -2101,6 +2091,7 @@ pub(super) fn compile_op(
                 && !matches!(
                     machine_or_block_structural_parameter(
                         machine,
+                        body,
                         has_block_structural_params,
                         *source,
                     ),
@@ -2141,6 +2132,7 @@ pub(super) fn compile_op(
                 && let Some(index_slot) = dense(index)
                 && let Some(param) = machine_or_block_structural_parameter(
                     machine,
+                    body,
                     has_block_structural_params,
                     *destination,
                 )
@@ -2209,6 +2201,7 @@ pub(super) fn compile_op(
                 .all(|segment| matches!(segment, StructuralPathSegment::Field(_)));
             let dest_carrier = if let Some(param) = machine_or_block_structural_parameter(
                 machine,
+                body,
                 has_block_structural_params,
                 *destination,
             ) && matches!(
@@ -2223,18 +2216,14 @@ pub(super) fn compile_op(
                     param.projected_qualifications.as_slice(),
                 ))
             } else if let Some((producer, declared_type)) =
-                machine.producing_operation(*destination)
+                body.producing_operation(machine, *destination)
                 && let Some(result) = producer.result.structural()
                 && result.place == *destination
                 && result.structural_type == declared_type
                 && result.qualifications.is_empty()
                 && result.projected_qualifications.is_empty()
             {
-                Some((
-                    result.structural_type,
-                    result.qualifications.as_slice(),
-                    result.projected_qualifications.as_slice(),
-                ))
+                Some((result.structural_type, &[][..], &[][..]))
             } else {
                 None
             };
@@ -2469,6 +2458,7 @@ pub(super) fn compile_op(
                 if let Some(plain_fields) = compile_plain_aggregate_fields(
                     compiled_program,
                     machine,
+                    body,
                     types,
                     roster,
                     fields,
@@ -2496,9 +2486,11 @@ pub(super) fn compile_op(
                 && result.qualification_establishments.is_empty()
                 && result.claims.is_empty()
                 && machine.structural_place_type(source.place) == Some(result.structural_type)
-                && place_multiplicity(machine, source.place) == Some(StructuralMultiplicity::Affine)
+                && place_multiplicity(machine, body, source.place)
+                    == Some(StructuralMultiplicity::Affine)
                 && !machine_or_block_structural_parameter(
                     machine,
+                    body,
                     has_block_structural_params,
                     source.place,
                 )
@@ -3154,13 +3146,13 @@ fn is_plain_inline_or_shared_bytes_type(
 
 fn place_multiplicity(
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     place: PlaceId,
 ) -> Option<StructuralMultiplicity> {
-    machine_or_block_structural_parameter(machine, true, place)
+    machine_or_block_structural_parameter(machine, body, true, place)
         .map(|parameter| parameter.multiplicity)
         .or_else(|| {
-            machine
-                .producing_operation(place)
+            body.producing_operation(machine, place)
                 .and_then(|(producer, _)| {
                     producer
                         .result
@@ -3272,6 +3264,7 @@ fn compile_zeroed_plan(
 fn compile_plain_aggregate_fields<'a>(
     compiled_program: &CompiledProgram,
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     types: &crate::embedding::program::ProgramDeclarations<
         '_,
         terminal_psi::StructuralTypeDeclaration,
@@ -3362,7 +3355,7 @@ fn compile_plain_aggregate_fields<'a>(
                     {
                         return None;
                     }
-                    let source_mult = place_multiplicity(machine, argument.place)?;
+                    let source_mult = place_multiplicity(machine, body, argument.place)?;
                     if source_mult == StructuralMultiplicity::Linear {
                         return None;
                     }
@@ -3406,7 +3399,7 @@ fn compile_plain_aggregate_fields<'a>(
                 {
                     return None;
                 }
-                let source_mult = place_multiplicity(machine, argument.place)?;
+                let source_mult = place_multiplicity(machine, body, argument.place)?;
                 if source_mult == StructuralMultiplicity::Linear {
                     return None;
                 }
@@ -3642,6 +3635,7 @@ fn compile_fast_edge(
     structural_arguments: &[terminal_psi::StructuralArgument],
     cleanup_actions: &[terminal_psi::TerminalAffineCleanupAction],
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     program: &AdmittedTerminalProgram<'_>,
     compiled_program: &CompiledProgram,
     qual_change_edges: &[EdgeId],
@@ -3660,7 +3654,7 @@ fn compile_fast_edge(
     let target_block = find_block_idx(target)?;
     let (retire_places, retire_has_primitive_locals) = plans[target_block].retire;
     let param_slots = plans[target_block].scalar_parameters?;
-    let target_declaration = &machine.blocks[target_block];
+    let target_declaration = body.block_fields(target_block)?;
     if arguments.len() != target_declaration.parameters.len()
         || structural_arguments.len() != target_declaration.structural_parameters.len()
     {
@@ -3677,7 +3671,7 @@ fn compile_fast_edge(
     let mut rebind_places = Vec::with_capacity(structural_arguments.len());
     for (arg, parameter) in structural_arguments
         .iter()
-        .zip(&target_declaration.structural_parameters)
+        .zip(target_declaration.structural_parameters)
     {
         let kind = classify_fast_parameter(compiled_program, parameter, types, program)?;
         if !arg.path.is_empty() || arg.access != parameter.access {
@@ -3746,6 +3740,7 @@ fn compile_fast_edge(
 fn compile_terminator(
     terminator: &Terminator,
     machine: &terminal_psi::TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
     program: &AdmittedTerminalProgram<'_>,
     compiled_program: &CompiledProgram,
     qual_change_edges: &[EdgeId],
@@ -3768,6 +3763,7 @@ fn compile_terminator(
             structural_arguments,
             cleanup_actions,
             machine,
+            body,
             program,
             compiled_program,
             qual_change_edges,

@@ -83,13 +83,15 @@ impl TerminalExecution<'_> {
                 .ok_or_else(|| {
                     malformed().in_argument_preparation("byte field has no stored descriptor type")
                 })?;
-            let machine = self.program.machine(self.current_machine)?;
-            let (declared_type, multiplicity) = machine
-                .structural_parameter(argument.place)
+            let (machine, body) = self
+                .program
+                .verified_machine_with_body(self.current_machine)?;
+            let (declared_type, multiplicity) = body
+                .structural_parameter(machine, argument.place)
                 .map(|parameter| (parameter.structural_type, parameter.multiplicity))
                 .or_else(|| {
                     let (operation, structural_type) =
-                        machine.producing_operation(argument.place)?;
+                        body.producing_operation(machine, argument.place)?;
                     let result = operation.result.structural()?;
                     (result.place == argument.place && result.structural_type == structural_type)
                         .then_some((structural_type, result.multiplicity))

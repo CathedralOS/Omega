@@ -152,10 +152,12 @@ impl TerminalExecution<'_> {
         structural_type: StructuralTypeId,
         path: &[StructuralPathSegment],
     ) -> Result<StructuralAccess, TerminalInterpretError> {
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let mut authority = StructuralAccess::Owned;
-        if let Some(parameter) = machine
-            .structural_parameter(place)
+        if let Some(parameter) = body
+            .structural_parameter(machine, place)
             .filter(|parameter| parameter.access != StructuralAccess::Owned)
         {
             if parameter.structural_type != structural_type
@@ -174,7 +176,7 @@ impl TerminalExecution<'_> {
                 return Ok(authority);
             }
         }
-        if Self::owns_unrestricted_carrier(machine, place, structural_type) {
+        if Self::owns_unrestricted_carrier(machine, body, place, structural_type) {
             return Ok(StructuralAccess::Owned);
         }
         // Only the prefix before the first Referent lives in this frame's local custody;
@@ -205,16 +207,16 @@ impl TerminalExecution<'_> {
 
     fn owns_unrestricted_carrier(
         machine: &terminal_psi::TerminalMachine,
+        body: crate::embedding::program::body_view::MachineBodyView<'_>,
         place: PlaceId,
         structural_type: StructuralTypeId,
     ) -> bool {
-        if let Some(parameter) = machine.structural_parameter(place) {
+        if let Some(parameter) = body.structural_parameter(machine, place) {
             return parameter.structural_type == structural_type
                 && parameter.multiplicity == StructuralMultiplicity::Unrestricted
                 && parameter.access == StructuralAccess::Owned;
         }
-        machine
-            .producing_operation(place)
+        body.producing_operation(machine, place)
             .is_some_and(|(operation, declared_type)| {
                 declared_type == structural_type
                     && operation.result.structural().is_some_and(|result| {
@@ -311,11 +313,18 @@ impl TerminalExecution<'_> {
                         semantic_vocabulary::StructuralPlaceKind::OperationResult {
                             producer,
                             ..
-                        } => machine
-                            .operation(producer)
-                            .and_then(|operation| operation.result.structural())
-                            .is_some_and(|result| {
-                                result.multiplicity == StructuralMultiplicity::Unrestricted
+                        } => self
+                            .program
+                            .machine_body(self.current_machine)
+                            .and_then(|body| body.operation_by_id(producer))
+                            .and_then(|operation| {
+                                operation
+                                    .result
+                                    .structural()
+                                    .map(|result| result.multiplicity)
+                            })
+                            .is_some_and(|multiplicity| {
+                                multiplicity == StructuralMultiplicity::Unrestricted
                             }),
                         semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
                         | semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
@@ -1124,47 +1133,55 @@ impl TerminalExecution<'_> {
                             .collect::<Vec<_>>(),
                     )
                 };
-            let describe_declaration = |machine: &terminal_psi::TerminalMachine, place| {
-                machine
-                    .structural_parameter(place)
-                    .map(|parameter| {
-                        (
-                            "parameter",
-                            parameter.structural_type,
-                            parameter.multiplicity,
-                            None,
-                            summarize_memberships(
-                                &parameter.qualifications,
-                                &parameter.projected_qualifications,
-                            ),
-                        )
-                    })
-                    .or_else(|| {
-                        let (operation, _) = machine.producing_operation(place)?;
-                        let result = operation.result.structural()?;
-                        Some((
-                            terminal_semantics::OperationSemanticTag::for_operation(
-                                &operation.kind,
+            let describe_declaration =
+                |machine: &terminal_psi::TerminalMachine,
+                 body: crate::embedding::program::body_view::MachineBodyView<'_>,
+                 place| {
+                    body.structural_parameter(machine, place)
+                        .map(|parameter| {
+                            (
+                                "parameter",
+                                parameter.structural_type,
+                                parameter.multiplicity,
+                                None,
+                                summarize_memberships(
+                                    &parameter.qualifications,
+                                    &parameter.projected_qualifications,
+                                ),
                             )
-                            .name(),
-                            result.structural_type,
-                            result.multiplicity,
-                            Some(operation.id),
-                            summarize_memberships(
-                                &result.qualifications,
-                                &result.projected_qualifications,
-                            ),
-                        ))
-                    })
-            };
-            let machine = self.program.machine(self.current_machine).ok();
-            let declared_source =
-                machine.and_then(|machine| describe_declaration(machine, source.place));
+                        })
+                        .or_else(|| {
+                            let (operation, _) = body.producing_operation(machine, place)?;
+                            let result = operation.result.structural()?;
+                            Some((
+                                terminal_semantics::OperationSemanticTag::for_operation(
+                                    &operation.kind,
+                                )
+                                .name(),
+                                result.structural_type,
+                                result.multiplicity,
+                                Some(operation.id),
+                                summarize_memberships(
+                                    &result.qualifications,
+                                    &result.projected_qualifications,
+                                ),
+                            ))
+                        })
+                };
+            let machine_with_body = self.program.machine_with_body(self.current_machine);
+            let declared_source = machine_with_body
+                .and_then(|(machine, body)| describe_declaration(machine, body, source.place));
             let mut whole_store_count = 0usize;
             let mut whole_stores = Vec::new();
-            if let Some(machine) = machine {
-                for block in &machine.blocks {
-                    for (ordinal, operation) in block.operations.iter().enumerate() {
+            if let Some((machine, body)) = machine_with_body {
+                for block_index in 0..body.block_count() {
+                    let Some(block_id) = body.block_id_at(block_index) else {
+                        continue;
+                    };
+                    for ordinal in 0..body.block_operation_count(block_index) {
+                        let Some(operation) = body.operation_at(block_index, ordinal) else {
+                            continue;
+                        };
                         if let terminal_psi::OperationKind::StoreStructuralField {
                             destination,
                             path,
@@ -1178,14 +1195,14 @@ impl TerminalExecution<'_> {
                             whole_store_count += 1;
                             if whole_stores.len() < 4 {
                                 whole_stores.push((
-                                    block.id,
+                                    block_id,
                                     ordinal,
                                     operation.id,
                                     value.place,
                                     value.access,
                                     value.path.len(),
                                     value.path.iter().take(4).cloned().collect::<Vec<_>>(),
-                                    describe_declaration(machine, value.place),
+                                    describe_declaration(machine, body, value.place),
                                 ));
                             }
                         }
@@ -1643,14 +1660,16 @@ impl TerminalExecution<'_> {
             })
             && self
                 .program
-                .machine(self.current_machine)?
-                .producing_operation(source)
-                .is_some_and(|(producer, ty)| {
-                    ty == owner.structural_type
-                        && producer.result.structural().is_some_and(|result| {
-                            result.place == source
-                                && result.structural_type == ty
-                                && result.multiplicity == StructuralMultiplicity::Linear
+                .machine_with_body(self.current_machine)
+                .is_some_and(|(machine, body)| {
+                    body.producing_operation(machine, source)
+                        .is_some_and(|(producer, ty)| {
+                            ty == owner.structural_type
+                                && producer.result.structural().is_some_and(|result| {
+                                    result.place == source
+                                        && result.structural_type == ty
+                                        && result.multiplicity == StructuralMultiplicity::Linear
+                                })
                         })
                 });
         enum FrontierUpdate {
@@ -1678,11 +1697,17 @@ impl TerminalExecution<'_> {
                 // A copied descriptor can end its own loan without an affine claim.
                 // Only its checked owner can authorize that unrestricted release.
                 if !owned_shared_field
-                    && !Self::owns_unrestricted_carrier(
-                        self.program.machine(self.current_machine)?,
-                        source,
-                        owner.structural_type,
-                    )
+                    && !self
+                        .program
+                        .machine_with_body(self.current_machine)
+                        .is_some_and(|(machine, body)| {
+                            Self::owns_unrestricted_carrier(
+                                machine,
+                                body,
+                                source,
+                                owner.structural_type,
+                            )
+                        })
                 {
                     return Err(TerminalInterpretError::AffineFrontierMismatch);
                 }
@@ -1703,11 +1728,17 @@ impl TerminalExecution<'_> {
                     &mut frontier,
                     &argument,
                 )? && !owned_shared_field
-                    && !Self::owns_unrestricted_carrier(
-                        self.program.machine(self.current_machine)?,
-                        source,
-                        owner.structural_type,
-                    )
+                    && !self
+                        .program
+                        .machine_with_body(self.current_machine)
+                        .is_some_and(|(machine, body)| {
+                            Self::owns_unrestricted_carrier(
+                                machine,
+                                body,
+                                source,
+                                owner.structural_type,
+                            )
+                        })
                 {
                     return Err(TerminalInterpretError::AffineFrontierMismatch);
                 }

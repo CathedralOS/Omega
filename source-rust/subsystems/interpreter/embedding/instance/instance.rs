@@ -740,11 +740,9 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         let index = caller.next_operation.checked_sub(1)?;
                         let operation = self
                             .program
-                            .module()
-                            .machine(caller.current_machine)?
-                            .block(&caller.current)?
-                            .operations
-                            .get(index)?;
+                            .program
+                            .machine_body(caller.current_machine)?
+                            .operation_at_block_id(caller.current, index)?;
                         operation.declared_invocation()?;
                         CallSite::Operation(operation.id)
                     }
@@ -793,10 +791,10 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             }
             let operation = execution
                 .program
-                .machines()
-                .get(&execution.current_machine)
-                .and_then(|machine| machine.block(&execution.current))
-                .and_then(|block| block.operations.get(execution.next_operation));
+                .machine_body(execution.current_machine)
+                .and_then(|body| {
+                    body.operation_at_block_id(execution.current, execution.next_operation)
+                });
             let Some(operation) = operation else {
                 return false;
             };

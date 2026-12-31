@@ -95,7 +95,9 @@ impl TerminalExecution<'_> {
         if !matches!(operation.result, terminal_psi::OperationResult::Unit) {
             return Err(malformed());
         }
-        let machine = self.program.verified_machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let module = &self.program.catalogs;
         let preserves = |root, whole: &[_], projected: &[_]| {
             (whole.is_empty() && projected.is_empty()
@@ -121,8 +123,8 @@ impl TerminalExecution<'_> {
                         field,
                     ))
         };
-        let access = machine
-            .structural_parameter(destination)
+        let access = body
+            .structural_parameter(machine, destination)
             .filter(|parameter| {
                 matches!(
                     parameter.access,
@@ -145,7 +147,8 @@ impl TerminalExecution<'_> {
                 else {
                     return None;
                 };
-                let result = machine.operation(producer)?.result.structural()?;
+                let producer_op = body.operation_by_id(producer)?;
+                let result = producer_op.result.structural()?;
                 (result.place == destination
                     && result.structural_type == structural_type
                     && self
@@ -613,15 +616,20 @@ impl TerminalExecution<'_> {
         };
         let retired = self.content_parent_claims(parents, derivations)?;
         let result = operation.result.structural().ok_or(malformed())?;
-        let machine = self.program.verified_machine(self.current_machine)?;
-        let source_parameter = machine.structural_parameter(source.place);
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        let source_parameter = body.structural_parameter(machine, source.place);
         let whole_multiplicity = source_parameter
             .map(|parameter| parameter.multiplicity)
             .or_else(|| {
-                machine
-                    .producing_operation(source.place)
-                    .and_then(|(producer, _)| producer.result.structural())
-                    .map(|result| result.multiplicity)
+                body.producing_operation(machine, source.place)
+                    .and_then(|(producer, _)| {
+                        producer
+                            .result
+                            .structural()
+                            .map(|result| result.multiplicity)
+                    })
             });
         if source.access != StructuralAccess::Owned
             || self.result_place_in_use(result.place)
@@ -857,7 +865,9 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         if !terminal_semantics::structural_store_value_admitted(
             machine,
             self.structural_types(),
@@ -868,14 +878,13 @@ impl TerminalExecution<'_> {
         }
         // The fresh partial home transfers all the members it has. Copy
         // permission becomes usable only after the destination is complete.
-        let partial = machine.direct_partial_initializer(self.current, self.next_operation, value);
+        let partial = body.direct_partial_initializer(self.current, self.next_operation, value);
         let copies_storage = partial.is_none()
-            && machine
-                .structural_parameter(value.place)
+            && body
+                .structural_parameter(machine, value.place)
                 .map(|parameter| parameter.multiplicity)
                 .or_else(|| {
-                    machine
-                        .producing_operation(value.place)
+                    body.producing_operation(machine, value.place)
                         .and_then(|(operation, _)| {
                             operation
                                 .result
@@ -1004,7 +1013,7 @@ impl TerminalExecution<'_> {
             && field.is_none()
             && !self.result_place_in_use(destination)
         {
-            let declared = match machine.producing_operation(destination) {
+            let declared = match body.producing_operation(machine, destination) {
                 Some((producer, _)) => producer.result.structural().map(|result| {
                     (
                         result.structural_type,
@@ -1013,14 +1022,16 @@ impl TerminalExecution<'_> {
                         matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
                     )
                 }),
-                None => machine.structural_parameter(destination).map(|parameter| {
-                    (
-                        parameter.structural_type,
-                        parameter.qualifications.clone(),
-                        parameter.multiplicity,
-                        false,
-                    )
-                }),
+                None => body
+                    .structural_parameter(machine, destination)
+                    .map(|parameter| {
+                        (
+                            parameter.structural_type,
+                            parameter.qualifications.clone(),
+                            parameter.multiplicity,
+                            false,
+                        )
+                    }),
             };
             let (structural_type, qualifications, multiplicity, reserved) =
                 declared.ok_or(malformed())?;
@@ -1039,12 +1050,14 @@ impl TerminalExecution<'_> {
                     .insert(whole_path_discard(destination, structural_type));
             }
         }
-        let machine = self.program.machine(self.current_machine)?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
         let mut identity_cursor = self.local_structural_identities.cursor();
         let reserved = self.linear_homes.get(&destination).cloned();
         let (storage, window) = if let Some(home) = &reserved {
-            let (producer, declared_type) = machine
-                .producing_operation(destination)
+            let (producer, declared_type) = body
+                .producing_operation(machine, destination)
                 .ok_or(malformed())?;
             let result = producer.result.structural().ok_or(malformed())?;
             if !matches!(producer.kind, OperationKind::EstablishStructuralLocal {})
@@ -1161,7 +1174,7 @@ impl TerminalExecution<'_> {
             &mut frontier,
         )
         .map_err(|error| failure("restored claims", error))?;
-        if let Some(constructor) = partial
+        if let Some((case, fields)) = partial.as_ref()
             && let Some(owner) = self.owned_window_projection(destination, &storage, path, &hole)?
         {
             let source = self.structural_value(value.place)?;
@@ -1173,7 +1186,7 @@ impl TerminalExecution<'_> {
                     path: owner.path.to_vec(),
                     structural_type: field_type,
                 },
-                constructor,
+                (*case, fields.as_slice()),
                 &|entry| match entry.path.strip_prefix(owner.path.as_slice()) {
                     Some(relative) => self.stored_case_at_value(source, relative),
                     None => self.stored_case_at_value(&storage, &entry.path),
@@ -1183,8 +1196,8 @@ impl TerminalExecution<'_> {
         let initializes_home = disposition == terminal_psi::StructuralStoreDisposition::Vacant
             && path.is_empty()
             && field.is_none()
-            && machine
-                .producing_operation(destination)
+            && body
+                .producing_operation(machine, destination)
                 .is_some_and(|(producer, ty)| {
                     matches!(producer.kind, OperationKind::EstablishStructuralLocal {})
                         && producer.result.structural().is_some_and(|result| {
@@ -1207,11 +1220,11 @@ impl TerminalExecution<'_> {
                 let types = self.structural_types();
                 let mut missing = false;
                 for row in &projected_required {
-                    if let Some((case, fields)) = partial
+                    if let Some((case, fields)) = partial.as_ref()
                         && terminal_psi::uninitialized_constructor_member(
                             &types.declaration(&access_value.structural_type)?.shape,
-                            case,
-                            fields,
+                            *case,
+                            fields.as_slice(),
                             &row.path,
                         )
                     {
@@ -1544,8 +1557,10 @@ impl TerminalExecution<'_> {
         field: Option<semantic_vocabulary::StructuralFieldId>,
     ) -> Result<(Vec<StructuralDomainId>, Vec<StructuralPathQualification>), TerminalInterpretError>
     {
-        let machine = self.program.verified_machine(self.current_machine)?;
-        let declared = machine.operation(operation.id).ok_or(malformed())?;
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        let declared = body.operation_by_id(operation.id).ok_or(malformed())?;
         operation_kind!(*declared => StoreStructuralField {
             destination, path: declared_path, field: declared_field, ..
         });
@@ -1553,19 +1568,19 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let (root_type, whole, projected) =
-            if let Some(parameter) = machine.structural_parameter(root) {
+            if let Some(parameter) = body.structural_parameter(machine, root) {
                 (
                     parameter.structural_type,
-                    parameter.qualifications.as_slice(),
-                    parameter.projected_qualifications.as_slice(),
+                    parameter.qualifications.clone(),
+                    parameter.projected_qualifications.clone(),
                 )
             } else {
-                let (producer, _) = machine.producing_operation(root).ok_or(malformed())?;
+                let (producer, _) = body.producing_operation(machine, root).ok_or(malformed())?;
                 let result = producer.result.structural().ok_or(malformed())?;
                 (
                     result.structural_type,
-                    result.qualifications.as_slice(),
-                    result.projected_qualifications.as_slice(),
+                    result.qualifications.clone(),
+                    result.projected_qualifications.clone(),
                 )
             };
         let mut projection = terminal_semantics::structural_window_projection(
@@ -1580,7 +1595,7 @@ impl TerminalExecution<'_> {
             .get_mut(..path.len())
             .ok_or(malformed())?
             .clone_from_slice(path);
-        StructuralPathQualification::select_restorable(whole, projected, &projection.path)
+        StructuralPathQualification::select_restorable(&whole, &projected, &projection.path)
             .ok_or(malformed())
     }
 
@@ -1593,8 +1608,11 @@ impl TerminalExecution<'_> {
         field: Option<semantic_vocabulary::StructuralFieldId>,
         required_access: StructuralAccess,
     ) -> Result<ResolvedStructuralWindow, TerminalInterpretError> {
-        let machine = self.program.verified_machine(self.current_machine)?;
-        let declared = machine.operation(operation.id).ok_or(malformed())?;
+        let body = self
+            .program
+            .machine_body(self.current_machine)
+            .ok_or(malformed())?;
+        let declared = body.operation_by_id(operation.id).ok_or(malformed())?;
         let (declared_root, declared_path, declared_field) = match &declared.kind {
             OperationKind::MoveStructuralField {
                 source,
@@ -1756,12 +1774,11 @@ impl TerminalExecution<'_> {
                 }])?
                 .pop()
                 .ok_or(malformed())?;
-            let machine = self.program.machine(self.current_machine)?;
-            let borrowed_origin = machine
-                .structural_parameters
-                .iter()
-                .chain(machine.block_structural_parameters())
-                .any(|parameter| {
+            let (machine, body) = self
+                .program
+                .verified_machine_with_body(self.current_machine)?;
+            let matches_borrowed_origin =
+                |parameter: &terminal_psi::StructuralParameterDeclaration| {
                     required_access.admits_referent(parameter.access)
                         && parameter.multiplicity != StructuralMultiplicity::Linear
                         && self
@@ -1771,23 +1788,31 @@ impl TerminalExecution<'_> {
                                 storage.opaque_identity == base.opaque_identity
                                     && base.path.starts_with(&storage.path)
                             })
-                });
+                };
+            let borrowed_origin = machine
+                .structural_parameters
+                .iter()
+                .any(matches_borrowed_origin)
+                || body
+                    .find_block_structural_parameter(matches_borrowed_origin)
+                    .is_some();
             let owned_origin = self.structural_values.iter().any(|(place, storage)| {
                 if storage.opaque_identity != base.opaque_identity
                     || !base.path.starts_with(&storage.path)
                 {
                     return false;
                 }
-                if let Some(parameter) = machine.structural_parameter(*place) {
+                if let Some(parameter) = body.structural_parameter(machine, *place) {
                     return parameter.access == StructuralAccess::Owned
                         && parameter.multiplicity != StructuralMultiplicity::Linear;
                 }
-                machine.producing_operation(*place).is_some_and(|(operation, _)| {
-                    matches!(&operation.result, terminal_psi::OperationResult::Structural(result)
-                        if result.place == *place
-                            && result.multiplicity != StructuralMultiplicity::Linear
-                            && result.claims.is_empty())
-                })
+                body.producing_operation(machine, *place)
+                    .is_some_and(|(operation, _)| {
+                        matches!(&operation.result, terminal_psi::OperationResult::Structural(result)
+                            if result.place == *place
+                                && result.multiplicity != StructuralMultiplicity::Linear
+                                && result.claims.is_empty())
+                    })
             });
             let view_origin = self.element_view_values.iter().any(|(place, view)| {
                 self.structural_values

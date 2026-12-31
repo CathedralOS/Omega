@@ -832,3 +832,632 @@ mod merged_structural_overlay_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod wave_body_slab_parity_tests {
+    use super::*;
+    use crate::boundary::effects::{
+        TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
+    };
+    use crate::boundary::results::{TerminalExecutionResult, TerminalExecutionStatus};
+    use crate::boundary::values::TerminalScalarValue;
+    use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
+    use crate::engine::execution::TerminalExecution;
+    use semantic_vocabulary::{
+        BlockId, BooleanWidth, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId,
+        ObligationId, OperationId, PlaceId, ScalarType, StructuralPlaceKind, StructuralTypeId,
+        ValueId,
+    };
+    use terminal_psi::{
+        Block, Operation, OperationKind, OperationResult, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape, SuccessorEdge, TerminalIdentityIndex, TerminalMachineResult,
+        TerminalModule, Terminator, ValueDeclaration,
+    };
+    use terminal_work::WorkMeter;
+
+    struct RejectingHandler;
+    impl TerminalEffectHandler for RejectingHandler {
+        fn handle_effect(
+            &mut self,
+            _: &TerminalEffect,
+            _: crate::TerminalEffectMemory<'_>,
+        ) -> Result<crate::TerminalEffectResult, TerminalEffectRejection> {
+            unreachable!("pure parity test emits no effects")
+        }
+    }
+
+    fn u64_ty() -> IntegerType {
+        IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+    }
+
+    fn u64_decl(id: u64) -> ValueDeclaration {
+        ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::Integer(u64_ty()),
+            qualifications: Default::default(),
+        }
+    }
+
+    fn bool_decl(id: u64) -> ValueDeclaration {
+        ValueDeclaration {
+            id: ValueId::new(id).unwrap(),
+            scalar_type: ScalarType::BooleanBits(BooleanWidth::new(1).unwrap()),
+            qualifications: Default::default(),
+        }
+    }
+
+    fn wrap_fixture(module: TerminalModule) -> std::sync::Arc<AdmittedTerminalProgram<'static>> {
+        let identity = terminal_codec::TerminalExecutionIdentity::portable(
+            terminal_codec::terminal_psi_identity(&module).unwrap(),
+        );
+        std::sync::Arc::new(AdmittedTerminalProgram::new(
+            identity,
+            std::sync::Arc::new(ProgramStorage::Fixture(module)),
+            None,
+            None,
+        ))
+    }
+
+    fn pack_and_clear(module: &TerminalModule) -> TerminalModule {
+        let mut packed = module.clone();
+        packed.pack_wave_bodies_and_clear_blocks();
+        assert!(
+            !packed.wave_bodies.is_empty(),
+            "wave_bodies must be populated after pack_wave_bodies_and_clear_blocks"
+        );
+        assert!(
+            packed
+                .machines
+                .iter()
+                .all(|machine| machine.blocks.is_empty()),
+            "all machine.blocks must be empty after pack_wave_bodies_and_clear_blocks"
+        );
+        packed
+    }
+
+    fn run_to_completion(
+        program: &std::sync::Arc<AdmittedTerminalProgram<'static>>,
+    ) -> (Result<TerminalExecutionStatus, TerminalInterpretError>, u64) {
+        let mut execution = TerminalExecution::start_with_program(
+            std::sync::Arc::clone(program),
+            &[],
+            Default::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut meter = WorkMeter::with_budget(10_000);
+        let mut handler = RejectingHandler;
+        let status = execution.resume(&mut meter, &mut handler);
+        (status, meter.usage().total_units())
+    }
+
+    #[test]
+    fn wave_body_slab_dominators_match_control_graph_dominators() {
+        let mut module = (**empty_program().catalogs).clone();
+        let cond = bool_decl(1);
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let b4 = BlockId::new(4).unwrap();
+        let b5 = BlockId::new(5).unwrap();
+        let edge = |id, target| SuccessorEdge {
+            edge: EdgeId::new(id).unwrap(),
+            target,
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            cleanup_actions: Default::default(),
+        };
+        module.machines[0].entry = b1;
+        module.machines[0].blocks = vec![
+            Block {
+                id: b1,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(cond),
+                    OperationKind::BooleanConstant { value: true },
+                )]
+                .into(),
+                terminator: Terminator::Conditional {
+                    condition: cond.id,
+                    when_true: edge(1, b2).into(),
+                    when_false: edge(2, b3).into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b2,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(3).unwrap(),
+                    target: b4,
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b3,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(4).unwrap(),
+                    target: b4,
+                    arguments: Default::default(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b4,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
+                terminator: Terminator::Conditional {
+                    condition: cond.id,
+                    when_true: edge(5, b2).into(),
+                    when_false: edge(6, b5).into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b5,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: Default::default(),
+                terminator: Terminator::ReturnUnit {
+                    edge: EdgeId::new(7).unwrap(),
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+        ]
+        .into();
+
+        let expected_dom = terminal_semantics::control_graph::dominators(&module.machines[0]);
+        let packed = pack_and_clear(&module);
+        let body = body_view::machine_body_in_module(&packed, 0).unwrap();
+        let slab_dom = body.dominators(packed.machines[0].entry);
+        let block_ids = [b1, b2, b3, b4, b5];
+        for (dom_slot, &dom_id) in block_ids.iter().enumerate() {
+            for (target_slot, &target_id) in block_ids.iter().enumerate() {
+                assert_eq!(
+                    slab_dom.dominates_slots(dom_slot, target_slot),
+                    expected_dom.dominates(dom_id, target_id),
+                    "dominator mismatch for ({dom_id:?}, {target_id:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wave_body_slab_matches_blocks_on_multi_block_calls_and_primitives() {
+        let mut module = (**empty_program().catalogs).clone();
+        let prim_ty = StructuralTypeId::new(1).unwrap();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                requires: Vec::new(),
+                quotient_carrier: None,
+                id: prim_ty,
+                identity: TerminalIdentityIndex(1),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u64_ty())),
+                scalar_restriction: None,
+            });
+
+        // Helper machine 2: adds 10 to its u64 argument via a primitive local round-trip.
+        let callee_id = MachineId::new(2).unwrap();
+        let mut callee = module.machines[0].clone();
+        callee.id = callee_id;
+        let arg = u64_decl(1);
+        let ten = u64_decl(2);
+        let added = u64_decl(3);
+        let read_back = u64_decl(4);
+        let local_place = PlaceId::new(1).unwrap();
+        callee.contract.parameters = vec![arg];
+        callee.contract.result = TerminalMachineResult::Scalar(read_back);
+        callee.structural_places = vec![StructuralPlaceDeclaration {
+            id: local_place,
+            kind: StructuralPlaceKind::OperationResult {
+                producer: OperationId::new(3).unwrap(),
+                structural_type: prim_ty,
+            },
+        }]
+        .into();
+        callee.blocks = vec![Block {
+            id: BlockId::new(1).unwrap(),
+            parameters: Default::default(),
+            erased_scalar_formals: Default::default(),
+            erased_proof_formals: Default::default(),
+            structural_parameters: Default::default(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(ten),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(10),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(added),
+                    OperationKind::WrappingIntegerAdd {
+                        left: arg.id,
+                        right: ten.id,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(3).unwrap(),
+                    OperationResult::Structural(
+                        StructuralOperationResult {
+                            place: local_place,
+                            structural_type: prim_ty,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            qualifications: Default::default(),
+                            projected_qualifications: Default::default(),
+                            additional_input_qualifications: Default::default(),
+                            qualification_establishments: Default::default(),
+                            claims: Default::default(),
+                        }
+                        .into(),
+                    ),
+                    OperationKind::EstablishPrimitiveLocal {
+                        value: added.id,
+                        range_obligation: None,
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(4).unwrap(),
+                    OperationResult::Scalar(read_back),
+                    OperationKind::PrimitiveScalarRead {
+                        source: local_place,
+                        path: Default::default(),
+                    },
+                ),
+            ]
+            .into(),
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: read_back.id,
+                cleanup_actions: Default::default(),
+            },
+            assembly_exit: None,
+        }]
+        .into();
+        module.machines.push(callee);
+
+        // Entry machine 1: loop summing 1..=5, then calling machine 2.
+        let init_i = u64_decl(1);
+        let init_acc = u64_decl(2);
+        let loop_i = u64_decl(3);
+        let loop_acc = u64_decl(4);
+        let limit = u64_decl(5);
+        let keep_going = bool_decl(6);
+        let one = u64_decl(7);
+        let next_i = u64_decl(8);
+        let next_acc = u64_decl(9);
+        let final_out = u64_decl(10);
+        let b1 = BlockId::new(1).unwrap();
+        let b2 = BlockId::new(2).unwrap();
+        let b3 = BlockId::new(3).unwrap();
+        let b4 = BlockId::new(4).unwrap();
+        let main = &mut module.machines[0];
+        main.contract.result = TerminalMachineResult::Scalar(final_out);
+        main.blocks = vec![
+            Block {
+                id: b1,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(1).unwrap(),
+                        OperationResult::Scalar(init_i),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(2).unwrap(),
+                        OperationResult::Scalar(init_acc),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(0),
+                        },
+                    ),
+                ]
+                .into(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(1).unwrap(),
+                    target: b2,
+                    arguments: vec![init_i.id, init_acc.id].into(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b2,
+                parameters: vec![loop_i, loop_acc].into(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(3).unwrap(),
+                        OperationResult::Scalar(limit),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(5),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(4).unwrap(),
+                        OperationResult::Scalar(keep_going),
+                        OperationKind::IntegerLessOrEqual {
+                            left: loop_i.id,
+                            right: limit.id,
+                        },
+                    ),
+                ]
+                .into(),
+                terminator: Terminator::Conditional {
+                    condition: keep_going.id,
+                    when_true: SuccessorEdge {
+                        edge: EdgeId::new(2).unwrap(),
+                        target: b3,
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        cleanup_actions: Default::default(),
+                    }
+                    .into(),
+                    when_false: SuccessorEdge {
+                        edge: EdgeId::new(3).unwrap(),
+                        target: b4,
+                        arguments: Default::default(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        structural_arguments: Default::default(),
+                        cleanup_actions: Default::default(),
+                    }
+                    .into(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b3,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: vec![
+                    Operation::unsuspended(
+                        OperationId::new(5).unwrap(),
+                        OperationResult::Scalar(one),
+                        OperationKind::IntegerConstant {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(6).unwrap(),
+                        OperationResult::Scalar(next_acc),
+                        OperationKind::WrappingIntegerAdd {
+                            left: loop_acc.id,
+                            right: loop_i.id,
+                        },
+                    ),
+                    Operation::unsuspended(
+                        OperationId::new(7).unwrap(),
+                        OperationResult::Scalar(next_i),
+                        OperationKind::WrappingIntegerAdd {
+                            left: loop_i.id,
+                            right: one.id,
+                        },
+                    ),
+                ]
+                .into(),
+                terminator: Terminator::Jump {
+                    edge: EdgeId::new(4).unwrap(),
+                    target: b2,
+                    arguments: vec![next_i.id, next_acc.id].into(),
+                    erased_arguments: Default::default(),
+                    erased_proof_arguments: Default::default(),
+                    structural_arguments: Default::default(),
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+            Block {
+                id: b4,
+                parameters: Default::default(),
+                erased_scalar_formals: Default::default(),
+                erased_proof_formals: Default::default(),
+                structural_parameters: Default::default(),
+                operations: vec![Operation::unsuspended(
+                    OperationId::new(8).unwrap(),
+                    OperationResult::Scalar(final_out),
+                    OperationKind::Call {
+                        callee: callee_id,
+                        arguments: vec![loop_acc.id].into(),
+                        erased_arguments: Default::default(),
+                        erased_proof_arguments: Default::default(),
+                        requirement_obligations: Default::default(),
+                        crash_continuations: Default::default(),
+                    },
+                )]
+                .into(),
+                terminator: Terminator::Return {
+                    edge: EdgeId::new(5).unwrap(),
+                    value: final_out.id,
+                    cleanup_actions: Default::default(),
+                },
+                assembly_exit: None,
+            },
+        ]
+        .into();
+
+        let blocks_admitted = wrap_fixture(module.clone());
+        let slab_admitted = wrap_fixture(pack_and_clear(&module));
+
+        let blocks_program = publish_fixture(&blocks_admitted);
+        let slab_program = publish_fixture(&slab_admitted);
+        assert_eq!(
+            slab_program.synchronization_vm().unwrap(),
+            blocks_program.synchronization_vm().unwrap(),
+            "synchronization_vm manifest must match between &[Block] and cleared-blocks WaveBodySlab"
+        );
+
+        let (blocks_status, blocks_units) = run_to_completion(&blocks_admitted);
+        let (slab_status, slab_units) = run_to_completion(&slab_admitted);
+        let (compiled_blocks_status, compiled_blocks_units) =
+            run_to_completion(&blocks_program.program);
+        let (compiled_slab_status, compiled_slab_units) = run_to_completion(&slab_program.program);
+        let expected = TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
+            TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(25),
+            },
+        ));
+        assert_eq!(blocks_status.unwrap(), expected);
+        assert_eq!(slab_status.unwrap(), expected);
+        assert_eq!(compiled_blocks_status.unwrap(), expected);
+        assert_eq!(compiled_slab_status.unwrap(), expected);
+        assert_eq!(slab_units, blocks_units);
+        assert_eq!(compiled_slab_units, compiled_blocks_units);
+    }
+
+    #[test]
+    fn wave_body_slab_matches_blocks_on_execution_site_errors() {
+        let mut module = (**empty_program().catalogs).clone();
+        let max_val = u64_decl(1);
+        let one = u64_decl(2);
+        let overflow = u64_decl(3);
+        let entry = &mut module.machines[0];
+        entry.contract.result = TerminalMachineResult::Scalar(overflow);
+        entry.blocks[0].operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(max_val),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(u128::from(u64::MAX)),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Scalar(one),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(1),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Scalar(overflow),
+                OperationKind::ExactIntegerAdd {
+                    left: max_val.id,
+                    right: one.id,
+                    obligation: ObligationId::new(1).unwrap(),
+                },
+            ),
+        ]
+        .into();
+        entry.blocks[0].terminator = Terminator::Return {
+            edge: EdgeId::new(1).unwrap(),
+            value: overflow.id,
+            cleanup_actions: Default::default(),
+        };
+
+        let blocks_admitted = wrap_fixture(module.clone());
+        let slab_admitted = wrap_fixture(pack_and_clear(&module));
+        let blocks_program = publish_fixture(&blocks_admitted);
+        let slab_program = publish_fixture(&slab_admitted);
+        let (blocks_err, _) = run_to_completion(&blocks_admitted);
+        let (slab_err, _) = run_to_completion(&slab_admitted);
+        let (compiled_blocks_err, _) = run_to_completion(&blocks_program.program);
+        let (compiled_slab_err, _) = run_to_completion(&slab_program.program);
+        assert_eq!(
+            slab_err.unwrap_err(),
+            blocks_err.unwrap_err(),
+            "ExecutionSite error must match identically on uncompiled loop when machine.blocks is cleared"
+        );
+        assert_eq!(
+            compiled_slab_err.unwrap_err(),
+            compiled_blocks_err.unwrap_err(),
+            "ExecutionSite error must match identically on compiled VM loop when machine.blocks is cleared"
+        );
+    }
+
+    #[test]
+    fn wave_body_slab_matches_blocks_on_real_psi_fixtures() {
+        for relative in [
+            "/../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi",
+            "/../../../tests/fixtures/providers/pass/source_provider_choices/reached_default.psi",
+        ] {
+            let path = format!("{}{relative}", env!("CARGO_MANIFEST_DIR"));
+            let bytes = std::fs::read(&path).unwrap();
+            let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+            let module = artifact.view().module().clone();
+            let mut packed = module.clone();
+            // Keep `wave_bodies` populated so `MachineBodyView` takes the
+            // `WaveBodySlab` path on every interpreter read while upstream
+            // `terminal_semantics::ModuleAnalyses` / `check_package_sites`
+            // (cut over separately in W1A) still inspect `blocks`.
+            packed.pack_wave_bodies();
+            assert!(!packed.wave_bodies.is_empty());
+            let blocks_admitted = wrap_fixture(module);
+            let slab_admitted = wrap_fixture(packed);
+            let blocks_program = publish_fixture(&blocks_admitted);
+            let slab_program = publish_fixture(&slab_admitted);
+            assert_eq!(
+                slab_program.synchronization_vm().unwrap(),
+                blocks_program.synchronization_vm().unwrap(),
+                "synchronization_vm mismatch on fixture {relative}"
+            );
+            assert_eq!(
+                crate::engine::capabilities::check(
+                    &slab_admitted,
+                    crate::engine::capabilities::TerminalExecutionRequirementsRequest::default(),
+                ),
+                crate::engine::capabilities::check(
+                    &blocks_admitted,
+                    crate::engine::capabilities::TerminalExecutionRequirementsRequest::default(),
+                ),
+                "capability requirements mismatch on fixture {relative}"
+            );
+        }
+    }
+}

@@ -436,9 +436,13 @@ impl TerminalExecution<'_> {
                             .iter()
                             .map(|(place, value, origin)| (place, value, origin.as_deref())),
                     );
+                let body = self
+                    .program
+                    .machine_body(self.current_machine)
+                    .ok_or(malformed())?;
                 for (place, value, retired_origin) in produced_entries {
                     if value.structural_type != *carrier_type
-                        || machine.producing_operation(*place).is_none()
+                        || body.producing_operation(machine, *place).is_none()
                     {
                         continue;
                     }
@@ -485,7 +489,7 @@ impl TerminalExecution<'_> {
                     let types = self.structural_types();
                     let cases = self.array_initialization.cases(&self.structural_cases);
                     for (place, value) in self.structural_values.iter() {
-                        if machine.producing_operation(*place).is_none() {
+                        if body.producing_operation(machine, *place).is_none() {
                             continue;
                         }
                         let start = StructuralRuntimePlace {

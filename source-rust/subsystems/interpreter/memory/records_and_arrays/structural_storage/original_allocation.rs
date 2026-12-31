@@ -63,19 +63,20 @@ impl TerminalExecution<'_> {
                 let machine = match machine {
                     Some(machine) => machine,
                     None => {
-                        let resolved = self.program.machine(machine_id)?;
+                        let resolved = self.program.verified_machine_with_body(machine_id)?;
                         machine = Some(resolved);
                         resolved
                     }
                 };
-                let owned = machine
-                    .structural_parameter(*place)
+                let (machine, body) = machine;
+                let owned = body
+                    .structural_parameter(machine, *place)
                     .is_some_and(|parameter| {
                         parameter.access == StructuralAccess::Owned
                             && parameter.structural_type == allocation.structural_type
                     })
-                    || machine
-                        .producing_operation(*place)
+                    || body
+                        .producing_operation(machine, *place)
                         .is_some_and(|(operation, ty)| {
                             operation.result.structural().is_some_and(|result| {
                                 result.structural_type == ty && ty == allocation.structural_type

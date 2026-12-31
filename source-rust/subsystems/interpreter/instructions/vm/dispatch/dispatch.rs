@@ -220,7 +220,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn execute_hot_compiled_op(
         &mut self,
         compiled_op: &CompiledOp,
-        original_op: &Operation,
+        original_op: crate::embedding::program::body_view::LazyOperation<'_>,
         plain_env_clean: &mut bool,
         verified_place: &mut Option<(PlaceId, StructuralTypeId, u64)>,
     ) -> Result<bool, TerminalInterpretError> {

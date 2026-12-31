@@ -294,9 +294,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         let target = self
             .program
-            .verified_machine(self.current_machine)?
-            .block(&successor.target)
-            .ok_or(malformed())?;
+            .verified_block_fields(self.current_machine, successor.target)?;
         if target.parameters.len() != successor.payload_fields.len() {
             return Err(malformed());
         }

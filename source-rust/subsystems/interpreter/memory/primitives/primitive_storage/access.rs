@@ -82,9 +82,11 @@ impl TerminalExecution<'_> {
             }
             return loan.scalar_storage(self, path, writing);
         }
-        let machine = self.program.machine(machine_id)?;
+        let (machine, body) = self.program.verified_machine_with_body(machine_id)?;
         if let Some(loan) = primitive_loan_values.get(&place) {
-            let parameter = machine.structural_parameter(place).ok_or(malformed())?;
+            let parameter = body
+                .structural_parameter(machine, place)
+                .ok_or(malformed())?;
             if !path.is_empty()
                 || structural_values.get(&place) != Some(&loan.referent)
                 || loan.referent.structural_type != home.structural_type

@@ -51,8 +51,9 @@ pub(crate) fn primitive_store_plan(
     destination: PlaceId,
     path: &[StructuralPathSegment],
 ) -> Option<PrimitiveStorePlan> {
-    let (root, whole, projected, additional_input) = machine
-        .structural_parameter(destination)
+    let body = program.machine_body(machine.id)?;
+    let (root, whole, projected, additional_input) = body
+        .structural_parameter(machine, destination)
         .map(|parameter| {
             (
                 parameter.structural_type,
@@ -62,10 +63,7 @@ pub(crate) fn primitive_store_plan(
             )
         })
         .or_else(|| {
-            machine
-                .operations()
-                .filter_map(|operation| operation.result.structural())
-                .find(|result| result.place == destination)
+            body.find_structural_result(|result| result.place == destination)
                 .map(|result| {
                     (
                         result.structural_type,
@@ -510,10 +508,14 @@ pub(crate) struct ByteElementStorage {
     pub(crate) referent: TerminalStructuralValue,
 }
 
-fn local_type(machine: &TerminalMachine, place: PlaceId) -> Option<StructuralTypeId> {
+fn local_type(
+    machine: &TerminalMachine,
+    body: crate::embedding::program::body_view::MachineBodyView<'_>,
+    place: PlaceId,
+) -> Option<StructuralTypeId> {
     let declaration = machine.structural_place(place)?;
     let (producer, structural_type) = declaration.kind.as_operation_result()?;
-    let operation = machine.operation(producer)?;
+    let operation = body.operation_by_id(producer)?;
     let result = operation.result.structural()?;
     (matches!(
         operation.kind,

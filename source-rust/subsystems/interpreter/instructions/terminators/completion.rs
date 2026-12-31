@@ -59,10 +59,14 @@ impl TerminalExecution<'_> {
                 | TerminalAffineCleanupAction::DiscardResidual(_)
                 | TerminalAffineCleanupAction::InvokeOwned(_) => None,
             };
+            let (current_machine, current_body) = self
+                .program
+                .verified_machine_with_body(self.current_machine)?;
             commit_cleanup_action(
                 &self.program.structural_types(),
                 &self.array_initialization.cases(&self.structural_cases),
-                self.program.verified_machine(self.current_machine)?,
+                current_machine,
+                current_body,
                 &mut self.structural_values,
                 &mut self.linear_homes,
                 &mut self.scalar_array_values,

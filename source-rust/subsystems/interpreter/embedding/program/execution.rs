@@ -694,17 +694,18 @@ impl<'artifact> TerminalProgram<'artifact> {
                 operation: site.operation,
                 cause: terminal_semantics::synchronization::ProgressFailure::UnprovedContinuation,
             };
-            let module = self.module();
+            let program = &self.program;
             if site.program != *self.execution_identity()
                 || site.machine != execution.current_machine
                 || site.block != execution.current
                 || execution.boundary_supplies.get(&site.boundary)
                     != Some(&crate::boundary::effects::AdmittedBoundarySupply::HostImport)
-                || module
-                    .machine(site.machine)
-                    .and_then(|machine| machine.block(&site.block))
-                    .and_then(|block| block.operations.get(execution.next_operation))
-                    .map(|operation| operation.id)
+                || program
+                    .machine_body(site.machine)
+                    .and_then(|body| {
+                        body.operation_header_at_block_id(site.block, execution.next_operation)
+                    })
+                    .map(|header| header.id)
                     != Some(site.operation)
             {
                 return Ok(Some(unknown()));
@@ -713,24 +714,25 @@ impl<'artifact> TerminalProgram<'artifact> {
             calls.reserve(callers.size_hint().0);
             for caller in callers {
                 let call = caller.next_operation.checked_sub(1).and_then(|index| {
-                    module
-                        .machine(caller.current_machine)?
-                        .block(&caller.current)?
-                        .operations
-                        .get(index)
+                    program
+                        .machine_body(caller.current_machine)?
+                        .operation_header_at_block_id(caller.current, index)
                 });
                 let Some(call) = call else {
                     return Ok(Some(unknown()));
                 };
-                let matches_destination = match (&caller.result, &call.result) {
-                    (SuspendedCallResult::Unit, terminal_psi::OperationResult::Unit) => true,
+                let matches_destination = match (&caller.result, call.result) {
+                    (
+                        SuspendedCallResult::Unit,
+                        terminal_psi::machines::body_slab::ResultFields::Unit,
+                    ) => true,
                     (
                         SuspendedCallResult::Scalar(id),
-                        terminal_psi::OperationResult::Scalar(result),
+                        terminal_psi::machines::body_slab::ResultFields::Scalar(result),
                     ) => *id == result.id,
                     (
                         SuspendedCallResult::Structural { result, .. },
-                        terminal_psi::OperationResult::Structural(expected),
+                        terminal_psi::machines::body_slab::ResultFields::Structural(expected),
                     ) => result == expected.as_ref(),
                     _ => false,
                 };

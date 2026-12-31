@@ -1190,9 +1190,10 @@ impl TerminalExecution<'_> {
                             return Ok(binding.clone());
                         }
                         ByteSequenceBinding::Immutable(_) if value.path.is_empty() => {
-                            let declaration = self.program.machine(machine)?;
-                            let owns_storage = declaration
-                                .structural_parameter(*place)
+                            let (declaration, body) =
+                                self.program.verified_machine_with_body(machine)?;
+                            let owns_storage = body
+                                .structural_parameter(declaration, *place)
                                 .is_some_and(|parameter| {
                                     parameter.access == StructuralAccess::Owned
                                         && parameter.structural_type == owner.structural_type

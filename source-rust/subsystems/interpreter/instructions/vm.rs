@@ -885,12 +885,12 @@ impl CompiledMachine {
     #[inline]
     pub(crate) fn block_index(
         &self,
-        machine: &terminal_psi::TerminalMachine,
+        body: crate::embedding::program::body_view::MachineBodyView<'_>,
         id: BlockId,
     ) -> Option<usize> {
         self.block_slots
             .lookup(id)
-            .filter(|&slot| machine.blocks.get(slot).is_some_and(|block| block.id == id))
+            .filter(|&slot| body.block_id_at(slot) == Some(id))
     }
 }
 
@@ -901,18 +901,19 @@ enum BlockSlots {
 }
 
 impl BlockSlots {
-    fn new(machine: &terminal_psi::TerminalMachine) -> Self {
-        let blocks = &machine.blocks;
-        if blocks
-            .iter()
-            .enumerate()
-            .all(|(slot, block)| block.id.get() == slot as u64 + 1)
-        {
-            return Self::Dense(blocks.len());
+    fn new(body: crate::embedding::program::body_view::MachineBodyView<'_>) -> Self {
+        let block_count = body.block_count();
+        if (0..block_count).all(|slot| {
+            body.block_id_at(slot)
+                .is_some_and(|id| id.get() == slot as u64 + 1)
+        }) {
+            return Self::Dense(block_count);
         }
-        let mut slots = arena::FlatFnvMap::with_capacity(blocks.len());
-        for (slot, block) in blocks.iter().enumerate() {
-            slots.insert(block.id.get(), slot);
+        let mut slots = arena::FlatFnvMap::with_capacity(block_count);
+        for slot in 0..block_count {
+            if let Some(id) = body.block_id_at(slot) {
+                slots.insert(id.get(), slot);
+            }
         }
         Self::Sparse(slots)
     }

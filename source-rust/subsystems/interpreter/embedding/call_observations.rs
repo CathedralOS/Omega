@@ -110,10 +110,12 @@ impl TerminalExecution<'_> {
             let InvocationSite::Operation(id) = selector.site else {
                 return Err(unsupported());
             };
-            let caller = self.program.verified_machine(selector.caller)?;
-            let call = caller
-                .operation(id)
-                .and_then(|operation| terminal_psi::direct_call_parts(&operation.kind))
+            let caller_body = self
+                .program
+                .machine_body(selector.caller)
+                .ok_or_else(unsupported)?;
+            let operation = caller_body.operation_by_id(id).ok_or_else(unsupported)?;
+            let call = terminal_psi::direct_call_parts(&operation.kind)
                 .filter(|call| call.callee == selector.callee)
                 .ok_or_else(unsupported)?;
             let callee = self.program.verified_machine(call.callee)?;

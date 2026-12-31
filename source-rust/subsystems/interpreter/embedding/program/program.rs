@@ -23,10 +23,13 @@
 //
 // Unit tests live in `program/tests.rs`.
 
+pub(crate) mod body_view;
 pub(crate) mod declarations;
 mod execution;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use body_view::{MachineBodyView, machine_body_in_module};
 
 use crate::boundary::effects::{AdmittedBoundarySupply, TerminalRuntimeSupplies};
 use crate::boundary::errors::{TerminalArtifactInterpretError, TerminalInterpretError, malformed};
@@ -504,15 +507,18 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
 
     fn prepare_primitive_stores(&self) -> Vec<PreparedPrimitiveStore> {
         let mut stores = Vec::new();
-        for machine in &self.catalogs.machines {
-            for operation in machine.operations() {
+        for (slot, machine) in self.catalogs.machines.iter().enumerate() {
+            let Some(body) = self.machine_body_by_slot(slot) else {
+                continue;
+            };
+            let mut push_store = |operation: &terminal_psi::Operation| {
                 let terminal_psi::OperationKind::WriteOnlyPrimitiveStore {
                     destination,
                     ref path,
                     ..
                 } = operation.kind
                 else {
-                    continue;
+                    return;
                 };
                 stores.push(PreparedPrimitiveStore {
                     machine: machine.id,
@@ -526,6 +532,27 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
                         path,
                     ),
                 });
+            };
+            match body {
+                MachineBodyView::Blocks(blocks) => {
+                    for block in blocks {
+                        for operation in &block.operations {
+                            push_store(operation);
+                        }
+                    }
+                }
+                MachineBodyView::Slab { slab, span } => {
+                    for row in slab.ops(span) {
+                        if row.op_tag()
+                            == Some(
+                                terminal_psi::machines::body_slab::OpTag::WriteOnlyPrimitiveStore,
+                            )
+                        {
+                            let operation = row.decode_operation(slab);
+                            push_store(&operation);
+                        }
+                    }
+                }
             }
         }
         if !stores.is_sorted_by_key(|store| (store.machine, store.operation)) {
@@ -562,9 +589,10 @@ impl<'artifact> AdmittedTerminalProgram<'artifact> {
                     .ok_or(malformed());
             }
         }
+        let machine_decl = self.machine(machine)?;
         crate::storage::primitive_storage::primitive_store_plan(
             self,
-            self.machine(machine)?,
+            machine_decl,
             destination,
             path,
         )
@@ -681,6 +709,62 @@ impl AdmittedTerminalProgram<'_> {
         self.machines().get(&machine_id).ok_or(malformed())
     }
 
+    pub(crate) fn machine_slot(&self, machine_id: MachineId) -> Option<usize> {
+        let machines = &self.catalogs.machines;
+        if let Ok(slot) = usize::try_from(machine_id.get() - 1)
+            && machines
+                .get(slot)
+                .is_some_and(|machine| machine.id == machine_id)
+        {
+            return Some(slot);
+        }
+        machines
+            .binary_search_by_key(&machine_id, |machine| machine.id)
+            .ok()
+            .or_else(|| machines.iter().position(|machine| machine.id == machine_id))
+    }
+
+    #[inline]
+    pub(crate) fn machine_body_by_slot(&self, slot: usize) -> Option<MachineBodyView<'_>> {
+        machine_body_in_module(&self.catalogs, slot)
+    }
+
+    #[inline]
+    pub(crate) fn machine_body(&self, machine_id: MachineId) -> Option<MachineBodyView<'_>> {
+        let slot = self.machine_slot(machine_id)?;
+        self.machine_body_by_slot(slot)
+    }
+
+    #[inline]
+    pub(crate) fn machine_with_body(
+        &self,
+        machine_id: MachineId,
+    ) -> Option<(&terminal_psi::TerminalMachine, MachineBodyView<'_>)> {
+        let slot = self.machine_slot(machine_id)?;
+        let machine = self.catalogs.machines.get(slot)?;
+        let body = self.machine_body_by_slot(slot)?;
+        Some((machine, body))
+    }
+
+    #[inline]
+    pub(crate) fn verified_machine_with_body(
+        &self,
+        machine: MachineId,
+    ) -> Result<(&terminal_psi::TerminalMachine, MachineBodyView<'_>), TerminalInterpretError> {
+        let slot = self
+            .machine_slot(machine)
+            .ok_or(TerminalInterpretError::VerifiedCallTargetMissing(machine))?;
+        let decl = self
+            .catalogs
+            .machines
+            .get(slot)
+            .ok_or(TerminalInterpretError::VerifiedCallTargetMissing(machine))?;
+        let body = self
+            .machine_body_by_slot(slot)
+            .ok_or(TerminalInterpretError::VerifiedCallTargetMissing(machine))?;
+        Ok((decl, body))
+    }
+
     pub(crate) fn verified_machine(
         &self,
         machine: MachineId,
@@ -690,13 +774,13 @@ impl AdmittedTerminalProgram<'_> {
             .ok_or(TerminalInterpretError::VerifiedCallTargetMissing(machine))
     }
 
-    pub(crate) fn verified_block(
+    pub(crate) fn verified_block_fields(
         &self,
         machine: MachineId,
         block: BlockId,
-    ) -> Result<&terminal_psi::Block, TerminalInterpretError> {
-        self.verified_machine(machine)?
-            .block(&block)
+    ) -> Result<terminal_psi::machines::body_slab::BlockFields<'_>, TerminalInterpretError> {
+        let (_, body) = self.verified_machine_with_body(machine)?;
+        body.block_fields_by_id(block)
             .ok_or(TerminalInterpretError::VerifiedBlockMissing)
     }
 

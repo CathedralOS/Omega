@@ -22,8 +22,10 @@ impl TerminalExecution<'_> {
         if path.contains(&StructuralPathSegment::Referent) {
             return Ok(());
         }
-        let machine = self.program.machine(self.current_machine)?;
-        let parameter = machine.structural_parameter(destination);
+        let (machine, body) = self
+            .program
+            .verified_machine_with_body(self.current_machine)?;
+        let parameter = body.structural_parameter(machine, destination);
         let owned_affine = if let Some(parameter) = parameter {
             parameter.access == StructuralAccess::Owned
                 && matches!(
@@ -39,10 +41,8 @@ impl TerminalExecution<'_> {
             else {
                 return Err(malformed());
             };
-            let result = machine
-                .operation(producer)
-                .and_then(|operation| operation.result.structural())
-                .ok_or(malformed())?;
+            let producer_op = body.operation_by_id(producer).ok_or(malformed())?;
+            let result = producer_op.result.structural().ok_or(malformed())?;
             if result.place != destination || result.structural_type != structural_type {
                 return Err(malformed());
             }
