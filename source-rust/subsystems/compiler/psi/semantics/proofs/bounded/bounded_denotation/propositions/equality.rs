@@ -1097,14 +1097,14 @@ impl Denotation {
         goal: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         if matches!(self.arena.get(prem), Term::Empty) {
-            return Ok(Some(self.empty_elim(goal, ev)));
+            return Ok(Some(self.empty_eliminate(goal, ev)));
         }
         if let Term::Pi { domain, codomain } = self.arena.get(prem)
             && matches!(self.arena.get(codomain), Term::Empty)
             && let Some(inh) = self.closed_inhabitant(domain)?
         {
             let absurd = self.app(ev, inh);
-            return Ok(Some(self.empty_elim(goal, absurd)));
+            return Ok(Some(self.empty_eliminate(goal, absurd)));
         }
         if let Some((ty, left_term, right_term)) = self.identity_parts(prem) {
             if self.arena.structurally_equal(ty, self.two) {
@@ -1155,7 +1155,7 @@ impl Denotation {
             };
             let looped = self.ord_subst(true, true, low_val, high_val, high_val, eq, strict)?;
             let absurd = self.irreflexive(high_val, looped)?;
-            return Ok(Some(self.empty_elim(goal, absurd)));
+            return Ok(Some(self.empty_eliminate(goal, absurd)));
         }
         let Some((strict, left_term, right_term)) = (match self.integer_relation(prem) {
             Some(IntegerRelation::LessThan { left, right }) => Some((true, left, right)),
@@ -1166,7 +1166,7 @@ impl Denotation {
         };
         if strict && self.arena.structurally_equal(left_term, right_term) {
             let absurd = self.irreflexive(left_term, ev)?;
-            return Ok(Some(self.empty_elim(goal, absurd)));
+            return Ok(Some(self.empty_eliminate(goal, absurd)));
         }
         let (Some(lv), Some(rv)) = (
             self.closed_math_value_ref(left_term),
@@ -1188,7 +1188,7 @@ impl Denotation {
             };
             absurd
         };
-        Ok(Some(self.empty_elim(goal, absurd)))
+        Ok(Some(self.empty_eliminate(goal, absurd)))
     }
 
     pub(super) fn oriented_evidence(

@@ -532,11 +532,11 @@ fn box_prop_declaration(arena: &mut TermArena, syntax: &mut SyntaxArena) -> Decl
     );
     let case = scheme_term!(
         syntax,
-        (lam ("a": "S") (lam ("y2": boxed_sort) (box_elim inner_motive, (lam ("b": "S") (refl boxed_sort, intro_a)), "y2")))
+        (lam ("a": "S") (lam ("y2": boxed_sort) (box_eliminate inner_motive, (lam ("b": "S") (refl boxed_sort, intro_a)), "y2")))
     );
     let strict_zero = syntax.strict(0);
     let binders = [("S", strict_zero), ("x", boxed_sort), ("y", boxed_sort)];
-    let body = scheme_term!(syntax, (app (box_elim outer_motive, case, "x"), "y"));
+    let body = scheme_term!(syntax, (app (box_eliminate outer_motive, case, "x"), "y"));
     let statement = scheme_term!(syntax, (id boxed_sort, "x", "y"));
     syntax.theorem(arena, 1, &binders, statement, body)
 }
@@ -573,7 +573,7 @@ fn ind_prop_declaration(arena: &mut TermArena, syntax: &mut SyntaxArena) -> Decl
     let pz = scheme_term!(syntax, (app "P", "z"));
     let unboxed = scheme_term!(
         syntax,
-        (box_elim (lam ("_": (boxed pz)) pz), (lam ("t": pz) "t"), section)
+        (box_eliminate (lam ("_": (boxed pz)) pz), (lam ("t": pz) "t"), section)
     );
     let predicate_type = scheme_term!(syntax, (pi ("_": quotient) (strict 2)));
     let case_type = scheme_term!(syntax, (pi ("a": "A") (app "P", (project "a"))));

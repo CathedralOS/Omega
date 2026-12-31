@@ -2717,8 +2717,8 @@ machine define_bitlist_to_bin_pad(
     let two_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1);
     let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda);
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive, two_zero_reflexivity, two_one, innermost_variable);
-    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive, two_zero_reflexivity, two_one, innermost_variable);
+    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_eliminate);
     let two_equality_implication: u32 = |integer_core_and_order|::term_arrow(
         arena,
         terms,
@@ -2747,7 +2747,7 @@ machine define_bitlist_to_bin_pad(
     );
     let two_equality_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1_step_2);
     let motive_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda_2);
-    let id_elim_2: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive_2, two_zero_reflexivity, two_one, innermost_variable);
+    let id_elim_2: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive_2, two_zero_reflexivity, two_one, innermost_variable);
     let two_equality_lambda_for_identity_elimination_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_elim_2);
     let domain_function_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(
         arena,

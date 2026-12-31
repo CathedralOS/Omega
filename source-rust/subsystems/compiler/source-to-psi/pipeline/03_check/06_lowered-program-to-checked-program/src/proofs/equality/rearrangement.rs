@@ -1,6 +1,6 @@
 // Canonicalizes terms and matches sub-chains under licensed associativity,
 // commutativity, and distributivity laws while recording every rewrite as
-// kernel `IdElim` evidence.
+// kernel `IdEliminate` evidence.
 
 use super::*;
 
@@ -287,7 +287,7 @@ pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> s
         Term::Sigma { .. } => 10,
         Term::Id { .. } => 11,
         Term::Refl { .. } => 12,
-        Term::IdElim { .. } => 13,
+        Term::IdEliminate { .. } => 13,
         Term::Two => 15,
         Term::TwoZero => 16,
         Term::TwoOne => 17,
@@ -295,13 +295,13 @@ pub(super) fn order(arena: &TermArena, left: TermHandle, right: TermHandle) -> s
         Term::Sort(_) => 19,
         Term::Dummy
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::Squash { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. } => 20,
+        | Term::BoxEliminate { .. } => 20,
     };
     let (left_term, right_term) = (arena.get(left), arena.get(right));
     let by_shape =

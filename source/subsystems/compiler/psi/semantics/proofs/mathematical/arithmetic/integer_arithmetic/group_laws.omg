@@ -3429,8 +3429,8 @@ machine prove_int_nonneg_succ_ne_zero(
     );
     let unbox_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, box_empty, empty_type);
     let unbox_body: u32 = |integer_core_and_order|::term_lambda(arena, terms, empty_type, innermost_variable);
-    let box_elim: u32 = |integer_core_and_order|::term_box_elim(arena, terms, unbox_motive, unbox_body, boxed_e);
-    let argument_lambda_for_box_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, equality, box_elim);
+    let box_eliminate: u32 = |integer_core_and_order|::term_box_eliminate(arena, terms, unbox_motive, unbox_body, boxed_e);
+    let argument_lambda_for_box_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, equality, box_eliminate);
     let evidence: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, argument_lambda_for_box_elimination);
     |integer_core_and_order|::define(arena, terms, declarations, statement, evidence, 2, |shape|::Conclusion::Empty)
 }

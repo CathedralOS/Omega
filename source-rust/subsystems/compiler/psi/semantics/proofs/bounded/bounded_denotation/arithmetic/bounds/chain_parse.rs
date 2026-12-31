@@ -618,7 +618,7 @@ impl Denotation {
                 let rhs = self.arena.apply_binary(op_fn, shifted_cur, pv1);
                 let body = self.id(int, shifted_c, rhs);
                 let base = self.refl(int, canon);
-                self.id_elim(int, lit_t, cnt_t, sym_lit, base, body)
+                self.id_eliminate(int, lit_t, cnt_t, sym_lit, base, body)
             } else {
                 self.refl(int, canon)
             };

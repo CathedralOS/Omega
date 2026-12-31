@@ -4096,16 +4096,16 @@ one proof evidence.
 | 13 | CaseTwo | motive + zero branch + one branch + scrutinee |
 | 14 | Id | ty + left + right |
 | 15 | Refl | ty + value |
-| 16 | IdElim | motive + base + endpoint + proof |
+| 16 | IdEliminate | motive + base + endpoint + proof |
 | 20 | Constant | `u32` declaration index + counted level arguments |
 | 21 | Empty | — |
-| 22 | EmptyElim | ty + scrutinee |
+| 22 | EmptyEliminate | ty + scrutinee |
 | 23 | Squash | ty |
 | 24 | SquashIntro | ty + value |
-| 25 | SquashElim | proposition + function + scrutinee |
+| 25 | SquashEliminate | proposition + function + scrutinee |
 | 26 | Box | ty |
 | 27 | BoxIntro | ty + value |
-| 28 | BoxElim | motive + body + scrutinee |
+| 28 | BoxEliminate | motive + body + scrutinee |
 
 Unadorned names in the field column are `u32` handles into earlier table
 rows. A sort row is one `u8` tag plus its level; a level is a small tree,

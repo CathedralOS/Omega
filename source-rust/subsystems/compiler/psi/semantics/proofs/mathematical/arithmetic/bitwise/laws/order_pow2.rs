@@ -425,7 +425,7 @@ pub(super) fn emit_order_pow2_laws(
                         (decl core.int_zero)),
                 ] {
                     let sx1 = (shift sx, 0, 1);
-                    (empty_elim (call core.int_le, (call core.int_nonneg, (call core.nat_succ, sx1)), (decl core.int_zero)),
+                    (empty_eliminate (call core.int_le, (call core.int_nonneg, (call core.nat_succ, sx1)), (decl core.int_zero)),
                         (call nat_le_zero_empty, (call core.nat_double, sx1), (var h)))
                 });
                 let y_s = (lam [

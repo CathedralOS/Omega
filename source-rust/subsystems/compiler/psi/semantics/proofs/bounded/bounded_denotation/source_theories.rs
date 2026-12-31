@@ -413,10 +413,10 @@ impl Denotation {
                 | mathematical_kernel::KernelTerm::Fst { .. }
                 | mathematical_kernel::KernelTerm::Snd { .. }
                 | mathematical_kernel::KernelTerm::CaseTwo { .. }
-                | mathematical_kernel::KernelTerm::IdElim { .. }
-                | mathematical_kernel::KernelTerm::EmptyElim { .. }
-                | mathematical_kernel::KernelTerm::SquashElim { .. }
-                | mathematical_kernel::KernelTerm::BoxElim { .. }
+                | mathematical_kernel::KernelTerm::IdEliminate { .. }
+                | mathematical_kernel::KernelTerm::EmptyEliminate { .. }
+                | mathematical_kernel::KernelTerm::SquashEliminate { .. }
+                | mathematical_kernel::KernelTerm::BoxEliminate { .. }
         ) {
             return Ok(term);
         }
@@ -504,7 +504,7 @@ impl Denotation {
         );
         let end = self.app(function, target_var);
         let (body, base) = (self.id(int, start, end), self.refl(int, start));
-        Ok(self.id_elim(int, from, to, proof, base, body))
+        Ok(self.id_eliminate(int, from, to, proof, base, body))
     }
 
     pub(super) fn source_binary_congruence(

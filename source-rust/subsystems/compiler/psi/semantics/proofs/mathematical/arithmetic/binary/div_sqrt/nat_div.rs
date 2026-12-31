@@ -149,7 +149,7 @@ pub(super) fn emit_nat_div_ops(
                 let goal = (call core.int_lt, na, nb);
                 let mot = (lam [_tw: two, _tp: (id two, (two_one), (var _tw))]
                     (case_two (lam [_b: two] (type_sort 0)), (shift goal, 0, 2), (id two, (two_one), (two_one)), (var _tw)));
-                (id_elim mot, (refl two, (two_one)), (two_zero),
+                (id_eliminate mot, (refl two, (two_one)), (two_zero),
                     (trans two, (two_one), (call cmp.nat_eq_bool, (var a), (var a)), (two_zero),
                         (sym two, (call cmp.nat_eq_bool, (var a), (var a)), (two_one), (call cmp.nat_eq_bool_refl, (var a))),
                         (trans two, (call cmp.nat_eq_bool, (var a), (var a)), (call cmp.nat_eq_bool, (var a), (var b_)), (two_zero),
@@ -258,7 +258,7 @@ pub(super) fn emit_nat_div_ops(
                                     empty),
                             ] {
                                 let absurd = (apply (var hxy), (expr zero_lt_succ(builder, kernel_term!(builder, (var "y'")))));
-                                (empty_elim (id nat_type, (decl core.nat_zero), (call core.nat_succ, (var "y'"))), absurd)
+                                (empty_eliminate (id nat_type, (decl core.nat_zero), (call core.nat_succ, (var "y'"))), absurd)
                             })
                         });
                         (apply nrec, my, cy0, cys, (var y))
@@ -285,7 +285,7 @@ pub(super) fn emit_nat_div_ops(
                                     empty),
                             ] {
                                 let absurd = (apply (var hyx), (expr zero_lt_succ(builder, kernel_term!(builder, (var "x'")))));
-                                (empty_elim (id nat_type, (call core.nat_succ, (var "x'")), (decl core.nat_zero)), absurd)
+                                (empty_eliminate (id nat_type, (call core.nat_succ, (var "x'")), (decl core.nat_zero)), absurd)
                             });
                             let cys = (lam ["y'": nat_type] {
                                 let sx = (call core.nat_succ, (var "x'"));

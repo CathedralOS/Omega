@@ -1139,7 +1139,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 let empty_type = self.signature.arena.insert(Term::Empty);
                 let scrutinee =
                     self.term(binders, *contradiction_expression, Some(empty_type), None)?;
-                Ok(self.signature.arena.insert(Term::EmptyElim {
+                Ok(self.signature.arena.insert(Term::EmptyEliminate {
                     ty: target_type,
                     scrutinee,
                 }))
@@ -1287,7 +1287,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                         },
                     );
                 let body = self.term(binders, *prove_expression, expected_prove, None)?;
-                Ok(self.signature.arena.insert(Term::BoxElim {
+                Ok(self.signature.arena.insert(Term::BoxEliminate {
                     motive,
                     body,
                     scrutinee,
@@ -1449,7 +1449,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                         (proposition, function)
                     }
                 };
-                Ok(self.signature.arena.insert(Term::SquashElim {
+                Ok(self.signature.arena.insert(Term::SquashEliminate {
                     proposition,
                     function,
                     scrutinee,

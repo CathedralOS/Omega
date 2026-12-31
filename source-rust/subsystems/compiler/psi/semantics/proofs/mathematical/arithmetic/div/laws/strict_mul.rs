@@ -261,7 +261,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let c1b_le_a = kernel_term!(builder, (call order_laws.int_le_trans, c1b, qb, dividend, c1b_le_qb, qb_le_a));
                                                     let c1b_lt_c1b = kernel_term!(builder, (call order_laws.int_le_lt_trans, c1b, dividend, c1b, c1b_le_a, ha));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, c1b, c1b_lt_c1b));
-                                                    kernel_term!(builder, (empty_elim (call core.int_le, quotient, cc), absurd))
+                                                    kernel_term!(builder, (empty_eliminate (call core.int_le, quotient, cc), absurd))
                                                 },
                                             )
                                         },
@@ -344,7 +344,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let a_le_cm1b = kernel_term!(builder, (call order_laws.int_le_trans, dividend, qb, cm1b, a_le_qb, qb_le_cm1b));
                                                     let cm1b_lt_cm1b = kernel_term!(builder, (call order_laws.int_lt_le_trans, cm1b, dividend, cm1b, ha, a_le_cm1b));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, cm1b, cm1b_lt_cm1b));
-                                                    kernel_term!(builder, (empty_elim (call core.int_le, cc, quotient), absurd))
+                                                    kernel_term!(builder, (empty_eliminate (call core.int_le, cc, quotient), absurd))
                                                 },
                                             )
                                         },
@@ -425,7 +425,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let a_le_c1b = kernel_term!(builder, (call order_laws.int_le_trans, dividend, qb, c1b, a_le_qb, qb_le_c1b));
                                                     let c1b_lt_c1b = kernel_term!(builder, (call order_laws.int_lt_le_trans, c1b, dividend, c1b, ha, a_le_c1b));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, c1b, c1b_lt_c1b));
-                                                    kernel_term!(builder, (empty_elim (call core.int_le, quotient, cc), absurd))
+                                                    kernel_term!(builder, (empty_eliminate (call core.int_le, quotient, cc), absurd))
                                                 },
                                             )
                                         },
@@ -508,7 +508,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let cm1b_le_a = kernel_term!(builder, (call order_laws.int_le_trans, cm1b, qb, dividend, cm1b_le_qb, qb_le_a));
                                                     let cm1b_lt_cm1b = kernel_term!(builder, (call order_laws.int_le_lt_trans, cm1b, dividend, cm1b, cm1b_le_a, ha));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, cm1b, cm1b_lt_cm1b));
-                                                    kernel_term!(builder, (empty_elim (call core.int_le, cc, quotient), absurd))
+                                                    kernel_term!(builder, (empty_eliminate (call core.int_le, cc, quotient), absurd))
                                                 },
                                             )
                                         },

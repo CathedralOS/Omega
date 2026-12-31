@@ -106,14 +106,14 @@ pub(super) fn try_infer_trivial_leaf(
         | KernelTerm::CaseTwo { .. }
         | KernelTerm::Id { .. }
         | KernelTerm::Refl { .. }
-        | KernelTerm::IdElim { .. }
-        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::IdEliminate { .. }
+        | KernelTerm::EmptyEliminate { .. }
         | KernelTerm::Squash { .. }
         | KernelTerm::SquashIntro { .. }
-        | KernelTerm::SquashElim { .. }
+        | KernelTerm::SquashEliminate { .. }
         | KernelTerm::Box { .. }
         | KernelTerm::BoxIntro { .. }
-        | KernelTerm::BoxElim { .. }
+        | KernelTerm::BoxEliminate { .. }
         | KernelTerm::Constant { .. } => None,
     }
 }

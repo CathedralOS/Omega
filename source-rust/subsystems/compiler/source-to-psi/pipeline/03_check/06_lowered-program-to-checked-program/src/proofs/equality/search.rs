@@ -220,13 +220,13 @@ pub(crate) fn prove_licensed(
         | Term::CaseTwo { .. }
         | Term::Id { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
+        | Term::BoxEliminate { .. }
         | Term::Constant { .. } => {}
     }
     if env.definitions.abbreviates() {
@@ -303,7 +303,7 @@ pub(super) fn squashed(
         body: witness,
     });
     Ok(match env.arena.get(ty) {
-        Term::Squash { .. } => env.arena.insert(Term::SquashElim {
+        Term::Squash { .. } => env.arena.insert(Term::SquashEliminate {
             proposition: goal,
             function,
             scrutinee,
@@ -324,20 +324,20 @@ pub(super) fn squashed(
         | Term::CaseTwo { .. }
         | Term::Id { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
+        | Term::BoxEliminate { .. }
         | Term::Constant { .. } => {
             let motive = env.arena.insert(Term::Lambda {
                 domain: ty,
                 body: lifted,
             });
-            env.arena.insert(Term::BoxElim {
+            env.arena.insert(Term::BoxEliminate {
                 motive,
                 body: function,
                 scrutinee,
@@ -395,15 +395,15 @@ pub(super) fn prove_as(
         | Term::TwoOne
         | Term::CaseTwo { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::Squash { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
+        | Term::BoxEliminate { .. }
         | Term::Constant { .. } => unreachable!("the goal is an Identity"),
     };
     let instantiated = instances(

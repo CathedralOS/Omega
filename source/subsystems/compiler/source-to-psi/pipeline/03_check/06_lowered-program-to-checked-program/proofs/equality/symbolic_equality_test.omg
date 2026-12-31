@@ -1,6 +1,6 @@
 // Positive + fail-closed negative twins for Batch 3 `proofs/equality/` B1 parity
 // (`LawScopeView`/`check_identity_table_slice`, `absurd`/`injective`/`normal_children`,
-// `IdElim`/`associativity`/`commutativity`/`next_rearrangement`/`path_to`/`exchange`/`paired`,
+// `IdEliminate`/`associativity`/`commutativity`/`next_rearrangement`/`path_to`/`exchange`/`paired`,
 // `discharge_equality_identity`) and `SymbolicPropArena` + `MathematicalSignatureArena` adapters.
 
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -286,7 +286,7 @@ public machine test_rearrangement_id_elim_scope_and_discharge_twins()
     mutable pslots: [u8; 8];
     let pr: |rr|::PathSlotResult = |rr|::build_path_to_slots(@nodes[..], ex.next_len, 7u64, 5u64, @mutable pslots[..]);
     require_true(pr.found && pr.slot_count == 1u64 && pslots[0u64] == 1u8);
-    let rev: |rr|::IdElimRecord = |rr|::emit_equality_reversed(@nodes[..], ex.next_len, 9u64, 7u64, ex.final_term);
+    let rev: |rr|::IdEliminateRecord = |rr|::emit_equality_reversed(@nodes[..], ex.next_len, 9u64, 7u64, ex.final_term);
     require_true(rev.ok && rev.lhs_term == ex.final_term && rev.rhs_term == 7u64);
     let nr: |rr|::RearrangementStep = |rr|::find_next_rearrangement_step(@mutable nodes[..], ex.next_len, 0u64, true, 50u64, true, 51u64, 5u64);
     require_true(nr.ok && nr.step_kind == |rr|::EQ_STEP_COMMUTE);
@@ -325,7 +325,7 @@ public machine test_rearrangement_id_elim_scope_and_discharge_twins()
         @mutable units[..],
         @mutable ts
     );
-    require_true(d_ok.proved && d_ok.emitted_id_elim && d_ok.id_elim.ok);
+    require_true(d_ok.proved && d_ok.emitted_id_elim && d_ok.id_eliminate.ok);
     let d_foreign: |eq|::EqualityDischargeOutcome = |eq|::discharge_equality_identity(
         @nodes[..],
         nr.next_len,

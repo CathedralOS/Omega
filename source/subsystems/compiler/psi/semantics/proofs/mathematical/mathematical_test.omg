@@ -1232,7 +1232,7 @@ public machine test_strict_proof_evidence_lift()
     require_true(open_check.status == |strict_and_conversion|::STRICT_OK && !open_check.independent);
 
     // Lifting a proof evidence record with 2 closed premises wraps expected in Squash,
-    // squashes both premises, and wraps term in 2 nested SquashElims sharing
+    // squashes both premises, and wraps term in 2 nested SquashEliminates sharing
     // the hoisted `Variable(1)` scrutinee.
     let closed_ctx: [u32; 2] = [two_handle, pi_closed];
     mutable out_ctx: [u32; 2] = [0u32, 0u32];
@@ -1249,7 +1249,7 @@ public machine test_strict_proof_evidence_lift()
     let exp_node: |terms_and_whnf|::TermNode = node_at(@arena[..], lift_ok.expected);
     let term_node: |terms_and_whnf|::TermNode = node_at(@arena[..], lift_ok.term);
     require_true(exp_node.tag == |terms_and_whnf|::TERM_SQUASH && exp_node.c0 == two_handle);
-    require_true(term_node.tag == |terms_and_whnf|::TERM_SQUASH_ELIM && term_node.c0 == lift_ok.expected);
+    require_true(term_node.tag == |terms_and_whnf|::TERM_SQUASH_ELIMINATE && term_node.c0 == lift_ok.expected);
     let scrutinee_node: |terms_and_whnf|::TermNode = node_at(@arena[..], term_node.c2);
     require_true(scrutinee_node.tag == |terms_and_whnf|::TERM_VARIABLE && scrutinee_node.payload == 1u32);
     let out_ctx_zero: |terms_and_whnf|::TermNode = node_at(@arena[..], out_ctx[0]);
@@ -2790,9 +2790,9 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
         @mutable strict_visits[..]
     );
     require_true(ok_lift.status == |strict_and_conversion|::STRICT_OK);
-    // Outermost term is SquashElim whose scrutinee is hoisted Variable(69).
+    // Outermost term is SquashEliminate whose scrutinee is hoisted Variable(69).
     let outer_term: |terms_and_whnf|::TermNode = node_at(@arena[..], ok_lift.term);
-    require_true(outer_term.tag == |terms_and_whnf|::TERM_SQUASH_ELIM);
+    require_true(outer_term.tag == |terms_and_whnf|::TERM_SQUASH_ELIMINATE);
     let scrut_node: |terms_and_whnf|::TermNode = node_at(@arena[..], outer_term.c2);
     require_true(scrut_node.tag == |terms_and_whnf|::TERM_VARIABLE && scrut_node.payload == 69u32);
     // Premise 69 was squashed into out_ctx[69].
@@ -3892,12 +3892,12 @@ public machine test_weak_head_focus_and_rebuild()
     nodes[5] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_VARIABLE, payload: 9, .. };
     nodes[6] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_CASE_TWO, c1: 4, c2: 5, c3: 3, .. };
     nodes[7] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_REFL, .. };
-    nodes[8] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_ID_ELIM, c1: 6, c3: 7, .. };
+    nodes[8] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_ID_ELIMINATE, c1: 6, c3: 7, .. };
     nodes[9] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_APPLY, c0: 5, c1: 1, .. };
     nodes[10] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_APPLY, c0: 8, c1: 1, .. };
     let leaf: |terms_and_whnf|::TermOpResult = normalize(@mutable nodes[..], 5, 0);
     require_true(leaf.status == |terms_and_whnf|::KERNEL_OK && leaf.handle == 5 && leaf.budget.remaining_steps == 0);
-    // IdElim, Snd and CaseTwo each spend exactly one step.
+    // IdEliminate, Snd and CaseTwo each spend exactly one step.
     let exact: |terms_and_whnf|::TermOpResult = normalize(@mutable nodes[..], 8, 3);
     require_true(exact.status == |terms_and_whnf|::KERNEL_OK && exact.handle == 5 && exact.budget.remaining_steps == 0);
     let short: |terms_and_whnf|::TermOpResult = normalize(@mutable nodes[..], 8, 2);
@@ -4319,7 +4319,7 @@ public machine test_dependent_elimination_checks_the_whole_rule()
     terms[6] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 5, c1: 0, .. };
     terms[7] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 0, c1: 6, .. };
     terms[8] = |terms_and_whnf|::TermNode {
-        tag: |terms_and_whnf|::TERM_ID_ELIM,
+        tag: |terms_and_whnf|::TERM_ID_ELIMINATE,
         c0: 7,
         c1: 2,
         c2: 1,
@@ -4344,7 +4344,7 @@ public machine test_dependent_elimination_checks_the_whole_rule()
     terms[15] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_SQUASH_INTRO, c0: 0, c1: 1, .. };
     terms[16] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 0, c1: 15, .. };
     terms[17] = |terms_and_whnf|::TermNode {
-        tag: |terms_and_whnf|::TERM_SQUASH_ELIM,
+        tag: |terms_and_whnf|::TERM_SQUASH_ELIMINATE,
         c0: 14,
         c1: 16,
         c2: 15,
@@ -4355,7 +4355,7 @@ public machine test_dependent_elimination_checks_the_whole_rule()
     terms[20] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 18, c1: 14, .. };
     terms[21] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 14, c1: 4, .. };
     terms[22] = |terms_and_whnf|::TermNode {
-        tag: |terms_and_whnf|::TERM_BOX_ELIM,
+        tag: |terms_and_whnf|::TERM_BOX_ELIMINATE,
         c0: 20,
         c1: 21,
         c2: 19,

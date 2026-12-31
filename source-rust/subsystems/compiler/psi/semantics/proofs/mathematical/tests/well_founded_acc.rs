@@ -231,7 +231,7 @@ impl<'a> NamedTermBuilder<'a> {
             body: inner,
         });
         let base = self.refl(result_type, start_image);
-        self.arena.insert(Term::IdElim {
+        self.arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint: to,
@@ -270,7 +270,7 @@ impl<'a> NamedTermBuilder<'a> {
             domain: value_type,
             body: inner,
         });
-        self.arena.insert(Term::IdElim {
+        self.arena.insert(Term::IdEliminate {
             motive,
             base: first_equality,
             endpoint: end,

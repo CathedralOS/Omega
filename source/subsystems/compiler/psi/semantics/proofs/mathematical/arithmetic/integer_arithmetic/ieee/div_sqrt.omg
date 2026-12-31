@@ -2399,7 +2399,7 @@ machine define_ieee_div_fin_eq(
     );
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
     let positive_binary_constructor_at_depth_16: u32 = |integer_core_and_order|::term_apply1(arena, terms, binary_operations.bin_pos_ctor, variable_at_depth_16);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         binary_integer_lambda_for_argument,
@@ -2407,7 +2407,7 @@ machine define_ieee_div_fin_eq(
         positive_binary_constructor_at_depth_16,
         variable_at_depth_8
     );
-    let term_lifted_by_8_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, term_lifted_by_8, id_elim);
+    let term_lifted_by_8_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, term_lifted_by_8, id_eliminate);
     let term_lifted_by_7_lambda_for_term_lifted_by_8: u32 = |integer_core_and_order|::term_lambda(arena, terms, term_lifted_by_7, term_lifted_by_8_lambda);
     let term_lifted_by_6_lambda_for_term_lifted_by_7: u32 = |integer_core_and_order|::term_lambda(
         arena,
@@ -2782,7 +2782,7 @@ machine define_ieee_div_fin_eq(
         binary_integer_type,
         binary_integer_equality_lambda_for_binary_integer_recursor_2
     );
-    let id_elim_2: u32 = |integer_core_and_order|::term_id_elim(
+    let id_elim_2: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         binary_integer_lambda_for_argument_2,
@@ -4052,7 +4052,7 @@ machine define_ieee_div_fin_eq(
         binary_integer_type,
         binary_integer_equality_lambda_for_binary_integer_recursor_3
     );
-    let id_elim_3: u32 = |integer_core_and_order|::term_id_elim(
+    let id_elim_3: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         binary_integer_lambda_for_argument_3,

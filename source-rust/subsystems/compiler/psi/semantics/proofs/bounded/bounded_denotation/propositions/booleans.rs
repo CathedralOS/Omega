@@ -736,7 +736,7 @@ impl Denotation {
         let plam = self.lam(pdom, disc);
         let motive = self.lam(self.two, plam);
         let base = self.refl(self.two, pl);
-        self.arena.insert(Term::IdElim {
+        self.arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint: pr,

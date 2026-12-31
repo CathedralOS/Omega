@@ -178,7 +178,7 @@ pub(super) fn emit_order_core_laws(
         := (call int_lt_le_trans, (var a), (var y), (var z), (var h1), (call int_lt_to_le, (var y), (var z), (var h2)))
     }?;
 
-    // 34-37. Substitution laws by IdElim
+    // 34-37. Substitution laws by IdEliminate
     let make_subst = |arena: &mut TermArena,
                       declarations: &mut Vec<Declaration>,
                       rel: u32,
@@ -316,7 +316,7 @@ pub(super) fn emit_order_core_laws(
                         (trans_chain int_type, (call core.int_add, (var a), nsmk2), [m1, p1],
                             [m2, (sym int_type, m2, m1, (call int_add_assoc, (var a), nsm, nk2))],
                             [(call core.int_add, (var y), nk2), congruence_proof_3], [(var a), (snd (var h2))]));
-                    (empty_elim (id int_type, (var a), (var y)), absurd)
+                    (empty_eliminate (id int_type, (var a), (var y)), absurd)
                 })
             });
             (apply nrec, motive, (lam [ez: (id int_type, (var a), (var y))] (var ez)), s_case, (fst (var h1)),

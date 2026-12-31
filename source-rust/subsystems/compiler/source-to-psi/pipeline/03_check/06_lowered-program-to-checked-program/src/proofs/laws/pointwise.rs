@@ -98,7 +98,7 @@ pub(super) fn pointwise(
                 body: witness,
             });
             return Ok(match arena.get(found) {
-                Term::Squash { .. } => arena.insert(Term::SquashElim {
+                Term::Squash { .. } => arena.insert(Term::SquashEliminate {
                     proposition: goal,
                     function,
                     scrutinee,
@@ -119,20 +119,20 @@ pub(super) fn pointwise(
                 | Term::CaseTwo { .. }
                 | Term::Id { .. }
                 | Term::Refl { .. }
-                | Term::IdElim { .. }
+                | Term::IdEliminate { .. }
                 | Term::Empty
-                | Term::EmptyElim { .. }
+                | Term::EmptyEliminate { .. }
                 | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
+                | Term::SquashEliminate { .. }
                 | Term::Box { .. }
                 | Term::BoxIntro { .. }
-                | Term::BoxElim { .. }
+                | Term::BoxEliminate { .. }
                 | Term::Constant { .. } => {
                     let motive = arena.insert(Term::Lambda {
                         domain: found,
                         body: lifted,
                     });
-                    arena.insert(Term::BoxElim {
+                    arena.insert(Term::BoxEliminate {
                         motive,
                         body: function,
                         scrutinee,
@@ -183,13 +183,13 @@ pub(super) fn pointwise(
         | Term::CaseTwo { .. }
         | Term::Id { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
+        | Term::BoxEliminate { .. }
         | Term::Constant { .. } => return Err(SearchError::NoProof),
     }
     // Every binder is introduced: apply the row to a proof of each premise.
@@ -689,15 +689,15 @@ pub(super) fn render(
         | Term::TwoOne
         | Term::CaseTwo { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::Squash { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. } => "?".to_owned(),
+        | Term::BoxEliminate { .. } => "?".to_owned(),
     }
 }
 

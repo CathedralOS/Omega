@@ -928,12 +928,12 @@ pub(super) fn emit_compare_laws(
                 let left_absurd = (lam [lt: (call core.int_lt, (var a), (var y))] {
                     let looped = (call order_laws.int_lt_subst_left, (var a), (var y), (var y),
                         (call ops.int_eq_bool_true_to_eq, (var a), (var y), (var po)), (var lt));
-                    (empty_elim target, (call order_laws.int_lt_irrefl, (var y), looped))
+                    (empty_eliminate target, (call order_laws.int_lt_irrefl, (var y), looped))
                 });
                 let right_absurd = (lam [gt: (call core.int_lt, (var y), (var a))] {
                     let looped = (call order_laws.int_lt_subst_right, (var y), (var a), (var y),
                         (call ops.int_eq_bool_true_to_eq, (var a), (var y), (var po)), (var gt));
-                    (empty_elim target, (call order_laws.int_lt_irrefl, (var y), looped))
+                    (empty_eliminate target, (call order_laws.int_lt_irrefl, (var y), looped))
                 });
                 (apply (case_two cm, left_absurd, right_absurd, (fst (var h))), (snd (var h)))
             });

@@ -660,7 +660,7 @@ pub(super) fn emit_bitlist_lemmas(
         let zero_bit = (two_zero);
         let motive = (lam [_d_w: two, _d_p: (id two, zero_bit, (var _d_w))]
             (case_two (lam [_d_b: two] (type_sort 0)), (id two, zero_bit, zero_bit), (shift goal, 0, 2), (var _d_w)));
-        (id_elim motive, (refl two, zero_bit), (two_one), eq)
+        (id_eliminate motive, (refl two, zero_bit), (two_one), eq)
     }));
                 (lam [n: ct] {
                     let motive = (lam [n_: ct]

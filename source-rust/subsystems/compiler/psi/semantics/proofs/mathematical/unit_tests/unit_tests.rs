@@ -118,14 +118,14 @@ fn refl(arena: &mut TermArena, ty: TermHandle, value: TermHandle) -> TermHandle 
     arena.insert(Term::Refl { ty, value })
 }
 
-fn id_elim(
+fn id_eliminate(
     arena: &mut TermArena,
     motive: TermHandle,
     base: TermHandle,
     endpoint: TermHandle,
     proof: TermHandle,
 ) -> TermHandle {
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint,
@@ -137,8 +137,8 @@ fn empty(arena: &mut TermArena) -> TermHandle {
     arena.insert(Term::Empty)
 }
 
-fn empty_elim(arena: &mut TermArena, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
-    arena.insert(Term::EmptyElim { ty, scrutinee })
+fn empty_eliminate(arena: &mut TermArena, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
+    arena.insert(Term::EmptyEliminate { ty, scrutinee })
 }
 
 fn squash(arena: &mut TermArena, ty: TermHandle) -> TermHandle {
@@ -149,13 +149,13 @@ fn squash_intro(arena: &mut TermArena, ty: TermHandle, value: TermHandle) -> Ter
     arena.insert(Term::SquashIntro { ty, value })
 }
 
-fn squash_elim(
+fn squash_eliminate(
     arena: &mut TermArena,
     proposition: TermHandle,
     function: TermHandle,
     scrutinee: TermHandle,
 ) -> TermHandle {
-    arena.insert(Term::SquashElim {
+    arena.insert(Term::SquashEliminate {
         proposition,
         function,
         scrutinee,
@@ -170,13 +170,13 @@ fn box_intro(arena: &mut TermArena, ty: TermHandle, value: TermHandle) -> TermHa
     arena.insert(Term::BoxIntro { ty, value })
 }
 
-fn box_elim(
+fn box_eliminate(
     arena: &mut TermArena,
     motive: TermHandle,
     body: TermHandle,
     scrutinee: TermHandle,
 ) -> TermHandle {
-    arena.insert(Term::BoxElim {
+    arena.insert(Term::BoxEliminate {
         motive,
         body,
         scrutinee,

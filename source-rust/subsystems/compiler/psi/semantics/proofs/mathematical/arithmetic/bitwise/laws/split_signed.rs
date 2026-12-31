@@ -848,7 +848,7 @@ pub(super) fn emit_split_signed_laws(
                 let z_lt_z = (call order_laws.int_le_lt_trans, zero_int, integer_nonneg_application_1, zero_int,
                     (ascribe (call core.int_le, zero_int, integer_nonneg_application_1), (pair (var na), (call order_laws.int_add_zero_left, integer_nonneg_application_1))),
                     (var hlt));
-                (empty_elim (call core.int_le, (call bitwise_ops.int_or, integer_nonneg_application_1, (shift nky, 0, 2)), integer_negation_1),
+                (empty_eliminate (call core.int_le, (call bitwise_ops.int_or, integer_nonneg_application_1, (shift nky, 0, 2)), integer_negation_1),
                     (call order_laws.int_lt_irrefl, zero_int, z_lt_z))
             });
             let b_ns = (lam [na: nat_type, _hlt: (call core.int_lt, (call core.int_negsucc, (var na)), zero_int)] {

@@ -686,8 +686,20 @@ machine prove_nat_le_neq_to_lt(
     let two_identity_for_two_one_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_one, two_case_analysis_on_depth_1);
     let two_lambda_for_two_identity_for_two_one: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_identity_for_two_one_lambda);
     let two_one_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_one);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, two_lambda_for_two_identity_for_two_one, two_one_reflexivity, two_zero, eq_bool);
-    let integer_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_identity_for_integer_sum_2, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        two_lambda_for_two_identity_for_two_one,
+        two_one_reflexivity,
+        two_zero,
+        eq_bool
+    );
+    let integer_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(
+        arena,
+        terms,
+        integer_identity_for_integer_sum_2,
+        id_eliminate
+    );
     let nonnegative_integer_at_depth_5: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, variable_at_depth_5);
     let natural_successor_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_succ, variable_at_depth_1);
     let nonnegative_integer_of_natural_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_successor_at_depth_1);
@@ -1069,7 +1081,7 @@ machine prove_nat_eq_from_not_lt(
     let ascribed_term_for_integer_less_than: u32 = |integer_core_and_order|::term_ascribe(arena, terms, integer_less_than_of_integer_zero_4, pair);
     let absurd: u32 = |integer_core_and_order|::term_apply(arena, terms, variable_at_depth_1, ascribed_term_for_integer_less_than);
     let natural_identity_for_natural_zero_2: u32 = |integer_core_and_order|::term_id(arena, terms, natural_type, natural_zero, natural_successor_at_depth_3);
-    let empty_elimination: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, natural_identity_for_natural_zero_2, absurd);
+    let empty_elimination: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, natural_identity_for_natural_zero_2, absurd);
     let negated_strict_order_lambda_for_empty_elimination: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -1227,7 +1239,7 @@ machine prove_nat_eq_from_not_lt(
         natural_successor_at_depth_4,
         natural_zero
     );
-    let empty_elimination_2: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, natural_identity_for_natural_successor_2, absurd_2);
+    let empty_elimination_2: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, natural_identity_for_natural_successor_2, absurd_2);
     let negated_strict_order_lambda_for_empty_elimination_2: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,

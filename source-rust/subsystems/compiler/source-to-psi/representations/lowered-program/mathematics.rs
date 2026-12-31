@@ -193,15 +193,15 @@ pub fn operand_law(arena: &TermArena, statement: TermHandle) -> Option<(u32, Ope
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => None,
+            | Term::BoxEliminate { .. } => None,
         }
     };
     let is = |term, index| arena.get(term) == Term::Variable(index);

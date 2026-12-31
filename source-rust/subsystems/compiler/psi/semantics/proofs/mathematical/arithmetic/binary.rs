@@ -146,7 +146,7 @@ pub(super) fn cmp3_disc(
             let b2 = (expr if left_tag == 2 { self_id } else { shifted_term_2 });
             (apply rec, (lam [_cd_c: cmp3_constant_3] (type_sort 0)), b0, b1, b2, (var _cd_w))
         });
-        (id_elim motive, (refl cmp3_constant_3, left), right, eq)
+        (id_eliminate motive, (refl cmp3_constant_3, left), right, eq)
     })
 }
 
@@ -171,7 +171,7 @@ fn bin_nonzero_ne_zero(
             let cn = (lam [_bn_n: bin_pos_type] (expr if is_pos { box_empty } else { two }));
             (apply rec1, (lam [_bn_m: bi] t0), box_empty, cp, cn, (var _bn_x))
         });
-        (box_elim (lam [_bn_b: box_empty] empty), (lam [_bn_e: empty] (var _bn_e)),
+        (box_eliminate (lam [_bn_b: box_empty] empty), (lam [_bn_e: empty] (var _bn_e)),
             (transport bi, disc, left, (decl ops.bin_zero), eq, (two_zero)))
     })
 }

@@ -621,7 +621,7 @@ pub(super) fn emit_ieee_order_laws(
             ] {
                 let bot = (apply (var nz),
                     (sym bi, (decl bin.bin_zero), (var q), (call bl.bin_eq_true_to_id, (decl bin.bin_zero), (var q), (var h))));
-                (empty_elim (id meaning_type, (decl ieee_neg_zero), (call ieee_finite, (var q))), bot)
+                (empty_eliminate (id meaning_type, (decl ieee_neg_zero), (call ieee_finite, (var q))), bot)
             });
             let c_fin = (lam [
                 a: bi,
@@ -631,7 +631,7 @@ pub(super) fn emit_ieee_order_laws(
             ] {
                 let cm = (lam [w: bi, _p: (id bi, (var a), (var w))]
                     (id meaning_type, (call ieee_finite, (var a)), (call ieee_finite, (var w))));
-                (id_elim cm, (refl meaning_type, (call ieee_finite, (var a))), (var q),
+                (id_eliminate cm, (refl meaning_type, (call ieee_finite, (var a))), (var q),
                     (call bl.bin_eq_true_to_id, (var a), (var q), (var h)))
             });
             (apply rec, motive, c_nan, c_ninf, c_pinf, c_nzero, c_fin, (var x))

@@ -1136,7 +1136,7 @@ public machine term_refl(
     )
 }
 
-public machine term_id_elim(
+public machine term_id_eliminate(
     arena: @mutable IntegerProofState,
     terms: @mutable [|term_reduction|::TermNode],
     motive_term: u32,
@@ -1148,7 +1148,7 @@ public machine term_id_elim(
         arena,
         terms,
         |term_reduction|::TermNode {
-            tag: |term_reduction|::TERM_ID_ELIM,
+            tag: |term_reduction|::TERM_ID_ELIMINATE,
             payload: 0u32,
             c0: motive_term,
             c1: base_term,
@@ -1165,7 +1165,7 @@ public machine term_empty(
     arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_EMPTY, payload: 0u32, c0: 0u32, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
-public machine term_empty_elim(
+public machine term_empty_eliminate(
     arena: @mutable IntegerProofState,
     terms: @mutable [|term_reduction|::TermNode],
     target_type: u32,
@@ -1175,7 +1175,7 @@ public machine term_empty_elim(
         arena,
         terms,
         |term_reduction|::TermNode {
-            tag: |term_reduction|::TERM_EMPTY_ELIM,
+            tag: |term_reduction|::TERM_EMPTY_ELIMINATE,
             payload: 0u32,
             c0: target_type,
             c1: scrutinee_term,
@@ -1193,7 +1193,7 @@ public machine term_box(
     arena_push_term(arena, terms, |term_reduction|::TermNode { tag: |term_reduction|::TERM_BOX, payload: 0u32, c0: inner_type, c1: 0u32, c2: 0u32, c3: 0u32 })
 }
 
-public machine term_box_elim(
+public machine term_box_eliminate(
     arena: @mutable IntegerProofState,
     terms: @mutable [|term_reduction|::TermNode],
     motive_term: u32,
@@ -1204,7 +1204,7 @@ public machine term_box_elim(
         arena,
         terms,
         |term_reduction|::TermNode {
-            tag: |term_reduction|::TERM_BOX_ELIM,
+            tag: |term_reduction|::TERM_BOX_ELIMINATE,
             payload: 0u32,
             c0: motive_term,
             c1: body_term,
@@ -1382,7 +1382,7 @@ public machine proof_sym(
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, reversed_id);
     let full_motive: u32 = term_lambda(arena, terms, carrier_type, inner_motive);
     let base_proof: u32 = term_refl(arena, terms, carrier_type, left_term);
-    term_id_elim(arena, terms, full_motive, base_proof, right_term, equality_proof)
+    term_id_eliminate(arena, terms, full_motive, base_proof, right_term, equality_proof)
 }
 
 // Mirrors `arithmetic.rs::Builder::trans` 1:1.
@@ -1408,7 +1408,7 @@ public machine proof_trans(
     let target_id: u32 = term_id(arena, terms, carrier_shift_two, first_shift_two, inner_var_one);
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, target_id);
     let full_motive: u32 = term_lambda(arena, terms, carrier_type, inner_motive);
-    term_id_elim(arena, terms, full_motive, first_equality, last_term, second_equality)
+    term_id_eliminate(arena, terms, full_motive, first_equality, last_term, second_equality)
 }
 
 // Mirrors `arithmetic.rs::Builder::cong` 1:1.
@@ -1438,7 +1438,7 @@ public machine proof_cong(
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, target_id);
     let full_motive: u32 = term_lambda(arena, terms, argument_type, inner_motive);
     let base_proof: u32 = term_refl(arena, terms, result_type, applied_from);
-    term_id_elim(arena, terms, full_motive, base_proof, to_term, equality_proof)
+    term_id_eliminate(arena, terms, full_motive, base_proof, to_term, equality_proof)
 }
 
 // Mirrors `arithmetic.rs::Builder::transport` 1:1.
@@ -1463,7 +1463,7 @@ public machine proof_transport(
     let applied_predicate: u32 = term_apply(arena, terms, predicate_shift_two, inner_var_one);
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, applied_predicate);
     let full_motive: u32 = term_lambda(arena, terms, carrier_type, inner_motive);
-    term_id_elim(arena, terms, full_motive, witness_term, to_term, equality_proof)
+    term_id_eliminate(arena, terms, full_motive, witness_term, to_term, equality_proof)
 }
 
 // Mirrors `compare.rs::two_disc` 1:1: derives any `goal_type` from `Id Two TwoOne TwoZero` or `Id Two TwoZero TwoOne`.
@@ -1506,7 +1506,7 @@ public machine proof_two_disc(
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, branch_family);
     let full_motive: u32 = term_lambda(arena, terms, two_type, inner_motive);
     let base_proof: u32 = term_refl(arena, terms, two_type, left_endpoint);
-    term_id_elim(arena, terms, full_motive, base_proof, right_endpoint, equality_proof)
+    term_id_eliminate(arena, terms, full_motive, base_proof, right_endpoint, equality_proof)
 }
 
 // Check the advertised shape while the builder still has the expectation.

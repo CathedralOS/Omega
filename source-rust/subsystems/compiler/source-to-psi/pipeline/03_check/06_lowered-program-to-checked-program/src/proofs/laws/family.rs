@@ -70,15 +70,15 @@ pub(super) fn prove_family(
         | Term::TwoOne
         | Term::CaseTwo { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::Squash { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. }
+        | Term::BoxEliminate { .. }
         | Term::Constant { .. } => false,
     };
     let checked = checked_signature.prefix(law.statement as usize);
@@ -589,13 +589,13 @@ pub(super) fn arrow_binders(
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
+            | Term::BoxEliminate { .. }
             | Term::Constant { .. } => break,
         };
     }

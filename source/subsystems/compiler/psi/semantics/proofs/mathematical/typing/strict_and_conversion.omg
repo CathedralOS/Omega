@@ -446,7 +446,7 @@ public machine strict_proof_evidence_lift(
                             arena,
                             lam.next_len,
                             |term_reduction|::TermNode {
-                                tag: |term_reduction|::TERM_SQUASH_ELIM,
+                                tag: |term_reduction|::TERM_SQUASH_ELIMINATE,
                                 payload: 0u32,
                                 c0: sq_expected,
                                 c1: lam.handle,

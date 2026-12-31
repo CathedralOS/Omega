@@ -1001,8 +1001,8 @@ impl Denotation {
     pub(super) fn refl(&mut self, value_type: TermHandle, value: TermHandle) -> TermHandle {
         self.arena.insert_refl(value_type, value)
     }
-    pub(super) fn empty_elim(&mut self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
-        self.arena.insert(Term::EmptyElim { ty, scrutinee })
+    pub(super) fn empty_eliminate(&mut self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
+        self.arena.insert(Term::EmptyEliminate { ty, scrutinee })
     }
     pub(super) fn case_two(
         &mut self,
@@ -1878,7 +1878,7 @@ impl Denotation {
         self.law(CoreLaw::LtIrrefl, &[term_handle, ev])
     }
 
-    pub(super) fn id_elim(
+    pub(super) fn id_eliminate(
         &mut self,
         value_type: TermHandle,
         from: TermHandle,
@@ -1891,7 +1891,7 @@ impl Denotation {
         let identity = self.id(value_type, from, bound);
         let inner = self.lam(identity, body);
         let motive = self.lam(value_type, inner);
-        self.arena.insert(Term::IdElim {
+        self.arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint,
@@ -1916,7 +1916,7 @@ impl Denotation {
         let flipped = self.var(1);
         let body = self.id(value_type, flipped, from);
         let base = self.refl(value_type, from);
-        self.id_elim(value_type, from, to, proof, base, body)
+        self.id_eliminate(value_type, from, to, proof, base, body)
     }
 
     pub(super) fn transitivity(
@@ -1940,7 +1940,7 @@ impl Denotation {
 
         let endpoint = self.var(1);
         let body = self.id(value_type, left, endpoint);
-        self.id_elim(value_type, mid, right, second, first, body)
+        self.id_eliminate(value_type, mid, right, second, first, body)
     }
 
     /// Reorient `evidence : Id T left right` into `Id T want_left want_right`, or fail closed.
@@ -1990,7 +1990,7 @@ impl Denotation {
         let applied = self.app(shifted_fn, bound_endpoint);
         let body = self.id(carrier, shifted_start, applied);
         let base = self.refl(carrier, start_image);
-        self.id_elim(carrier, from, to, proof, base, body)
+        self.id_eliminate(carrier, from, to, proof, base, body)
     }
 
     /// Binary congruence on one operand of `function_term`:
@@ -2040,7 +2040,7 @@ impl Denotation {
         };
         let body = self.id(carrier, shifted_start, applied);
         let base = self.refl(carrier, start_image);
-        self.id_elim(carrier, from, to, proof, base, body)
+        self.id_eliminate(carrier, from, to, proof, base, body)
     }
 
     pub(super) fn cong_binary_decl_side(
@@ -2199,15 +2199,15 @@ impl Denotation {
             | Term::TwoOne
             | Term::CaseTwo { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
+            | Term::BoxEliminate { .. }
             | Term::Constant { .. } => None,
         }
     }

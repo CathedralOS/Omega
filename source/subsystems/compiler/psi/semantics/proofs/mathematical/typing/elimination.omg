@@ -50,8 +50,8 @@ public machine derive(
     steps: u64
 ) -> Derivation {
     let binders: u8 = match {
-        node.tag == |term_reduction|::TERM_ID_ELIM -> 2,
-        node.tag == |term_reduction|::TERM_SQUASH_ELIM -> 0,
+        node.tag == |term_reduction|::TERM_ID_ELIMINATE -> 2,
+        node.tag == |term_reduction|::TERM_SQUASH_ELIMINATE -> 0,
         _ -> 1
     };
     inspect(
@@ -165,7 +165,7 @@ public machine derive(
                 mutable arena: |builder|::State = |builder|::State { term_count: head.next_len as u64, .. };
                 let rule: Rule = match {
                     node.tag == |term_reduction|::TERM_CASE_TWO -> case_two(@mutable arena, terms, node, domain, head.handle),
-                    node.tag == |term_reduction|::TERM_ID_ELIM -> identity(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps),
+                    node.tag == |term_reduction|::TERM_ID_ELIMINATE -> identity(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps),
                     _ -> layer(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps)
                 };
                 let count: u64 = arena.term_count;
@@ -201,8 +201,8 @@ machine valid_sort(
     sort: u32
 ) -> bool8 {
     transition {
-        tag == |term_reduction|::TERM_SQUASH_ELIM -> sort == (|levels|::SORT_STRICT as u32),
-        tag == |term_reduction|::TERM_BOX_ELIM -> sort == (|levels|::SORT_TYPE as u32) || sort == (|levels|::SORT_STRICT as u32),
+        tag == |term_reduction|::TERM_SQUASH_ELIMINATE -> sort == (|levels|::SORT_STRICT as u32),
+        tag == |term_reduction|::TERM_BOX_ELIMINATE -> sort == (|levels|::SORT_TYPE as u32) || sort == (|levels|::SORT_STRICT as u32),
         _ -> sort == (|levels|::SORT_TYPE as u32)
     }
 }
@@ -290,7 +290,7 @@ machine layer(
     steps: u64
 ) -> Rule {
     let target: u32 = lift(arena, terms, node.c0, slots, work, steps);
-    let outcome: Rule = match node.tag == |term_reduction|::TERM_SQUASH_ELIM {
+    let outcome: Rule = match node.tag == |term_reduction|::TERM_SQUASH_ELIMINATE {
         true -> {
             let fn_ty: u32 = |builder|::pi(arena, terms, payload, target);
             Rule {

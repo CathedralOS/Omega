@@ -356,7 +356,7 @@ fn a_proof_evidence_carries_identity_elimination() {
     };
     let endpoint = variable(&mut arena, 2);
     let proof = variable(&mut arena, 1);
-    let elimination = arena.insert(Term::IdElim {
+    let elimination = arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint,

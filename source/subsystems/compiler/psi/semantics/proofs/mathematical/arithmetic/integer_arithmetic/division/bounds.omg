@@ -852,8 +852,8 @@ machine prove_nat_rem_lt(
     let boxed_absurd: u32 = |integer_core_and_order|::proof_transport(arena, terms, memo, work, two_type, two_lambda, two_one, two_zero, one_eq_zero, two_zero);
     let box_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, box_empty, empty_type);
     let box_body: u32 = |integer_core_and_order|::term_lambda(arena, terms, empty_type, innermost_variable);
-    let absurd: u32 = |integer_core_and_order|::term_box_elim(arena, terms, box_motive, box_body, boxed_absurd);
-    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_elim(
+    let absurd: u32 = |integer_core_and_order|::term_box_eliminate(arena, terms, box_motive, box_body, boxed_absurd);
+    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_nonnegative_integer_4,
@@ -1349,7 +1349,7 @@ machine prove_int_rem_lt_pos(
         nonnegative_integer_of_natural_remainder_2,
         integer_zero
     );
-    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_nonnegative_integer_2,
@@ -1449,7 +1449,7 @@ machine prove_int_rem_lt_pos(
         integer_remainder_of_nonnegative_integer,
         negative_successor_at_depth_1
     );
-    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_integer_remainder_2,
@@ -1775,7 +1775,12 @@ machine prove_int_rem_gt_neg_pos(
         negated_integer_of_integer_zero,
         negated_integer_of_nonnegative_integer_3
     );
-    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_than_of_negated_integer_5, absurd);
+    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_than_of_negated_integer_5,
+        absurd
+    );
     let integer_less_than_lambda_2: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -1905,7 +1910,7 @@ machine prove_int_rem_gt_neg_pos(
         negated_integer_of_negative_successor,
         integer_remainder_of_negative_successor
     );
-    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_negated_integer_6,
@@ -2530,7 +2535,7 @@ machine prove_int_quot_bound_pos_upper(
         integer_quotient_of_depth_3_lifted_by_2,
         depth_2_lifted_by_2
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_integer_quotient,
@@ -2879,7 +2884,7 @@ machine prove_int_quot_bound_pos_lower(
         depth_2_lifted_by_2,
         integer_quotient_of_depth_3_lifted_by_2
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_depth_2_lifted_by_2,
@@ -3279,7 +3284,7 @@ machine prove_int_quot_bound_neg_upper(
         integer_quotient_of_depth_3_lifted_by_2,
         depth_2_lifted_by_2
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_integer_quotient,
@@ -3693,7 +3698,7 @@ machine prove_int_quot_bound_neg_lower(
         depth_2_lifted_by_2,
         integer_quotient_of_depth_3_lifted_by_2
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_depth_2_lifted_by_2,

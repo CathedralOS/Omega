@@ -51,8 +51,8 @@ machine nonneg_ne_negsucc(
     );
     let box_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, box_empty, empty_type);
     let box_body: u32 = |integer_core_and_order|::term_lambda(arena, terms, empty_type, innermost_variable);
-    let box_elim: u32 = |integer_core_and_order|::term_box_elim(arena, terms, box_motive, box_body, boxed_absurd);
-    box_elim
+    let box_eliminate: u32 = |integer_core_and_order|::term_box_eliminate(arena, terms, box_motive, box_body, boxed_absurd);
+    box_eliminate
 }
 
 public machine zero_le_negsucc_absurd(

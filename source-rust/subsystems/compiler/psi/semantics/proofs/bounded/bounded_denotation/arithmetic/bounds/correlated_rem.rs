@@ -123,7 +123,7 @@ impl Denotation {
                     let loop_ev = self.ord_trans(true, false, prt, plt, prt, strict_order, ev)?;
                     let absurd = self.irreflexive(prt, loop_ev)?;
                     let ty = self.denote(concl)?;
-                    Ok(Some(self.empty_elim(ty, absurd)))
+                    Ok(Some(self.empty_eliminate(ty, absurd)))
                 }
             };
         }

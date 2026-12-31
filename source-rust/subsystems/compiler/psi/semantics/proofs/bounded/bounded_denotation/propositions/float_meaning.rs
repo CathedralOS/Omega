@@ -1058,7 +1058,7 @@ impl Denotation {
         let right_operand = self.app(fn_shifted, v1);
         let body = self.id(result_type, left_shifted, right_operand);
         let base = self.refl(result_type, left_operand);
-        self.id_elim(argument_type, from, to, eq, base, body)
+        self.id_eliminate(argument_type, from, to, eq, base, body)
     }
 
     fn congruence_float_meaning_app(
@@ -1114,7 +1114,7 @@ impl Denotation {
             let left_shifted = shift(&mut self.arena, current_term, 0, 2);
             let body = self.id(res_carrier, left_shifted, right_with_x);
             let base = self.refl(res_carrier, current_term);
-            let step = self.id_elim(argument_carrier, from, to, eq_i, base, body);
+            let step = self.id_eliminate(argument_carrier, from, to, eq_i, base, body);
 
             current_arguments[index] = to;
             let next_term = self

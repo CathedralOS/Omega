@@ -122,13 +122,13 @@ fn transfer_declaration(arena: &mut TermArena) -> Declaration {
     let unbox_body = lambda(arena, ambient_prop, var0);
     let bundle_var = variable(arena, 0);
     let second = snd(arena, bundle_var);
-    let projected = box_elim(arena, motive, unbox_body, second);
+    let projected = box_eliminate(arena, motive, unbox_body, second);
     let first = fst(arena, bundle_var);
     let step = variable(arena, 1);
     let step_call = apps(arena, step, &[first, projected]);
     let elim_fn = lambda(arena, bundle_dom, step_call);
     let present = variable(arena, 1);
-    let elimination = squash_elim(arena, conclusion, elim_fn, present);
+    let elimination = squash_eliminate(arena, conclusion, elim_fn, present);
     Declaration::definition(3, statement, lambda_chain(arena, &domains, elimination))
 }
 
@@ -226,7 +226,7 @@ fn squashed_existence_composes_through_a_hypothesis_without_choice() {
             && matches!(arena.get(first_argument), Term::Fst { pair } if matches!(arena.get(pair), Term::Variable(1))),
         "the member is projected and fed to the step hypothesis"
     );
-    let Term::BoxElim {
+    let Term::BoxEliminate {
         motive,
         body,
         scrutinee,
@@ -269,7 +269,7 @@ fn extraction_without_the_axiom_is_refused() {
     let subset_p = subset_applied(&mut arena, Level::Constant(0), pred1);
     let var0 = variable(&mut arena, 0);
     let identity_fn = lambda(&mut arena, subset_p, var0);
-    let refused = squash_elim(&mut arena, subset_p, identity_fn, var0);
+    let refused = squash_eliminate(&mut arena, subset_p, identity_fn, var0);
     assert!(matches!(
         infer_type(&mut arena, &context, refused, &mut budget()),
         Err(CoreError::SquashTargetNotStrict { .. })
@@ -292,7 +292,7 @@ fn extraction_without_the_axiom_is_refused() {
     let first = fst(&mut arena, var0);
     let member = squash_intro(&mut arena, carrier, first);
     let elim_fn = lambda(&mut arena, subset_p, member);
-    let elimination = squash_elim(&mut arena, squashed_carrier, elim_fn, var0);
+    let elimination = squash_eliminate(&mut arena, squashed_carrier, elim_fn, var0);
     let body = lambda_chain(&mut arena, &[pred_dom, inhabited], elimination);
 
     check_type(

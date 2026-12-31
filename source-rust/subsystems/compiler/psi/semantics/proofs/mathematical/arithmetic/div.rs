@@ -187,7 +187,7 @@ fn nonneg_ne_negsucc(
         let is_nonneg_prop = (lam [z: int_type]
             (apply irec1, (lam [_: int_type] (type_sort 0)), (lam [_: nat_type] (two)), (lam [_: nat_type] box_empty),
                 (var z)));
-        (box_elim (lam [_bx: box_empty] empty), (lam [_e: empty] (var _e)),
+        (box_eliminate (lam [_bx: box_empty] empty), (lam [_e: empty] (var _e)),
             (transport int_type, is_nonneg_prop, (call core.int_nonneg, nonneg_nat), (call core.int_negsucc, neg_b), eq,
                 (two_zero)))
     })

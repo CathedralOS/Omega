@@ -39,15 +39,15 @@ impl FrozenTermPrefix {
             | KernelTerm::CaseTwo { .. }
             | KernelTerm::Id { .. }
             | KernelTerm::Refl { .. }
-            | KernelTerm::IdElim { .. }
+            | KernelTerm::IdEliminate { .. }
             | KernelTerm::Empty
-            | KernelTerm::EmptyElim { .. }
+            | KernelTerm::EmptyEliminate { .. }
             | KernelTerm::Squash { .. }
             | KernelTerm::SquashIntro { .. }
-            | KernelTerm::SquashElim { .. }
+            | KernelTerm::SquashEliminate { .. }
             | KernelTerm::Box { .. }
             | KernelTerm::BoxIntro { .. }
-            | KernelTerm::BoxElim { .. } => true,
+            | KernelTerm::BoxEliminate { .. } => true,
         })
     }
 }

@@ -158,7 +158,7 @@ fn remap_free_vars(
             let value = remap_free_vars(arena, value, depth, map_free);
             arena.insert(Term::Refl { ty, value })
         }
-        Term::IdElim {
+        Term::IdEliminate {
             motive,
             base,
             endpoint,
@@ -168,17 +168,17 @@ fn remap_free_vars(
             let base = remap_free_vars(arena, base, depth, map_free);
             let endpoint = remap_free_vars(arena, endpoint, depth, map_free);
             let proof = remap_free_vars(arena, proof, depth, map_free);
-            arena.insert(Term::IdElim {
+            arena.insert(Term::IdEliminate {
                 motive,
                 base,
                 endpoint,
                 proof,
             })
         }
-        Term::EmptyElim { ty, scrutinee } => {
+        Term::EmptyEliminate { ty, scrutinee } => {
             let ty = remap_free_vars(arena, ty, depth, map_free);
             let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
-            arena.insert(Term::EmptyElim { ty, scrutinee })
+            arena.insert(Term::EmptyEliminate { ty, scrutinee })
         }
         Term::Squash { ty } => {
             let ty = remap_free_vars(arena, ty, depth, map_free);
@@ -198,7 +198,7 @@ fn remap_free_vars(
             let value = remap_free_vars(arena, value, depth, map_free);
             arena.insert(Term::BoxIntro { ty, value })
         }
-        Term::SquashElim {
+        Term::SquashEliminate {
             proposition,
             function,
             scrutinee,
@@ -206,13 +206,13 @@ fn remap_free_vars(
             let proposition = remap_free_vars(arena, proposition, depth, map_free);
             let function = remap_free_vars(arena, function, depth, map_free);
             let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
-            arena.insert(Term::SquashElim {
+            arena.insert(Term::SquashEliminate {
                 proposition,
                 function,
                 scrutinee,
             })
         }
-        Term::BoxElim {
+        Term::BoxEliminate {
             motive,
             body,
             scrutinee,
@@ -220,7 +220,7 @@ fn remap_free_vars(
             let motive = remap_free_vars(arena, motive, depth, map_free);
             let body = remap_free_vars(arena, body, depth, map_free);
             let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
-            arena.insert(Term::BoxElim {
+            arena.insert(Term::BoxEliminate {
                 motive,
                 body,
                 scrutinee,
@@ -291,7 +291,7 @@ pub(super) fn term_mentions_var(
                 stack.push((ty, wanted));
                 stack.push((value, wanted));
             }
-            Term::IdElim {
+            Term::IdEliminate {
                 motive,
                 base,
                 endpoint,
@@ -302,7 +302,7 @@ pub(super) fn term_mentions_var(
                 stack.push((endpoint, wanted));
                 stack.push((proof, wanted));
             }
-            Term::EmptyElim { ty, scrutinee } => {
+            Term::EmptyEliminate { ty, scrutinee } => {
                 stack.push((ty, wanted));
                 stack.push((scrutinee, wanted));
             }
@@ -313,7 +313,7 @@ pub(super) fn term_mentions_var(
                 stack.push((ty, wanted));
                 stack.push((value, wanted));
             }
-            Term::SquashElim {
+            Term::SquashEliminate {
                 proposition,
                 function,
                 scrutinee,
@@ -322,7 +322,7 @@ pub(super) fn term_mentions_var(
                 stack.push((function, wanted));
                 stack.push((scrutinee, wanted));
             }
-            Term::BoxElim {
+            Term::BoxEliminate {
                 motive,
                 body,
                 scrutinee,
@@ -848,7 +848,7 @@ impl<'syntax> Reader<'_, 'syntax> {
             domain: ty,
             body: value,
         });
-        self.signature.arena.insert(Term::BoxElim {
+        self.signature.arena.insert(Term::BoxEliminate {
             motive,
             body,
             scrutinee,

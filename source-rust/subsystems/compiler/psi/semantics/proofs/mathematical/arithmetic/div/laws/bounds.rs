@@ -189,8 +189,8 @@ pub(super) fn emit_bound_laws(
                                                     sr2, sdd4, sr_eq_sdd)],
                                             [(two_zero), (shift hypothesis, 0, 1)]),
                                         (two_zero));
-                                    (empty_elim (call core.int_lt, nsr, nsdd),
-                                        (box_elim (lam [_bx: box_empty] empty), (lam [_e: empty] (var _e)), boxed_absurd))
+                                    (empty_eliminate (call core.int_lt, nsr, nsdd),
+                                        (box_eliminate (lam [_bx: box_empty] empty), (lam [_e: empty] (var _e)), boxed_absurd))
                                 });
                                 let w_s = (lam [w0: nat_type] {
                                     let sdd4 = (shift sdd3, 0, 1);
@@ -285,7 +285,7 @@ pub(super) fn emit_bound_laws(
                             (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_rem, (shift na1, 0, 1), (var k))),
                                 (call core.int_nonneg, (var k)))));
                     let nb_z = (lam [hb: (call core.int_lt, (decl core.int_zero), (decl core.int_zero))]
-                        (empty_elim
+                        (empty_eliminate
                             (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_rem, (shift na1, 0, 1), (decl core.nat_zero))),
                                 (decl core.int_zero)),
                             (call order_laws.int_lt_irrefl, (decl core.int_zero), (var hb))));
@@ -308,7 +308,7 @@ pub(super) fn emit_bound_laws(
                         let nnb = (call core.int_negsucc, nb);
                         let multi_argument_application_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nnb, (var hb));
                         let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, multi_argument_application_0));
-                        (empty_elim (call core.int_lt, (call div_ops.int_rem, (call core.int_nonneg, (shift na1, 0, 1)), nnb), nnb),
+                        (empty_eliminate (call core.int_lt, (call div_ops.int_rem, (call core.int_nonneg, (shift na1, 0, 1)), nnb), nnb),
                             absurd)
                     })
                 });
@@ -363,7 +363,7 @@ pub(super) fn emit_bound_laws(
                                 (call core.int_neg,
                                     (call core.int_nonneg, (call div_ops.nat_rem, (call core.nat_succ, (shift na1, 0, 1)), (var k)))))));
                     let nb_z = (lam [hb: (call core.int_lt, (decl core.int_zero), (decl core.int_zero))]
-                        (empty_elim
+                        (empty_eliminate
                             (call core.int_lt, (call core.int_neg, (decl core.int_zero)),
                                 (call core.int_neg,
                                     (call core.int_nonneg, (call div_ops.nat_rem, (call core.nat_succ, (shift na1, 0, 1)), (decl core.nat_zero))))),
@@ -392,7 +392,7 @@ pub(super) fn emit_bound_laws(
                         let nnb = (call core.int_negsucc, nb);
                         let multi_argument_application_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nnb, (var hb));
                         let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, multi_argument_application_0));
-                        (empty_elim
+                        (empty_eliminate
                             (call core.int_lt, (call core.int_neg, nnb),
                                 (call div_ops.int_rem, (call core.int_negsucc, (shift na1, 0, 1)), nnb)),
                             absurd)
@@ -723,7 +723,7 @@ pub(super) fn emit_bound_laws(
     lhs_lt));
                                                 let a_lt_a = kernel_term!(builder, (call order_laws.int_le_lt_trans, a2, cb, a2, ha2, cb_lt_a));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, a2, a_lt_a));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, integer_quot_application_2, cc2), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, integer_quot_application_2, cc2), absurd))
                                             },
                                         ))
         }
@@ -781,7 +781,7 @@ pub(super) fn emit_bound_laws(
                                                 let a_lt_cb = kernel_term!(builder, (call order_laws.int_lt_le_trans, a2, qb_plus_b, cb, a_lt_qb, qbb_le_cb));
                                                 let a_lt_a = kernel_term!(builder, (call order_laws.int_lt_le_trans, a2, cb, a2, a_lt_cb, ha2));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, a2, a_lt_a));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, cc2, integer_quot_application_2), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, cc2, integer_quot_application_2), absurd))
                                             },
                                         ))
         }
@@ -847,7 +847,7 @@ pub(super) fn emit_bound_laws(
     (expr add_cancel_neg_right(builder, cb, bb2)), a_lt_raw));
                                                 let a_lt_a = kernel_term!(builder, (call order_laws.int_lt_le_trans, a2, cb, a2, a_lt_cb, ha2));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, a2, a_lt_a));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, integer_quot_application_2, cc2), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, integer_quot_application_2, cc2), absurd))
                                             },
                                         ))
         }
@@ -913,7 +913,7 @@ pub(super) fn emit_bound_laws(
                                                 let cb_lt_a = kernel_term!(builder, (call order_laws.int_le_lt_trans, cb, qb_plus_b, a2, cb_le_qbb, qbb_lt_a));
                                                 let a_lt_a = kernel_term!(builder, (call order_laws.int_le_lt_trans, a2, cb, a2, ha2, cb_lt_a));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, a2, a_lt_a));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, cc2, integer_quot_application_2), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, cc2, integer_quot_application_2), absurd))
                                             },
                                         ))
         }

@@ -202,15 +202,15 @@ pub fn universe_parameter_arity(arena: &TermArena, roots: &[TermHandle]) -> u32 
             | KernelTerm::CaseTwo { .. }
             | KernelTerm::Id { .. }
             | KernelTerm::Refl { .. }
-            | KernelTerm::IdElim { .. }
+            | KernelTerm::IdEliminate { .. }
             | KernelTerm::Empty
-            | KernelTerm::EmptyElim { .. }
+            | KernelTerm::EmptyEliminate { .. }
             | KernelTerm::Squash { .. }
             | KernelTerm::SquashIntro { .. }
-            | KernelTerm::SquashElim { .. }
+            | KernelTerm::SquashEliminate { .. }
             | KernelTerm::Box { .. }
             | KernelTerm::BoxIntro { .. }
-            | KernelTerm::BoxElim { .. } => {}
+            | KernelTerm::BoxEliminate { .. } => {}
         }
         for (child, _) in node.subterms().iter() {
             if arena.has_level_params(child) != Some(false) {
@@ -689,15 +689,15 @@ fn binary_children(node: KernelTerm) -> Option<(BinaryKind, TermHandle, TermHand
         | KernelTerm::TwoOne
         | KernelTerm::CaseTwo { .. }
         | KernelTerm::Id { .. }
-        | KernelTerm::IdElim { .. }
+        | KernelTerm::IdEliminate { .. }
         | KernelTerm::Empty
-        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::EmptyEliminate { .. }
         | KernelTerm::Squash { .. }
         | KernelTerm::SquashIntro { .. }
-        | KernelTerm::SquashElim { .. }
+        | KernelTerm::SquashEliminate { .. }
         | KernelTerm::Box { .. }
         | KernelTerm::BoxIntro { .. }
-        | KernelTerm::BoxElim { .. }
+        | KernelTerm::BoxEliminate { .. }
         | KernelTerm::Constant { .. } => None,
     }
 }
@@ -1214,15 +1214,15 @@ fn remap(
                     | KernelTerm::TwoOne
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
@@ -1308,15 +1308,15 @@ fn remap(
                     | KernelTerm::TwoOne
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. } => {
                         unreachable!("FinishBinarySecondPreserved only covers binary nodes")
                     }
@@ -1524,15 +1524,15 @@ fn remap_with_scratch_loop(
                     | KernelTerm::TwoOne
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. } => {
                         let node = arena.node(term);
                         let slots = node.subterms();
@@ -1612,15 +1612,15 @@ fn remap_with_scratch_loop(
                     | KernelTerm::TwoOne
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. } => {
                         unreachable!("FinishBinarySecondPreserved only covers binary nodes")
                     }

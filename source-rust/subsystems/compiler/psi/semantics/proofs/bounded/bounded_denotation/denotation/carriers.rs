@@ -248,7 +248,7 @@ impl Denotation {
     /// Derives `ProofRule::FloatIntegerConversion` directly in the mathematical
     /// kernel: precondition entailment projects from `float_integer_exact_predicate`,
     /// and finite-nonzero literal transport lifts IEEE equality to `Id IeeeMeaning`
-    /// via `ieee_eq_nonzero_finite_to_id` and transports with `IdElim`.
+    /// via `ieee_eq_nonzero_finite_to_id` and transports with `IdEliminate`.
     pub(in crate::bounded_denotation) fn float_integer_conversion_evidence(
         &mut self,
         goal: &Proposition,
@@ -408,7 +408,7 @@ impl Denotation {
                 "float integer conversion transport goal mismatch",
             ));
         };
-        Ok(self.id_elim(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
+        Ok(self.id_eliminate(meaning_ty, lit_m, subj_m, lit_eq_subj, comp_ev, body))
     }
 
     pub(in crate::bounded_denotation) fn content_carrier(
@@ -552,7 +552,7 @@ impl Denotation {
         let other = self.apply_integer_operation(operation, endpoint, None)?;
         let body = self.id(codomain, image, other);
         let base = self.refl(codomain, image);
-        Ok(self.id_elim(domain, left, right, proof, base, body))
+        Ok(self.id_eliminate(domain, left, right, proof, base, body))
     }
 
     /// A theorem binds its integer inputs together with their carrier bounds.
@@ -770,7 +770,7 @@ impl Denotation {
     }
 
     /// Denote an indexed `StructuralRead` as an applied function over its denoted
-    /// index terms so equality transport rewrites indices by kernel `IdElim`.
+    /// index terms so equality transport rewrites indices by kernel `IdEliminate`.
     pub(in crate::bounded_denotation) fn indexed_structural_read(
         &mut self,
         term: &ScalarTerm,
@@ -1253,7 +1253,7 @@ impl Denotation {
             // value in mathematical integer arithmetic, at every width. Keep
             // any scalar expression containing an opaque bitwise, division, or
             // remainder subterm compositional so equality transport rewrites
-            // its operands by kernel `IdElim`.
+            // its operands by kernel `IdEliminate`.
             let mut constructed_term = if !contains_opaque_integer_op(current)
                 && let Some((_, value)) = current.integer_big()
             {

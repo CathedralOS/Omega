@@ -824,10 +824,10 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
     );
     assert_true(pointwise_result.ok && pointwise_result.opened_strict_count == 2u64 && pointwise_result.introduced_binder_count == 1u64 && pointwise_result.applied_premise_count == 3u64);
     test_arena.length = pointwise_result.arena_length;
-    // Outermost wrapper is BoxIntro -> SquashElim -> BoxElim -> SquashIntro -> Lambda.
+    // Outermost wrapper is BoxIntro -> SquashEliminate -> BoxEliminate -> SquashIntro -> Lambda.
     let box_intro_node: |arena|::LawTermNode = read_node(@test_arena, pointwise_result.proof_handle);
     assert_true(box_intro_node.kind == |arena|::TERM_BOX_INTRO);
-    assert_true(read_node(@test_arena, box_intro_node.right).kind == |arena|::TERM_SQUASH_ELIM);
+    assert_true(read_node(@test_arena, box_intro_node.right).kind == |arena|::TERM_SQUASH_ELIMINATE);
 
     // Declared-statement equivalence: permuted premises + WHNF alias agreement.
     let alias_goal: u64 = push_constant(@mutable test_arena, 88u64);

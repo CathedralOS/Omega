@@ -1,7 +1,7 @@
-// Unit tests for `Id`, `Refl`, and `IdElim` formation, computation on `Refl`, stuck conversion, and motive/endpoint rejections.
+// Unit tests for `Id`, `Refl`, and `IdEliminate` formation, computation on `Refl`, stuck conversion, and motive/endpoint rejections.
 
 use super::{
-    apply, default_budget, id, id_elim, lambda, pi, refl, strict_sort, symmetry_motive, two,
+    apply, default_budget, id, id_eliminate, lambda, pi, refl, strict_sort, symmetry_motive, two,
     two_zero, type_sort, variable,
 };
 use crate::{
@@ -125,7 +125,7 @@ fn identity_elimination_computes_on_refl_and_respects_the_ceiling() {
         let reflexive_endpoint = variable(&mut arena, 0);
         refl(&mut arena, ty, reflexive_endpoint)
     };
-    let elimination = id_elim(&mut arena, motive, base, endpoint, proof);
+    let elimination = id_eliminate(&mut arena, motive, base, endpoint, proof);
 
     let ty = variable(&mut arena, 1);
     let reflexive_endpoint = variable(&mut arena, 0);
@@ -214,16 +214,16 @@ fn stuck_identity_eliminations_compare_componentwise() {
 
     let endpoint = variable(&mut arena, 2);
     let identity_proof = variable(&mut arena, 1);
-    let left = id_elim(&mut arena, motive, two_base, endpoint, identity_proof);
+    let left = id_eliminate(&mut arena, motive, two_base, endpoint, identity_proof);
     let endpoint = variable(&mut arena, 2);
     let identity_proof = variable(&mut arena, 1);
-    let left_again = id_elim(&mut arena, motive, two_base, endpoint, identity_proof);
+    let left_again = id_eliminate(&mut arena, motive, two_base, endpoint, identity_proof);
     let endpoint = variable(&mut arena, 2);
     let alternate_proof = variable(&mut arena, 0);
-    let other_proof = id_elim(&mut arena, motive, two_base, endpoint, alternate_proof);
+    let other_proof = id_eliminate(&mut arena, motive, two_base, endpoint, alternate_proof);
     let endpoint = variable(&mut arena, 2);
     let identity_proof = variable(&mut arena, 1);
-    let other_base = id_elim(&mut arena, motive, function_base, endpoint, identity_proof);
+    let other_base = id_eliminate(&mut arena, motive, function_base, endpoint, identity_proof);
     let shared_type = type_sort(&mut arena, 0);
 
     assert!(
@@ -279,7 +279,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
         let start_point = variable(&mut arena, 2);
         refl(&mut arena, ty, start_point)
     };
-    let elimination = id_elim(&mut arena, strict_motive, base, end_point, identity_proof);
+    let elimination = id_eliminate(&mut arena, strict_motive, base, end_point, identity_proof);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(
         error,
@@ -298,7 +298,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
         let inner = lambda(&mut arena, inner_domain, body);
         lambda(&mut arena, domain, inner)
     };
-    let elimination = id_elim(&mut arena, term_motive, base, end_point, identity_proof);
+    let elimination = id_eliminate(&mut arena, term_motive, base, end_point, identity_proof);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(
         error,
@@ -310,7 +310,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
         let body = type_sort(&mut arena, 0);
         lambda(&mut arena, domain, body)
     };
-    let elimination = id_elim(&mut arena, short_motive, base, end_point, identity_proof);
+    let elimination = id_eliminate(&mut arena, short_motive, base, end_point, identity_proof);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(
         error,
@@ -318,7 +318,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
     ));
 
     let not_a_function = two_zero(&mut arena);
-    let elimination = id_elim(&mut arena, not_a_function, base, end_point, identity_proof);
+    let elimination = id_eliminate(&mut arena, not_a_function, base, end_point, identity_proof);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotAFunction { .. }));
 
@@ -334,7 +334,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
         let inner = lambda(&mut arena, inner_domain, body);
         lambda(&mut arena, domain, inner)
     };
-    let elimination = id_elim(
+    let elimination = id_eliminate(
         &mut arena,
         wrong_domain_motive,
         base,
@@ -351,7 +351,7 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
         let inner = lambda(&mut arena, inner_domain, body);
         lambda(&mut arena, domain, inner)
     };
-    let elimination = id_elim(
+    let elimination = id_eliminate(
         &mut arena,
         wrong_inner_motive,
         base,
@@ -363,13 +363,13 @@ fn identity_elimination_rejects_malformed_motives_and_endpoints() {
 
     let motive = symmetry_motive(&mut arena, 3, 2);
     let start_point = variable(&mut arena, 2);
-    let elimination = id_elim(&mut arena, motive, base, start_point, identity_proof);
+    let elimination = id_eliminate(&mut arena, motive, base, start_point, identity_proof);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     let motive = symmetry_motive(&mut arena, 3, 2);
     let start_point = variable(&mut arena, 2);
-    let elimination = id_elim(&mut arena, motive, base, end_point, start_point);
+    let elimination = id_eliminate(&mut arena, motive, base, end_point, start_point);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotAnIdentity { .. }));
 }

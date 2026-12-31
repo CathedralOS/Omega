@@ -2037,7 +2037,7 @@ machine prove_nat_lt_of_double_lt(
         nonnegative_integer_of_natural_successor_6,
         integer_zero
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_nonnegative_integer_11,

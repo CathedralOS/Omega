@@ -160,8 +160,8 @@ macro_rules! kernel_term {
             kernel_term!($builder, $value),
         )
     };
-    ($builder:expr, (id_elim $motive:tt, $base:tt, $endpoint:tt, $proof:tt $(,)?)) => {
-        $builder.id_elim(
+    ($builder:expr, (id_eliminate $motive:tt, $base:tt, $endpoint:tt, $proof:tt $(,)?)) => {
+        $builder.id_eliminate(
             kernel_term!($builder, $motive),
             kernel_term!($builder, $base),
             kernel_term!($builder, $endpoint),
@@ -213,8 +213,8 @@ macro_rules! kernel_term {
     ($builder:expr, (empty)) => {
         $builder.empty()
     };
-    ($builder:expr, (empty_elim $type_term:tt, $scrutinee:tt $(,)?)) => {
-        $builder.empty_elim(
+    ($builder:expr, (empty_eliminate $type_term:tt, $scrutinee:tt $(,)?)) => {
+        $builder.empty_eliminate(
             kernel_term!($builder, $type_term),
             kernel_term!($builder, $scrutinee),
         )
@@ -222,8 +222,8 @@ macro_rules! kernel_term {
     ($builder:expr, (boxed $type_term:tt $(,)?)) => {
         $builder.boxed(kernel_term!($builder, $type_term))
     };
-    ($builder:expr, (box_elim $motive:tt, $body:tt, $scrutinee:tt $(,)?)) => {
-        $builder.box_elim(
+    ($builder:expr, (box_eliminate $motive:tt, $body:tt, $scrutinee:tt $(,)?)) => {
+        $builder.box_eliminate(
             kernel_term!($builder, $motive),
             kernel_term!($builder, $body),
             kernel_term!($builder, $scrutinee),

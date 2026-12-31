@@ -342,15 +342,15 @@ fn copy_term(
             | other @ Term::CaseTwo { .. }
             | other @ Term::Id { .. }
             | other @ Term::Refl { .. }
-            | other @ Term::IdElim { .. }
+            | other @ Term::IdEliminate { .. }
             | other @ Term::Empty
-            | other @ Term::EmptyElim { .. }
+            | other @ Term::EmptyEliminate { .. }
             | other @ Term::Squash { .. }
             | other @ Term::SquashIntro { .. }
-            | other @ Term::SquashElim { .. }
+            | other @ Term::SquashEliminate { .. }
             | other @ Term::Box { .. }
             | other @ Term::BoxIntro { .. }
-            | other @ Term::BoxElim { .. } => {
+            | other @ Term::BoxEliminate { .. } => {
                 children_buf.clear();
                 for child in other.children() {
                     children_buf

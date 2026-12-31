@@ -522,14 +522,14 @@ impl TermArena {
                 | Term::Fst { .. }
                 | Term::Snd { .. }
                 | Term::CaseTwo { .. }
-                | Term::IdElim { .. }
-                | Term::EmptyElim { .. }
+                | Term::IdEliminate { .. }
+                | Term::EmptyEliminate { .. }
                 | Term::Squash { .. }
                 | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
+                | Term::SquashEliminate { .. }
                 | Term::Box { .. }
                 | Term::BoxIntro { .. }
-                | Term::BoxElim { .. }
+                | Term::BoxEliminate { .. }
                 | Term::Constant { .. } => {
                     let hash = term.fast_hash();
                     let base_len = self.base_len;
@@ -682,14 +682,14 @@ impl TermArena {
             Term::Refl { ty, value }
             | Term::SquashIntro { ty, value }
             | Term::BoxIntro { ty, value } => check_children!((*ty, 0), (*value, 0)),
-            Term::EmptyElim { ty, scrutinee } => check_children!((*ty, 0), (*scrutinee, 0)),
+            Term::EmptyEliminate { ty, scrutinee } => check_children!((*ty, 0), (*scrutinee, 0)),
             Term::Id { ty, left, right } => check_children!((*ty, 0), (*left, 0), (*right, 0)),
-            Term::SquashElim {
+            Term::SquashEliminate {
                 proposition,
                 function,
                 scrutinee,
             } => check_children!((*proposition, 0), (*function, 0), (*scrutinee, 0)),
-            Term::BoxElim {
+            Term::BoxEliminate {
                 motive,
                 body,
                 scrutinee,
@@ -705,7 +705,7 @@ impl TermArena {
                 (*one_branch, 0),
                 (*scrutinee, 0)
             ),
-            Term::IdElim {
+            Term::IdEliminate {
                 motive,
                 base,
                 endpoint,

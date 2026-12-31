@@ -192,7 +192,7 @@ fn strict_proof_evidence_context_checked(
                 domain: premise,
                 body: term,
             });
-            term = arena.insert(Term::SquashElim {
+            term = arena.insert(Term::SquashEliminate {
                 proposition: expected,
                 function,
                 scrutinee,

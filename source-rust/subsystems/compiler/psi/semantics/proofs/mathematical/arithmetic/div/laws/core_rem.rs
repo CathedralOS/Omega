@@ -306,7 +306,7 @@ pub(super) fn emit_core_rem_laws(
                 let na = (var na);
                 let hypothesis = (var h);
                 let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, na, hypothesis));
-                (empty_elim
+                (empty_eliminate
                     (call core.int_le, (decl core.int_zero), (call div_ops.int_rem, (call core.int_negsucc, na), (shift bb, 0, 2))),
                     absurd)
             });
@@ -563,7 +563,7 @@ pub(super) fn emit_core_rem_laws(
                             let na2 = (shift na1, 0, 1);
                             let target = (call core.int_le, (call core.int_nonneg, (call div_ops.nat_div, na2, (decl core.nat_zero))),
                                 (call core.int_nonneg, na2));
-                            (empty_elim target, (call order_laws.int_lt_irrefl, (decl core.int_zero), (var hb)))
+                            (empty_eliminate target, (call order_laws.int_lt_irrefl, (decl core.int_zero), (var hb)))
                         });
                         let nb_s = (lam [dd: nat_type] {
                             let na2 = (shift na1, 0, 1);
@@ -585,7 +585,7 @@ pub(super) fn emit_core_rem_laws(
                             let le_z = (call order_laws.int_lt_to_le, (decl core.int_zero), nnb, (var hb));
                             let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, le_z));
                             let nna = (call core.int_nonneg, (shift na1, 0, 1));
-                            (empty_elim (call core.int_le, (call div_ops.int_quot, nna, nnb), nna), absurd)
+                            (empty_eliminate (call core.int_le, (call div_ops.int_quot, nna, nnb), nna), absurd)
                         })
                     });
                     (apply irec, motive_b, b_nonneg, b_negsucc, (shift bb1, 0, 1))
@@ -602,7 +602,7 @@ pub(super) fn emit_core_rem_laws(
                     let ha = (var ha);
                     let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, na, ha));
                     let nna = (call core.int_negsucc, na);
-                    (empty_elim (call core.int_le, (call div_ops.int_quot, nna, (shift bb1, 0, 2)), nna), absurd)
+                    (empty_eliminate (call core.int_le, (call div_ops.int_quot, nna, (shift bb1, 0, 2)), nna), absurd)
                 })
             });
             (apply irec, motive_a, a_nonneg, a_negsucc, (var a))
@@ -638,7 +638,7 @@ pub(super) fn emit_core_rem_laws(
                     _hb: (call core.int_lt, (decl core.int_one), (shift bb1, 0, 1)),
                 ] {
                     let int_zero_term = (decl core.int_zero);
-                    (empty_elim (call core.int_lt, (call div_ops.int_quot, int_zero_term, (shift bb1, 0, 2)), int_zero_term),
+                    (empty_eliminate (call core.int_lt, (call div_ops.int_quot, int_zero_term, (shift bb1, 0, 2)), int_zero_term),
                         (call order_laws.int_lt_irrefl, int_zero_term, (var ha)))
                 });
                 let na_s = (lam [a0: nat_type] {
@@ -678,7 +678,7 @@ pub(super) fn emit_core_rem_laws(
                                     let sa0 = (call core.nat_succ, (shift a01, 0, 1));
                                     let target = (call core.int_lt, (call core.int_nonneg, (call div_ops.nat_div, sa0, (decl core.nat_zero))),
                                         (call core.int_nonneg, sa0));
-                                    (empty_elim target, absurd)
+                                    (empty_eliminate target, absurd)
                                 });
                                 let nb_s = (lam [m1: nat_type] {
                                     let sa0 = (call core.nat_succ, (shift a01, 0, 1));
@@ -697,7 +697,7 @@ pub(super) fn emit_core_rem_laws(
                                             let target = (call core.int_lt,
                                                 (call core.int_nonneg, (call div_ops.nat_div, sa0, (call core.nat_succ, (decl core.nat_zero)))),
                                                 (call core.int_nonneg, sa0));
-                                            (empty_elim target, (call order_laws.int_lt_irrefl, (decl core.int_one), (var hb)))
+                                            (empty_eliminate target, (call order_laws.int_lt_irrefl, (decl core.int_one), (var hb)))
                                         });
                                         let lambda_term_1 = (lam [d2: nat_type] {
                                             let sa0 = (call core.nat_succ, (shift shifted_term_03, 0, 1));
@@ -885,7 +885,7 @@ pub(super) fn emit_core_rem_laws(
                                         (call order_laws.int_le_lt_trans, (decl core.int_zero), (decl core.int_one), nnb, le_01, (var hb)));
                                     let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, nb, integer_lt_to_le_0));
                                     let nsa0 = (call core.int_nonneg, (call core.nat_succ, (shift a01, 0, 1)));
-                                    (empty_elim (call core.int_lt, (call div_ops.int_quot, nsa0, nnb), nsa0), absurd)
+                                    (empty_eliminate (call core.int_lt, (call div_ops.int_quot, nsa0, nnb), nsa0), absurd)
                                 })
                             });
                             (apply irec, motive_b, b_nonneg, b_negsucc, (shift bb3, 0, 1))
@@ -904,7 +904,7 @@ pub(super) fn emit_core_rem_laws(
                     let nna = (call core.int_negsucc, na);
                     let integer_lt_to_le_0 = (call order_laws.int_lt_to_le, (decl core.int_zero), nna, (var ha));
                     let absurd = (expr zero_le_negsucc_absurd(builder, core, order_laws, na, integer_lt_to_le_0));
-                    (empty_elim (call core.int_lt, (call div_ops.int_quot, nna, (shift bb1, 0, 2)), nna), absurd)
+                    (empty_eliminate (call core.int_lt, (call div_ops.int_quot, nna, (shift bb1, 0, 2)), nna), absurd)
                 })
             });
             (apply irec, motive_a, a_nonneg, a_negsucc, (var a))

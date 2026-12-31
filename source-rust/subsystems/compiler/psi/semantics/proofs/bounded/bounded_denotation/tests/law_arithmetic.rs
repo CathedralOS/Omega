@@ -336,15 +336,15 @@ impl<'a> Model<'a> {
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => None,
+            | Term::BoxEliminate { .. } => None,
         }
     }
 
@@ -473,14 +473,14 @@ impl<'a> Model<'a> {
             | Term::TwoOne
             | Term::CaseTwo { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
-            | Term::EmptyElim { .. }
+            | Term::IdEliminate { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
+            | Term::BoxEliminate { .. }
             | Term::Constant { .. } => self.unreadable(term),
         }
     }
@@ -538,15 +538,15 @@ impl<'a> Model<'a> {
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => self.unreadable(term),
+            | Term::BoxEliminate { .. } => self.unreadable(term),
         }
     }
 

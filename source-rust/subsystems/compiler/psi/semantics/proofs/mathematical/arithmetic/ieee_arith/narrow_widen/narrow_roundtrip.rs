@@ -259,7 +259,7 @@ pub(super) fn emit_narrow_roundtrip(
                     let one_bit = kernel_term!(builder, (two_one));
                     let motive = kernel_term!(builder, (lam [_nd_w: two, _nd_p: (id two, zero_bit, (var _nd_w))]
         (case_two (lam [_nd_b: two] (type_sort 0)), (id two, zero_bit, zero_bit), (shift goal, 0, 2), (var _nd_w))));
-                    kernel_term!(builder, (id_elim motive, (refl two, zero_bit), one_bit, eq))
+                    kernel_term!(builder, (id_eliminate motive, (refl two, zero_bit), one_bit, eq))
                 };
 
                 let goal_for = |builder: &Builder<'_>, lm1: TermHandle| {

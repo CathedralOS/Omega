@@ -803,7 +803,7 @@ pub(super) fn emit_group_laws(
                 h: (id int_type, (call core.int_nonneg, (call core.nat_succ, (var k))), (decl core.int_zero)),
             ] {
                 let nsk = (call core.int_nonneg, (call core.nat_succ, (var k)));
-                (box_elim (lam [_b: box_empty] empty), (lam [e: empty] (var e)),
+                (box_eliminate (lam [_b: box_empty] empty), (lam [e: empty] (var e)),
                     (transport int_type, disc, (decl core.int_zero), nsk, (sym int_type, nsk, (decl core.int_zero), (var h)),
                         (two_zero)))
             })

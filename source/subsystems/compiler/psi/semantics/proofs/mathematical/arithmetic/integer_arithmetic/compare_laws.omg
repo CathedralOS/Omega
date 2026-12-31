@@ -1385,7 +1385,7 @@ machine prove_int_ne_to_eq_bool_false(
         variable_at_depth_3
     );
     let absurd: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_less_than_irreflexivity_at_depth_3, looped);
-    let empty_elimination: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target, absurd);
+    let empty_elimination: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target, absurd);
     let left_absurd: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_than_at_depths_3_2, empty_elimination);
     let integer_less_than_at_depths_2_3: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_lt, variable_at_depth_2, variable_at_depth_3);
     let integer_less_than_substitute_right: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_lt_subst_right);
@@ -1415,7 +1415,7 @@ machine prove_int_ne_to_eq_bool_false(
     );
     let looped_2: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_less_than_substitute_right_application, innermost_variable);
     let absurd_2: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_less_than_irreflexivity_at_depth_3, looped_2);
-    let empty_elimination_2: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target, absurd_2);
+    let empty_elimination_2: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target, absurd_2);
     let right_absurd: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_than_at_depths_2_3, empty_elimination_2);
     let first_projection_of_depth_1: u32 = |integer_core_and_order|::term_fst(arena, terms, variable_at_depth_1);
     let two_case_analysis: u32 = |integer_core_and_order|::term_case_two(arena, terms, two_lambda, left_absurd, right_absurd, first_projection_of_depth_1);
