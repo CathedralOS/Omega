@@ -37,7 +37,8 @@ fn shared_length(
     instruction: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<ValueId> {
     use semantic_vocabulary::{ClosedScalarType, IntegerSign};
-    let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } = &*instruction.kind()
+    let Some(LegalizedScalarInstructionKind::ByteSequenceLength { source, .. }) =
+        instruction.structural()
     else {
         return None;
     };
@@ -145,51 +146,55 @@ impl<'a> CheckedAccess<'a> {
         instruction: legalized_operations::native_geometry::NativeRow<'a>,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
+        use legalized_operations::control_flow::slab::NativeOpKind;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let (index, length, obligation, accepted_fact) = match *instruction.kind() {
-            Kind::ByteSequenceRead {
-                index,
-                length,
-                obligation,
-                accepted_fact,
-                ..
-            }
-            | Kind::ByteSequenceWrite {
-                index,
-                length,
-                obligation,
-                accepted_fact,
-                ..
-            }
-            | Kind::StructuralByteSequenceFieldRead {
-                index,
-                length,
-                obligation,
-                accepted_fact,
-                ..
-            }
-            | Kind::ElementViewRead {
-                index,
-                length,
-                obligation,
-                accepted_fact,
-                ..
-            } => (index, length, obligation, accepted_fact),
-            Kind::ByteSequenceLength { .. }
-            | Kind::Compare { .. }
-            | Kind::Constant(_)
-            | Kind::BooleanNot { .. }
-            | Kind::IntegerWiden { .. } => {
+        let (index, length, obligation, accepted_fact) = match instruction.op_kind() {
+            NativeOpKind::Structural(
+                Kind::ByteSequenceRead {
+                    index,
+                    length,
+                    obligation,
+                    accepted_fact,
+                    ..
+                }
+                | Kind::ByteSequenceWrite {
+                    index,
+                    length,
+                    obligation,
+                    accepted_fact,
+                    ..
+                }
+                | Kind::StructuralByteSequenceFieldRead {
+                    index,
+                    length,
+                    obligation,
+                    accepted_fact,
+                    ..
+                }
+                | Kind::ElementViewRead {
+                    index,
+                    length,
+                    obligation,
+                    accepted_fact,
+                    ..
+                },
+            ) => (*index, *length, *obligation, *accepted_fact),
+            NativeOpKind::Compare { .. }
+            | NativeOpKind::Constant(_)
+            | NativeOpKind::BooleanNot { .. }
+            | NativeOpKind::Structural(
+                Kind::ByteSequenceLength { .. } | Kind::IntegerWiden { .. },
+            ) => {
                 self.active?;
                 if instruction.effect.input != self.effect || !instruction.ownership.is_empty() {
                     self.close();
                     return None;
                 }
                 self.effect = instruction.effect.output;
-                if matches!(*instruction.kind(), Kind::ByteSequenceLength { .. }) {
+                if instruction.is_byte_sequence_length() {
                     let Some(fresh) = shared_length(instruction) else {
                         self.close();
                         return None;
@@ -201,23 +206,12 @@ impl<'a> CheckedAccess<'a> {
                     }
                     return None;
                 }
-                if let Kind::Constant(semantic_vocabulary::IntegerValue::Unsigned(literal)) =
-                    *instruction.kind()
-                    && literal == u128::from(u64::MAX)
-                {
+                if instruction.imm_u64() == Some(u64::MAX) {
                     self.maximum = Some((preceding.len(), instruction.result?.value));
                     return None;
                 }
-                let Kind::Compare {
-                    left,
-                    right,
-                    predicate,
-                    operand_type,
-                    right_operand_type,
-                } = *instruction.kind()
-                else {
-                    return None;
-                };
+                let (predicate, operand_type, right_operand_type, left, right) =
+                    instruction.compare()?;
                 let word = super::fixed_integer_word(operand_type)?;
                 if operand_type != right_operand_type
                     || word.sign() != semantic_vocabulary::IntegerSign::Unsigned
@@ -258,8 +252,7 @@ impl<'a> CheckedAccess<'a> {
             return None;
         }
         let descriptor = checked_descriptor(preceding, instruction, length);
-        let shared_read =
-            descriptor.is_some() && matches!(*instruction.kind(), Kind::ByteSequenceRead { .. });
+        let shared_read = descriptor.is_some() && instruction.is_byte_sequence_read();
         if let Some(previous) = self.active
             && previous.shared_read
             && shared_read

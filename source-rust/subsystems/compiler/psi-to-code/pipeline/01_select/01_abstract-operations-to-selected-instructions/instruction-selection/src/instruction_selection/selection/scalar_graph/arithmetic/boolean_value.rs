@@ -1,8 +1,7 @@
 // Scalar integer/Boolean comparisons, `BooleanNot`, and fused branch comparison emission.
 
 use super::super::{
-    Builder, IntegerSign, IntegerValue, LegalizedScalarInstructionKind, SelectedInstructionKind,
-    VirtualRegisterId,
+    Builder, IntegerSign, IntegerValue, SelectedInstructionKind, VirtualRegisterId,
 };
 use super::integer_arithmetic::{
     ImmediateCapabilities, ImmediateConstants, merged_operation_provenance,
@@ -45,16 +44,13 @@ pub(crate) fn emit(
     ) {
         return Err(SelectedInstructionError::custody());
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
+    use legalized_operations::control_flow::slab::NativeOpKind;
     let (comparison, comparison_key, operands, operand_len, provenance, materialize) =
-        match *operation.payload() {
-            LegalizedScalarInstructionKind::Compare {
+        match operation.op_kind() {
+            NativeOpKind::Compare {
                 predicate,
-                operand_type,
-                right_operand_type,
+                operand_type: &operand_type,
+                right_operand_type: &right_operand_type,
                 left,
                 right,
             } => {
@@ -190,7 +186,7 @@ pub(crate) fn emit(
                     )
                 }
             }
-            LegalizedScalarInstructionKind::BooleanNot { operand } => {
+            NativeOpKind::BooleanNot { operand } => {
                 let (_, input, _, carrier) = state
                     .resolve(operand)
                     .ok_or(SelectedInstructionError::custody())?;
@@ -209,7 +205,20 @@ pub(crate) fn emit(
                     SelectedInstructionKind::MaterializeBooleanEqual,
                 )
             }
-            _ => return Err(SelectedInstructionError::custody()),
+            NativeOpKind::Constant(_)
+            | NativeOpKind::Call(_)
+            | NativeOpKind::NormalizedForeignCall(_)
+            | NativeOpKind::BitwiseNot { .. }
+            | NativeOpKind::WrappingAdd { .. }
+            | NativeOpKind::WrappingSubtract { .. }
+            | NativeOpKind::WrappingMultiply { .. }
+            | NativeOpKind::WrappingShiftLeft { .. }
+            | NativeOpKind::WrappingShiftRight { .. }
+            | NativeOpKind::BitwiseAnd { .. }
+            | NativeOpKind::BitwiseOr { .. }
+            | NativeOpKind::BitwiseXor { .. }
+            | NativeOpKind::ExactBinary { .. }
+            | NativeOpKind::Structural(_) => return Err(SelectedInstructionError::custody()),
         };
     state.emit(
         comparison,
@@ -237,16 +246,17 @@ pub(crate) fn emit_branch_comparison(
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let result = operation.result.ok_or_else(invalid)?;
     let scalar_type = result.scalar_type;
-    let LegalizedScalarInstructionKind::Compare {
+    let legalized_operations::control_flow::slab::NativeOpKind::Compare {
         predicate,
         operand_type,
         right_operand_type,
         left,
         right,
-    } = operation.payload()
+    } = operation.op_kind()
     else {
         return Err(invalid());
     };
+    let (predicate, left, right) = (&predicate, &left, &right);
     if operand_type != right_operand_type {
         return Err(invalid());
     }
@@ -439,7 +449,9 @@ fn mixed_integer(
     let result = operation
         .result
         .ok_or(SelectedInstructionError::custody())?;
-    let LegalizedScalarInstructionKind::Compare { left, right, .. } = *operation.payload() else {
+    let legalized_operations::control_flow::slab::NativeOpKind::Compare { left, right, .. } =
+        operation.op_kind()
+    else {
         return Err(SelectedInstructionError::custody());
     };
     let semantic_vocabulary::ClosedScalarType::BooleanBits(comparison_width) = result.scalar_type

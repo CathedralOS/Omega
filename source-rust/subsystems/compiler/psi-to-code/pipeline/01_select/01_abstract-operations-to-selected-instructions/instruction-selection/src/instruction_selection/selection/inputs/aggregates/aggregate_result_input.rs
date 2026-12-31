@@ -180,7 +180,22 @@ pub(crate) fn parameter_homes(
                             if source.path.is_empty() && is_direct_slice(source.place)
                     )
                 };
-            match &*row.kind() {
+            if let Some(call) = row.call_ref() {
+                call_arguments_requiring_home(call, &mut |place, transport| {
+                    tracker.record(place, transport);
+                });
+                continue;
+            }
+            if let Some(call) = row.foreign_call() {
+                for argument in call.structural_arguments.iter() {
+                    tracker.record(argument.place, Some(argument));
+                }
+                continue;
+            }
+            let Some(kind) = row.structural() else {
+                continue;
+            };
+            match kind {
                 LegalizedScalarInstructionKind::StructuralScalarFieldRead {
                     source: arg, ..
                 } => {
@@ -928,10 +943,14 @@ pub(crate) fn returned_descriptor<'a>(
             if row
                 .structural_result()
                 .is_some_and(|result| result.place == *place)
-                || matches!(&*row.kind(),
-                    LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
-                        destination, ..
-                    } if destination.id == *place)
+                || row.structural().is_some_and(|kind| {
+                    matches!(
+                        kind,
+                        LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
+                            destination, ..
+                        } if destination.id == *place
+                    )
+                })
             {
                 return Some((
                     *place,

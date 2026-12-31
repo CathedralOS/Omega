@@ -78,7 +78,23 @@ pub(super) fn for_each_instruction_place(
     row: legalized_operations::native_geometry::NativeRow<'_>,
     mut visit: impl FnMut(PlaceId),
 ) {
-    match &*row.kind() {
+    if let Some(call) = row.call_ref() {
+        for_each_call_place(call, visit);
+        return;
+    }
+    if let Some(call) = row.foreign_call() {
+        for arg in call.structural_arguments.iter() {
+            visit(arg.place);
+        }
+        if let Some(home) = call.result.structural_home() {
+            visit(home.place());
+        }
+        return;
+    }
+    let Some(kind) = row.structural() else {
+        return;
+    };
+    match kind {
         Kind::PackedIntegerUnary { source, result, .. }
         | Kind::PackedFloatUnary { source, result, .. } => {
             visit(source.place);
@@ -525,11 +541,12 @@ pub(crate) fn direct_fragment_scalar_read_geometry(
     source: &NativeFunction<'_>,
     row: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> Option<(PlaceId, u32, u32)> {
+    let kind = row.structural()?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let expected_place = match &*row.kind() {
+    let expected_place = match kind {
         Kind::StructuralScalarFieldRead {
             source: argument,
             case: None,
@@ -663,118 +680,5 @@ pub(super) fn instruction_mentions_place(
 pub(super) fn instruction_may_mutate_existing_memory(
     row: legalized_operations::native_geometry::NativeRow<'_>,
 ) -> bool {
-    match &*row.kind() {
-        // Pure scalar operations and read-only queries never write memory.
-        Kind::ProgramImageAddress { .. }
-        | Kind::MachineAddress { .. }
-        | Kind::ReadSegmentSelector { .. }
-        | Kind::ReadTaskRegister { .. }
-        | Kind::SelectMachine { .. }
-        | Kind::FloatResultPolicy { .. }
-        | Kind::IeeeFloatCompare { .. }
-        | Kind::NearestIeeeFloatArithmetic { .. }
-        | Kind::IeeeFloatClassify { .. }
-        | Kind::BoundarySettlement(_)
-        | Kind::Constant(_)
-        | Kind::BooleanNot { .. }
-        | Kind::IntegerWiden { .. }
-        | Kind::ScalarRepresentationView { .. }
-        | Kind::IntegerExactCast { .. }
-        | Kind::SaturatingBinary { .. }
-        | Kind::TrappingBinary { .. }
-        | Kind::TrappingConvert { .. }
-        | Kind::WrappingRemainder { .. }
-        | Kind::WrappingDivide { .. }
-        | Kind::WrappingAdd { .. }
-        | Kind::WrappingSubtract { .. }
-        | Kind::WrappingMultiply { .. }
-        | Kind::WrappingShiftLeft { .. }
-        | Kind::WrappingShiftRight { .. }
-        | Kind::ExactShiftLeft { .. }
-        | Kind::ExactShiftRight { .. }
-        | Kind::ExactBinary { .. }
-        | Kind::BitwiseAnd { .. }
-        | Kind::BitwiseOr { .. }
-        | Kind::BitwiseXor { .. }
-        | Kind::BitwiseNot { .. }
-        | Kind::BitOp { .. }
-        | Kind::Compare { .. }
-        | Kind::StructuralScalarFieldRead { .. }
-        | Kind::PrimitiveScalarRead { .. }
-        | Kind::StructuralCaseMembership { .. }
-        | Kind::StructuralByteSequenceFieldRead { .. }
-        | Kind::StructuralByteSequenceFieldLength { .. }
-        | Kind::ByteSequenceRead { .. }
-        | Kind::ByteSequenceLength { .. }
-        | Kind::ByteSequenceEqual { .. }
-        | Kind::ByteSequencePredicate { .. }
-        | Kind::ElementViewRead { .. }
-        | Kind::ElementViewLength { .. }
-        // Fresh structural initializations only write their own newly established place.
-        | Kind::StructuralLeafCopy { .. }
-        | Kind::EstablishRecord { .. }
-        | Kind::EstablishCase { .. }
-        | Kind::EstablishStructuralArray { .. }
-        | Kind::EstablishScalarArray { .. }
-        | Kind::EstablishZeroedStructural { .. }
-        | Kind::EstablishStructuralLocal { .. }
-        | Kind::EstablishPrimitiveLocal { .. }
-        | Kind::EstablishByteSequenceLiteral { .. }
-        | Kind::EstablishByteSequenceConcatenation { .. }
-        | Kind::EstablishTrivialAffineLocal { .. }
-        | Kind::EstablishNativeCodeLayout { .. }
-        | Kind::PackedIntegerUnary { .. }
-        | Kind::PackedFloatUnary { .. }
-        | Kind::PackedIntegerBinary { .. }
-        | Kind::PackedFloatBinary { .. }
-        | Kind::PackedIntegerTernary { .. }
-        | Kind::PackedFloatTernary { .. } => false,
-        // Calls, stores, descriptor mutations, atomics, and host/machine effects may
-        // mutate existing memory.
-        Kind::Call(_)
-        | Kind::NormalizedForeignCall(_)
-        | Kind::StoreStructuralField { .. }
-        | Kind::StructuralScalarFieldStore { .. }
-        | Kind::WriteOnlyPrimitiveStore { .. }
-        | Kind::PrimitiveLocalStore { .. }
-        | Kind::ByteSequenceStore { .. }
-        | Kind::StructuralByteSequenceFieldStore { .. }
-        | Kind::StructuralByteViewFieldStore { .. }
-        | Kind::StructuralByteSequenceFieldByteStore { .. }
-        | Kind::ByteSequenceWrite { .. }
-        | Kind::ElementViewWrite { .. }
-        | Kind::EstablishReference { .. }
-        | Kind::EstablishAccessReference { .. }
-        | Kind::ElementViewFixedArray { .. }
-        | Kind::UpgradeMutability { .. }
-        | Kind::ByteSequenceSubslice { .. }
-        | Kind::ElementViewSubslice { .. }
-        | Kind::SplitActivationClaim { .. }
-        | Kind::CoreResidentStore { .. }
-        | Kind::CoreResidentLoad { .. }
-        | Kind::CoreResidentProject { .. }
-        | Kind::EstablishElementView { .. }
-        | Kind::BorrowAt { .. }
-        | Kind::EstablishActivationClaim { .. }
-        | Kind::HostedWriteByteI32 { .. }
-        | Kind::AlphaConsoleReadByte { .. }
-        | Kind::AlphaConsoleWriteByte { .. }
-        | Kind::MergeActivationClaim { .. }
-        | Kind::ReleaseActivationClaim { .. }
-        | Kind::ReleaseReference { .. }
-        | Kind::ObserveStorageLocation { .. }
-        | Kind::GlobalDescriptorTable { .. }
-        | Kind::FxState { .. }
-        | Kind::DecomposeStructuralValue { .. }
-        | Kind::InstallStaticInterrupt { .. }
-        | Kind::StaticInterrupt { .. }
-        | Kind::AccessLifecycle { .. }
-        | Kind::ActivateTaskRegister { .. }
-        | Kind::ReloadSegmentDescriptors { .. }
-        | Kind::AccessorScalarAccess { .. }
-        | Kind::AtomicAccess { .. }
-        | Kind::AtomicFence { .. }
-        | Kind::RegisterAccess { .. }
-        | Kind::PortWrite { .. } => true,
-    }
+    row.is_mem_or_call()
 }

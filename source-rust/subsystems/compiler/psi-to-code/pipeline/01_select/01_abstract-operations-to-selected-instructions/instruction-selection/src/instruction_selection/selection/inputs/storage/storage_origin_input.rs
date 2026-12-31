@@ -414,11 +414,14 @@ fn access_coordinates(
     let row = geometry
         .instruction(operation)
         .ok_or(SelectedInstructionError::custody())?;
+    let Some(kind) = row.structural() else {
+        return Err(SelectedInstructionError::custody());
+    };
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let coordinates = match &*row.kind() {
+    let coordinates = match kind {
         I::ByteSequenceRead { source, .. } => vec![source.clone()],
         I::ActivateTaskRegister {
             gdt,
@@ -614,17 +617,23 @@ fn collect_calls(
             let row = geometry
                 .instruction(producer)
                 .ok_or(SelectedInstructionError::custody())?;
-            #[allow(
-                clippy::wildcard_enum_match_arm,
-                reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-            )]
-            match &*row.kind() {
-                I::NormalizedForeignCall(call)
-                    if matches!(
-                        call.result,
-                        target_vocabulary::TargetBoundaryResult::ScalarReference { .. }
-                    ) =>
-                {
+            let default_origin =
+                |visited: &mut OriginInventory| -> Result<(), SelectedInstructionError> {
+                    if contains_borrowed_storage(
+                        function.geometry(),
+                        structural_type,
+                        &mut Vec::new(),
+                    ) {
+                        return Err(SelectedInstructionError::custody());
+                    }
+                    visited.origin();
+                    Ok(())
+                };
+            if let Some(call) = row.foreign_call() {
+                if matches!(
+                    call.result,
+                    target_vocabulary::TargetBoundaryResult::ScalarReference { .. }
+                ) {
                     let target_vocabulary::TargetBoundaryResult::ScalarReference { home, codec } =
                         &call.result
                     else {
@@ -679,339 +688,359 @@ fn collect_calls(
                         .last()
                         .ok_or_else(SelectedInstructionError::custody)?;
                     visited.record_scalar_width(owner, u32::from(codec.byte_size()));
+                } else {
+                    default_origin(visited)?;
                 }
-                I::Call(call) => {
-                    let (result, _) =
-                        crate::instruction_selection::selection::aggregate_result_input::call_result(function, call)
-                            .ok_or(SelectedInstructionError::custody())?;
-                    if result.place != place || result.structural_type != structural_type {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                    let inline_scalar = reference_formation_geometry(
+            } else if let Some(call) = row.call_ref() {
+                let (result, _) =
+                    crate::instruction_selection::selection::aggregate_result_input::call_result(
+                        function, call,
+                    )
+                    .ok_or(SelectedInstructionError::custody())?;
+                if result.place != place || result.structural_type != structural_type {
+                    return Err(SelectedInstructionError::custody());
+                }
+                let inline_scalar = reference_formation_geometry(
+                    structural_type,
+                    &coordinate.path,
+                    function.geometry(),
+                )
+                .is_some_and(|geometry| !geometry.uses_borrowed_backing)
+                    && projected_scalar_codec(
                         structural_type,
                         &coordinate.path,
                         function.geometry(),
                     )
-                    .is_some_and(|geometry| !geometry.uses_borrowed_backing)
-                        && projected_scalar_codec(
+                    .is_some();
+                if inline_scalar {
+                    visited.origin();
+                } else {
+                    if call.descriptor_origins.is_empty() {
+                        require_unborrowed_result(
+                            function.geometry(),
                             structural_type,
                             &coordinate.path,
-                            function.geometry(),
-                        )
-                        .is_some();
-                    if inline_scalar {
-                        visited.origin();
+                        )?;
                     } else {
-                        if call.descriptor_origins.is_empty() {
-                            require_unborrowed_result(
-                                function.geometry(),
-                                structural_type,
-                                &coordinate.path,
-                            )?;
-                        } else {
-                            calls.push((producer, place));
-                            if !coordinate.path.is_empty() {
-                                for origin in call.descriptor_origins.iter() {
-                                    if let legalized_operations::LegalizedDescriptorOrigin::Argument {
-                                        source,
-                                        ..
-                                    } = origin
-                                    {
-                                        collect_calls(geometry, source, visited, calls)?;
-                                    }
+                        calls.push((producer, place));
+                        if !coordinate.path.is_empty() {
+                            for origin in call.descriptor_origins.iter() {
+                                if let legalized_operations::LegalizedDescriptorOrigin::Argument {
+                                    source,
+                                    ..
+                                } = origin
+                                {
+                                    collect_calls(geometry, source, visited, calls)?;
                                 }
                             }
                         }
-                        visited.returned_origin(
-                            !coordinate.path.is_empty()
-                                && !call.descriptor_origins.is_empty()
-                                && call.descriptor_origins.iter().all(|origin| {
-                                    matches!(
-                                        origin,
-                                        legalized_operations::LegalizedDescriptorOrigin::Argument {
-                                            exact: true,
-                                            ..
-                                        }
-                                    )
-                                }),
-                        );
                     }
+                    visited.returned_origin(
+                        !coordinate.path.is_empty()
+                            && !call.descriptor_origins.is_empty()
+                            && call.descriptor_origins.iter().all(|origin| {
+                                matches!(
+                                    origin,
+                                    legalized_operations::LegalizedDescriptorOrigin::Argument {
+                                        exact: true,
+                                        ..
+                                    }
+                                )
+                            }),
+                    );
                 }
-                I::ByteSequenceSubslice {
-                    source: parent,
-                    indices,
-                    ..
-                }
-                | I::ElementViewSubslice {
-                    source: parent,
-                    indices,
-                    ..
-                }
-                | I::ElementViewFixedArray {
-                    source: parent,
-                    indices,
-                    ..
-                } => {
-                    let root = root_type(function, parent.place)
-                        .ok_or(SelectedInstructionError::custody())?;
-                    let descriptor_geometry =
-                        descriptor_source_geometry(root, &parent.path, function.geometry())
+            } else if let Some(kind) = row.structural() {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                )]
+                match kind {
+                    I::ByteSequenceSubslice {
+                        source: parent,
+                        indices,
+                        ..
+                    }
+                    | I::ElementViewSubslice {
+                        source: parent,
+                        indices,
+                        ..
+                    }
+                    | I::ElementViewFixedArray {
+                        source: parent,
+                        indices,
+                        ..
+                    } => {
+                        let root = root_type(function, parent.place)
                             .ok_or(SelectedInstructionError::custody())?;
-                    if !descriptor_geometry.readable
-                        || !runtime_indices_match(indices, &descriptor_geometry.elements)
-                    {
-                        return Err(SelectedInstructionError::custody());
-                    }
-                    collect_calls(geometry, parent, visited, calls)?;
-                }
-                I::StructuralLeafCopy {
-                    source: parent,
-                    path,
-                    ..
-                } => {
-                    let prefix = match path {
-                        operation_operands::structural_stores::StructuralCopyPath::Ordinary(
-                            path,
-                        ) => path.clone(),
-                        operation_operands::structural_stores::StructuralCopyPath::Case(path) => {
-                            let root = root_type(function, *parent)
+                        let descriptor_geometry =
+                            descriptor_source_geometry(root, &parent.path, function.geometry())
                                 .ok_or(SelectedInstructionError::custody())?;
-                            let selected = terminal_semantics::descriptor_lifetimes::canonical_descriptor_location(
+                        if !descriptor_geometry.readable
+                            || !runtime_indices_match(indices, &descriptor_geometry.elements)
+                        {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        collect_calls(geometry, parent, visited, calls)?;
+                    }
+                    I::StructuralLeafCopy {
+                        source: parent,
+                        path,
+                        ..
+                    } => {
+                        let prefix = match path {
+                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(
+                                path,
+                            ) => path.clone(),
+                            operation_operands::structural_stores::StructuralCopyPath::Case(
+                                path,
+                            ) => {
+                                let root = root_type(function, *parent)
+                                    .ok_or(SelectedInstructionError::custody())?;
+                                let selected = terminal_semantics::descriptor_lifetimes::canonical_descriptor_location(
                                 function.geometry(), *parent, root, path,
                             ).ok_or(SelectedInstructionError::custody())?;
-                            terminal_semantics::descriptor_lifetimes::descriptor_path(
-                                function.geometry(),
-                                root,
-                                &selected.path,
-                            )
-                            .ok_or(SelectedInstructionError::custody())?
+                                terminal_semantics::descriptor_lifetimes::descriptor_path(
+                                    function.geometry(),
+                                    root,
+                                    &selected.path,
+                                )
+                                .ok_or(SelectedInstructionError::custody())?
+                            }
+                        };
+                        let parent = terminal_psi::StructuralArgument {
+                            place: *parent,
+                            path: prefix.into(),
+                            access: coordinate.access,
+                        };
+                        collect_calls(
+                            geometry,
+                            &rebased(&parent, &coordinate.path),
+                            visited,
+                            calls,
+                        )?;
+                    }
+                    // Both views borrow their backing from the selected source.
+                    // Follow the complete argument, including any inline fields.
+                    I::EstablishElementView { source: parent, .. }
+                    | I::CoreResidentProject {
+                        address_source:
+                            target_vocabulary::CoreResidentAddressSource::PinnedField {
+                                source: parent,
+                                ..
+                            }
+                            | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
+                                source: parent,
+                                ..
+                            },
+                        ..
+                    } => {
+                        collect_calls(geometry, parent, visited, calls)?;
+                    }
+                    I::UpgradeMutability { source, result, .. }
+                        if function
+                            .geometry()
+                            .declaration(result.structural_type)
+                            .is_ok_and(|ty| ty.shape.is_view_descriptor()) =>
+                    {
+                        collect_calls(
+                            geometry,
+                            &rebased(source, &coordinate.path),
+                            visited,
+                            calls,
+                        )?;
+                    }
+                    I::CoreResidentProject {
+                        address_source:
+                            target_vocabulary::CoreResidentAddressSource::ScalarAddress(_)
+                            | target_vocabulary::CoreResidentAddressSource::Slice { .. },
+                        scalar_codec,
+                        ..
+                    } => {
+                        let width = scalar_codec
+                            .and_then(runtime_abi::ScalarStorageCodec::decode)
+                            .filter(|_| {
+                                coordinate.path.is_empty()
+                                    || coordinate.path
+                                        == [terminal_psi::StructuralPathSegment::Referent]
+                            });
+                        visited.returned_origin(width.is_some());
+                        if let Some(codec) = width {
+                            let owner = *visited
+                                .active
+                                .last()
+                                .ok_or_else(SelectedInstructionError::custody)?;
+                            visited.record_scalar_width(owner, u32::from(codec.byte_size()));
                         }
-                    };
-                    let parent = terminal_psi::StructuralArgument {
-                        place: *parent,
-                        path: prefix.into(),
-                        access: coordinate.access,
-                    };
-                    collect_calls(
-                        geometry,
-                        &rebased(&parent, &coordinate.path),
-                        visited,
-                        calls,
-                    )?;
-                }
-                // Both views borrow their backing from the selected source.
-                // Follow the complete argument, including any inline fields.
-                I::EstablishElementView { source: parent, .. }
-                | I::CoreResidentProject {
-                    address_source:
-                        target_vocabulary::CoreResidentAddressSource::PinnedField {
-                            source: parent, ..
+                    }
+                    I::BorrowAt { .. } => {
+                        let (result, _, _, codec) = super::super::reference_input::native_address(
+                            function,
+                            row.structural(),
+                            row.result,
+                            row.operation,
+                        )
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                        if result.place != place || result.structural_type != structural_type {
+                            return Err(SelectedInstructionError::custody());
                         }
-                        | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
-                            source: parent,
-                            ..
-                        },
-                    ..
-                } => {
-                    collect_calls(geometry, parent, visited, calls)?;
-                }
-                I::UpgradeMutability { source, result, .. }
-                    if function
-                        .geometry()
-                        .declaration(result.structural_type)
-                        .is_ok_and(|ty| ty.shape.is_view_descriptor()) =>
-                {
-                    collect_calls(geometry, &rebased(source, &coordinate.path), visited, calls)?;
-                }
-                I::CoreResidentProject {
-                    address_source:
-                        target_vocabulary::CoreResidentAddressSource::ScalarAddress(_)
-                        | target_vocabulary::CoreResidentAddressSource::Slice { .. },
-                    scalar_codec,
-                    ..
-                } => {
-                    let width = scalar_codec
-                        .and_then(runtime_abi::ScalarStorageCodec::decode)
-                        .filter(|_| {
+                        let width = codec.filter(|_| {
                             coordinate.path.is_empty()
                                 || coordinate.path
                                     == [terminal_psi::StructuralPathSegment::Referent]
                         });
-                    visited.returned_origin(width.is_some());
-                    if let Some(codec) = width {
-                        let owner = *visited
-                            .active
-                            .last()
-                            .ok_or_else(SelectedInstructionError::custody)?;
-                        visited.record_scalar_width(owner, u32::from(codec.byte_size()));
+                        visited.returned_origin(width.is_some());
+                        if let Some(codec) = width {
+                            let owner = *visited
+                                .active
+                                .last()
+                                .ok_or_else(SelectedInstructionError::custody)?;
+                            visited.record_scalar_width(owner, u32::from(codec.byte_size()));
+                        }
                     }
-                }
-                I::BorrowAt { .. } => {
-                    let (result, _, _, codec) = super::super::reference_input::native_address(
-                        function,
-                        row.structural(),
-                        row.result,
-                        row.operation,
-                    )
-                    .ok_or_else(SelectedInstructionError::custody)?;
-                    if result.place != place || result.structural_type != structural_type {
-                        return Err(SelectedInstructionError::custody());
+                    I::EstablishReference {
+                        source: parent,
+                        result,
+                        ..
                     }
-                    let width = codec.filter(|_| {
-                        coordinate.path.is_empty()
+                    | I::UpgradeMutability {
+                        source: parent,
+                        result,
+                        ..
+                    }
+                    | I::EstablishAccessReference {
+                        source: parent,
+                        result,
+                        ..
+                    } => {
+                        let known_width = if coordinate.path.is_empty()
                             || coordinate.path == [terminal_psi::StructuralPathSegment::Referent]
-                    });
-                    visited.returned_origin(width.is_some());
-                    if let Some(codec) = width {
+                        {
+                            establishment(function, row.structural(), row.result, row.operation)
+                                .filter(|address| !address.load_codec)
+                                .and_then(|address| address.codec)
+                                .map(|codec| u32::from(codec.byte_size()))
+                        } else {
+                            None
+                        };
+                        let suffix = match coordinate.path.split_first() {
+                            Some((terminal_psi::StructuralPathSegment::Referent, suffix)) => suffix,
+                            None => &[],
+                            _ => return Err(SelectedInstructionError::custody()),
+                        };
+                        let backing_edge = visited.dependencies.len();
                         let owner = *visited
                             .active
                             .last()
                             .ok_or_else(SelectedInstructionError::custody)?;
-                        visited.record_scalar_width(owner, u32::from(codec.byte_size()));
-                    }
-                }
-                I::EstablishReference {
-                    source: parent,
-                    result,
-                    ..
-                }
-                | I::UpgradeMutability {
-                    source: parent,
-                    result,
-                    ..
-                }
-                | I::EstablishAccessReference {
-                    source: parent,
-                    result,
-                    ..
-                } => {
-                    let known_width = if coordinate.path.is_empty()
-                        || coordinate.path == [terminal_psi::StructuralPathSegment::Referent]
-                    {
-                        establishment(function, row.structural(), row.result, row.operation)
-                            .filter(|address| !address.load_codec)
-                            .and_then(|address| address.codec)
-                            .map(|codec| u32::from(codec.byte_size()))
-                    } else {
-                        None
-                    };
-                    let suffix = match coordinate.path.split_first() {
-                        Some((terminal_psi::StructuralPathSegment::Referent, suffix)) => suffix,
-                        None => &[],
-                        _ => return Err(SelectedInstructionError::custody()),
-                    };
-                    let backing_edge = visited.dependencies.len();
-                    let owner = *visited
-                        .active
-                        .last()
-                        .ok_or_else(SelectedInstructionError::custody)?;
-                    let backing = reference_backing_coordinate(
-                        function,
-                        result.structural_type,
-                        parent,
-                        suffix,
-                    )?;
-                    collect_calls(geometry, &backing, visited, calls)?;
-                    if let Some(width) = known_width {
-                        let Some(edge) = visited.dependencies.get_mut(backing_edge) else {
-                            return Err(SelectedInstructionError::custody());
-                        };
-                        if edge.0 != owner {
-                            return Err(SelectedInstructionError::custody());
-                        }
-                        edge.2 = true;
-                        visited.record_scalar_width(owner, width);
-                    }
-                }
-                I::EstablishRecord { fields, .. } => {
-                    constructed_fields(
-                        geometry,
-                        structural_type,
-                        None,
-                        fields,
-                        coordinate,
-                        visited,
-                        calls,
-                    )?;
-                }
-                I::EstablishCase {
-                    result_case,
-                    fields,
-                    ..
-                } => {
-                    constructed_fields(
-                        geometry,
-                        structural_type,
-                        Some(*result_case),
-                        fields,
-                        coordinate,
-                        visited,
-                        calls,
-                    )?;
-                }
-                I::EstablishStructuralArray { elements, .. } => {
-                    if elements.is_empty() {
-                        visited.origin();
-                    }
-                    match coordinate.path.split_first() {
-                        None => {
-                            for element in elements.iter() {
-                                collect_calls(geometry, element, visited, calls)?;
-                            }
-                        }
-                        Some((terminal_psi::StructuralPathSegment::FixedIndex(index), suffix)) => {
-                            let element = elements
-                                .get(
-                                    usize::try_from(*index)
-                                        .map_err(|_| SelectedInstructionError::custody())?,
-                                )
-                                .ok_or(SelectedInstructionError::custody())?;
-                            collect_calls(geometry, &rebased(element, suffix), visited, calls)?;
-                        }
-                        Some((
-                            terminal_psi::StructuralPathSegment::RuntimeIndex { .. },
+                        let backing = reference_backing_coordinate(
+                            function,
+                            result.structural_type,
+                            parent,
                             suffix,
-                        )) => {
-                            for element in elements.iter() {
+                        )?;
+                        collect_calls(geometry, &backing, visited, calls)?;
+                        if let Some(width) = known_width {
+                            let Some(edge) = visited.dependencies.get_mut(backing_edge) else {
+                                return Err(SelectedInstructionError::custody());
+                            };
+                            if edge.0 != owner {
+                                return Err(SelectedInstructionError::custody());
+                            }
+                            edge.2 = true;
+                            visited.record_scalar_width(owner, width);
+                        }
+                    }
+                    I::EstablishRecord { fields, .. } => {
+                        constructed_fields(
+                            geometry,
+                            structural_type,
+                            None,
+                            fields,
+                            coordinate,
+                            visited,
+                            calls,
+                        )?;
+                    }
+                    I::EstablishCase {
+                        result_case,
+                        fields,
+                        ..
+                    } => {
+                        constructed_fields(
+                            geometry,
+                            structural_type,
+                            Some(*result_case),
+                            fields,
+                            coordinate,
+                            visited,
+                            calls,
+                        )?;
+                    }
+                    I::EstablishStructuralArray { elements, .. } => {
+                        if elements.is_empty() {
+                            visited.origin();
+                        }
+                        match coordinate.path.split_first() {
+                            None => {
+                                for element in elements.iter() {
+                                    collect_calls(geometry, element, visited, calls)?;
+                                }
+                            }
+                            Some((
+                                terminal_psi::StructuralPathSegment::FixedIndex(index),
+                                suffix,
+                            )) => {
+                                let element = elements
+                                    .get(
+                                        usize::try_from(*index)
+                                            .map_err(|_| SelectedInstructionError::custody())?,
+                                    )
+                                    .ok_or(SelectedInstructionError::custody())?;
                                 collect_calls(geometry, &rebased(element, suffix), visited, calls)?;
                             }
+                            Some((
+                                terminal_psi::StructuralPathSegment::RuntimeIndex { .. },
+                                suffix,
+                            )) => {
+                                for element in elements.iter() {
+                                    collect_calls(
+                                        geometry,
+                                        &rebased(element, suffix),
+                                        visited,
+                                        calls,
+                                    )?;
+                                }
+                            }
+                            _ => return Err(SelectedInstructionError::custody()),
                         }
-                        _ => return Err(SelectedInstructionError::custody()),
                     }
-                }
-                I::EstablishZeroedStructural { .. }
-                | I::EstablishActivationClaim { .. }
-                | I::EstablishNativeCodeLayout { .. } => visited.origin(),
-                I::SplitActivationClaim { source: parent, .. } => {
-                    collect_calls(geometry, parent, visited, calls)?;
-                }
-                I::MergeActivationClaim { lower, upper, .. } => {
-                    collect_calls(geometry, lower, visited, calls)?;
-                    collect_calls(geometry, upper, visited, calls)?;
-                }
-                I::EstablishStructuralLocal { .. } => {
-                    let has_borrowed = contains_borrowed_storage(
-                        function.geometry(),
-                        structural_type,
-                        &mut Vec::new(),
-                    );
-                    if !stored && has_borrowed {
-                        return Err(SelectedInstructionError::custody());
+                    I::EstablishZeroedStructural { .. }
+                    | I::EstablishActivationClaim { .. }
+                    | I::EstablishNativeCodeLayout { .. } => visited.origin(),
+                    I::SplitActivationClaim { source: parent, .. } => {
+                        collect_calls(geometry, parent, visited, calls)?;
                     }
-                    if !has_borrowed {
-                        visited.origin();
+                    I::MergeActivationClaim { lower, upper, .. } => {
+                        collect_calls(geometry, lower, visited, calls)?;
+                        collect_calls(geometry, upper, visited, calls)?;
                     }
-                }
-                _ => {
-                    if contains_borrowed_storage(
-                        function.geometry(),
-                        structural_type,
-                        &mut Vec::new(),
-                    ) {
-                        return Err(SelectedInstructionError::custody());
+                    I::EstablishStructuralLocal { .. } => {
+                        let has_borrowed = contains_borrowed_storage(
+                            function.geometry(),
+                            structural_type,
+                            &mut Vec::new(),
+                        );
+                        if !stored && has_borrowed {
+                            return Err(SelectedInstructionError::custody());
+                        }
+                        if !has_borrowed {
+                            visited.origin();
+                        }
                     }
-                    visited.origin();
+                    _ => default_origin(visited)?,
                 }
+            } else {
+                default_origin(visited)?;
             }
         }
         StructuralPlaceKind::BlockParameter { block, .. } => {

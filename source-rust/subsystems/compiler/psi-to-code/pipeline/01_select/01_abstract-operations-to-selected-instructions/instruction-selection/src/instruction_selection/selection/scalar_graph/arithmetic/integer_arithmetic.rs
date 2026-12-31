@@ -477,7 +477,7 @@ impl<'a> ImmediateConstants<'a> {
                 &FoldInput {
                     operation: instruction.operation,
                     result: instruction.result,
-                    kind: &instruction.kind(),
+                    kind: instruction.op_kind(),
                 },
                 &constants,
                 capabilities,
@@ -508,11 +508,16 @@ impl<'a> ImmediateConstants<'a> {
         if !self.add_i64_immediate {
             return None;
         }
+        let legalized_operations::control_flow::slab::NativeOpKind::Structural(kind) =
+            operation.op_kind()
+        else {
+            return None;
+        };
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        let index = match operation.payload() {
+        let index = match kind {
             LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
             | LegalizedScalarInstructionKind::ByteSequenceWrite {
                 destination: source,
@@ -576,23 +581,38 @@ impl<'a> ImmediateConstants<'a> {
     }
 
     fn shift_immediate(&self, operation: &EmissionRow<'_>) -> Option<FoldedShiftImmediate<'a>> {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        let count = match *operation.payload() {
-            LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
-            | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
-            | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
-            | LegalizedScalarInstructionKind::ExactShiftRight { count, .. } => count,
-            _ => return None,
+        use legalized_operations::control_flow::slab::NativeOpKind;
+        let op_kind = operation.op_kind();
+        let count = match op_kind {
+            NativeOpKind::WrappingShiftLeft { count, .. }
+            | NativeOpKind::WrappingShiftRight { count, .. } => count,
+            NativeOpKind::Structural(kind) => {
+                let (LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
+                | LegalizedScalarInstructionKind::ExactShiftRight { count, .. }) = *kind
+                else {
+                    return None;
+                };
+                count
+            }
+            NativeOpKind::Constant(_)
+            | NativeOpKind::Call(_)
+            | NativeOpKind::NormalizedForeignCall(_)
+            | NativeOpKind::BooleanNot { .. }
+            | NativeOpKind::BitwiseNot { .. }
+            | NativeOpKind::WrappingAdd { .. }
+            | NativeOpKind::WrappingSubtract { .. }
+            | NativeOpKind::WrappingMultiply { .. }
+            | NativeOpKind::BitwiseAnd { .. }
+            | NativeOpKind::BitwiseOr { .. }
+            | NativeOpKind::BitwiseXor { .. }
+            | NativeOpKind::Compare { .. }
+            | NativeOpKind::ExactBinary { .. } => return None,
         };
         let result = operation.result?;
         let value_integer = fixed_integer_word(result.scalar_type)?;
         let entry = self.entry(count)?;
         fixed_integer_word(entry.scalar_type)?;
-        let shift =
-            decode_shift_constant(operation.payload(), value_integer.bits(), entry.constant)?;
+        let shift = decode_shift_constant(op_kind, value_integer.bits(), entry.constant)?;
         Some(FoldedShiftImmediate {
             shift,
             folded_constant: entry.folded_for(operation.operation),
@@ -734,14 +754,14 @@ fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
 struct FoldInput<'a> {
     operation: semantic_vocabulary::OperationId,
     result: Option<legalized_operations::LegalizedValueDefinition>,
-    kind: &'a LegalizedScalarInstructionKind,
+    kind: legalized_operations::control_flow::slab::NativeOpKind<'a>,
 }
 impl<'a> From<&'a EmissionRow<'a>> for FoldInput<'a> {
     fn from(input: &'a EmissionRow<'a>) -> Self {
         Self {
             operation: input.operation,
             result: input.result,
-            kind: input.payload(),
+            kind: input.op_kind(),
         }
     }
 }
@@ -750,12 +770,12 @@ fn match_exact_add_subtract_immediate<'a>(
     constants: &ConstantTable<'a>,
     capabilities: ImmediateCapabilities,
 ) -> Option<FoldedExactAddSubImmediate<'a>> {
-    let LegalizedScalarInstructionKind::ExactBinary {
+    let legalized_operations::control_flow::slab::NativeOpKind::ExactBinary {
         operator,
         left,
         right,
         ..
-    } = *instruction.kind
+    } = instruction.kind
     else {
         return None;
     };
@@ -806,13 +826,13 @@ fn match_compare_immediate<'a>(
 ) -> Option<FoldedCompareImmediate<'a>> {
     use legalized_operations::LegalizedScalarComparison::{Equal, LessOrEqual};
 
-    let LegalizedScalarInstructionKind::Compare {
+    let legalized_operations::control_flow::slab::NativeOpKind::Compare {
         predicate,
-        operand_type,
-        right_operand_type,
+        operand_type: &operand_type,
+        right_operand_type: &right_operand_type,
         left,
         right,
-    } = *instruction.kind
+    } = instruction.kind
     else {
         return None;
     };
@@ -874,35 +894,53 @@ fn decode_integer_constant_bits(value: IntegerValue) -> Option<u64> {
 }
 
 fn decode_shift_constant(
-    kind: &LegalizedScalarInstructionKind,
+    kind: legalized_operations::control_flow::slab::NativeOpKind<'_>,
     value_bits: u16,
     count_value: IntegerValue,
 ) -> Option<u8> {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
+    use legalized_operations::control_flow::slab::NativeOpKind;
     match kind {
-        LegalizedScalarInstructionKind::ExactShiftLeft { .. }
-        | LegalizedScalarInstructionKind::ExactShiftRight { .. } => match count_value {
-            IntegerValue::Unsigned(count) if count < u128::from(value_bits) => Some(count as u8),
-            IntegerValue::Signed(count) if (0..i128::from(value_bits)).contains(&count) => {
-                Some(count as u8)
+        NativeOpKind::Structural(kind) => {
+            let (LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+            | LegalizedScalarInstructionKind::ExactShiftRight { .. }) = *kind
+            else {
+                return None;
+            };
+            match count_value {
+                IntegerValue::Unsigned(count) if count < u128::from(value_bits) => {
+                    Some(count as u8)
+                }
+                IntegerValue::Signed(count) if (0..i128::from(value_bits)).contains(&count) => {
+                    Some(count as u8)
+                }
+                IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
             }
-            IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
-        },
-        LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-        | LegalizedScalarInstructionKind::WrappingShiftRight { .. } => match count_value {
-            IntegerValue::Unsigned(count) => {
-                let count = u64::try_from(count).ok()?;
-                Some((count % u64::from(value_bits)) as u8)
+        }
+        NativeOpKind::WrappingShiftLeft { .. } | NativeOpKind::WrappingShiftRight { .. } => {
+            match count_value {
+                IntegerValue::Unsigned(count) => {
+                    let count = u64::try_from(count).ok()?;
+                    Some((count % u64::from(value_bits)) as u8)
+                }
+                IntegerValue::Signed(count) => {
+                    let count = i64::try_from(count).ok()?;
+                    Some(count.rem_euclid(i64::from(value_bits)) as u8)
+                }
             }
-            IntegerValue::Signed(count) => {
-                let count = i64::try_from(count).ok()?;
-                Some(count.rem_euclid(i64::from(value_bits)) as u8)
-            }
-        },
-        _ => None,
+        }
+        NativeOpKind::Constant(_)
+        | NativeOpKind::Call(_)
+        | NativeOpKind::NormalizedForeignCall(_)
+        | NativeOpKind::BooleanNot { .. }
+        | NativeOpKind::BitwiseNot { .. }
+        | NativeOpKind::WrappingAdd { .. }
+        | NativeOpKind::WrappingSubtract { .. }
+        | NativeOpKind::WrappingMultiply { .. }
+        | NativeOpKind::BitwiseAnd { .. }
+        | NativeOpKind::BitwiseOr { .. }
+        | NativeOpKind::BitwiseXor { .. }
+        | NativeOpKind::Compare { .. }
+        | NativeOpKind::ExactBinary { .. } => None,
     }
 }
 
@@ -915,11 +953,15 @@ fn match_byte_subslice_index<'a>(
     if !capabilities.add_i64_immediate {
         return None;
     }
+    let legalized_operations::control_flow::slab::NativeOpKind::Structural(kind) = instruction.kind
+    else {
+        return None;
+    };
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (source, index) = match instruction.kind {
+    let (source, index) = match kind {
         LegalizedScalarInstructionKind::ByteSequenceRead { source, index, .. }
         | LegalizedScalarInstructionKind::ByteSequenceWrite {
             destination: source,
@@ -973,34 +1015,62 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
 )> {
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
+    use legalized_operations::control_flow::slab::NativeOpKind;
     let (is_divide, candidates): (
         bool,
         [(semantic_vocabulary::ValueId, semantic_vocabulary::ValueId); 2],
-    ) = match *instruction.kind {
-        LegalizedScalarInstructionKind::WrappingMultiply { left, right }
-        | LegalizedScalarInstructionKind::ExactBinary {
+    ) = match instruction.kind {
+        NativeOpKind::WrappingMultiply { left, right }
+        | NativeOpKind::ExactBinary {
             operator: legalized_operations::LegalizedExactIntegerOperator::Multiply,
             left,
             right,
             ..
         } => (false, [(right, left), (left, right)]),
-        LegalizedScalarInstructionKind::ExactBinary {
+        NativeOpKind::Structural(kind) => {
+            let LegalizedScalarInstructionKind::WrappingDivide { left, right, .. } = *kind else {
+                return None;
+            };
+            if value_integer.sign() == IntegerSign::Signed
+                && !scoped_ranges.nonnegative_at(instruction.operation, left)
+            {
+                return None;
+            }
+            (true, [(right, left), (right, left)])
+        }
+        NativeOpKind::ExactBinary {
             operator: legalized_operations::LegalizedExactIntegerOperator::Divide,
             left,
             right,
             ..
-        }
-        | LegalizedScalarInstructionKind::WrappingDivide { left, right, .. }
-            if value_integer.sign() == IntegerSign::Unsigned
-                || scoped_ranges.nonnegative_at(instruction.operation, left) =>
-        {
+        } => {
+            if value_integer.sign() == IntegerSign::Signed
+                && !scoped_ranges.nonnegative_at(instruction.operation, left)
+            {
+                return None;
+            }
             (true, [(right, left), (right, left)])
         }
-        _ => return None,
+        NativeOpKind::ExactBinary {
+            operator:
+                legalized_operations::LegalizedExactIntegerOperator::Add
+                | legalized_operations::LegalizedExactIntegerOperator::Subtract
+                | legalized_operations::LegalizedExactIntegerOperator::Remainder,
+            ..
+        }
+        | NativeOpKind::Constant(_)
+        | NativeOpKind::Call(_)
+        | NativeOpKind::NormalizedForeignCall(_)
+        | NativeOpKind::BooleanNot { .. }
+        | NativeOpKind::BitwiseNot { .. }
+        | NativeOpKind::WrappingAdd { .. }
+        | NativeOpKind::WrappingSubtract { .. }
+        | NativeOpKind::WrappingShiftLeft { .. }
+        | NativeOpKind::WrappingShiftRight { .. }
+        | NativeOpKind::BitwiseAnd { .. }
+        | NativeOpKind::BitwiseOr { .. }
+        | NativeOpKind::BitwiseXor { .. }
+        | NativeOpKind::Compare { .. } => return None,
     };
     let candidates = if is_divide {
         &candidates[..1]
@@ -1037,19 +1107,43 @@ fn match_power_of_two_remainder<'b, 'a>(
     if value_integer.sign() != IntegerSign::Signed {
         return None;
     }
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
-    let (left, right) = match *instruction.kind {
-        LegalizedScalarInstructionKind::ExactBinary {
+    use legalized_operations::control_flow::slab::NativeOpKind;
+    let (left, right) = match instruction.kind {
+        NativeOpKind::ExactBinary {
             operator: legalized_operations::LegalizedExactIntegerOperator::Remainder,
             left,
             right,
             ..
+        } => (left, right),
+        NativeOpKind::Structural(kind) => {
+            let LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } = *kind
+            else {
+                return None;
+            };
+            (left, right)
         }
-        | LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => (left, right),
-        _ => return None,
+        NativeOpKind::ExactBinary {
+            operator:
+                legalized_operations::LegalizedExactIntegerOperator::Add
+                | legalized_operations::LegalizedExactIntegerOperator::Subtract
+                | legalized_operations::LegalizedExactIntegerOperator::Multiply
+                | legalized_operations::LegalizedExactIntegerOperator::Divide,
+            ..
+        }
+        | NativeOpKind::Constant(_)
+        | NativeOpKind::Call(_)
+        | NativeOpKind::NormalizedForeignCall(_)
+        | NativeOpKind::BooleanNot { .. }
+        | NativeOpKind::BitwiseNot { .. }
+        | NativeOpKind::WrappingAdd { .. }
+        | NativeOpKind::WrappingSubtract { .. }
+        | NativeOpKind::WrappingMultiply { .. }
+        | NativeOpKind::WrappingShiftLeft { .. }
+        | NativeOpKind::WrappingShiftRight { .. }
+        | NativeOpKind::BitwiseAnd { .. }
+        | NativeOpKind::BitwiseOr { .. }
+        | NativeOpKind::BitwiseXor { .. }
+        | NativeOpKind::Compare { .. } => return None,
     };
     if !scoped_ranges.nonnegative_at(instruction.operation, left) {
         return None;
@@ -1067,13 +1161,24 @@ fn match_static_compare<'b, 'a>(
     constants: &'b ConstantTable<'a>,
     scoped_ranges: &super::scoped_ranges::ScopedValueRanges,
 ) -> Option<(bool, Option<&'b ConstantEntry<'a>>)> {
-    let LegalizedScalarInstructionKind::Compare { left, right, .. } = *instruction.kind else {
+    let legalized_operations::control_flow::slab::NativeOpKind::Compare {
+        operand_type,
+        right_operand_type,
+        left,
+        right,
+        ..
+    } = instruction.kind
+    else {
         return None;
     };
     if constants.get(left).is_some() && constants.get(right).is_some() {
         return None;
     }
-    let decided = scoped_ranges.decided_comparison(instruction.kind, instruction.result)?;
+    let decided = scoped_ranges.decided_comparison_types(
+        *operand_type,
+        *right_operand_type,
+        instruction.result,
+    )?;
     let folded_entry = constants.get(right).or_else(|| constants.get(left));
     Some((decided, folded_entry))
 }
@@ -1129,22 +1234,36 @@ fn selected_constant_for(
     }
     let result = instruction.result?;
     let value_integer = fixed_integer_word(result.scalar_type)?;
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
-    match *instruction.kind {
-        LegalizedScalarInstructionKind::WrappingShiftLeft { count, .. }
-        | LegalizedScalarInstructionKind::WrappingShiftRight { count, .. }
-        | LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
-        | LegalizedScalarInstructionKind::ExactShiftRight { count, .. } => {
-            let entry = constants.get(count)?;
-            fixed_integer_word(entry.scalar_type)?;
-            decode_shift_constant(instruction.kind, value_integer.bits(), entry.constant)?;
-            Some(count)
+    use legalized_operations::control_flow::slab::NativeOpKind;
+    let count = match instruction.kind {
+        NativeOpKind::WrappingShiftLeft { count, .. }
+        | NativeOpKind::WrappingShiftRight { count, .. } => count,
+        NativeOpKind::Structural(kind) => {
+            let (LegalizedScalarInstructionKind::ExactShiftLeft { count, .. }
+            | LegalizedScalarInstructionKind::ExactShiftRight { count, .. }) = *kind
+            else {
+                return None;
+            };
+            count
         }
-        _ => None,
-    }
+        NativeOpKind::Constant(_)
+        | NativeOpKind::Call(_)
+        | NativeOpKind::NormalizedForeignCall(_)
+        | NativeOpKind::BooleanNot { .. }
+        | NativeOpKind::BitwiseNot { .. }
+        | NativeOpKind::WrappingAdd { .. }
+        | NativeOpKind::WrappingSubtract { .. }
+        | NativeOpKind::WrappingMultiply { .. }
+        | NativeOpKind::BitwiseAnd { .. }
+        | NativeOpKind::BitwiseOr { .. }
+        | NativeOpKind::BitwiseXor { .. }
+        | NativeOpKind::Compare { .. }
+        | NativeOpKind::ExactBinary { .. } => return None,
+    };
+    let entry = constants.get(count)?;
+    fixed_integer_word(entry.scalar_type)?;
+    decode_shift_constant(instruction.kind, value_integer.bits(), entry.constant)?;
+    Some(count)
 }
 
 fn match_bitwise_and_mask<'a>(
@@ -1152,7 +1271,9 @@ fn match_bitwise_and_mask<'a>(
     constants: &ConstantTable<'a>,
     architecture: target::Architecture,
 ) -> Option<FoldedBitwiseAndMask<'a>> {
-    let LegalizedScalarInstructionKind::BitwiseAnd { left, right } = *operation.kind else {
+    let legalized_operations::control_flow::slab::NativeOpKind::BitwiseAnd { left, right } =
+        operation.kind
+    else {
         return None;
     };
     let result = operation.result?;
@@ -1185,22 +1306,31 @@ fn match_bitwise_logical_immediate<'a>(
     constants: &ConstantTable<'a>,
     architecture: target::Architecture,
 ) -> Option<FoldedBitwiseLogicalImmediate<'a>> {
-    #[allow(
-        clippy::wildcard_enum_match_arm,
-        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-    )]
-    let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match *operation.kind
+    use legalized_operations::control_flow::slab::NativeOpKind;
+    let (left, right, make_kind): (_, _, fn(u64) -> SelectedInstructionKind) = match operation.kind
     {
-        LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, |mask| {
+        NativeOpKind::BitwiseAnd { left, right } => (left, right, |mask| {
             SelectedInstructionKind::BitwiseAndI64Immediate { mask }
         }),
-        LegalizedScalarInstructionKind::BitwiseOr { left, right } => (left, right, |mask| {
+        NativeOpKind::BitwiseOr { left, right } => (left, right, |mask| {
             SelectedInstructionKind::BitwiseOrI64Immediate { mask }
         }),
-        LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, |mask| {
+        NativeOpKind::BitwiseXor { left, right } => (left, right, |mask| {
             SelectedInstructionKind::BitwiseXorI64Immediate { mask }
         }),
-        _ => return None,
+        NativeOpKind::Constant(_)
+        | NativeOpKind::Call(_)
+        | NativeOpKind::NormalizedForeignCall(_)
+        | NativeOpKind::BooleanNot { .. }
+        | NativeOpKind::BitwiseNot { .. }
+        | NativeOpKind::WrappingAdd { .. }
+        | NativeOpKind::WrappingSubtract { .. }
+        | NativeOpKind::WrappingMultiply { .. }
+        | NativeOpKind::WrappingShiftLeft { .. }
+        | NativeOpKind::WrappingShiftRight { .. }
+        | NativeOpKind::Compare { .. }
+        | NativeOpKind::ExactBinary { .. }
+        | NativeOpKind::Structural(_) => return None,
     };
     let result = operation.result?;
     fixed_integer_word(result.scalar_type)?;
@@ -1414,12 +1544,14 @@ pub(crate) fn emit(
             Ok(output)
         }
     };
+    use legalized_operations::control_flow::slab::NativeOpKind;
+    let op_kind = operation.op_kind();
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    Ok(match operation.payload() {
-        LegalizedScalarInstructionKind::Constant(value) => {
+    Ok(match op_kind {
+        NativeOpKind::Constant(ref value) => {
             if matches!(
                 scalar_type,
                 semantic_vocabulary::ClosedScalarType::BooleanBits(_)
@@ -1450,9 +1582,18 @@ pub(crate) fn emit(
             )?;
             output
         }
-        LegalizedScalarInstructionKind::BitwiseAnd { left, right }
-        | LegalizedScalarInstructionKind::BitwiseOr { left, right }
-        | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+        NativeOpKind::BitwiseAnd {
+            ref left,
+            ref right,
+        }
+        | NativeOpKind::BitwiseOr {
+            ref left,
+            ref right,
+        }
+        | NativeOpKind::BitwiseXor {
+            ref left,
+            ref right,
+        } => {
             if let Some(source) = builder.required_values.bitwise_source(result.value) {
                 let (_, input, _, input_type) = builder.resolve(source).ok_or_else(invalid)?;
                 if input_type != scalar_type {
@@ -1541,13 +1682,9 @@ pub(crate) fn emit(
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
             builder.emit_integer(
-                match *operation.payload() {
-                    LegalizedScalarInstructionKind::BitwiseOr { .. } => {
-                        SelectedInstructionKind::BitwiseOrI64
-                    }
-                    LegalizedScalarInstructionKind::BitwiseXor { .. } => {
-                        SelectedInstructionKind::BitwiseXorI64
-                    }
+                match op_kind {
+                    NativeOpKind::BitwiseOr { .. } => SelectedInstructionKind::BitwiseOrI64,
+                    NativeOpKind::BitwiseXor { .. } => SelectedInstructionKind::BitwiseXorI64,
                     _ => SelectedInstructionKind::BitwiseAndI64,
                 },
                 constraints.subtract_i64,
@@ -1556,7 +1693,7 @@ pub(crate) fn emit(
             )?;
             output
         }
-        LegalizedScalarInstructionKind::BitwiseNot { operand } => {
+        NativeOpKind::BitwiseNot { ref operand } => {
             let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
             if operand_type != scalar_type || fixed_integer_word(scalar_type).is_none() {
                 return Err(invalid());
@@ -1577,10 +1714,10 @@ pub(crate) fn emit(
             };
             normalized_result(builder, normalization, raw)?
         }
-        LegalizedScalarInstructionKind::BitOp {
+        NativeOpKind::Structural(LegalizedScalarInstructionKind::BitOp {
             operation: bit_op,
             operand,
-        } => {
+        }) => {
             let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
             if operand_type != scalar_type {
                 return Err(invalid());
@@ -1633,11 +1770,11 @@ pub(crate) fn emit(
             )?;
             output
         }
-        LegalizedScalarInstructionKind::SaturatingBinary {
+        NativeOpKind::Structural(LegalizedScalarInstructionKind::SaturatingBinary {
             operator,
             left,
             right,
-        } => {
+        }) => {
             use legalized_operations::LegalizedSaturatingOperator as Operator;
             use semantic_vocabulary::{ClosedScalarType, IntegerCarrier};
 
@@ -1726,7 +1863,11 @@ pub(crate) fn emit(
                 builder.copy(limited, result.value, result.definition_site, scalar_type)?
             }
         }
-        LegalizedScalarInstructionKind::TrappingBinary { form, left, right } => {
+        NativeOpKind::Structural(LegalizedScalarInstructionKind::TrappingBinary {
+            form,
+            left,
+            right,
+        }) => {
             let (_, left_register, _, left_type) = builder.resolve(*left).ok_or_else(invalid)?;
             let (_, right_register, _, right_type) = builder.resolve(*right).ok_or_else(invalid)?;
             let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
@@ -1767,11 +1908,11 @@ pub(crate) fn emit(
                 )?
             }
         }
-        LegalizedScalarInstructionKind::TrappingConvert {
+        NativeOpKind::Structural(LegalizedScalarInstructionKind::TrappingConvert {
             form,
             source,
             operand,
-        } => {
+        }) => {
             let (_, input, _, operand_type) = builder.resolve(*operand).ok_or_else(invalid)?;
             let integer = fixed_integer_word(scalar_type).ok_or_else(invalid)?;
             if !carries_trapping(scalar_type, form.carrier)
@@ -1806,21 +1947,23 @@ pub(crate) fn emit(
                 )?
             }
         }
-        LegalizedScalarInstructionKind::WrappingRemainder {
-            left,
-            right,
-            obligation,
-            accepted_fact,
-        }
-        | LegalizedScalarInstructionKind::WrappingDivide {
-            left,
-            right,
-            obligation,
-            accepted_fact,
-        } => {
+        NativeOpKind::Structural(
+            LegalizedScalarInstructionKind::WrappingRemainder {
+                left,
+                right,
+                obligation,
+                accepted_fact,
+            }
+            | LegalizedScalarInstructionKind::WrappingDivide {
+                left,
+                right,
+                obligation,
+                accepted_fact,
+            },
+        ) => {
             let divides = matches!(
-                *operation.payload(),
-                LegalizedScalarInstructionKind::WrappingDivide { .. }
+                op_kind,
+                NativeOpKind::Structural(LegalizedScalarInstructionKind::WrappingDivide { .. })
             );
             if divides
                 && let Some(folded) = immediate_constants.power_of_two_multiply_or_divide(operation)
@@ -1938,9 +2081,18 @@ pub(crate) fn emit(
                 output
             }
         }
-        LegalizedScalarInstructionKind::WrappingAdd { left, right }
-        | LegalizedScalarInstructionKind::WrappingSubtract { left, right }
-        | LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
+        NativeOpKind::WrappingAdd {
+            ref left,
+            ref right,
+        }
+        | NativeOpKind::WrappingSubtract {
+            ref left,
+            ref right,
+        }
+        | NativeOpKind::WrappingMultiply {
+            ref left,
+            ref right,
+        } => {
             if let Some(folded) = immediate_constants.power_of_two_multiply_or_divide(operation) {
                 let (_, other_register, _, other_type) =
                     builder.resolve(folded.other).ok_or_else(invalid)?;
@@ -1993,12 +2145,12 @@ pub(crate) fn emit(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            let (kind, key) = match *operation.payload() {
-                LegalizedScalarInstructionKind::WrappingSubtract { .. } => (
+            let (kind, key) = match op_kind {
+                NativeOpKind::WrappingSubtract { .. } => (
                     SelectedInstructionKind::WrappingSubtractI64,
                     constraints.subtract_i64,
                 ),
-                LegalizedScalarInstructionKind::WrappingMultiply { .. } => (
+                NativeOpKind::WrappingMultiply { .. } => (
                     SelectedInstructionKind::WrappingMultiplyI64,
                     constraints.multiply_i64,
                 ),
@@ -2021,10 +2173,13 @@ pub(crate) fn emit(
                 crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(scalar_type);
             normalized_result(builder, normalization, raw)?
         }
-        LegalizedScalarInstructionKind::WrappingShiftLeft { value, count }
-        | LegalizedScalarInstructionKind::WrappingShiftRight { value, count }
-        | LegalizedScalarInstructionKind::ExactShiftLeft { value, count, .. }
-        | LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. } => {
+        NativeOpKind::WrappingShiftLeft { value, count }
+        | NativeOpKind::WrappingShiftRight { value, count }
+        | NativeOpKind::Structural(
+            &LegalizedScalarInstructionKind::ExactShiftLeft { value, count, .. }
+            | &LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. },
+        ) => {
+            let (value, count) = (&value, &count);
             let (_, value_register, _, resolved_value_type) =
                 builder.resolve(*value).ok_or_else(invalid)?;
             if resolved_value_type != scalar_type {
@@ -2035,23 +2190,27 @@ pub(crate) fn emit(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
             )]
-            let proof = match *operation.payload() {
-                LegalizedScalarInstructionKind::ExactShiftLeft {
-                    obligation,
-                    accepted_fact,
-                    ..
-                }
-                | LegalizedScalarInstructionKind::ExactShiftRight {
-                    obligation,
-                    accepted_fact,
-                    ..
-                } => Some((obligation, accepted_fact)),
+            let proof = match op_kind {
+                NativeOpKind::Structural(
+                    LegalizedScalarInstructionKind::ExactShiftLeft {
+                        obligation,
+                        accepted_fact,
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ExactShiftRight {
+                        obligation,
+                        accepted_fact,
+                        ..
+                    },
+                ) => Some((*obligation, *accepted_fact)),
                 _ => None,
             };
             let left_shift = matches!(
-                *operation.payload(),
-                LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                op_kind,
+                NativeOpKind::WrappingShiftLeft { .. }
+                    | NativeOpKind::Structural(
+                        LegalizedScalarInstructionKind::ExactShiftLeft { .. }
+                    )
             );
             let signed = value_integer.sign() == IntegerSign::Signed;
             let normalization = if proof.is_some() {
@@ -2172,11 +2331,11 @@ pub(crate) fn emit(
             )?;
             normalized_result(builder, normalization, raw)?
         }
-        LegalizedScalarInstructionKind::ExactBinary {
-            operator,
-            left,
-            right,
-            obligation,
+        NativeOpKind::ExactBinary {
+            ref operator,
+            ref left,
+            ref right,
+            ref obligation,
             accepted_fact,
         } => {
             let capabilities = ImmediateCapabilities {

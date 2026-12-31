@@ -258,12 +258,20 @@ pub(crate) struct SelectionContext<'a> {
 }
 
 struct BodyFacts {
+    total_inst_and_term: usize,
     float: bool,
+    float_param: bool,
     call: bool,
+    invoke_or_cleanup_terminator: bool,
+    conditional_terminator: bool,
     power_of_two: bool,
     constants: bool,
     conversion_candidate: bool,
     packed_op: bool,
+    establish_scalar_array: bool,
+    byte_sequence_read: bool,
+    scalar_field_read: bool,
+    structural_place: bool,
 }
 
 /// Metadata and evidence stay in the slab. Only inline scalar operands need
@@ -279,6 +287,7 @@ pub(crate) struct EmissionRow<'a> {
 
 enum EmissionKind<'a> {
     Instruction(&'a LegalizedScalarInstructionKind),
+    Native(legalized_operations::control_flow::slab::NativeOpKind<'a>),
     Call(&'a std::sync::Arc<legalized_operations::LegalizedScalarCall>),
     Foreign(&'a legalized_operations::LegalizedNormalizedForeignCall),
 }
@@ -323,9 +332,20 @@ impl<'a> EmissionRow<'a> {
 
     pub(crate) fn payload(&self) -> &'a LegalizedScalarInstructionKind {
         let EmissionKind::Instruction(kind) = self.kind else {
-            unreachable!("call dispatched through its typed column")
+            unreachable!("call or inline scalar dispatched through its typed column")
         };
         kind
+    }
+
+    #[inline]
+    pub(crate) fn op_kind(&self) -> legalized_operations::control_flow::slab::NativeOpKind<'a> {
+        use legalized_operations::control_flow::slab::NativeOpKind;
+        match self.kind {
+            EmissionKind::Native(kind) => kind,
+            EmissionKind::Instruction(kind) => NativeOpKind::from_kind(kind),
+            EmissionKind::Call(call) => NativeOpKind::Call(call.as_ref()),
+            EmissionKind::Foreign(call) => NativeOpKind::NormalizedForeignCall(call),
+        }
     }
 
     pub(crate) fn call_ref(&self) -> Option<&'a legalized_operations::LegalizedScalarCall> {
@@ -365,14 +385,22 @@ pub(crate) fn build_from_slab(
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     // The session validates every slab before sorting or exposing wave sources.
     let facts = BodyFacts {
+        total_inst_and_term: slab.op_count() + slab.block_ranges.len(),
         call: !slab.cold_calls.is_empty()
             || !slab.cold_foreign_calls.is_empty()
             || slab.has_interrupt_install,
+        invoke_or_cleanup_terminator: slab.has_invoke_or_cleanup_terminator,
+        conditional_terminator: slab.has_conditional_terminator,
         float: context.target_facts.float_reg_keys.is_some() && slab.has_float_result,
+        float_param: slab.has_float_param,
         power_of_two: context.input.remainder_mask && slab.has_unsigned_power_of_two,
         constants: slab.has_constants,
         conversion_candidate: slab.has_conversion_candidate,
         packed_op: slab.has_packed_op,
+        establish_scalar_array: slab.has_establish_scalar_array,
+        byte_sequence_read: slab.has_byte_sequence_read,
+        scalar_field_read: slab.has_scalar_field_read,
+        structural_place: slab.has_structural_place,
     };
     build_with_facts(
         function,
@@ -470,11 +498,15 @@ fn select_function(
         &mut cleanup_scratch.values.homes,
     );
     let mut byte_slice_aliases =
-        structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
-            source,
-            &place_aliasing,
-            publication,
-        );
+        if facts.structural_place && facts.establish_scalar_array && facts.byte_sequence_read {
+            structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::analyze(
+                source,
+                &place_aliasing,
+                publication,
+            )
+        } else {
+            structural::aggregates::scalar_array::ByteSliceArrayAliasPlan::default()
+        };
     let vector_ssa = structural::vector_ssa::VectorSsaPlan::analyze(
         source,
         structural::vector_ssa::VectorSsaAnalysisInputs {
@@ -490,19 +522,21 @@ fn select_function(
             byte_slice_aliases: &byte_slice_aliases,
         },
     );
-    byte_slice_aliases.analyze_packed_chunk_copies(
-        structural::aggregates::scalar_array::PackedChunkCopyContext {
-            source,
-            place_aliasing: &place_aliasing,
-            publication,
-            vector_ssa: &vector_ssa,
-            wide_features,
-            deployment_features: input.x86_deployment_features,
-            target_env: environment.target(),
-            constraints,
-            allow_vector128_copy: input.allow_vector128_copy,
-        },
-    );
+    if facts.structural_place && facts.establish_scalar_array && facts.scalar_field_read {
+        byte_slice_aliases.analyze_packed_chunk_copies(
+            structural::aggregates::scalar_array::PackedChunkCopyContext {
+                source,
+                place_aliasing: &place_aliasing,
+                publication,
+                vector_ssa: &vector_ssa,
+                wide_features,
+                deployment_features: input.x86_deployment_features,
+                target_env: environment.target(),
+                constraints,
+                allow_vector128_copy: input.allow_vector128_copy,
+            },
+        );
+    }
     let proved_ranges = &input.plan().proved_value_ranges;
     let scoped_ranges = arithmetic::scoped_ranges::ScopedValueRanges::analyze_with_scratch(
         source,
@@ -522,48 +556,12 @@ fn select_function(
         &mut cleanup_scratch.values.demand,
         &mut cleanup_scratch.values.incoming,
     );
-    let mut total_inst_and_term = 0usize;
-    let mut has_any_scalar_float = target_facts.float_reg_keys.is_some()
-        && source.parameters.iter().any(|param| {
-            matches!(
-                param.scalar_type,
-                semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
-            )
-        });
-    has_any_scalar_float |= facts.float;
-    let mut has_call_or_invoke = facts.call;
+    let total_inst_and_term = facts.total_inst_and_term;
+    let has_any_scalar_float =
+        facts.float || (target_facts.float_reg_keys.is_some() && facts.float_param);
+    let has_call_or_invoke = facts.call || facts.invoke_or_cleanup_terminator;
     let has_u64_pow2_const = facts.power_of_two;
-    let mut has_conditional_terminator = false;
-    let check_float = target_facts.float_reg_keys.is_some();
-    for block in &source.blocks {
-        total_inst_and_term += block.instructions.len() + 1;
-        if check_float && !has_any_scalar_float {
-            has_any_scalar_float = block.parameters.iter().any(|param| {
-                matches!(
-                    param.scalar_type,
-                    semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
-                )
-            });
-        }
-        if !has_conditional_terminator
-            && matches!(
-                block.terminator,
-                legalized_operations::LegalizedScalarTerminator::Conditional { .. }
-            )
-        {
-            has_conditional_terminator = true;
-        }
-        if !has_call_or_invoke
-            && matches!(
-                block.terminator,
-                legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { .. }
-                    | legalized_operations::LegalizedScalarTerminator::ExternalCompletion { .. }
-                    | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { .. }
-            )
-        {
-            has_call_or_invoke = true;
-        }
-    }
+    let has_conditional_terminator = facts.conditional_terminator;
     let call_tables = if has_call_or_invoke {
         crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::build(
             source,
@@ -695,16 +693,25 @@ fn select_function(
     let mut absorbed_branch_constants = std::mem::take(&mut cleanup_scratch.values.absorbed);
     let mut branch_plans: Vec<control::BranchPlan<'_>> =
         std::mem::take(&mut cleanup_scratch.values.branches);
-    branch_plans.extend(source.blocks.iter().map(|block| {
-        control::plan_branch_with_uses(
-            &scoped_ranges.boolean_guards,
-            &cleanup_scratch.branch_uses,
-            block,
-            float_branch_target,
-            |value| builder.required_values.contains(&value),
-            &mut absorbed_branch_constants,
-        )
-    }));
+    if has_conditional_terminator {
+        branch_plans.extend(source.blocks.iter().map(|block| {
+            control::plan_branch_with_uses(
+                &scoped_ranges.boolean_guards,
+                &cleanup_scratch.branch_uses,
+                block,
+                float_branch_target,
+                |value| builder.required_values.contains(&value),
+                &mut absorbed_branch_constants,
+            )
+        }));
+    } else {
+        branch_plans.extend(
+            source
+                .blocks
+                .iter()
+                .map(|block| control::BranchPlan::none(block.instructions.len())),
+        );
+    }
     if !absorbed_branch_constants.is_sorted() {
         absorbed_branch_constants.sort_unstable();
     }
@@ -1174,8 +1181,127 @@ fn select_function(
                 normalized_foreign::emit(function, source, &call, environment, &mut builder)?;
                 continue;
             }
-            let kind = input_row.kind();
-            let operation = &EmissionRow::new(input_row, EmissionKind::Instruction(&kind));
+            let Some(kind) = input_row.structural() else {
+                // Fast zero-decode path for inline scalar ops (`Constant`,
+                // `BooleanNot`, `BitwiseNot`, `Wrapping*`, `Bitwise*`, `Compare`,
+                // `ExactBinary`): calls were already dispatched above, so none of
+                // the structural or effectful handlers below can match.
+                let op_kind = input_row.op_kind();
+                let result = input_row.result.ok_or_else(invalid)?;
+                let scalar_type = result.scalar_type;
+                let needs_wide = wide_integer::is_wide_integer(scalar_type).is_some()
+                    || matches!(
+                        op_kind,
+                        legalized_operations::control_flow::slab::NativeOpKind::Compare {
+                            operand_type,
+                            right_operand_type,
+                            ..
+                        } if wide_integer::is_wide_integer(*operand_type).is_some()
+                            || wide_integer::is_wide_integer(*right_operand_type).is_some()
+                    );
+                if needs_wide {
+                    let kind = input_row.kind();
+                    let wide_row = &EmissionRow::new(input_row, EmissionKind::Instruction(&kind));
+                    if wide_integer::try_emit(function, source, wide_row, &mut builder)? {
+                        continue;
+                    }
+                }
+                let operation = &EmissionRow::new(input_row, EmissionKind::Native(op_kind));
+                let output = match op_kind {
+                    legalized_operations::control_flow::slab::NativeOpKind::Compare { .. } => {
+                        if operation_index < branch_suffix {
+                            let prefer_less_than_flags =
+                                branch.materialized_compare == Some(operation_index);
+                            boolean_value::emit(
+                                operation,
+                                &immediate_constants,
+                                &mut builder,
+                                prefer_less_than_flags,
+                            )?
+                        } else {
+                            if immediate_constants
+                                .boolean_guards()
+                                .get(input_row)
+                                .is_some()
+                            {
+                                continue;
+                            }
+                            boolean_value::emit_branch_comparison(
+                                function,
+                                operation,
+                                &immediate_constants,
+                                &mut builder,
+                                block.terminator.cleanup_calls().next().is_none(),
+                            )?;
+                            continue;
+                        }
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::BooleanNot { .. } => {
+                        if operation_index < branch_suffix {
+                            let prefer_less_than_flags =
+                                branch.materialized_compare == Some(operation_index);
+                            boolean_value::emit(
+                                operation,
+                                &immediate_constants,
+                                &mut builder,
+                                prefer_less_than_flags,
+                            )?
+                        } else {
+                            continue;
+                        }
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::Constant(_)
+                        if ieee_float_arithmetic::try_emit_immediate_constant(
+                            operation,
+                            &mut builder,
+                        )? =>
+                    {
+                        continue;
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::Constant(_)
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseNot { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingAdd { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingSubtract {
+                        ..
+                    }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingMultiply {
+                        ..
+                    }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingShiftLeft {
+                        ..
+                    }
+                    | legalized_operations::control_flow::slab::NativeOpKind::WrappingShiftRight {
+                        ..
+                    }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseAnd { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseOr { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::BitwiseXor { .. }
+                    | legalized_operations::control_flow::slab::NativeOpKind::ExactBinary { .. } => {
+                        integer_arithmetic::emit(
+                            function,
+                            environment,
+                            operation,
+                            &immediate_constants,
+                            &mut builder,
+                        )?
+                    }
+                    legalized_operations::control_flow::slab::NativeOpKind::Call(_)
+                    | legalized_operations::control_flow::slab::NativeOpKind::NormalizedForeignCall(
+                        _,
+                    )
+                    | legalized_operations::control_flow::slab::NativeOpKind::Structural(_) => {
+                        return Err(invalid());
+                    }
+                };
+                builder.definitions.push((
+                    result.value,
+                    output,
+                    result.definition_site,
+                    scalar_type,
+                ));
+                continue;
+            };
+            let operation = &EmissionRow::new(input_row, EmissionKind::Instruction(kind));
             if let LegalizedScalarInstructionKind::PortWrite {
                 service,
                 port,

@@ -118,11 +118,21 @@ fn view_access_with_budget(
         } = declaration.kind
         {
             if required != A::SharedBorrow
-                || expected_type.is_some_and(|expected| !same_descriptor_presentation(function, structural_type, expected))
-                || !function.geometry().declaration(structural_type).is_ok_and(|row| row.shape.is_borrowed_byte_view())
-                || !function.instructions().any(|row|
-                    matches!(&*row.kind(), I::EstablishByteSequenceLiteral { destination, structural_type: actual, .. }
-                        if destination == declaration && actual.id == structural_type)) {
+                || expected_type.is_some_and(|expected| {
+                    !same_descriptor_presentation(function, structural_type, expected)
+                })
+                || !function
+                    .geometry()
+                    .declaration(structural_type)
+                    .is_ok_and(|row| row.shape.is_borrowed_byte_view())
+                || !function.instructions().any(|row| {
+                    row.structural().is_some_and(|kind| matches!(
+                        kind,
+                        I::EstablishByteSequenceLiteral { destination, structural_type: actual, .. }
+                            if destination == declaration && actual.id == structural_type
+                    ))
+                })
+            {
                 return None;
             }
             return Some(initial.unwrap_or(A::SharedBorrow));
@@ -177,11 +187,12 @@ fn view_access_with_budget(
             return None;
         }
         initial.get_or_insert(access);
+        let kind = row.structural()?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
         )]
-        match &*row.kind() {
+        match kind {
             I::StructuralLeafCopy {
                 source,
                 path,

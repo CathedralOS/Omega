@@ -50,14 +50,23 @@ pub(crate) fn requires_descriptor(
                 || matches!(&returned.value,
                 legalized_operations::LegalizedScalarReturnValue::Structural { source: legalized_operations::LegalizedStructuralCaseSource::OperationResult { result, .. } } if result.place == place)))
         || source.instructions().any(|row| {
+            if let Some(call) = row.call_ref() {
+                return call.arguments.iter().any(|argument| needs_address(argument, place));
+            }
+            if let Some(call) = row.foreign_call() {
+                return call
+                    .structural_arguments
+                    .iter()
+                    .any(|argument| argument.place == place);
+            }
+            let Some(kind) = row.structural() else {
+                return false;
+            };
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset query over full 110+ variant LegalizedScalarInstructionKind catalog for view descriptor uses"
             )]
-            match &*row.kind() {
-                LegalizedScalarInstructionKind::Call(call) => call.arguments.iter().any(|argument| needs_address(argument, place)),
-                LegalizedScalarInstructionKind::NormalizedForeignCall(call) => call
-                    .structural_arguments.iter().any(|argument| argument.place == place),
+            match kind {
                 LegalizedScalarInstructionKind::EstablishReference { source: argument, .. }
                 | LegalizedScalarInstructionKind::UpgradeMutability { source: argument, .. }
                 | LegalizedScalarInstructionKind::EstablishAccessReference { source: argument, .. } =>
@@ -286,11 +295,12 @@ pub(crate) fn accepts_at(
     {
         return None;
     }
+    let kind = producer.2.structural()?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    match &*producer.2.kind() {
+    match kind {
         LegalizedScalarInstructionKind::EstablishByteSequenceLiteral {
             destination,
             structural_type,
@@ -492,21 +502,24 @@ pub(crate) fn descriptor_home<'input>(
 ) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
     let (operation, result) = completed_descriptor(source, place)?;
     let row = source.instructions_by_operation(operation).next()?;
-    matches!(
-        &*row.kind(),
-        LegalizedScalarInstructionKind::EstablishStructuralLocal {
-            result: established,
-            ..
-        } | LegalizedScalarInstructionKind::CoreResidentProject {
-            result: established,
-            ..
-        } | LegalizedScalarInstructionKind::BorrowAt {
-            result: established,
-            element_count: Some(_),
-            ..
-        } if established == result
-    )
-    .then_some((operation, result))
+    row.structural()
+        .is_some_and(|kind| {
+            matches!(
+                kind,
+                LegalizedScalarInstructionKind::EstablishStructuralLocal {
+                    result: established,
+                    ..
+                } | LegalizedScalarInstructionKind::CoreResidentProject {
+                    result: established,
+                    ..
+                } | LegalizedScalarInstructionKind::BorrowAt {
+                    result: established,
+                    element_count: Some(_),
+                    ..
+                } if established == result
+            )
+        })
+        .then_some((operation, result))
 }
 
 pub(crate) fn descriptor_result<'input>(
@@ -515,9 +528,7 @@ pub(crate) fn descriptor_result<'input>(
 ) -> Option<(OperationId, &'input terminal_psi::StructuralOperationResult)> {
     let (operation, result) = completed_descriptor(source, place)?;
     let row = source.instructions_by_operation(operation).next()?;
-    let LegalizedScalarInstructionKind::Call(call) = &*row.kind() else {
-        return None;
-    };
+    let call = row.call_ref()?;
     if call.descriptor_origins.is_empty()
         || call.structural_result.as_ref() != Some(result)
         || crate::instruction_selection::selection::aggregate_result_input::call_result(

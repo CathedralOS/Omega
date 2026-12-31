@@ -288,11 +288,14 @@ impl PlaceAliasingFacts {
                 if next_hop.is_some() {
                     return false;
                 }
+                let Some(kind) = row.structural() else {
+                    return false;
+                };
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &*row.kind() {
+                match kind {
                     Kind::StoreStructuralField {
                         destination, value, ..
                     } if *value == current
@@ -556,10 +559,10 @@ impl PlaceAliasingFacts {
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &*instruction.kind() {
-                    Kind::StoreStructuralField {
+                match instruction.structural() {
+                    Some(Kind::StoreStructuralField {
                         destination, value, ..
-                    } if *value == current
+                    }) if *value == current
                         && self.is_deferred_store(
                             instruction.operation,
                             destination.place(),

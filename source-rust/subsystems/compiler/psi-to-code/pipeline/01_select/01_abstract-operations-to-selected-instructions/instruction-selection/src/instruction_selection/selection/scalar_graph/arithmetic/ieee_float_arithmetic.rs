@@ -325,14 +325,12 @@ pub(super) fn is_scalar_ieee_float(scalar_type: ClosedScalarType) -> bool {
     )
 }
 
-pub(crate) fn encodable_float_constant(
-    kind: &LegalizedScalarInstructionKind,
+pub(crate) fn encodable_float_constant_value(
+    constant: Option<semantic_vocabulary::IntegerValue>,
     result: Option<legalized_operations::LegalizedValueDefinition>,
     architecture: target::Architecture,
 ) -> Option<(IeeeFloatFormat, u64)> {
-    let LegalizedScalarInstructionKind::Constant(semantic_vocabulary::IntegerValue::Unsigned(bits)) =
-        *kind
-    else {
+    let Some(semantic_vocabulary::IntegerValue::Unsigned(bits)) = constant else {
         return None;
     };
     let result = result?;
@@ -613,8 +611,8 @@ impl ScalarFloatPlan {
                 );
                 let is_const_candidate = instruction.is_constant()
                     && reg_keys.materialize_imm_key.is_some()
-                    && encodable_float_constant(
-                        &instruction.kind(),
+                    && encodable_float_constant_value(
+                        instruction.constant(),
                         instruction.result,
                         target.architecture,
                     )

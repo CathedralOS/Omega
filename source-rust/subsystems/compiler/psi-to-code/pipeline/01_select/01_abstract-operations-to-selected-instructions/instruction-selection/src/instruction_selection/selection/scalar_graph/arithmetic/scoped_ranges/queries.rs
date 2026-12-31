@@ -2,8 +2,7 @@
 
 use super::relations::{OrderComparison, ordering};
 use super::{
-    ClosedScalarType, LegalizedScalarInstructionKind, OperationId, ScopedValueRanges, ValueId,
-    ValueRange, fixed_integer_word,
+    ClosedScalarType, OperationId, ScopedValueRanges, ValueId, ValueRange, fixed_integer_word,
 };
 
 impl ScopedValueRanges {
@@ -12,21 +11,14 @@ impl ScopedValueRanges {
             .is_some_and(ValueRange::is_non_negative)
     }
 
-    /// Read the Boolean established at the comparison's definition. A later
-    /// branch that tests this result cannot justify folding its own condition.
-    pub(crate) fn decided_comparison(
+    /// Read the Boolean established at the comparison's definition from
+    /// already-decoded operand carrier types.
+    pub(crate) fn decided_comparison_types(
         &self,
-        kind: &LegalizedScalarInstructionKind,
+        operand_type: ClosedScalarType,
+        right_operand_type: ClosedScalarType,
         result: Option<legalized_operations::LegalizedValueDefinition>,
     ) -> Option<bool> {
-        let LegalizedScalarInstructionKind::Compare {
-            operand_type,
-            right_operand_type,
-            ..
-        } = *kind
-        else {
-            return None;
-        };
         let result = result?;
         if result.scalar_type
             != ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
@@ -44,22 +36,32 @@ impl ScopedValueRanges {
         }
     }
 
+    /// Read the Boolean established at the comparison's definition. A later
+    /// branch that tests this result cannot justify folding its own condition.
+    #[cfg(test)]
+    pub(crate) fn decided_comparison(
+        &self,
+        kind: &super::LegalizedScalarInstructionKind,
+        result: Option<legalized_operations::LegalizedValueDefinition>,
+    ) -> Option<bool> {
+        let super::LegalizedScalarInstructionKind::Compare {
+            operand_type,
+            right_operand_type,
+            ..
+        } = *kind
+        else {
+            return None;
+        };
+        self.decided_comparison_types(operand_type, right_operand_type, result)
+    }
+
     /// Establish the identity at the exact use, before demanding operands.
     pub(crate) fn unchanged_bitwise_operand<'row>(
         &self,
         instruction: impl Into<legalized_operations::native_geometry::NativeRow<'row>>,
     ) -> Option<ValueId> {
         let instruction = instruction.into();
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-        )]
-        let (left, right, intersection) = match *instruction.kind() {
-            LegalizedScalarInstructionKind::BitwiseAnd { left, right } => (left, right, true),
-            LegalizedScalarInstructionKind::BitwiseOr { left, right }
-            | LegalizedScalarInstructionKind::BitwiseXor { left, right } => (left, right, false),
-            _ => return None,
-        };
+        let (left, right, intersection) = instruction.bitwise_and_or_xor()?;
         fixed_integer_word(instruction.result?.scalar_type)?;
         for (mask, source) in [(right, left), (left, right)] {
             let Some(bits) = self
@@ -108,6 +110,13 @@ pub(crate) struct BooleanGuard {
 
 impl BooleanGuards {
     pub(crate) fn analyze(source: &legalized_operations::native_geometry::NativeBody<'_>) -> Self {
+        if source
+            .blocks
+            .first()
+            .is_some_and(|block| !block.instructions.slab().has_compare)
+        {
+            return Self::default();
+        }
         let mut literals = Vec::new();
         let mut candidate_compares = Vec::new();
         let mut comparisons = Vec::new();
@@ -124,32 +133,25 @@ impl BooleanGuards {
                 {
                     continue;
                 }
-                match *instruction.kind() {
-                    LegalizedScalarInstructionKind::Constant(
-                        semantic_vocabulary::IntegerValue::Unsigned(raw @ 0..=1),
-                    ) => {
-                        literals.push((result.value, raw == 0, instruction.operation));
-                    }
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate: super::LegalizedScalarComparison::Equal,
-                        operand_type:
-                            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        right_operand_type:
-                            ClosedScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        left,
-                        right,
-                    } if left != right => {
+                if let Some(raw @ 0..=1) = instruction.imm_u64() {
+                    literals.push((result.value, raw == 0, instruction.operation));
+                } else if let Some((predicate, operand_type, right_operand_type, left, right)) =
+                    instruction.compare()
+                    && left != right
+                {
+                    if predicate == super::LegalizedScalarComparison::Equal
+                        && operand_type
+                            == ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )
+                        && right_operand_type
+                            == ClosedScalarType::BooleanBits(
+                                semantic_vocabulary::BooleanWidth::BYTE,
+                            )
+                    {
                         candidate_compares.push((instruction.operation, left, right));
-                    }
-                    LegalizedScalarInstructionKind::Compare {
-                        predicate,
-                        operand_type,
-                        right_operand_type,
-                        left,
-                        right,
-                    } if left != right
-                        && fixed_integer_word(operand_type).is_some()
-                        && fixed_integer_word(right_operand_type).is_some() =>
+                    } else if fixed_integer_word(operand_type).is_some()
+                        && fixed_integer_word(right_operand_type).is_some()
                     {
                         comparisons.push(OrderComparison {
                             result: result.value,
@@ -159,120 +161,6 @@ impl BooleanGuards {
                             right,
                         });
                     }
-                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
-                    | LegalizedScalarInstructionKind::StaticInterrupt { .. }
-                    | LegalizedScalarInstructionKind::AccessLifecycle { .. }
-                    | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
-                    | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
-                    | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
-                    | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
-                    | LegalizedScalarInstructionKind::CoreResidentStore { .. }
-                    | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
-                    | LegalizedScalarInstructionKind::CoreResidentProject { .. }
-                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
-                    | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
-                    | LegalizedScalarInstructionKind::MachineAddress { .. }
-                    | LegalizedScalarInstructionKind::ObserveStorageLocation { .. }
-                    | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
-                    | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
-                    | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
-                    | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
-                    | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
-                    | LegalizedScalarInstructionKind::FxState { .. }
-                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
-                    | LegalizedScalarInstructionKind::PortWrite { .. }
-                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
-                    | LegalizedScalarInstructionKind::AtomicFence { .. }
-                    | LegalizedScalarInstructionKind::SelectMachine { .. }
-                    | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
-                    | LegalizedScalarInstructionKind::AtomicAccess { .. }
-                    | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
-                    | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
-                    | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
-                    | LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
-                        ..
-                    }
-                    | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
-                    | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
-                    | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
-                    | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
-                    | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
-                    | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
-                    | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
-                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
-                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
-                    | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
-                    | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
-                    | LegalizedScalarInstructionKind::EstablishCase { .. }
-                    | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
-                    | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
-                    | LegalizedScalarInstructionKind::BorrowAt { .. }
-                    | LegalizedScalarInstructionKind::UpgradeMutability { .. }
-                    | LegalizedScalarInstructionKind::EstablishReference { .. }
-                    | LegalizedScalarInstructionKind::ReleaseReference { .. }
-                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
-                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
-                    | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
-                    | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
-                        ..
-                    }
-                    | LegalizedScalarInstructionKind::ByteSequenceStore { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
-                        ..
-                    }
-                    | LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
-                    | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
-                    | LegalizedScalarInstructionKind::StoreStructuralField { .. }
-                    | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
-                    | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
-                    | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
-                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
-                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
-                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
-                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
-                    | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceLength { .. }
-                    | LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
-                    | LegalizedScalarInstructionKind::EstablishElementView { .. }
-                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
-                    | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
-                    | LegalizedScalarInstructionKind::ElementViewRead { .. }
-                    | LegalizedScalarInstructionKind::ElementViewLength { .. }
-                    | LegalizedScalarInstructionKind::Constant(_)
-                    | LegalizedScalarInstructionKind::BooleanNot { .. }
-                    | LegalizedScalarInstructionKind::IntegerWiden { .. }
-                    | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
-                    | LegalizedScalarInstructionKind::IntegerExactCast { .. }
-                    | LegalizedScalarInstructionKind::Call(_)
-                    | LegalizedScalarInstructionKind::BoundarySettlement(_)
-                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
-                    | LegalizedScalarInstructionKind::TrappingBinary { .. }
-                    | LegalizedScalarInstructionKind::TrappingConvert { .. }
-                    | LegalizedScalarInstructionKind::WrappingRemainder { .. }
-                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
-                    | LegalizedScalarInstructionKind::WrappingAdd { .. }
-                    | LegalizedScalarInstructionKind::WrappingSubtract { .. }
-                    | LegalizedScalarInstructionKind::WrappingMultiply { .. }
-                    | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
-                    | LegalizedScalarInstructionKind::ExactBinary { .. }
-                    | LegalizedScalarInstructionKind::BitwiseAnd { .. }
-                    | LegalizedScalarInstructionKind::BitwiseOr { .. }
-                    | LegalizedScalarInstructionKind::BitwiseXor { .. }
-                    | LegalizedScalarInstructionKind::BitwiseNot { .. }
-                    | LegalizedScalarInstructionKind::BitOp { .. }
-                    | LegalizedScalarInstructionKind::Compare { .. } => {}
                 }
             }
         }

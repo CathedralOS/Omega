@@ -187,27 +187,55 @@ impl ConversionAliasPlan {
                 ) {
                     continue;
                 }
-                #[allow(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
-                )]
-                match &*instruction.kind() {
-                    // Exact arithmetic and backed-fact wrapping div/rem require
-                    // operand ValueId identity in fact_transport verification.
-                    // Direct fragment field reads and subslice/element-view
-                    // lengths (whose view length register may be a temporary
-                    // without a source ValueId) must retain their own register
-                    // identity when feeding exact operations.
-                    LegalizedScalarInstructionKind::ExactBinary { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::ExactShiftRight { .. }
-                    | LegalizedScalarInstructionKind::WrappingDivide { .. }
-                    | LegalizedScalarInstructionKind::WrappingRemainder { .. } => {
-                        if !direct_identity_candidates.is_empty() {
+                if instruction.is_exact_or_wrapping_div_rem() {
+                    if !direct_identity_candidates.is_empty() {
+                        instruction.visit_scalar_operands(&mut |value| {
+                            if direct_identity_candidates.binary_search(&value).is_ok()
+                                && plan.reject_both(value)
+                            {
+                                remaining_aliasable -= 1;
+                            }
+                        });
+                        if remaining_aliasable == 0 {
+                            return plan;
+                        }
+                    }
+                } else if instruction.is_pure_alu_or_indexed_read() {
+                    // Pure scalar ALU, bitwise, shift, compare, widen/cast, and
+                    // indexed read consumers read the normalized 64-bit carrier
+                    // without requiring `VirtualRegister::scalar_type` equality.
+                } else if instruction.is_call() {
+                    instruction.visit_scalar_operands(&mut |value| {
+                        plan.reject_cross_type(value);
+                    });
+                } else if let Some(kind) = instruction.structural() {
+                    #[allow(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
+                    )]
+                    match kind {
+                        LegalizedScalarInstructionKind::StructuralScalarFieldStore {
+                            value,
+                            ..
+                        }
+                        | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore {
+                            value, ..
+                        } => {
+                            plan.reject_cross_type(value.value);
+                        }
+                        LegalizedScalarInstructionKind::EstablishRecord { .. }
+                        | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                        | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                        | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                        | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                        | LegalizedScalarInstructionKind::ByteSequenceWrite { .. } => {
                             instruction.visit_scalar_operands(&mut |value| {
-                                if direct_identity_candidates.binary_search(&value).is_ok()
-                                    && plan.reject_both(value)
-                                {
+                                plan.reject_cross_type(value);
+                            });
+                        }
+                        _ => {
+                            instruction.visit_scalar_operands(&mut |value| {
+                                if plan.reject_both(value) {
                                     remaining_aliasable -= 1;
                                 }
                             });
@@ -216,66 +244,15 @@ impl ConversionAliasPlan {
                             }
                         }
                     }
-                    // Pure scalar ALU, bitwise, shift, compare, and widen/cast
-                    // consumers read the normalized 64-bit carrier without
-                    // requiring `VirtualRegister::scalar_type` equality.
-                    LegalizedScalarInstructionKind::Compare { .. }
-                    | LegalizedScalarInstructionKind::BitwiseAnd { .. }
-                    | LegalizedScalarInstructionKind::BitwiseNot { .. }
-                    | LegalizedScalarInstructionKind::BitOp { .. }
-                    | LegalizedScalarInstructionKind::BitwiseOr { .. }
-                    | LegalizedScalarInstructionKind::BitwiseXor { .. }
-                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
-                    | LegalizedScalarInstructionKind::TrappingBinary { .. }
-                    | LegalizedScalarInstructionKind::WrappingAdd { .. }
-                    | LegalizedScalarInstructionKind::WrappingSubtract { .. }
-                    | LegalizedScalarInstructionKind::WrappingMultiply { .. }
-                    | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
-                    | LegalizedScalarInstructionKind::WrappingShiftRight { .. }
-                    | LegalizedScalarInstructionKind::IntegerWiden { .. }
-                    | LegalizedScalarInstructionKind::IntegerExactCast { .. }
-                    // Indexed read instructions consume scalar operands only as
-                    // runtime address indices / bounds.
-                    | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
-                    | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
-                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
-                    | LegalizedScalarInstructionKind::ElementViewRead { .. } => {}
-                    // Indexed stores consume runtime index operands safely; the
-                    // stored value stays allowed only for exact-type aliases.
-                    LegalizedScalarInstructionKind::StructuralScalarFieldStore {
-                        value, ..
-                    }
-                    | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { value, .. } => {
-                        plan.reject_cross_type(value.value);
-                    }
-                    // Scalar stores, aggregate initializers, and direct calls
-                    // copy or store the 64-bit GPR carrier without checking
-                    // `VirtualRegisterOrigin`, so exact-type aliases are safe
-                    // while cross-type aliases stay conservative.
-                    LegalizedScalarInstructionKind::Call(_)
-                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
-                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
-                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
-                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
-                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
-                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. } => {
-                        instruction.visit_scalar_operands(&mut |value| {
-                            plan.reject_cross_type(value);
-                        });
-                    }
-                    // Every other instruction (normalized foreign calls,
-                    // representation views, float conversions, atomics,
-                    // interrupt ops, etc.) rejects all aliased scalar operands.
-                    _ => {
-                        instruction.visit_scalar_operands(&mut |value| {
-                            if plan.reject_both(value) {
-                                remaining_aliasable -= 1;
-                            }
-                        });
-                        if remaining_aliasable == 0 {
-                            return plan;
+                } else {
+                    // Inline BooleanNot, Constant, NormalizedForeignCall, etc.
+                    instruction.visit_scalar_operands(&mut |value| {
+                        if plan.reject_both(value) {
+                            remaining_aliasable -= 1;
                         }
+                    });
+                    if remaining_aliasable == 0 {
+                        return plan;
                     }
                 }
             }
