@@ -5172,6 +5172,44 @@ machine machine_can_reach_target(
         res
     }
 
+    machine scan_service_edges_for_target(
+        program: @|lowered_program|::LoweredProgram,
+        mcount: u64,
+        target_slot: u64,
+        edge_start: u64,
+        edge_count: u64,
+        cursor: u64,
+        queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        visited: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+    ) -> bool8
+        requires cursor <= edge_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_count - cursor
+    {
+        let edges: @[|lowered_program|::ServiceEdge] = |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges);
+        let res: bool8 = match cursor == edge_count {
+            true -> false,
+            false -> {
+                let eslot: u64 = edge_start +| cursor;
+                let hit: bool8 = match eslot < edges.length {
+                    false -> false,
+                    true -> {
+                        let edge: |lowered_program|::ServiceEdge = edges[eslot];
+                        match edge.application == 0u32 && edge.spec_id != 0u32 {
+                            true -> enqueue_callee(program, mcount, target_slot, edge.spec_id, queue, visited),
+                            false -> false
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_service_edges_for_target(program, mcount, target_slot, edge_start, edge_count, cursor + 1u64, queue, visited)
+                }
+            }
+        };
+        res
+    }
+
     machine scan_blocks_for_target(
         program: @|lowered_program|::LoweredProgram,
         mcount: u64,
@@ -5179,6 +5217,7 @@ machine machine_can_reach_target(
         block_start: u64,
         block_count: u64,
         cursor: u64,
+        scan_live_insts: bool8,
         queue: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
         visited: @mutable |dynamic_buffer|::DynamicBuffer<u8>
     ) -> bool8
@@ -5194,16 +5233,10 @@ machine machine_can_reach_target(
                     true -> false,
                     false -> {
                         let blk: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, bslot);
-                        let i_hit: bool8 = scan_insts_for_target(
-                            program,
-                            mcount,
-                            target_slot,
-                            blk.inst_start as u64,
-                            blk.inst_count as u64,
-                            0u64,
-                            queue,
-                            visited
-                        );
+                        let i_hit: bool8 = match scan_live_insts {
+                            false -> false,
+                            true -> scan_insts_for_target(program, mcount, target_slot, blk.inst_start as u64, blk.inst_count as u64, 0u64, queue, visited)
+                        };
                         match i_hit {
                             true -> true,
                             false ->
@@ -5216,7 +5249,7 @@ machine machine_can_reach_target(
                 };
                 match hit {
                     true -> true,
-                    false -> scan_blocks_for_target(program, mcount, target_slot, block_start, block_count, cursor + 1u64, queue, visited)
+                    false -> scan_blocks_for_target(program, mcount, target_slot, block_start, block_count, cursor + 1u64, scan_live_insts, queue, visited)
                 }
             }
         };
@@ -5243,7 +5276,39 @@ machine machine_can_reach_target(
                     true -> false,
                     false -> {
                         let m: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, cur_slot);
-                        scan_blocks_for_target(program, mcount, target_slot, m.block_start as u64, m.block_count as u64, 0u64, queue, visited)
+                        // In wave-streaming mode (`program.wave_end != 0`), `clear_wave` resets
+                        // `program.insts` between waves while keeping `program.blocks`; out-of-wave
+                        // `blk.inst_start` offsets are stale and alias the current wave's `insts`.
+                        // Traverse out-of-wave machines exclusively via persistent `service_edges`
+                        // and persistent `TERM_TAIL_CALL` block terminators.
+                        let in_live_wave: bool8 = program.wave_end == 0u32 || (cur_slot >= (program.wave_start as u64) && cur_slot < (program.wave_end as u64));
+                        match in_live_wave {
+                            true -> scan_blocks_for_target(program, mcount, target_slot, m.block_start as u64, m.block_count as u64, 0u64, true, queue, visited),
+                            false -> {
+                                let edge_hit: bool8 = match cur_slot < program.machine_meta.length {
+                                    false -> false,
+                                    true -> {
+                                        let body: |lowered_program|::BodySummary = |lowered_program|::machine_meta_at(program, cur_slot).body;
+                                        scan_service_edges_for_target(program, mcount, target_slot, body.first_edge, body.edge_count, 0u64, queue, visited)
+                                    }
+                                };
+                                match edge_hit {
+                                    true -> true,
+                                    false ->
+                                        scan_blocks_for_target(
+                                            program,
+                                            mcount,
+                                            target_slot,
+                                            m.block_start as u64,
+                                            m.block_count as u64,
+                                            0u64,
+                                            false,
+                                            queue,
+                                            visited
+                                        )
+                                }
+                            }
+                        }
                     }
                 };
                 match hit {
