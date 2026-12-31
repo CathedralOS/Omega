@@ -3708,7 +3708,7 @@ machine compute_val_is_read(
                             false -> {}
                         };
                         match {
-                            blk.terminator_kind == |lp_ir|::TERM_RETURN || blk.terminator_kind == |lp_ir|::TERM_BRANCH ->
+                            blk.terminator_kind == |lp_ir|::TERM_RETURN || blk.terminator_kind == |lp_ir|::TERM_BRANCH || blk.terminator_kind == |lp_ir|::TERM_JUMP ->
                                 mark_val(blk.term_val_a, inst_base, inst_span, val_is_read),
                             blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL -> {
                                 let _mat_done: bool8 = mark_args(
@@ -5245,7 +5245,7 @@ machine verify_live_range_loans(
                         false -> {
                             let blk: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
                             let term_uses: bool8 = match {
-                                blk.terminator_kind == |lp_ir|::TERM_RETURN || blk.terminator_kind == |lp_ir|::TERM_BRANCH ->
+                                blk.terminator_kind == |lp_ir|::TERM_RETURN || blk.terminator_kind == |lp_ir|::TERM_BRANCH || blk.terminator_kind == |lp_ir|::TERM_JUMP ->
                                     val_uses_loan(buffers, blk.term_val_a, loan.loan_id, inst_base, inst_span),
                                 blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL ->
                                     args_use_loan(
@@ -7390,7 +7390,29 @@ machine verify_ownership_and_restoration(
                             false -> {}
                         };
                         match {
-                            blk.terminator_kind == |lp_ir|::TERM_JUMP -> merge_cur_into_succ(blk.term_target_true, b_start, b_count, l_count, df),
+                            blk.terminator_kind == |lp_ir|::TERM_JUMP -> {
+                                match blk.term_val_a != 0u32 {
+                                    true -> {
+                                        _ = consume_operand_value(
+                                            program,
+                                            locals,
+                                            insts,
+                                            l_start,
+                                            l_count,
+                                            inst_base,
+                                            inst_span,
+                                            @$buffers,
+                                            df,
+                                            blk.term_val_a,
+                                            block_id,
+                                            blk.term_val_a,
+                                            false
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                                merge_cur_into_succ(blk.term_target_true, b_start, b_count, l_count, df)
+                            },
                             blk.terminator_kind == |lp_ir|::TERM_BRANCH -> {
                                 let c1: bool8 = merge_cur_into_succ(blk.term_target_true, b_start, b_count, l_count, df);
                                 let c2: bool8 = merge_cur_into_succ(blk.term_target_false, b_start, b_count, l_count, df);
@@ -7569,17 +7591,7 @@ machine verify_ownership_and_restoration(
                                                         )
                                                 }
                                             },
-                                            blk.terminator_kind == |lp_ir|::TERM_CRASH ->
-                                                check_linear_exit_step(
-                                                    program,
-                                                    locals,
-                                                    l_start,
-                                                    l_count,
-                                                    |dynamic_buffer|::as_slice::<u8>(@df.cur_may_lin_state),
-                                                    |dynamic_buffer|::as_slice::<u64>(@df.cur_may_lin_fields),
-                                                    block_id,
-                                                    0u64
-                                                ),
+                                            blk.terminator_kind == |lp_ir|::TERM_CRASH -> phase_ok(),
                                             blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL -> {
                                                 let r1: PhaseCheckResult = consume_args_left_to_right(
                                                     program,
@@ -7613,6 +7625,26 @@ machine verify_ownership_and_restoration(
                                                         )
                                                 }
                                             },
+                                            blk.terminator_kind == |lp_ir|::TERM_JUMP ->
+                                                match blk.term_val_a != 0u32 {
+                                                    true ->
+                                                        consume_operand_value(
+                                                            program,
+                                                            locals,
+                                                            insts,
+                                                            l_start,
+                                                            l_count,
+                                                            inst_base,
+                                                            inst_span,
+                                                            @$buffers,
+                                                            df,
+                                                            blk.term_val_a,
+                                                            block_id,
+                                                            blk.term_val_a,
+                                                            true
+                                                        ),
+                                                    false -> phase_ok()
+                                                },
                                             _ -> phase_ok()
                                         }
                                 }
