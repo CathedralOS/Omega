@@ -1,7 +1,6 @@
 // Orchestrate whole-function `aegraph` optimization: compute per-vreg def/use/barrier tables, partition blocks into maximal pure regions, run optional single-producer lookback folds, and resync virtual-register origin anchors after rewrites.
 
 use super::admission::is_pure_aegraph_inst;
-#[cfg(not(feature = "dag-bytes"))]
 use super::admission::is_syntactically_pure_aegraph_inst;
 use super::dp_extract::TargetCostModel;
 use super::egraph::RegFileClass;
@@ -15,8 +14,6 @@ use super::visibility;
 use super::vreg_ranges::{known_flag_outcome_from_compare, propagate_function_vreg_ranges};
 use selected_instruction_analyses::AvailableFeatures;
 
-#[cfg(feature = "dag-bytes")]
-use super::{byte_capture, byte_sites};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
@@ -95,9 +92,8 @@ fn trim_vec_to_l2<T>(buffer: &mut Vec<T>) {
 
 #[derive(Default)]
 pub(crate) struct AeGraphBodyScratch {
-    #[cfg(all(test, not(feature = "dag-bytes")))]
+    #[cfg(test)]
     pub(super) force_regions: bool,
-    #[cfg(not(feature = "dag-bytes"))]
     eligible_blocks: selected_instructions::scratch::StampSet,
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
@@ -154,7 +150,6 @@ pub(crate) struct AeGraphTarget<'a> {
     pub(crate) emit_rows: Option<&'a EmitRows<'a>>,
 }
 
-#[cfg(not(feature = "dag-bytes"))]
 fn is_lookback_tail_producer_kind(instruction: &SelectedInstruction) -> bool {
     use SelectedInstructionKind::*;
     !instruction.provenance.has_any_obligations()
@@ -176,7 +171,6 @@ fn is_lookback_tail_producer_kind(instruction: &SelectedInstruction) -> bool {
         )
 }
 
-#[cfg(not(feature = "dag-bytes"))]
 fn is_lookback_separator_inst(instruction: &SelectedInstruction) -> bool {
     use SelectedInstructionKind::*;
     matches!(
@@ -204,14 +198,12 @@ fn is_lookback_separator_inst(instruction: &SelectedInstruction) -> bool {
 /// scalar entry operands can bypass propagation. A repeated input (including
 /// commuted CSE), a producer dependency, or a mask collision keeps the run.
 /// Distinct literals are compared by bits, irrespective of signed spelling.
-#[cfg(not(feature = "dag-bytes"))]
 #[derive(Default)]
 struct IndependentRoots {
     inputs: u64,
     literals: u64,
 }
 
-#[cfg(not(feature = "dag-bytes"))]
 impl IndependentRoots {
     fn record(
         &mut self,
@@ -261,7 +253,6 @@ impl IndependentRoots {
 
 /// Dead roots are actionable even without algebraic simplification. Require
 /// a witnessed later use for every independent result before skipping it.
-#[cfg(not(feature = "dag-bytes"))]
 fn collect_actionable_blocks(
     eligible: &mut selected_instructions::scratch::StampSet,
     function: &SelectedFunction,
@@ -380,7 +371,7 @@ fn collect_actionable_blocks(
     any
 }
 
-#[cfg(all(test, not(feature = "dag-bytes")))]
+#[cfg(test)]
 pub(super) fn has_actionable_aegraph_region(
     function: &SelectedFunction,
     architecture: Architecture,
@@ -439,8 +430,6 @@ impl AeGraphBodyScratch {
             Some(rows) => rows,
             None => {
                 let Some(rows) = EmitRows::resolve(environment, keys, architecture) else {
-                    #[cfg(feature = "dag-bytes")]
-                    byte_sites::bypass(architecture, function, 'u');
                     return false;
                 };
                 local_emit_rows = rows;
@@ -448,7 +437,6 @@ impl AeGraphBodyScratch {
             }
         };
 
-        #[cfg(not(feature = "dag-bytes"))]
         let filter_blocks = {
             let _ = known_has_candidate;
             #[cfg(test)]
@@ -470,8 +458,6 @@ impl AeGraphBodyScratch {
             }
             !force_regions
         };
-        #[cfg(feature = "dag-bytes")]
-        let _ = known_has_candidate;
 
         let vreg_cap = function
             .virtual_registers
@@ -480,8 +466,6 @@ impl AeGraphBodyScratch {
             .max()
             .unwrap_or(0);
         if vreg_cap == 0 {
-            #[cfg(feature = "dag-bytes")]
-            byte_sites::bypass(architecture, function, 'n');
             return false;
         }
         // Dense per-vreg tables (zero HashMap/BTreeMap), reused via L2-trimmed scratch.
@@ -748,25 +732,6 @@ impl AeGraphBodyScratch {
 
         let has_settlements = !function.boundary_settlements.is_empty();
 
-        #[cfg(feature = "dag-bytes")]
-        let visit = byte_sites::inventory(
-            architecture,
-            function,
-            proved_value_ranges.and_then(|ranges| ranges.checked),
-            |block, instruction| {
-                is_pure_aegraph_inst(
-                    instruction,
-                    def_count,
-                    banks,
-                    available(machine, block),
-                    is_edge_transfer_argument,
-                    mem_inst_ids,
-                    protected_foreign_ops,
-                    emit_rows,
-                )
-            },
-        );
-
         let mut next_vreg_id = vreg_cap as u32;
         let new_scratch_vregs = &mut body_scratch.new_scratch_vregs;
         new_scratch_vregs.clear();
@@ -781,7 +746,6 @@ impl AeGraphBodyScratch {
         for block_index in 0..function.blocks.len() {
             // A single dead root or a range-sensitive operation can still
             // rewrite. Reuse the proof from admission, not a length cutoff.
-            #[cfg(not(feature = "dag-bytes"))]
             if filter_blocks && !body_scratch.eligible_blocks.contains(block_index as u32) {
                 continue;
             }
@@ -1020,11 +984,7 @@ impl AeGraphBodyScratch {
                 let end = instruction_index;
 
                 let region_slice = &function.blocks[block_index].instructions[start..end];
-                #[cfg(feature = "dag-bytes")]
-                let live_units_collected = false;
-                #[cfg(not(feature = "dag-bytes"))]
                 let mut live_units_collected = false;
-                #[cfg(not(feature = "dag-bytes"))]
                 if region_slice.len() == 1
                     && (!model.search.lookback || !region_has_select)
                     && super::region::is_irreducible_single_inst(
@@ -1116,18 +1076,6 @@ impl AeGraphBodyScratch {
                     None
                 };
 
-                #[cfg(feature = "dag-bytes")]
-                let mut capture = byte_capture::Capture::default();
-                #[cfg(feature = "dag-bytes")]
-                capture.begin(
-                    &function.payloads,
-                    architecture,
-                    region_slice,
-                    total_uses,
-                    known_consts,
-                    &scratch.region_live_units,
-                    gpr64_class,
-                );
                 let wide_model;
                 let model = if wide_region {
                     wide_model = model.for_wide_region();
@@ -1139,8 +1087,7 @@ impl AeGraphBodyScratch {
                     |input: &[SelectedInstruction],
                      instruction_id: &mut u32,
                      register_id: &mut u32,
-                     registers: &mut Vec<VirtualRegister>,
-                     #[cfg(feature = "dag-bytes")] trace: bool| {
+                     registers: &mut Vec<VirtualRegister>| {
                         scratch.optimize_pure_region(
                             input,
                             RegionContext {
@@ -1159,8 +1106,6 @@ impl AeGraphBodyScratch {
                             },
                             (instruction_id, register_id),
                             registers,
-                            #[cfg(feature = "dag-bytes")]
-                            trace.then_some(&mut capture),
                         )
                     };
                 // Charge the fallback after local optimization. A fold must save
@@ -1173,8 +1118,6 @@ impl AeGraphBodyScratch {
                     &mut next_inst_id,
                     &mut next_vreg_id,
                     new_scratch_vregs,
-                    #[cfg(feature = "dag-bytes")]
-                    true,
                 );
                 if model.search.lookback && !wide_region && !region_has_select {
                     graph_event(format_args!("lookback eligible"));
@@ -1211,8 +1154,6 @@ impl AeGraphBodyScratch {
                         &mut trial_instruction,
                         &mut trial_register,
                         &mut trial_registers,
-                        #[cfg(feature = "dag-bytes")]
-                        false,
                     ) && folded.len() <= local_count
                         && saving >= local_saving
                         && trial_register <= next_vreg_id
@@ -1226,23 +1167,11 @@ impl AeGraphBodyScratch {
                         new_scratch_vregs.extend(trial_registers);
                         next_inst_id = trial_instruction;
                         next_vreg_id = trial_register;
-                        #[cfg(feature = "dag-bytes")]
-                        {
-                            capture.joined = true;
-                        }
                         graph_event(format_args!("lookback improved"));
                         selected = Some((folded, saving));
                     }
                 }
                 previous_end = end;
-                #[cfg(feature = "dag-bytes")]
-                capture.finish(
-                    &function.payloads,
-                    model.arch,
-                    (visit, block_index, start),
-                    region_slice,
-                    selected.as_ref().map(|(rows, _)| rows.as_slice()),
-                );
                 if let Some((rewritten, _)) = selected {
                     if wide_region {
                         graph_event(format_args!("aegraph vec256 optimized"));

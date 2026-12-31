@@ -19,7 +19,7 @@
 // unpriced alternatives.
 
 // Provenance: scalar latency and throughput constants were calibrated with
-// `aegraph/bytes/cost_calibrator.rs` (M4 baseline: 0.254 ns 1-cycle `add`),
+// `aegraph/cost_calibrator.rs` (M4 baseline: 0.254 ns 1-cycle `add`),
 // SIMD operation and spill costs come from `SimdProfile`. The function
 // machine context supplies the physical budgets at each extraction block.
 
@@ -67,7 +67,7 @@ impl IsaCostTable {
     // The M4 host calibration used a 0.254 ns add as one cycle. Dependent
     // add/shift/select took one cycle, mul/madd/msub three. Independent
     // mul, madd and select took 0.40, 0.54 and 0.53 cycles respectively.
-    // See aegraph/bytes/cost_calibrator.rs for the chains.
+    // See aegraph/cost_calibrator.rs for the chains.
     pub(crate) const fn for_microarch(profile: target::MicroarchProfile) -> Self {
         let simd = *SimdProfile::for_microarch(profile);
         Self {
@@ -563,35 +563,15 @@ impl DpExtraction {
             model.search.exact.then_some(&mut route),
             scratch,
         );
-        {
-            if model.search.exact {
-                super::graph_event(format_args!(
-                    "exact {}",
-                    match route {
-                        Err(reason) => reason,
-                        Ok(None) => "no_choice",
-                        Ok(Some(_)) => "certified",
-                    }
-                ));
-            }
-            static AUDIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            if model.search.exact
-                && *AUDIT.get_or_init(|| {
-                    std::env::var_os("OMEGA_DAG_EXTRACTION_AUDIT")
-                        .is_some_and(|setting| setting == "1")
-                })
-            {
-                match (result.is_some(), route) {
-                    (false, _) => eprintln!("DAG rejected {:?} no_legal_plan", model.arch),
-                    (true, Err(reason)) => eprintln!(
-                        "DAG fallback {:?} {reason} classes={} roots={roots:?}",
-                        model.arch,
-                        eg.class_count()
-                    ),
-                    (true, Ok(None)) => eprintln!("DAG fixed {:?} no_choice", model.arch),
-                    (true, Ok(Some(width))) => eprintln!("DAG certified {:?} {width}", model.arch),
+        if model.search.exact {
+            super::graph_event(format_args!(
+                "exact {}",
+                match route {
+                    Err(reason) => reason,
+                    Ok(None) => "no_choice",
+                    Ok(Some(_)) => "certified",
                 }
-            }
+            ));
         }
         result
     }

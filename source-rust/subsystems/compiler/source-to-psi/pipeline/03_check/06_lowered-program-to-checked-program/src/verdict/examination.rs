@@ -211,8 +211,6 @@ pub(super) fn examine(
         )));
     }
     let monitor = crate::reports::slow_check::ClosureMonitor::start(&elaboration);
-    #[cfg(feature = "publication-profile")]
-    crate::reports::profile::boundary("examination");
     let _phase = monitor.handle().phase("pre_checks");
     if edited.is_none() {
         crate::generic_storage::declared(&elaboration).map_err(fall_back_or_defect)?;
@@ -401,8 +399,6 @@ pub(super) fn examine(
                 } else {
                     None
                 };
-                #[cfg(feature = "publication-profile")]
-                crate::reports::profile::boundary("discharged");
                 Ok((
                     streamed.affine_unestablished,
                     streamed.discharge,

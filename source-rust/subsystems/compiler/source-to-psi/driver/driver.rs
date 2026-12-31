@@ -53,9 +53,6 @@ pub(crate) mod package_handoff;
 pub(crate) mod parse_source_batch;
 #[path = "preparation/prepare_typed_source.rs"]
 pub(crate) mod prepare_typed_source;
-#[cfg(feature = "publication-profile")]
-#[path = "analysis/profile.rs"]
-mod profile;
 #[cfg(test)]
 mod provider_publication_tests;
 #[path = "preparation/registered_tests.rs"]

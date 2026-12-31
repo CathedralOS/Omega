@@ -704,13 +704,13 @@ impl RegionPrices {
     }
 }
 
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 pub(super) fn node_bytes(graph: &AeGraph, rows: &EmitRows<'_>, node: ENode) -> Option<u32> {
     RegionPrices::with_schema(FastByteCostSchema::from_emit_rows(rows))
         .node_bytes(graph, rows, node)
 }
 
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 pub(super) fn sequence_bytes(
     architecture: Architecture,
     rows: &[SelectedInstruction],
@@ -718,7 +718,7 @@ pub(super) fn sequence_bytes(
     RegionPrices::default().sequence_bytes(architecture, rows)
 }
 
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 pub(super) fn encoded_bytes(
     architecture: Architecture,
     instruction: &SelectedInstruction,

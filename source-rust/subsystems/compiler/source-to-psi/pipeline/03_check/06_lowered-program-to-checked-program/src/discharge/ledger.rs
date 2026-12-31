@@ -1266,9 +1266,6 @@ impl MachineProofs {
             let observed_axioms =
                 super::knowledge_index::formed_observation_axioms(goal, &decoded.axioms);
             artifacts::compile_timings::counters::record_kernel_verification();
-            #[cfg(feature = "publication-profile")]
-            let _sample = crate::reports::profile::VERIFY
-                .start(decoded.assumptions.len() + observed_axioms.len());
             let _route = ObligationEvidenceSeal::verify_oracle_streams_online(
                 context,
                 goal,
@@ -1347,9 +1344,6 @@ impl MachineProofs {
         let observed_axioms =
             super::knowledge_index::formed_observation_axioms(goal, &parts.axioms);
         artifacts::compile_timings::counters::record_kernel_verification();
-        #[cfg(feature = "publication-profile")]
-        let _sample =
-            crate::reports::profile::VERIFY.start(parts.assumptions.len() + observed_axioms.len());
         let route = proof_admission::verify_proof_evidence_borrowed(
             context,
             goal,

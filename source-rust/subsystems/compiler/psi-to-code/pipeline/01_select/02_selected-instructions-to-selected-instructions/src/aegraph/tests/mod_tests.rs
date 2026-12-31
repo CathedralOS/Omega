@@ -2106,7 +2106,6 @@ fn pre_check_skips_irreducible_single_node_and_preserves_reducible_and_multi_nod
     assert_eq!(multi_node.blocks[0].instructions.len(), 1);
 }
 
-#[cfg(not(feature = "dag-bytes"))]
 #[test]
 fn independent_live_roots_skip_but_shared_inputs_and_dead_roots_enter() {
     for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {

@@ -21,8 +21,7 @@ use {xtask_shared}/text_list.omg;
 
 const SUITE_PSI: u64 = 0u64;
 const SUITE_OPTIMIZER: u64 = 5u64;
-const SUITE_MINIMA: u64 = 6u64;
-const RUST_SUITE_COUNT: u64 = 7u64;
+const RUST_SUITE_COUNT: u64 = 6u64;
 
 public data SampleBatchOutcome [linear] {
     passed: bool8;
@@ -138,7 +137,7 @@ public machine run_rust_optimizer_suites(
                         false ->
                             match !validate_optimizer_roster_rules(@optimizer_roster.entries) {
                                 true -> {
-                                    |stderr|::ErrorConsole::write_line("qualify: optimizer-tests.txt violates timing/positive roster rules");
+                                    |stderr|::ErrorConsole::write_line("qualify: optimizer-tests.txt violates timing roster rules");
                                     false
                                 },
                                 false ->
@@ -185,15 +184,10 @@ public machine run_rust_optimizer_suites(
     ) -> bool8
         reaches none
     {
-        let positive_present: bool8 = |text_list|::text_list_contains(optimizer_roster, |dag_reports|::positive_test_at(0u64)) && |text_list|::text_list_contains(
-            optimizer_roster,
-            |dag_reports|::positive_test_at(1u64)
-        );
-        let no_timing: bool8 = !|text_list|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(0u64)) && !|text_list|::text_list_contains(
+        !|text_list|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(0u64)) && !|text_list|::text_list_contains(
             optimizer_roster,
             |dag_reports|::timing_test_at(1u64)
-        ) && !|text_list|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(2u64));
-        positive_present && no_timing
+        ) && !|text_list|::text_list_contains(optimizer_roster, |dag_reports|::timing_test_at(2u64))
     }
 
     machine execute_suite_loop(
@@ -243,8 +237,7 @@ public machine run_rust_optimizer_suites(
             2u64 -> "optimizer-shift-proofs",
             3u64 -> "optimizer-published-objects",
             4u64 -> "optimizer-rust-selector",
-            5u64 -> "optimizer-tests",
-            _ -> "optimizer-minima"
+            _ -> "optimizer-tests"
         }
     }
 
@@ -298,7 +291,6 @@ public machine run_rust_optimizer_suites(
                                     suite_index,
                                     process_ok,
                                     |byte_buffer|::buffer_as_bytes(@captured.stdout_bytes),
-                                    |byte_buffer|::buffer_as_bytes(@captured.stderr_bytes),
                                     psi_roster,
                                     selector_roster,
                                     optimizer_roster
@@ -332,36 +324,12 @@ public machine run_rust_optimizer_suites(
             2u64 -> push_list_four(move base_args, "proof-admission", "--lib", "--", "shift"),
             3u64 -> push_list_three(move base_args, "published-object-verification", "--lib", "--"),
             4u64 -> push_list_three(move base_args, "target-operations-to-selected-instructions", "--lib", "--"),
-            5u64 -> {
-                let head: |text_list|::TextList = push_list_five(
-                    move base_args,
-                    "selected-instructions-to-selected-instructions",
-                    "--release",
-                    "--lib",
-                    "--features",
-                    "dag-bytes"
-                );
+            _ -> {
+                let head: |text_list|::TextList = push_list_three(move base_args, "selected-instructions-to-selected-instructions", "--release", "--lib");
                 let exact_arg: |text_list|::TextList = push_list_two(move head, "--", "--exact");
                 let skip_zero: |text_list|::TextList = push_list_two(move exact_arg, "--skip", |dag_reports|::timing_test_at(0u64));
                 let skip_one: |text_list|::TextList = push_list_two(move skip_zero, "--skip", |dag_reports|::timing_test_at(1u64));
                 push_list_two(move skip_one, "--skip", |dag_reports|::timing_test_at(2u64))
-            },
-            _ -> {
-                let head: |text_list|::TextList = push_list_five(
-                    move base_args,
-                    "selected-instructions-to-selected-instructions",
-                    "--release",
-                    "--lib",
-                    "--features",
-                    "dag-bytes"
-                );
-                let exact_arg: |text_list|::TextList = push_list_two(move head, "--", "--exact");
-                let positives: |text_list|::TextList = push_list_two(
-                    move exact_arg,
-                    |dag_reports|::positive_test_at(0u64),
-                    |dag_reports|::positive_test_at(1u64)
-                );
-                |text_list|::text_list_push(move positives, "--nocapture")
             }
         };
         let with_format: |text_list|::TextList = push_list_four(move suite_args, "--format", "pretty", "--color", "never");
@@ -369,38 +337,12 @@ public machine run_rust_optimizer_suites(
     }
 
     machine build_suite_env(
-        suite_index: u64
+        _suite_index: u64
     ) -> |producer_pin|::EnvironmentListOutcome
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Abort
     {
-        // `push_standard_plus_cargo_env` builds the child environment strictly from non-DAG allowlisted
-        // host variables plus the 8 Cargo/Rustc build vars, scrubbing every `OMEGA_DAG_*` inherited var.
-        let base_env: |producer_pin|::EnvironmentListOutcome = |producer_pin|::push_standard_plus_cargo_env(|text_list|::text_list_create(), "", "", "");
-        let |producer_pin|::EnvironmentListOutcome { valid, entries } = move base_env;
-        let outcome: |producer_pin|::EnvironmentListOutcome = match !valid {
-            true -> |producer_pin|::EnvironmentListOutcome { valid: false, entries: move entries },
-            false ->
-                match suite_index == SUITE_OPTIMIZER || suite_index == SUITE_MINIMA {
-                    false -> |producer_pin|::EnvironmentListOutcome { valid: true, entries: move entries },
-                    true -> {
-                        let with_cases: |text_list|::TextList = |text_list|::text_list_push(move entries, "OMEGA_DAG_CASES=990");
-                        let final_entries: |text_list|::TextList = match suite_index == SUITE_MINIMA {
-                            false -> move with_cases,
-                            true ->
-                                push_list_four(
-                                    move with_cases,
-                                    "OMEGA_DAG_REQUIRE_LINEAGE=1",
-                                    "OMEGA_DAG_REQUIRE_CALLS=1",
-                                    "OMEGA_DAG_REQUIRE_EXACT=1",
-                                    "OMEGA_DAG_REQUIRE_MINIMA=1"
-                                )
-                        };
-                        |producer_pin|::EnvironmentListOutcome { valid: true, entries: move final_entries }
-                    }
-                }
-        };
-        move outcome
+        |producer_pin|::push_standard_plus_cargo_env(|text_list|::text_list_create(), "", "", "")
     }
 
     machine check_and_record_suite(
@@ -409,7 +351,6 @@ public machine run_rust_optimizer_suites(
         suite_index: u64,
         process_succeeded: bool8,
         stdout_bytes: @[u8],
-        stderr_bytes: @[u8],
         psi_roster: @|text_list|::TextList,
         selector_roster: @|text_list|::TextList,
         optimizer_roster: @|text_list|::TextList
@@ -427,21 +368,14 @@ public machine run_rust_optimizer_suites(
                 false
             },
             false -> {
-                let validated: |dag_reports|::RosterOutcome = validate_suite_output(
-                    suite_index,
-                    stdout_bytes,
-                    stderr_bytes,
-                    psi_roster,
-                    selector_roster,
-                    optimizer_roster
-                );
+                let validated: |dag_reports|::RosterOutcome = validate_suite_output(suite_index, stdout_bytes, psi_roster, selector_roster, optimizer_roster);
                 let recorded: bool8 = match !validated.valid {
                     true -> {
                         |stderr|::ErrorConsole::write("qualify: suite validation failed for ");
                         |stderr|::ErrorConsole::write_line(label);
                         false
                     },
-                    false -> blocks? write_suite_receipt(output_directory, label, suite_index, suite_index == SUITE_MINIMA, @validated.entries)
+                    false -> blocks? write_suite_receipt(output_directory, label, suite_index, false, @validated.entries)
                 };
                 |dag_reports|::roster_outcome_release(move validated);
                 recorded
@@ -453,7 +387,6 @@ public machine run_rust_optimizer_suites(
     machine validate_suite_output(
         suite_index: u64,
         stdout_bytes: @[u8],
-        stderr_bytes: @[u8],
         psi_roster: @|text_list|::TextList,
         selector_roster: @|text_list|::TextList,
         optimizer_roster: @|text_list|::TextList
@@ -488,19 +421,7 @@ public machine run_rust_optimizer_suites(
                 move result
             },
             4u64 -> |dag_reports|::verify_passing_tests(stdout_bytes, selector_roster, true, 0u64, false),
-            5u64 -> |dag_reports|::verify_passing_tests(stdout_bytes, optimizer_roster, true, |dag_reports|::TIMING_TEST_COUNT, true),
-            _ -> {
-                let required: |text_list|::TextList = push_list_two(
-                    |text_list|::text_list_create(),
-                    |dag_reports|::positive_test_at(0u64),
-                    |dag_reports|::positive_test_at(1u64)
-                );
-                let passed: |dag_reports|::RosterOutcome = |dag_reports|::verify_passing_tests(stdout_bytes, @required, false, 0u64, false);
-                |text_list|::text_list_release(move required);
-                let |dag_reports|::RosterOutcome { valid, entries } = move passed;
-                let dag_ok: bool8 = valid && |dag_reports|::check_dag_reports(stderr_bytes);
-                |dag_reports|::RosterOutcome { valid: dag_ok, entries: move entries }
-            }
+            _ -> |dag_reports|::verify_passing_tests(stdout_bytes, optimizer_roster, true, |dag_reports|::TIMING_TEST_COUNT, true)
         };
         move outcome
     }

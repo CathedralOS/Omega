@@ -711,20 +711,14 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 | DescriptorSourceOrigin::Provider(_) => false,
             }
         {
-            #[cfg(feature = "publication-profile")]
-            let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
             return self.resolve_callers(subject, checked_root);
         }
         if let Some(known) = self.subject_callers.get(subject) {
-            #[cfg(feature = "publication-profile")]
-            let _copy = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
             return Ok(known.as_ref().clone());
         }
 
         // Substitutions depend on the full subject (including the executing
         // principal) and the frozen graph. Keep one table for this worker.
-        #[cfg(feature = "publication-profile")]
-        let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
         let result = std::sync::Arc::new(self.resolve_callers(subject, checked_root)?);
         self.subject_callers.insert(subject.clone(), result.clone());
         Ok(result.as_ref().clone())

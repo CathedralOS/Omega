@@ -7,9 +7,6 @@ version.workspace = true
 [lib]
 path = "optimize_selected_instructions.rs"
 
-[features]
-dag-bytes = []
-
 [dependencies]
 isa-x86_64 = { path = "../../../targets/isa-x86_64" }
 isa-aarch64 = { path = "../../../targets/isa-aarch64" }

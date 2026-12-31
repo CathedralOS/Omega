@@ -485,8 +485,6 @@ mod tests {
                 },
                 (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-bytes")]
-                None,
             );
             // Pre-fused integer MLA rows stay fused instead of splitting into
             // separate multiply and add instructions that double vector pipe
@@ -619,8 +617,6 @@ mod tests {
                 },
                 (&mut next_instruction, &mut next_register),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-bytes")]
-                None,
             );
             if !share {
                 assert!(result.is_none());
@@ -686,8 +682,6 @@ mod tests {
                     },
                     (&mut next_instruction, &mut next_register),
                     &mut Vec::new(),
-                    #[cfg(feature = "dag-bytes")]
-                    None,
                 )
                 .expect("a single copy issues less work");
             assert_eq!(selected.len(), 1);

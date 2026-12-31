@@ -19,7 +19,6 @@ fn hosted_targets() -> [(&'static str, NativeTarget); 6] {
 
 #[test]
 fn hosted_catalog() {
-    let trace = std::env::var_os("OMEGA_DAG_CATALOG").is_some();
     for (name, target) in hosted_targets() {
         let environment = baseline_target_register_environment(target).unwrap();
         let prepared = prepared_machine_effect_catalog(target, environment.constraints()).unwrap();
@@ -52,19 +51,6 @@ fn hosted_catalog() {
                     alternative.applicability,
                     MachineAlternativeApplicability::OptimizationSelected { .. }
                 ));
-                if trace {
-                    println!(
-                        "form\t{name}\t{semantic:?}\t{constraint:?}\t{:?}\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
-                        alternative.key.family,
-                        alternative.key.variant,
-                        alternative.applicability,
-                        alternative.size,
-                        declaration.memory,
-                        declaration.barrier,
-                        declaration.trap,
-                        alternative.encoded
-                    );
-                }
             }
         }
         println!(
@@ -73,9 +59,6 @@ fn hosted_catalog() {
             missing.len(),
             keys.len()
         );
-        if trace {
-            println!("missing {name} {missing:?}");
-        }
         // Every conditional alternative has a concrete encoder probe below.
         // New predicates need a corresponding positive and negative witness.
         let expected = if target.architecture == Architecture::X86_64 {

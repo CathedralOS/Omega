@@ -38,10 +38,6 @@ pub fn with_slow_check_timings<T>(enabled: bool, work: impl FnOnce() -> T) -> T 
         TIMINGS_ACTIVE.fetch_add(1, Ordering::AcqRel);
     }
     let _guard = TimingsScopeGuard { active: enabled };
-    #[cfg(feature = "publication-profile")]
-    if enabled {
-        return super::profile::measure(work);
-    }
     work()
 }
 
@@ -325,8 +321,6 @@ impl SlowCheckMonitor {
     ) -> MachineGuard {
         let Some(inner) = &self.inner else {
             return MachineGuard {
-                #[cfg(feature = "publication-profile")]
-                sample: None,
                 inner: None,
                 token: 0,
                 phase,
@@ -358,8 +352,6 @@ impl SlowCheckMonitor {
             0
         };
         MachineGuard {
-            #[cfg(feature = "publication-profile")]
-            sample: None,
             inner: Some(Arc::clone(inner)),
             token,
             phase,
@@ -409,8 +401,6 @@ impl Drop for PhaseGuard<'_> {
 }
 
 pub(crate) struct MachineGuard {
-    #[cfg(feature = "publication-profile")]
-    sample: Option<terminal_semantics::publication_profile::Sample>,
     inner: Option<Arc<MonitorInner>>,
     token: u64,
     phase: &'static str,
@@ -426,10 +416,6 @@ pub(crate) struct MachineGuard {
 impl MachineGuard {
     /// Updates the current subphase and live knowledge count for this machine.
     pub(crate) fn set_subphase(&mut self, subphase: &'static str, knowledge: usize) {
-        #[cfg(feature = "publication-profile")]
-        if self.phase == "finish_discharge" {
-            self.sample = super::profile::subphase(subphase, self.obligations);
-        }
         self.knowledge = knowledge;
         let Some(inner) = &self.inner else {
             return;

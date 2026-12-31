@@ -56,8 +56,6 @@ fn consumers_read_the_live_copy_after_its_input_can_be_overwritten() {
                 },
                 (&mut 3, &mut 5),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-bytes")]
-                None,
             )
             .unwrap();
         assert_eq!(output.len(), 2);
@@ -116,8 +114,6 @@ fn overlapping_inputs_can_use_a_proved_literal_or_keep_the_preservation_move() {
                 },
                 (&mut 3, &mut 5),
                 &mut Vec::new(),
-                #[cfg(feature = "dag-bytes")]
-                None,
             )
         };
         assert!(optimize(None).is_none());
@@ -190,8 +186,6 @@ fn a_shared_internal_literal_does_not_prevent_a_shorter_subtraction() {
             },
             (&mut 3, &mut 5),
             &mut Vec::new(),
-            #[cfg(feature = "dag-bytes")]
-            None,
         )
         .unwrap();
     // Both consumers can encode the literal directly. Neither needs a
@@ -253,8 +247,6 @@ fn repeated_small_literals_can_copy_the_first_destination_on_x86() {
             },
             (&mut 3, &mut 3),
             &mut Vec::new(),
-            #[cfg(feature = "dag-bytes")]
-            None,
         )
         .unwrap();
     assert_eq!(output.len(), 3);
@@ -311,8 +303,6 @@ fn repeated_live_outputs_charge_the_preservation_copy() {
             },
             (&mut 2, &mut 3),
             &mut registers,
-            #[cfg(feature = "dag-bytes")]
-            None,
         );
         assert!(proposal.is_none());
         assert!(registers.is_empty());
@@ -842,11 +832,7 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
         VirtualRegisterId(2),
     );
     function.payloads = facts;
-    #[cfg(feature = "dag-bytes")]
-    let stage = byte_sites::function_snapshot(target.architecture, &function, None);
     optimize_function_aegraph(&mut function, &environment, &keys, class, None);
-    #[cfg(feature = "dag-bytes")]
-    byte_sites::function_snapshot(target.architecture, &function, Some(stage));
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
 
     let retained_obligations: Vec<_> = function.blocks[0]

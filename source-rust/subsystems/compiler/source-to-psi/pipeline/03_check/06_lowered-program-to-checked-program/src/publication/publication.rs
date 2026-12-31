@@ -196,14 +196,10 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
                 entry.strip_to_provenance();
             }
         }
-        #[cfg(feature = "publication-profile")]
-        crate::reports::profile::boundary("advisories_ready");
 
         let optimization = optimization
             .map_err(optimization_publication_failure)
             .map_err(PublicationRejection::non_witness)?;
-        #[cfg(feature = "publication-profile")]
-        crate::reports::profile::boundary("original_released");
         // Release deferred diagnostic data and restore the exact pre-discharge
         // lowering inputs in-place without cloning `MachineTables`. Inferred
         // knowledge may never become its own premise.
@@ -216,8 +212,6 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
             worker_budget::purge_phase_memory();
         }
         let monitor = crate::reports::slow_check::ClosureMonitor::start(&closure.elaboration);
-        #[cfg(feature = "publication-profile")]
-        let sample = crate::reports::profile::OPTIMIZE.start(1);
         let changes =
             optimization::apply_closure(&mut closure.elaboration, &selections, monitor.handle())
                 .map_err(PublicationRejection::non_witness)?;
@@ -230,10 +224,6 @@ pub fn judge_publication_with_analyses<Input: CompilationForPublication>(
         if purge_large_module {
             worker_budget::purge_phase_memory();
         }
-        #[cfg(feature = "publication-profile")]
-        drop(sample);
-        #[cfg(feature = "publication-profile")]
-        crate::reports::profile::boundary("optimized");
 
         drop(monitor);
         let (rejudged, pass_two_analyses) = rejudge_optimized_closure(

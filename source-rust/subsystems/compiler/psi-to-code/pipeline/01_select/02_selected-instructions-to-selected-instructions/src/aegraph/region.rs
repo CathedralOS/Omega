@@ -2,8 +2,6 @@
 // expression region for `aegraph`, committing only when the proposal improves cost.
 
 use super::MAX_SATURATION_ITERS;
-#[cfg(feature = "dag-bytes")]
-use super::byte_capture;
 use super::byte_cost;
 use super::copy_validation;
 use super::dp_extract::{self, DpExtraction, TargetCostModel};
@@ -164,7 +162,6 @@ impl RegionScratch {
     }
 }
 
-#[cfg(not(feature = "dag-bytes"))]
 pub(super) fn is_irreducible_single_inst(
     instruction: &SelectedInstruction,
     virtual_register_capacity: usize,
@@ -258,7 +255,6 @@ impl RegionScratch {
         context: RegionContext<'_>,
         (next_inst_id, next_vreg_id): (&mut u32, &mut u32),
         new_scratch_vregs: &mut Vec<VirtualRegister>,
-        #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
     ) -> Option<(Vec<SelectedInstruction>, i64)> {
         let scratch = self;
         let RegionContext {
@@ -335,16 +331,11 @@ impl RegionScratch {
                     && row.provenance.edges_slice().is_empty()
                     && row.provenance.inlined_obligations().is_empty()
             }) {
-                #[cfg(feature = "dag-bytes")]
-                if let Some(capture) = capture {
-                    capture.empty();
-                }
                 copy_validation::check(region, &[], total_uses, known_consts, emit_rows)?;
                 return Some((Vec::new(), 0));
             }
             return None;
         }
-        #[cfg(not(feature = "dag-bytes"))]
         if region.len() == 1
             && is_irreducible_single_inst(
                 &region[0],
@@ -990,7 +981,6 @@ impl RegionScratch {
             let pre_saturation_nodes = graph.node_count();
             let saturation_changed =
                 saturate_scratch_slot.saturate(&mut graph, caps, MAX_SATURATION_ITERS);
-            #[cfg(not(feature = "dag-bytes"))]
             if region.len() == 1
                 && !saturation_changed
                 && graph.node_count() == pre_saturation_nodes
@@ -1007,13 +997,6 @@ impl RegionScratch {
                         return None;
                     }
                 }
-            }
-            let _ = (pre_saturation_nodes, saturation_changed);
-            #[cfg(feature = "dag-bytes")]
-            if let Some(capture) = capture.as_deref_mut() {
-                capture
-                    .exact_positions
-                    .extend(checked_arithmetic.iter().map(|entry| entry.1));
             }
             for (result, ..) in &mut checked_arithmetic {
                 *result = graph.find_const(*result);
@@ -1128,10 +1111,6 @@ impl RegionScratch {
                             original_position as u32;
                     }
                 }
-            }
-            #[cfg(feature = "dag-bytes")]
-            if let Some(capture) = capture.as_deref_mut() {
-                capture.record(&graph, model, &dp, schedule, emit_rows, scratch);
             }
             for (schedule_index, &class) in schedule.iter().enumerate() {
                 let root = graph.find_const(class);
@@ -1649,10 +1628,6 @@ impl RegionScratch {
                     {
                         inst.provenance.clear_inlined_context();
                     }
-                    #[cfg(feature = "dag-bytes")]
-                    if let Some(capture) = capture.as_deref_mut() {
-                        capture.transport(position);
-                    }
                 }
                 class_vreg[root.0 as usize] = Some(destination_register);
                 emitted.push(inst);
@@ -1779,10 +1754,6 @@ impl RegionScratch {
                                 },
                             ) {
                                 exact_inst.kind = kind;
-                                #[cfg(feature = "dag-bytes")]
-                                if let Some(capture) = capture.as_deref_mut() {
-                                    capture.transport(position);
-                                }
                                 // Keep the existing scalar rematerialization charge.
                                 new_cycles = new_cycles.saturating_add(1);
                                 emitted.push(exact_inst);

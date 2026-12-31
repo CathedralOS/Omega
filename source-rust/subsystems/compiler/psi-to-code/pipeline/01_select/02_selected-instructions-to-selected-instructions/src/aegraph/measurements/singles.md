@@ -140,8 +140,9 @@ command where applicable.
 * In `samples/programs/scientific/bounded_sensor_compression/data/cases.json`
   feed each named input file through stdin. Check exit, exact stdout bytes
   and empty stderr including refusal cases.
-* For `tools/allocation-replay` use the [recorded comparison](../../../../../../../../../../tools/allocation-replay/README.md)
-  on columns 5–10 of the captured gap rows and check both output costs.
+* For the historical `tools/allocation-replay` harness (since retired), the
+  recorded comparison ran on columns 5–10 of the captured gap rows and checked
+  both output costs.
 * Run `tools/fact_dashboard` with `tools/fact_dashboard/baseline_origin_main.tsv`
   as its first argument. Compare the rendered Markdown and repeat with
   `--strict --check-only`. The baseline includes two failing boundaries

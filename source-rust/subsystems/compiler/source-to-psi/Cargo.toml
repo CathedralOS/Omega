@@ -8,7 +8,6 @@ version.workspace = true
 path = "source_to_psi.rs"
 
 [features]
-publication-profile = ["lowered-program-to-checked-program/publication-profile"]
 test-support = [
     "lowered-program-to-checked-program/test-support",
     "prepared-typed-trees-to-lowered-program/test-support",

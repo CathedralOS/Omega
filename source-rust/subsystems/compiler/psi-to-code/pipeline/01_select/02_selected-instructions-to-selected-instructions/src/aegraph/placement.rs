@@ -1067,8 +1067,6 @@ mod tests {
                     },
                     (&mut 6, &mut 8),
                     &mut temporary,
-                    #[cfg(feature = "dag-bytes")]
-                    None,
                 )
                 .unwrap();
             assert_eq!(output.len(), 4);
@@ -1103,7 +1101,6 @@ mod tests {
         assert_eq!(placed(&graph, &roots, &[]), None);
     }
 
-    #[cfg(feature = "dag-bytes")]
     #[test]
     fn select_reads_the_input_before_its_equivalent_literal_is_written() {
         use super::super::*;
@@ -1146,7 +1143,6 @@ mod tests {
                 .unwrap(),
             ];
             for from_range in [false, true] {
-                let mut capture = byte_capture::Capture::default();
                 let (output, _) = RegionScratch::new(5)
                     .optimize_pure_region(
                         &region,
@@ -1178,7 +1174,6 @@ mod tests {
                         },
                         (&mut 3, &mut 5),
                         &mut Vec::new(),
-                        Some(&mut capture),
                     )
                     .unwrap();
                 assert_eq!(output.len(), 2);
@@ -1196,17 +1191,6 @@ mod tests {
                     }
                 );
                 assert_eq!(output[1].operands[0].virtual_register, VirtualRegisterId(3));
-                let trace = capture.row(target.architecture, &region, Some(&output));
-                let expected = if target.architecture == Architecture::X86_64 {
-                    "rewrite 13 12 1,0,0/"
-                } else {
-                    "rewrite 12 8 1,0,0/"
-                };
-                assert!(trace.starts_with(expected), "{trace}");
-                assert!(
-                    trace.contains("Const(65536)") && trace.contains(";input~0@0|Select"),
-                    "{trace}"
-                );
             }
         }
     }
@@ -1270,8 +1254,6 @@ mod tests {
                         },
                         (&mut 3, &mut 5),
                         &mut Vec::new(),
-                        #[cfg(feature = "dag-bytes")]
-                        None,
                     )
                 };
                 assert!(optimize(None).is_none());
@@ -1365,8 +1347,6 @@ mod tests {
                         },
                         (&mut 5, &mut 7),
                         &mut scratch_registers,
-                        #[cfg(feature = "dag-bytes")]
-                        None,
                     )
                     .unwrap();
                 assert!(
@@ -1733,8 +1713,6 @@ mod tests {
                 },
                 (&mut 3, &mut 5),
                 &mut temporary,
-                #[cfg(feature = "dag-bytes")]
-                None,
             );
             assert!(
                 proposal.is_none(),

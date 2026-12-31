@@ -374,27 +374,3 @@ fn equal_exposure_can_hide_a_spill_regression() {
     assert_eq!(admissible, [(32, 2), (0, 4)]);
     assert_eq!(admissible.into_iter().min(), Some((0, 4)));
 }
-
-#[test]
-fn replay_predicate_traces() {
-    let Some(path) = std::env::var_os("OMEGA_PREDICATE_REPLAY") else {
-        return;
-    };
-    let input = std::fs::read_to_string(path).unwrap();
-    assert!(!input.trim().is_empty());
-    for line in input.lines() {
-        let (label, body) = line.split_once(' ').unwrap();
-        let trace = parse(body).unwrap();
-        let plan = schedule(&trace, MAX_ROWS).unwrap_or_else(|| panic!("declined {label}"));
-        let (before, after) = verify(&trace, &plan, MAX_ROWS).unwrap();
-        let mut position = 0;
-        let mut cuts = Vec::new();
-        for step in plan.steps {
-            match step {
-                Step::Original(index) => position = index,
-                Step::Consume(_) => cuts.push(position),
-            }
-        }
-        eprintln!("{label} {before} {after} {cuts:?}");
-    }
-}

@@ -591,10 +591,6 @@ impl<'a> DescriptorDataflow<'a> {
             .insert(identity, PreparedStateCache::Preparing);
         // The Preparing marker must already be visible to dependency
         // adoption. Never reuse nested, specialized or recursive work.
-        #[cfg(feature = "publication-profile")]
-        let start = self
-            .permission_states
-            .and_then(|_| crate::publication_profile::clock());
         let share_eligible = depth == 0
             && self.requested_frame_starts.is_empty()
             && !matches!(self.summaries.get(&identity), Some(None));
@@ -620,32 +616,8 @@ impl<'a> DescriptorDataflow<'a> {
         {
             self.snapshots
                 .insert(identity, PreparedStateCache::Ready(Arc::clone(known)));
-            #[cfg(feature = "publication-profile")]
-            if let Some(start) = start {
-                crate::publication_profile::HISTORY_HIT.record(
-                    self.machine(identity).map_or(0, |row| row.flow.len()),
-                    start,
-                );
-            }
             return Some(known.before.clone());
         }
-        #[cfg(feature = "publication-profile")]
-        let measuring = start.map(|start| {
-            use crate::publication_profile as profile;
-            let positions = self.machine(identity).map_or(0, |row| row.flow.len());
-            let counter = match repeated {
-                None if depth > 0
-                    || !self.requested_frame_starts.is_empty()
-                    || matches!(self.summaries.get(&identity), Some(None)) =>
-                {
-                    &profile::HISTORY_NESTED
-                }
-                None => &profile::HISTORY_FIRST,
-                Some(slot) if slot.prepared.get().is_some() => &profile::HISTORY_BLOCKED,
-                Some(_) => &profile::HISTORY_REBUILD,
-            };
-            (counter, positions, start)
-        });
         let incomplete = |position, detail| DescriptorGraphError::IncompleteMachine {
             machine: identity,
             position,
@@ -676,14 +648,7 @@ impl<'a> DescriptorDataflow<'a> {
                 .all(|callee| matches!(self.summaries.get(callee), Some(Some(_))))
             && let Some(slot) = repeated
         {
-            #[cfg(feature = "publication-profile")]
-            let _save = crate::publication_profile::HISTORY_SAVED
-                .start(self.machine(identity).map_or(0, |row| row.flow.len()));
             let _ = slot.prepared.set(Arc::clone(ready));
-        }
-        #[cfg(feature = "publication-profile")]
-        if let Some((counter, positions, start)) = measuring {
-            counter.record(positions, start);
         }
         prepared
     }

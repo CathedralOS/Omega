@@ -680,12 +680,6 @@ fn expanded_corpus() {
                         assert_eq!(candidate, plan);
                         fallbacks += 1;
                         fallback_excess += candidate_bytes - minimum;
-                        if std::env::var_os("OMEGA_COVER_MISSES").is_some() {
-                            println!(
-                                "FALLBACK {:?} {case:?} {reason} {minimum} {candidate_bytes}",
-                                rows.arch
-                            );
-                        }
                     }
                 }
                 let mut cover = Cover::reduce(demand).unwrap();
@@ -708,12 +702,6 @@ fn expanded_corpus() {
                 counts[2 * usize::from(omega > minimum) + usize::from(forward > minimum)] += 1;
                 shared_misses += usize::from(omega.min(forward).min(reverse) > minimum);
                 worst = worst.max(omega - minimum);
-                if omega > minimum && std::env::var_os("OMEGA_COVER_MISSES").is_some() {
-                    println!(
-                        "COVER {:?} {literals:?} {sums} {forced} {minimum} {omega} {forward} {reverse}",
-                        rows.arch
-                    );
-                }
             }
         }
         println!(
