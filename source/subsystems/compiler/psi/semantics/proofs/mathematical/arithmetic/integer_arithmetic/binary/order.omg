@@ -134,7 +134,7 @@ public machine proof_cmp3_disc(
     let inner_lam: u32 = |integer_core_and_order|::term_lambda(state, terms, id_dom, inner_body);
     let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, three_way_comparison_type, inner_lam);
     let base_refl: u32 = |integer_core_and_order|::term_refl(state, terms, three_way_comparison_type, left_const);
-    |integer_core_and_order|::term_id_elim(state, terms, motive, base_refl, right_const, eq_proof)
+    |integer_core_and_order|::term_id_eliminate(state, terms, motive, base_refl, right_const, eq_proof)
 }
 
 machine proof_bin_nonzero_ne_zero(
@@ -191,7 +191,7 @@ machine proof_bin_nonzero_ne_zero(
     let unbox_motive: u32 = |integer_core_and_order|::term_lambda(state, terms, box_empty, empty_type);
     let bound_empty: u32 = |integer_core_and_order|::term_variable(state, terms, 0u32);
     let unbox_body: u32 = |integer_core_and_order|::term_lambda(state, terms, empty_type, bound_empty);
-    |integer_core_and_order|::term_box_elim(state, terms, unbox_motive, unbox_body, boxed_empty_proof)
+    |integer_core_and_order|::term_box_eliminate(state, terms, unbox_motive, unbox_body, boxed_empty_proof)
 }
 
 machine proof_bin_case(

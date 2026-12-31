@@ -47,15 +47,15 @@ pub(super) fn finish_identity_motive(
         | KernelTerm::CaseTwo { .. }
         | KernelTerm::Id { .. }
         | KernelTerm::Refl { .. }
-        | KernelTerm::IdElim { .. }
+        | KernelTerm::IdEliminate { .. }
         | KernelTerm::Empty
-        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::EmptyEliminate { .. }
         | KernelTerm::Squash { .. }
         | KernelTerm::SquashIntro { .. }
-        | KernelTerm::SquashElim { .. }
+        | KernelTerm::SquashEliminate { .. }
         | KernelTerm::Box { .. }
         | KernelTerm::BoxIntro { .. }
-        | KernelTerm::BoxElim { .. }
+        | KernelTerm::BoxEliminate { .. }
         | KernelTerm::Constant { .. } => {
             return Err(CoreError::IdentityMotiveCodomainNotAUniverse {
                 codomain: motive_codomain,
@@ -177,15 +177,15 @@ pub(super) fn finish_motive_match(
                 | KernelTerm::CaseTwo { .. }
                 | KernelTerm::Id { .. }
                 | KernelTerm::Refl { .. }
-                | KernelTerm::IdElim { .. }
+                | KernelTerm::IdEliminate { .. }
                 | KernelTerm::Empty
-                | KernelTerm::EmptyElim { .. }
+                | KernelTerm::EmptyEliminate { .. }
                 | KernelTerm::Squash { .. }
                 | KernelTerm::SquashIntro { .. }
-                | KernelTerm::SquashElim { .. }
+                | KernelTerm::SquashEliminate { .. }
                 | KernelTerm::Box { .. }
                 | KernelTerm::BoxIntro { .. }
-                | KernelTerm::BoxElim { .. }
+                | KernelTerm::BoxEliminate { .. }
                 | KernelTerm::Constant { .. } => {
                     return Err(CoreError::CaseMotiveCodomainNotAUniverse { codomain });
                 }

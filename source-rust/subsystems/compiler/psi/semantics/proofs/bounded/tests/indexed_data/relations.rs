@@ -77,7 +77,7 @@ fn a_squashed_family_is_existence_without_witness_access() {
     let refl_zero = refl(&mut arena, two_ty, zero);
     let expected_normal = squash_intro(&mut arena, target, refl_zero);
     let function = lambda(&mut arena, leaf_zero, expected_normal);
-    let elimination = squash_elim(&mut arena, proposition, function, witness);
+    let elimination = squash_eliminate(&mut arena, proposition, function, witness);
     check_type(
         &mut arena,
         &context,
@@ -104,12 +104,12 @@ fn a_squashed_family_is_existence_without_witness_access() {
     ));
 
     // Refusal cells: relevant target, un-squashed scrutinee, witness != derivation, double squash, non-strict box.
-    let relevant_elim = squash_elim(&mut arena, two_ty, function, witness);
+    let relevant_elim = squash_eliminate(&mut arena, two_ty, function, witness);
     assert!(matches!(
         infer_type(&mut arena, &context, relevant_elim, &mut budget()),
         Err(CoreError::SquashTargetNotStrict { .. })
     ));
-    let unsquashed_elim = squash_elim(&mut arena, proposition, function, derivation);
+    let unsquashed_elim = squash_eliminate(&mut arena, proposition, function, derivation);
     assert!(matches!(
         infer_type(&mut arena, &context, unsquashed_elim, &mut budget()),
         Err(CoreError::NotASquash { .. })
@@ -186,7 +186,7 @@ fn indexed_elimination_reaches_a_strict_target_through_boxing() {
     let unbox_dom = boxed(&mut arena, payload);
     let unbox_motive = lambda(&mut arena, unbox_dom, sq1);
     let unbox_body = lambda(&mut arena, payload, subject);
-    let unboxed = box_elim(&mut arena, unbox_motive, unbox_body, elimination);
+    let unboxed = box_eliminate(&mut arena, unbox_motive, unbox_body, elimination);
     check_type(&mut arena, &context, unboxed, payload, &mut budget()).unwrap();
     let normal_unboxed =
         weak_head_normalize(&mut arena, context.signature(), unboxed, &mut budget()).unwrap();

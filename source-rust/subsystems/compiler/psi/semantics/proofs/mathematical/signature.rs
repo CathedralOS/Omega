@@ -513,14 +513,14 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                         | KernelTerm::CaseTwo { .. }
                         | KernelTerm::Id { .. }
                         | KernelTerm::Refl { .. }
-                        | KernelTerm::IdElim { .. }
-                        | KernelTerm::EmptyElim { .. }
+                        | KernelTerm::IdEliminate { .. }
+                        | KernelTerm::EmptyEliminate { .. }
                         | KernelTerm::Squash { .. }
                         | KernelTerm::SquashIntro { .. }
-                        | KernelTerm::SquashElim { .. }
+                        | KernelTerm::SquashEliminate { .. }
                         | KernelTerm::Box { .. }
                         | KernelTerm::BoxIntro { .. }
-                        | KernelTerm::BoxElim { .. }
+                        | KernelTerm::BoxEliminate { .. }
                         | KernelTerm::Constant { .. } => false,
                     };
                     if trivial_sort {

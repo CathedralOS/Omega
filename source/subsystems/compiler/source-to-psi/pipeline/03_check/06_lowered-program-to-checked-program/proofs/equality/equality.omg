@@ -530,7 +530,7 @@ public machine equality_prove_identity_with_decomposition_slice(
 
 // ============================================================================
 // High-level `discharge_equality_identity` wiring scoped identity-table checks,
-// reflexive fast-path, `IdElim` evidence emission, and product/AC search
+// reflexive fast-path, `IdEliminate` evidence emission, and product/AC search
 // (Rust `proofs/equality/equality.rs::discharge`).
 // ============================================================================
 
@@ -539,7 +539,7 @@ public data EqualityDischargeOutcome [copy] {
     error_code: u8;
     search_status: u8;
     emitted_id_elim: bool8;
-    id_elim: |rear|::IdElimRecord;
+    id_eliminate: |rear|::IdEliminateRecord;
 }
 
 public machine discharge_equality_identity(
@@ -564,9 +564,9 @@ public machine discharge_equality_identity(
     requires scope.allowed_supplier_start <= allowed_suppliers.length
     requires scope.allowed_supplier_count <= allowed_suppliers.length - scope.allowed_supplier_start
 {
-    let empty_elim: |rear|::IdElimRecord = |rear|::IdElimRecord {
+    let empty_eliminate: |rear|::IdEliminateRecord = |rear|::IdEliminateRecord {
         ok: false,
-        step_kind: |rear|::EQ_STEP_ID_ELIM,
+        step_kind: |rear|::EQ_STEP_ID_ELIMINATE,
         motive_term: |abstraction|::NO_TERM,
         base_proof_id: 0u64,
         eq_proof_id: 0u64,
@@ -593,7 +593,7 @@ public machine discharge_equality_identity(
                 error_code: table_chk.error_code,
                 search_status: |declarations|::SEARCH_STATUS_KERNEL_ERROR,
                 emitted_id_elim: false,
-                id_elim: empty_elim
+                id_eliminate: empty_eliminate
             },
         false ->
             match lhs_term >= node_count || rhs_term >= node_count {
@@ -603,7 +603,7 @@ public machine discharge_equality_identity(
                         error_code: |declarations|::DECL_ERR_MALFORMED_CLAUSE_IDENTITY,
                         search_status: |declarations|::SEARCH_STATUS_NO_PROOF,
                         emitted_id_elim: false,
-                        id_elim: empty_elim
+                        id_eliminate: empty_eliminate
                     },
                 false ->
                     match lhs_term == rhs_term {
@@ -613,7 +613,7 @@ public machine discharge_equality_identity(
                                 error_code: |declarations|::DECL_ERR_NONE,
                                 search_status: |declarations|::SEARCH_STATUS_PROVED,
                                 emitted_id_elim: false,
-                                id_elim: empty_elim
+                                id_eliminate: empty_eliminate
                             },
                         false ->
                             match has_proved_eq {
@@ -623,10 +623,10 @@ public machine discharge_equality_identity(
                                         error_code: |declarations|::DECL_ERR_NONE,
                                         search_status: |declarations|::SEARCH_STATUS_NO_PROOF,
                                         emitted_id_elim: false,
-                                        id_elim: empty_elim
+                                        id_eliminate: empty_eliminate
                                     },
                                 true -> {
-                                    let elim: |rear|::IdElimRecord = |rear|::emit_id_elim(
+                                    let elim: |rear|::IdEliminateRecord = |rear|::emit_id_eliminate(
                                         nodes,
                                         node_count,
                                         motive_term,
@@ -643,7 +643,7 @@ public machine discharge_equality_identity(
                                                 error_code: |declarations|::DECL_ERR_NONE,
                                                 search_status: |declarations|::SEARCH_STATUS_PROVED,
                                                 emitted_id_elim: true,
-                                                id_elim: elim
+                                                id_eliminate: elim
                                             },
                                         false ->
                                             EqualityDischargeOutcome {
@@ -651,7 +651,7 @@ public machine discharge_equality_identity(
                                                 error_code: |declarations|::DECL_ERR_MALFORMED_CLAUSE_IDENTITY,
                                                 search_status: |declarations|::SEARCH_STATUS_KERNEL_ERROR,
                                                 emitted_id_elim: false,
-                                                id_elim: empty_elim
+                                                id_eliminate: empty_eliminate
                                             }
                                     }
                                 }

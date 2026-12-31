@@ -166,15 +166,15 @@ fn proof_meets_min_work(arena: &TermArena, root: TermHandle, min_work: usize) ->
             | Term::Lambda { .. }
             | Term::Sigma { .. }
             | Term::CaseTwo { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => return false,
+            | Term::BoxEliminate { .. } => return false,
         }
     }
     work >= min_work
@@ -416,15 +416,15 @@ impl FingerprintScratch {
                     | Term::Lambda { .. }
                     | Term::Sigma { .. }
                     | Term::CaseTwo { .. }
-                    | Term::IdElim { .. }
+                    | Term::IdEliminate { .. }
                     | Term::Empty
-                    | Term::EmptyElim { .. }
+                    | Term::EmptyEliminate { .. }
                     | Term::Squash { .. }
                     | Term::SquashIntro { .. }
-                    | Term::SquashElim { .. }
+                    | Term::SquashEliminate { .. }
                     | Term::Box { .. }
                     | Term::BoxIntro { .. }
-                    | Term::BoxElim { .. } => return None,
+                    | Term::BoxEliminate { .. } => return None,
                 };
                 let slot = scratch.nodes.len();
                 scratch.slots.insert(term, slot);

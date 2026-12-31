@@ -1474,7 +1474,7 @@ machine prove_int_rem_nonneg(
         innermost_lifted_by_2
     );
     let target: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_le, integer_zero, integer_remainder_of_negative_successor);
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target, absurd);
     let integer_less_or_equal_lambda: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -2901,7 +2901,7 @@ machine prove_int_quot_le_dividend(
     );
     let nonnegative_integer_of_natural_quotient_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_quotient_of_natural_zero);
     let target: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_le, nonnegative_integer_of_natural_quotient_2, nonnegative_integer);
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target, absurd);
     let integer_less_than_lambda: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -2989,7 +2989,7 @@ machine prove_int_quot_le_dividend(
         negative_successor_at_depth_1
     );
     let target_2: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_le, integer_quotient_of_nonnegative_integer, nonnegative_integer);
-    let empty_elimination_into_integer_less_or_equal_2: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target_2, absurd_2);
+    let empty_elimination_into_integer_less_or_equal_2: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target_2, absurd_2);
     let integer_less_than_lambda_3: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -3032,7 +3032,7 @@ machine prove_int_quot_le_dividend(
         innermost_result_lifted_by_2
     );
     let target_3: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_le, integer_quotient_of_negative_successor, negative_successor_at_depth_2);
-    let empty_elimination_into_integer_less_or_equal_3: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target_3, absurd_3);
+    let empty_elimination_into_integer_less_or_equal_3: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target_3, absurd_3);
     let integer_less_than_lambda_4: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -3210,7 +3210,12 @@ machine prove_int_quot_lt_dividend(
         integer_quotient_of_integer_zero,
         integer_zero
     );
-    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_than_of_integer_quotient_2, absurd);
+    let empty_elimination_into_integer_less_than: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_than_of_integer_quotient_2,
+        absurd
+    );
     let integer_less_than_lambda: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -3350,7 +3355,7 @@ machine prove_int_quot_lt_dividend(
         nonnegative_integer_of_natural_quotient_2,
         nonnegative_integer_of_natural_successor_3
     );
-    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target, absurd_2);
+    let empty_elimination_into_integer_less_than_2: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target, absurd_2);
     let integer_less_than_lambda_3: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -3426,7 +3431,7 @@ machine prove_int_quot_lt_dividend(
         nonnegative_integer_of_natural_quotient_4,
         nonnegative_integer_of_natural_successor_4
     );
-    let empty_elimination_into_integer_less_than_3: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, target_2, absurd_3);
+    let empty_elimination_into_integer_less_than_3: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, target_2, absurd_3);
     let integer_less_than_lambda_4: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -4478,7 +4483,7 @@ machine prove_int_quot_lt_dividend(
         integer_quotient_of_nonnegative_integer_2,
         nonnegative_integer_of_natural_successor_3
     );
-    let empty_elimination_into_integer_less_than_4: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_than_4: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_integer_quotient_4,
@@ -4556,7 +4561,7 @@ machine prove_int_quot_lt_dividend(
         integer_quotient_of_negative_successor,
         negative_successor_at_depth_2
     );
-    let empty_elimination_into_integer_less_than_5: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_than_5: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_than_of_integer_quotient_5,

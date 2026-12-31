@@ -274,15 +274,15 @@ impl Denotation {
                 | Term::TwoOne
                 | Term::Id { .. }
                 | Term::Refl { .. }
-                | Term::IdElim { .. }
+                | Term::IdEliminate { .. }
                 | Term::Empty
-                | Term::EmptyElim { .. }
+                | Term::EmptyEliminate { .. }
                 | Term::Squash { .. }
                 | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
+                | Term::SquashEliminate { .. }
                 | Term::Box { .. }
                 | Term::BoxIntro { .. }
-                | Term::BoxElim { .. }
+                | Term::BoxEliminate { .. }
                 | Term::Constant { .. } => term,
             };
             if next == term {
@@ -379,7 +379,7 @@ impl Denotation {
         }
         let context = self.rewrite_atom(prop, from, 0, AtomRewrite::Binder, rem)?;
         let body = shift(&mut self.arena, context, 0, 1);
-        let transported = self.id_elim(self.two, from, to, eq, ev, body);
+        let transported = self.id_eliminate(self.two, from, to, eq, ev, body);
         Some((next, transported))
     }
 
@@ -464,7 +464,7 @@ impl Denotation {
         queue.reverse();
         while let Some((ty, ev)) = queue.pop() {
             if matches!(self.arena.get(ty), Term::Empty) {
-                return Ok((context, Some(self.empty_elim(goal, ev))));
+                return Ok((context, Some(self.empty_eliminate(goal, ev))));
             }
             if let Term::Sigma { domain, codomain } = self.arena.get(ty)
                 && !self.occurs_free(codomain, 0)
@@ -830,7 +830,7 @@ impl Denotation {
                     if strict && self.arena.structurally_equal(first_arg, d) {
                         let looped = self.ord_trans(s1, s2, first_arg, second_arg, d, e1, e2)?;
                         let absurd = self.irreflexive(first_arg, looped)?;
-                        return Ok((context, Some(self.empty_elim(goal, absurd))));
+                        return Ok((context, Some(self.empty_eliminate(goal, absurd))));
                     }
                     if let (Some(av), Some(dv)) = (
                         self.closed_math_value_ref(first_arg),
@@ -842,7 +842,7 @@ impl Denotation {
                         if let Some(absurd) =
                             self.order_contradiction_big(strict, first_arg, d, &av, &dv, combined)?
                         {
-                            return Ok((context, Some(self.empty_elim(goal, absurd))));
+                            return Ok((context, Some(self.empty_eliminate(goal, absurd))));
                         }
                     }
                 }
@@ -1099,7 +1099,7 @@ impl Denotation {
             return Ok(Some(self.app(elim, payload)));
         }
 
-        // Rewrite `atom := lit` inside `goal` via `IdElim` from any `Id Two atom lit` in `ctx`.
+        // Rewrite `atom := lit` inside `goal` via `IdEliminate` from any `Id Two atom lit` in `ctx`.
         for &(h_ty, h_ev) in &context {
             let Some((carrier, left_term, refl_proof)) = self.identity_parts(h_ty) else {
                 continue;
@@ -1130,7 +1130,7 @@ impl Denotation {
                     h_ev
                 };
                 let body = shift(&mut self.arena, ctx_term, 0, 1);
-                return Ok(Some(self.id_elim(
+                return Ok(Some(self.id_eliminate(
                     self.two,
                     lit,
                     atom,
@@ -1320,7 +1320,7 @@ impl Denotation {
                     {
                         let eq_lit_to_cmp = self.symmetry(self.two, cmp_app, lit, cmp_eq);
                         let body = shift(&mut self.arena, ctx_term, 0, 1);
-                        return Ok(Some(self.id_elim(
+                        return Ok(Some(self.id_eliminate(
                             self.two,
                             lit,
                             cmp_app,
@@ -2376,7 +2376,7 @@ impl Denotation {
             return self.app_const(core.id_transport_0, &[carrier, predicate, from, to, eq, ev]);
         }
         let body = shift(&mut self.arena, rep.context, 0, 1);
-        self.id_elim(carrier, from, to, eq, ev, body)
+        self.id_eliminate(carrier, from, to, eq, ev, body)
     }
 
     /// Build the rewritten term and a predicate body under one endpoint binder.
@@ -2451,15 +2451,15 @@ impl Denotation {
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => {
+            | Term::BoxEliminate { .. } => {
                 let key = (original_term.arena_index(), depth);
                 if let Some(prior) = memo.get(key) {
                     return Ok(Some(prior));

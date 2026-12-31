@@ -1820,7 +1820,7 @@ impl Denotation {
             self.id(self.two, other_lit, want_lit)
         };
         let refuted_body = if cod_is_empty {
-            self.empty_elim(refuted_goal, absurd)
+            self.empty_eliminate(refuted_goal, absurd)
         } else {
             self.two_identity_discriminant(self.two_zero, self.two_one, refuted_goal, false, absurd)
         };

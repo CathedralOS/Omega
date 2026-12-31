@@ -169,15 +169,15 @@ pub(super) fn step_operation(
                 | KernelTerm::CaseTwo { .. }
                 | KernelTerm::Id { .. }
                 | KernelTerm::Refl { .. }
-                | KernelTerm::IdElim { .. }
+                | KernelTerm::IdEliminate { .. }
                 | KernelTerm::Empty
-                | KernelTerm::EmptyElim { .. }
+                | KernelTerm::EmptyEliminate { .. }
                 | KernelTerm::Squash { .. }
                 | KernelTerm::SquashIntro { .. }
-                | KernelTerm::SquashElim { .. }
+                | KernelTerm::SquashEliminate { .. }
                 | KernelTerm::Box { .. }
                 | KernelTerm::BoxIntro { .. }
-                | KernelTerm::BoxElim { .. }
+                | KernelTerm::BoxEliminate { .. }
                 | KernelTerm::Constant { .. } => {}
             }
             let expected_sort = if let Some(expected_sort) = sort {
@@ -626,7 +626,7 @@ pub(super) fn step_operation(
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(ty.handle())));
             }
-            KernelTerm::EmptyElim {
+            KernelTerm::EmptyEliminate {
                 motive: ty,
                 proof: scrutinee,
             } => {
@@ -673,7 +673,7 @@ pub(super) fn step_operation(
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(motive.handle())));
             }
-            KernelTerm::BoxElim {
+            KernelTerm::BoxEliminate {
                 motive,
                 value_case: body,
                 proof: scrutinee,
@@ -685,7 +685,7 @@ pub(super) fn step_operation(
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(scrutinee.handle())));
             }
-            KernelTerm::SquashElim {
+            KernelTerm::SquashEliminate {
                 motive: proposition,
                 value_case: function,
                 proof: scrutinee,
@@ -697,7 +697,7 @@ pub(super) fn step_operation(
                 });
                 return Ok(StepOutcome::Next(Operation::Infer(scrutinee.handle())));
             }
-            KernelTerm::IdElim {
+            KernelTerm::IdEliminate {
                 motive,
                 refl_case: base,
                 target: endpoint,

@@ -591,7 +591,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
         Ok(true),
     );
 
-    // 2. Neutral `IdElim` over incompatible identity carriers (`dependent_sigma` vs `Two`):
+    // 2. Neutral `IdEliminate` over incompatible identity carriers (`dependent_sigma` vs `Two`):
     //    comparing motives/endpoints before carriers would crash with `NotAPair`.
     let id_sigma_motive_inner_dom = arena.insert(Term::Id {
         ty: dependent_sigma,
@@ -600,7 +600,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
     });
     let id_sigma_motive_inner = lambda(&mut arena, id_sigma_motive_inner_dom, two_type);
     let id_sigma_motive = lambda(&mut arena, dependent_sigma, id_sigma_motive_inner);
-    let id_elim_left = arena.insert(Term::IdElim {
+    let id_elim_left = arena.insert(Term::IdEliminate {
         motive: id_sigma_motive,
         base: zero,
         endpoint: pair_val,
@@ -613,7 +613,7 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
     });
     let id_two_motive_inner = lambda(&mut arena, id_two_motive_inner_dom, two_type);
     let id_two_motive = lambda(&mut arena, two_type, id_two_motive_inner);
-    let id_elim_right = arena.insert(Term::IdElim {
+    let id_elim_right = arena.insert(Term::IdEliminate {
         motive: id_two_motive,
         base: zero,
         endpoint: zero,
@@ -642,22 +642,22 @@ fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependen
         Ok(true),
     );
 
-    // 3. Neutral `BoxElim` over distinct strict payloads (`Squash Two` vs `Empty`):
+    // 3. Neutral `BoxEliminate` over distinct strict payloads (`Squash Two` vs `Empty`):
     //    must check payload equality before comparing motives/bodies.
     let box_sq_motive = lambda(&mut arena, box_sq_type, two_type);
     let box_sq_body = lambda(&mut arena, squashed_two, zero);
-    let box_elim_left = arena.insert(Term::BoxElim {
+    let box_elim_left = arena.insert(Term::BoxEliminate {
         motive: box_sq_motive,
         body: box_sq_body,
         scrutinee: box_sq,
     });
     let box_emp_motive = lambda(&mut arena, box_emp_type, two_type);
-    let empty_elim_two = arena.insert(Term::EmptyElim {
+    let empty_elim_two = arena.insert(Term::EmptyEliminate {
         ty: two_type,
         scrutinee: v0,
     });
     let box_emp_body = lambda(&mut arena, empty_type, empty_elim_two);
-    let box_elim_right = arena.insert(Term::BoxElim {
+    let box_elim_right = arena.insert(Term::BoxEliminate {
         motive: box_emp_motive,
         body: box_emp_body,
         scrutinee: box_emp,

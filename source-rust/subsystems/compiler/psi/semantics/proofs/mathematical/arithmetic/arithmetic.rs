@@ -2076,21 +2076,21 @@ impl<'a> Builder<'a> {
         self.insert(Term::Empty)
     }
 
-    pub(super) fn empty_elim(&self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
-        self.insert(Term::EmptyElim { ty, scrutinee })
+    pub(super) fn empty_eliminate(&self, ty: TermHandle, scrutinee: TermHandle) -> TermHandle {
+        self.insert(Term::EmptyEliminate { ty, scrutinee })
     }
 
     pub(super) fn boxed(&self, ty: TermHandle) -> TermHandle {
         self.insert(Term::Box { ty })
     }
 
-    pub(super) fn box_elim(
+    pub(super) fn box_eliminate(
         &self,
         motive: TermHandle,
         body: TermHandle,
         scrutinee: TermHandle,
     ) -> TermHandle {
-        self.insert(Term::BoxElim {
+        self.insert(Term::BoxEliminate {
             motive,
             body,
             scrutinee,
@@ -2266,14 +2266,14 @@ impl<'a> Builder<'a> {
         self.insert(Term::Refl { ty, value })
     }
 
-    pub(super) fn id_elim(
+    pub(super) fn id_eliminate(
         &self,
         motive: TermHandle,
         base: TermHandle,
         endpoint: TermHandle,
         proof: TermHandle,
     ) -> TermHandle {
-        self.insert(Term::IdElim {
+        self.insert(Term::IdEliminate {
             motive,
             base,
             endpoint,
@@ -2302,7 +2302,7 @@ impl<'a> Builder<'a> {
             })
         });
         let base = self.refl(type_term, left_term);
-        self.id_elim(motive, base, right_term, eq)
+        self.id_eliminate(motive, base, right_term, eq)
     }
 
     /// `trans : Id ty a b -> Id ty b c -> Id ty a c`.
@@ -2327,7 +2327,7 @@ impl<'a> Builder<'a> {
                 builder.id(ty2, a2, bound_term)
             })
         });
-        self.id_elim(motive, eq_ab, third_term, eq_bc)
+        self.id_eliminate(motive, eq_ab, third_term, eq_bc)
     }
 
     /// Chain of identity transitivity steps: `[(next_endpoint, eq_step), ...]`.
@@ -2372,7 +2372,7 @@ impl<'a> Builder<'a> {
             })
         });
         let base = self.refl(result_type, f_from);
-        self.id_elim(motive, base, to, eq)
+        self.id_eliminate(motive, base, to, eq)
     }
 
     /// Transport `value : P from` along `eq : Id ty from to` to `P to`.
@@ -2396,7 +2396,7 @@ impl<'a> Builder<'a> {
                 builder.apps(shifted_term_2, &[bound_term])
             })
         });
-        self.id_elim(motive, value, to, eq)
+        self.id_eliminate(motive, value, to, eq)
     }
 
     /// Tagged sum `Σ(b : Two). caseTwo (λ_. Type 0) zero one b`, matching `bounded_denotation`.
@@ -2443,7 +2443,7 @@ impl<'a> Builder<'a> {
                 builder.case_two(branch_motive, zero_branch, one_branch, witness)
             })
         });
-        self.id_elim(motive, self.refl(two, left), right, equality_proof)
+        self.id_eliminate(motive, self.refl(two, left), right, equality_proof)
     }
 }
 

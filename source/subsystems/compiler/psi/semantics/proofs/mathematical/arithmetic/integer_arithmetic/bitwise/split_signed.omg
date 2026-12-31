@@ -4492,7 +4492,7 @@ machine prove_int_or_neg_le_neg_one(
         integer_or_of_nonnegative_integer,
         negated_integer_of_integer_one
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_less_or_equal_of_integer_or_3,

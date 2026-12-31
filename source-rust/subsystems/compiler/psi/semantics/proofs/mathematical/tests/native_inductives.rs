@@ -41,7 +41,7 @@ fn cong_unary(
     let inner = lam(arena, eq_ty, body);
     let motive = lam(arena, argument_type, inner);
     let base = refl(arena, result_type, f_from);
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint: to,
@@ -361,7 +361,7 @@ fn plain_copy_id_proof(
             let right_term = apps(arena, ctor, &right_arguments);
             let goal_id = id_ty(arena, data, start_shifted, right_term);
             let elim_motive = lam_many(arena, &[data, y_eq_type], goal_id);
-            proof = arena.insert(Term::IdElim {
+            proof = arena.insert(Term::IdEliminate {
                 motive: elim_motive,
                 base: proof,
                 endpoint: fj,
@@ -695,7 +695,7 @@ fn payloaded_copy_id_proof(
             let right_term = build_ctor(arena, 2, j, Some(j));
             let goal_id = id_ty(arena, ast, start_s, right_term);
             let elim_motive = lam_many(arena, &[ast, y_eq_type], goal_id);
-            proof = arena.insert(Term::IdElim {
+            proof = arena.insert(Term::IdEliminate {
                 motive: elim_motive,
                 base: proof,
                 endpoint: rj,

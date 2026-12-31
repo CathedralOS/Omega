@@ -562,15 +562,15 @@ pub(crate) fn normal(
         | Term::CaseTwo { .. }
         | Term::Id { .. }
         | Term::Refl { .. }
-        | Term::IdElim { .. }
+        | Term::IdEliminate { .. }
         | Term::Empty
-        | Term::EmptyElim { .. }
+        | Term::EmptyEliminate { .. }
         | Term::Squash { .. }
         | Term::SquashIntro { .. }
-        | Term::SquashElim { .. }
+        | Term::SquashEliminate { .. }
         | Term::Box { .. }
         | Term::BoxIntro { .. }
-        | Term::BoxElim { .. } => None,
+        | Term::BoxEliminate { .. } => None,
     };
     let (function, arguments) = match recursion {
         Some((entry, count, subject, arity)) if arguments.len() - count > arity as usize => {
@@ -682,15 +682,15 @@ pub(crate) fn normal(
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. } => {
+            | Term::BoxEliminate { .. } => {
                 normal_children(arena, context, definitions, function, conversion)?
             }
         };
@@ -750,15 +750,15 @@ pub(super) fn normal_children(
             | Term::CaseTwo { .. }
             | Term::Id { .. }
             | Term::Refl { .. }
-            | Term::IdElim { .. }
+            | Term::IdEliminate { .. }
             | Term::Empty
-            | Term::EmptyElim { .. }
+            | Term::EmptyEliminate { .. }
             | Term::Squash { .. }
             | Term::SquashIntro { .. }
-            | Term::SquashElim { .. }
+            | Term::SquashEliminate { .. }
             | Term::Box { .. }
             | Term::BoxIntro { .. }
-            | Term::BoxElim { .. }
+            | Term::BoxEliminate { .. }
             | Term::Constant { .. },
             _,
         ) => {}

@@ -2,7 +2,7 @@
 // goal and its dominating equality hypotheses (entry requirements, callee and
 // realization guarantees, call congruences, scalar copy axioms, and same-type
 // integer identity bridges) into a kernel `TermArena` signature, search for a
-// chain of `IdElim` rewrites from the left endpoint to the right, and verify
+// chain of `IdEliminate` rewrites from the left endpoint to the right, and verify
 // the resulting `MathematicalProofEvidence` through the proof kernel before
 // encoding it.
 //
@@ -157,7 +157,7 @@ impl Equality {
             domain: self.carrier,
             body,
         });
-        arena.insert(Term::IdElim {
+        arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint: self.to,

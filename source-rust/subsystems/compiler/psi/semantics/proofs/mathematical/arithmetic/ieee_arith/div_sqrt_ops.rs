@@ -421,7 +421,7 @@ pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
             (apply (decl_level bin.bin_int_rec, 1), (lam [_: bi] (type_sort 0)), (id two, (two_zero), (two_zero)),
                 (lam [_: pos_type] (shift shifted_term_2, 0, 1)), (lam [_: pos_type] (shift shifted_term_2, 0, 1)), (var _z))
         });
-        (id_elim mot, (refl two, (two_zero)), (call bin.bin_pos_ctor, x), eq)
+        (id_eliminate mot, (refl two, (two_zero)), (call bin.bin_pos_ctor, x), eq)
     }));
                 let prove_core = (expr |builder: &Builder<'_>,
                                   a1: TermHandle,

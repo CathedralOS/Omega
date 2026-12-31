@@ -1049,7 +1049,7 @@ impl PlainData {
             let inner = lambda(arena, eq, result);
             lambda(arena, type_term, inner)
         };
-        arena.insert(Term::IdElim {
+        arena.insert(Term::IdEliminate {
             motive: j_motive,
             base: unit1_val,
             endpoint: y,
@@ -1310,7 +1310,7 @@ fn id_sym(
     let inner = lambda(arena, eq, goal);
     let motive = lambda(arena, ty, inner);
     let base = arena.insert(Term::Refl { ty, value: x });
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint: y,
@@ -1337,7 +1337,7 @@ fn id_trans(
     let goal = id_term(arena, ty_2, x_2, v1);
     let inner = lambda(arena, eq, goal);
     let motive = lambda(arena, type_term, inner);
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base: p,
         endpoint: z,
@@ -1385,7 +1385,7 @@ fn id_cancel_left(
         ty: eq_xx,
         value: refl_x,
     });
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint: y,
@@ -1420,7 +1420,7 @@ fn ap(
         ty: cod,
         value: fx0,
     });
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint: y,
@@ -1537,7 +1537,7 @@ fn hedberg(
         });
         let fxx0 = arena.apply_arguments(f_4, &[left_value, left_value, refl_x]);
         let base = id_cancel_left(arena, ty, left_value, left_value, fxx0);
-        arena.insert(Term::IdElim {
+        arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint: right_value,

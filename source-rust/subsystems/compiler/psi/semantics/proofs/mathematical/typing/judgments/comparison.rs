@@ -126,7 +126,7 @@ pub(super) enum TypeTail {
         fixed: Terms,
         proof_type: TermHandle,
     },
-    BoxElim {
+    BoxEliminate {
         motives: Terms,
         bodies: Terms,
         scrutinees: Terms,
@@ -1015,13 +1015,13 @@ fn enter_heads(
             }
         }
         (
-            KernelTerm::IdElim {
+            KernelTerm::IdEliminate {
                 motive: lm,
                 refl_case: lb,
                 target: le,
                 proof: lp,
             },
-            KernelTerm::IdElim {
+            KernelTerm::IdEliminate {
                 motive: rm,
                 refl_case: rb,
                 target: re,
@@ -1083,11 +1083,11 @@ fn enter_heads(
             }
         }
         (
-            KernelTerm::EmptyElim {
+            KernelTerm::EmptyEliminate {
                 motive: lt,
                 proof: ls,
             },
-            KernelTerm::EmptyElim {
+            KernelTerm::EmptyEliminate {
                 motive: rt,
                 proof: rs,
             },
@@ -1099,12 +1099,12 @@ fn enter_heads(
             retained,
         ),
         (
-            KernelTerm::SquashElim {
+            KernelTerm::SquashEliminate {
                 motive: lp,
                 value_case: lf,
                 proof: ls,
             },
-            KernelTerm::SquashElim {
+            KernelTerm::SquashEliminate {
                 motive: rp,
                 value_case: rf,
                 proof: rs,
@@ -1119,12 +1119,12 @@ fn enter_heads(
             retained,
         ),
         (
-            KernelTerm::BoxElim {
+            KernelTerm::BoxEliminate {
                 motive: lm,
                 value_case: lb,
                 proof: ls,
             },
-            KernelTerm::BoxElim {
+            KernelTerm::BoxEliminate {
                 motive: rm,
                 value_case: rb,
                 proof: rs,
@@ -1446,7 +1446,7 @@ impl Work {
                             retained,
                         })),
                     ),
-                    TypeTail::BoxElim {
+                    TypeTail::BoxEliminate {
                         motives,
                         bodies,
                         scrutinees,
@@ -1900,7 +1900,7 @@ impl Work {
                 if let KernelTerm::Box { ty: right_payload } = arena.node(right_box_type) {
                     type_comparison(
                         terms(left_payload, right_payload.handle()),
-                        TypeTail::BoxElim {
+                        TypeTail::BoxEliminate {
                             motives,
                             bodies,
                             scrutinees,

@@ -27,15 +27,15 @@ public const TERM_TWO_ONE: u8 = 12u8;
 public const TERM_CASE_TWO: u8 = 13u8;
 public const TERM_ID: u8 = 14u8;
 public const TERM_REFL: u8 = 15u8;
-public const TERM_ID_ELIM: u8 = 16u8;
+public const TERM_ID_ELIMINATE: u8 = 16u8;
 public const TERM_EMPTY: u8 = 17u8;
-public const TERM_EMPTY_ELIM: u8 = 18u8;
+public const TERM_EMPTY_ELIMINATE: u8 = 18u8;
 public const TERM_SQUASH: u8 = 19u8;
 public const TERM_SQUASH_INTRO: u8 = 20u8;
-public const TERM_SQUASH_ELIM: u8 = 21u8;
+public const TERM_SQUASH_ELIMINATE: u8 = 21u8;
 public const TERM_BOX: u8 = 22u8;
 public const TERM_BOX_INTRO: u8 = 23u8;
-public const TERM_BOX_ELIM: u8 = 24u8;
+public const TERM_BOX_ELIMINATE: u8 = 24u8;
 public const TERM_CONSTANT: u8 = 25u8;
 
 // A block's counts and position are part of declaration identity. A
@@ -1356,9 +1356,9 @@ machine weak_head_focus(
 ) -> HeadFocus {
     transition {
         tag == TERM_APPLY || tag == TERM_FST || tag == TERM_SND -> HeadFocus::Child { slot: 0 },
-        tag == TERM_EMPTY_ELIM -> HeadFocus::Child { slot: 1 },
-        tag == TERM_SQUASH_ELIM || tag == TERM_BOX_ELIM -> HeadFocus::Child { slot: 2 },
-        tag == TERM_CASE_TWO || tag == TERM_ID_ELIM -> HeadFocus::Child { slot: 3 },
+        tag == TERM_EMPTY_ELIMINATE -> HeadFocus::Child { slot: 1 },
+        tag == TERM_SQUASH_ELIMINATE || tag == TERM_BOX_ELIMINATE -> HeadFocus::Child { slot: 2 },
+        tag == TERM_CASE_TWO || tag == TERM_ID_ELIMINATE -> HeadFocus::Child { slot: 3 },
         _ -> HeadFocus::None
     }
 }
@@ -1851,7 +1851,7 @@ public machine weak_head_normalize(
                                     _ ->
                                         match (position.tag == TERM_FST && count.tag == TERM_PAIR) || (position.tag == TERM_SND && count.tag == TERM_PAIR)
                                                 || (position.tag == TERM_CASE_TWO && count.tag == TERM_TWO_ZERO) || (position.tag == TERM_CASE_TWO
-                                                && count.tag == TERM_TWO_ONE) || (position.tag == TERM_ID_ELIM && count.tag == TERM_REFL) {
+                                                && count.tag == TERM_TWO_ONE) || (position.tag == TERM_ID_ELIMINATE && count.tag == TERM_REFL) {
                                             true ->
                                                 match budget.remaining_steps == 0u32 {
                                                     true ->
@@ -1896,7 +1896,7 @@ public machine weak_head_normalize(
                                                     }
                                                 },
                                             _ ->
-                                                match (position.tag == TERM_SQUASH_ELIM && count.tag == TERM_SQUASH_INTRO) || (position.tag == TERM_BOX_ELIM
+                                                match (position.tag == TERM_SQUASH_ELIMINATE && count.tag == TERM_SQUASH_INTRO) || (position.tag == TERM_BOX_ELIMINATE
                                                         && count.tag == TERM_BOX_INTRO) {
                                                     true ->
                                                         match budget.remaining_steps == 0u32 {

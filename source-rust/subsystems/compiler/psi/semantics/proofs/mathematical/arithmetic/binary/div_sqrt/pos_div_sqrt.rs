@@ -393,7 +393,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
         let goal = (call core.int_lt, (call bridge.pos_to_int, (var x)), (call bridge.pos_to_int, (var y)));
         let mot = (lam [_tw: two, _tp: (id two, (two_zero), (var _tw))]
             (case_two (lam [_b: two] (type_sort 0)), (id two, (two_zero), (two_zero)), (shift goal, 0, 2), (var _tw)));
-        (id_elim mot, (refl two, (two_zero)), (two_one), (var hz))
+        (id_eliminate mot, (refl two, (two_zero)), (two_one), (var hz))
     })));
                 (apply crec, mc, blt, (expr bad(builder, ops.cmp_eq)), (expr bad(builder, ops.cmp_gt)), cmp_v, (refl cm, cmp_v),
                     (var h))
@@ -418,7 +418,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
         let goal = (call core.int_le, (call bridge.pos_to_int, (var x)), (call bridge.pos_to_int, (var y)));
         let mot = (lam [_tw: two, _tp: (id two, (two_zero), (var _tw))]
             (case_two (lam [_b: two] (type_sort 0)), (id two, (two_zero), (two_zero)), (shift goal, 0, 2), (var _tw)));
-        (id_elim mot, (refl two, (two_zero)), (two_one), (var hz))
+        (id_eliminate mot, (refl two, (two_zero)), (two_one), (var hz))
     })));
                 (apply crec, mc, blt, (expr bad(builder, ops.cmp_eq)), (expr bad(builder, ops.cmp_gt)), cmp_v, (refl cm, cmp_v),
                     (var h))
@@ -605,7 +605,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                     (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var q)), (call ops.bin_neg_ctor, (var rn))));
                 let mot = (lam [_tw: two, _tp: (id two, (two_zero), (var _tw))]
                     (case_two (lam [_b: two] (type_sort 0)), (id two, (two_zero), (two_zero)), (shift goal, 0, 2), (var _tw)));
-                (id_elim mot, (refl two, (two_zero)), (two_one), (var hz))
+                (id_eliminate mot, (refl two, (two_zero)), (two_one), (var hz))
             });
             (apply brec, mr, rz, rp_br, rn_br, (var r))
         }
@@ -747,7 +747,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                     (call bin_div_rem_mk, (call ops.bin_pos_ctor, (var s)), (call ops.bin_neg_ctor, (var rn))));
                 let mot = (lam [_tw: two, _tp: (id two, (two_zero), (var _tw))]
                     (case_two (lam [_b: two] (type_sort 0)), (id two, (two_zero), (two_zero)), (shift goal, 0, 2), (var _tw)));
-                (id_elim mot, (refl two, (two_zero)), (two_one), (var hz))
+                (id_eliminate mot, (refl two, (two_zero)), (two_one), (var hz))
             });
             (apply brec, mr, rz, rp_br, rn_br, (var r))
         }

@@ -266,15 +266,15 @@ pub fn weak_head_normalize_retaining(
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
                     | KernelTerm::Refl { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }) => match weak_head_focus(node) {
+                    | KernelTerm::BoxEliminate { .. }) => match weak_head_focus(node) {
                         Some((child, slot)) => {
                             frames.push((current, slot));
                             current = child;
@@ -313,7 +313,7 @@ pub fn weak_head_normalize_retaining(
                     continue 'normalize;
                 }
                 (
-                    KernelTerm::IdElim {
+                    KernelTerm::IdEliminate {
                         refl_case: base, ..
                     },
                     KernelTerm::Refl { .. },
@@ -323,7 +323,7 @@ pub fn weak_head_normalize_retaining(
                     continue 'normalize;
                 }
                 (
-                    KernelTerm::SquashElim {
+                    KernelTerm::SquashEliminate {
                         value_case: function,
                         ..
                     },
@@ -334,7 +334,7 @@ pub fn weak_head_normalize_retaining(
                     continue 'normalize;
                 }
                 (
-                    KernelTerm::BoxElim {
+                    KernelTerm::BoxEliminate {
                         value_case: body, ..
                     },
                     KernelTerm::BoxIntro { value, .. },
@@ -360,15 +360,15 @@ pub fn weak_head_normalize_retaining(
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
                     | KernelTerm::Refl { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. },
                     KernelTerm::Dummy
                     | KernelTerm::Variable(..)
@@ -386,15 +386,15 @@ pub fn weak_head_normalize_retaining(
                     | KernelTerm::CaseTwo { .. }
                     | KernelTerm::Id { .. }
                     | KernelTerm::Refl { .. }
-                    | KernelTerm::IdElim { .. }
+                    | KernelTerm::IdEliminate { .. }
                     | KernelTerm::Empty
-                    | KernelTerm::EmptyElim { .. }
+                    | KernelTerm::EmptyEliminate { .. }
                     | KernelTerm::Squash { .. }
                     | KernelTerm::SquashIntro { .. }
-                    | KernelTerm::SquashElim { .. }
+                    | KernelTerm::SquashEliminate { .. }
                     | KernelTerm::Box { .. }
                     | KernelTerm::BoxIntro { .. }
-                    | KernelTerm::BoxElim { .. }
+                    | KernelTerm::BoxEliminate { .. }
                     | KernelTerm::Constant { .. },
                 ) => {}
             }
@@ -495,14 +495,14 @@ fn weak_head_focus(node: KernelTerm) -> Option<(TermHandle, usize)> {
         KernelTerm::Apply { function, .. } => Some((function.handle(), 0)),
         KernelTerm::Fst { pair } | KernelTerm::Snd { pair } => Some((pair.handle(), 0)),
         KernelTerm::CaseTwo { scrutinee, .. } => Some((scrutinee.handle(), 3)),
-        KernelTerm::IdElim { proof, .. } => Some((proof.handle(), 3)),
-        KernelTerm::EmptyElim {
+        KernelTerm::IdEliminate { proof, .. } => Some((proof.handle(), 3)),
+        KernelTerm::EmptyEliminate {
             proof: scrutinee, ..
         } => Some((scrutinee.handle(), 1)),
-        KernelTerm::SquashElim {
+        KernelTerm::SquashEliminate {
             proof: scrutinee, ..
         }
-        | KernelTerm::BoxElim {
+        | KernelTerm::BoxEliminate {
             proof: scrutinee, ..
         } => Some((scrutinee.handle(), 2)),
         KernelTerm::Dummy
@@ -570,7 +570,7 @@ fn replace_head_focus(
                 scrutinee: head,
             }
         }
-        KernelTerm::IdElim {
+        KernelTerm::IdEliminate {
             motive,
             refl_case: base,
             target: endpoint,
@@ -579,26 +579,26 @@ fn replace_head_focus(
             if proof == head.into() {
                 return parent;
             }
-            Term::IdElim {
+            Term::IdEliminate {
                 motive: motive.handle(),
                 base: base.handle(),
                 endpoint: endpoint.handle(),
                 proof: head,
             }
         }
-        KernelTerm::EmptyElim {
+        KernelTerm::EmptyEliminate {
             motive: ty,
             proof: scrutinee,
         } => {
             if scrutinee == head.into() {
                 return parent;
             }
-            Term::EmptyElim {
+            Term::EmptyEliminate {
                 ty: ty.handle(),
                 scrutinee: head,
             }
         }
-        KernelTerm::SquashElim {
+        KernelTerm::SquashEliminate {
             motive: proposition,
             value_case: function,
             proof: scrutinee,
@@ -606,13 +606,13 @@ fn replace_head_focus(
             if scrutinee == head.into() {
                 return parent;
             }
-            Term::SquashElim {
+            Term::SquashEliminate {
                 proposition: proposition.handle(),
                 function: function.handle(),
                 scrutinee: head,
             }
         }
-        KernelTerm::BoxElim {
+        KernelTerm::BoxEliminate {
             motive,
             value_case: body,
             proof: scrutinee,
@@ -620,7 +620,7 @@ fn replace_head_focus(
             if scrutinee == head.into() {
                 return parent;
             }
-            Term::BoxElim {
+            Term::BoxEliminate {
                 motive: motive.handle(),
                 body: body.handle(),
                 scrutinee: head,

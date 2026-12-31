@@ -561,7 +561,12 @@ machine prove_int_quot_bound_pos_upper_strict(
         integer_quotient_at_depths_8_9,
         variable_at_depth_7
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_7, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_7,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,
@@ -971,7 +976,12 @@ machine prove_int_quot_bound_pos_lower_strict(
         variable_at_depth_7,
         integer_quotient_at_depths_8_9
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_7, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_7,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,
@@ -1395,7 +1405,12 @@ machine prove_int_quot_bound_neg_upper_strict(
         integer_quotient_at_depths_8_9,
         variable_at_depth_7
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_7, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_7,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,
@@ -1806,7 +1821,12 @@ machine prove_int_quot_bound_neg_lower_strict(
         variable_at_depth_7,
         integer_quotient_at_depths_8_9
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_7, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_7,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,

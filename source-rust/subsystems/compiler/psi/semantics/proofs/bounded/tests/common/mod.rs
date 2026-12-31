@@ -190,13 +190,13 @@ pub(crate) fn squash_intro(arena: &mut TermArena, ty: TermHandle, value: TermHan
     arena.insert(Term::SquashIntro { ty, value })
 }
 
-pub(crate) fn squash_elim(
+pub(crate) fn squash_eliminate(
     arena: &mut TermArena,
     proposition: TermHandle,
     function: TermHandle,
     scrutinee: TermHandle,
 ) -> TermHandle {
-    arena.insert(Term::SquashElim {
+    arena.insert(Term::SquashEliminate {
         proposition,
         function,
         scrutinee,
@@ -211,13 +211,13 @@ pub(crate) fn box_intro(arena: &mut TermArena, ty: TermHandle, value: TermHandle
     arena.insert(Term::BoxIntro { ty, value })
 }
 
-pub(crate) fn box_elim(
+pub(crate) fn box_eliminate(
     arena: &mut TermArena,
     motive: TermHandle,
     body: TermHandle,
     scrutinee: TermHandle,
 ) -> TermHandle {
-    arena.insert(Term::BoxElim {
+    arena.insert(Term::BoxEliminate {
         motive,
         body,
         scrutinee,

@@ -867,7 +867,7 @@ impl Denotation {
             let adj_v1 = self.arena.apply_binary(adj_fn, v1, shifted_mod);
             let right_operand = self.arena.apply_binary(add_fn, shifted_lo, adj_v1);
             let body = self.id(int, shifted_wrap, right_operand);
-            self.id_elim(int, rem_sub_t, rem_t, full_rem_eq, wrap_def_eq, body)
+            self.id_eliminate(int, rem_sub_t, rem_t, full_rem_eq, wrap_def_eq, body)
         };
         let (adjusted_rem, adjusted_rem_t, adj_eq) = if !rem_trunc.is_negative() {
             let Some(zero_le_rem) = self.big_le_numeral(&BigInt::zero(), &rem_trunc)? else {
@@ -924,7 +924,7 @@ impl Denotation {
                     let adj_nk = self.arena.apply_binary(adj_fn, nk, mv);
                     let add_nk = self.arena.apply_binary(add_fn, nk, mv);
                     let target = self.id(int, adj_nk, add_nk);
-                    let body = self.empty_elim(target, absurd);
+                    let body = self.empty_eliminate(target, absurd);
                     let k0 = self.var(0);
                     let nk0 = self.app(nonneg, k0);
                     let h_ty = self.arena.apply_binary(lt_fn, nk0, zero);

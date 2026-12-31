@@ -349,11 +349,11 @@ pub fn infer_type(
         | KernelTerm::Refl { .. }
         | KernelTerm::SquashIntro { .. }
         | KernelTerm::BoxIntro { .. }
-        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::EmptyEliminate { .. }
         | KernelTerm::CaseTwo { .. }
-        | KernelTerm::BoxElim { .. }
-        | KernelTerm::SquashElim { .. }
-        | KernelTerm::IdElim { .. } => judgments::infer(arena, context, term, budget),
+        | KernelTerm::BoxEliminate { .. }
+        | KernelTerm::SquashEliminate { .. }
+        | KernelTerm::IdEliminate { .. } => judgments::infer(arena, context, term, budget),
         KernelTerm::Dummy
         | KernelTerm::Variable(_)
         | KernelTerm::Sort(_)
@@ -404,11 +404,11 @@ fn infer_leaf_type(
         | KernelTerm::Refl { .. }
         | KernelTerm::SquashIntro { .. }
         | KernelTerm::BoxIntro { .. }
-        | KernelTerm::EmptyElim { .. }
+        | KernelTerm::EmptyEliminate { .. }
         | KernelTerm::CaseTwo { .. }
-        | KernelTerm::BoxElim { .. }
-        | KernelTerm::SquashElim { .. }
-        | KernelTerm::IdElim { .. } => unreachable!("constructor inference owns these nodes"),
+        | KernelTerm::BoxEliminate { .. }
+        | KernelTerm::SquashEliminate { .. }
+        | KernelTerm::IdEliminate { .. } => unreachable!("constructor inference owns these nodes"),
         KernelTerm::Two => Ok(arena.insert(Term::Sort(Sort::Type(Level::Constant(0))))),
         KernelTerm::TwoZero | KernelTerm::TwoOne => Ok(arena.insert(Term::Two)),
         KernelTerm::Empty => Ok(arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))))),

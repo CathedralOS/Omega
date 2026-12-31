@@ -480,7 +480,7 @@ fn under_successor(
     let motive = lambda(arena, ty, inner);
     let value = call(arena, SUCC, &[from]);
     let base = arena.insert(Term::Refl { ty, value });
-    arena.insert(Term::IdElim {
+    arena.insert(Term::IdEliminate {
         motive,
         base,
         endpoint: to,

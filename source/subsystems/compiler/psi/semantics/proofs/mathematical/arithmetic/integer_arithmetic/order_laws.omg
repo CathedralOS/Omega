@@ -1253,7 +1253,7 @@ machine prove_int_le_antisym(
     let applied_5: u32 = |integer_core_and_order|::term_apply(arena, terms, applied_4, natural_sum_at_depth_2);
     let absurd: u32 = |integer_core_and_order|::term_apply(arena, terms, applied_5, integer_transitivity_through_integer_sum_3);
     let goal: u32 = |integer_core_and_order|::term_id(arena, terms, integer_type, variable_at_depth_6, variable_at_depth_5);
-    let empty_elimination: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, goal, absurd);
+    let empty_elimination: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, goal, absurd);
     let integer_equality_lambda_for_empty_elimination: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,

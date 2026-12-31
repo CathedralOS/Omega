@@ -134,14 +134,14 @@ pub enum Term {
         ty: TermHandle,
         value: TermHandle,
     },
-    IdElim {
+    IdEliminate {
         motive: TermHandle,
         base: TermHandle,
         endpoint: TermHandle,
         proof: TermHandle,
     },
     Empty,
-    EmptyElim {
+    EmptyEliminate {
         ty: TermHandle,
         scrutinee: TermHandle,
     },
@@ -152,7 +152,7 @@ pub enum Term {
         ty: TermHandle,
         value: TermHandle,
     },
-    SquashElim {
+    SquashEliminate {
         proposition: TermHandle,
         function: TermHandle,
         scrutinee: TermHandle,
@@ -164,7 +164,7 @@ pub enum Term {
         ty: TermHandle,
         value: TermHandle,
     },
-    BoxElim {
+    BoxEliminate {
         motive: TermHandle,
         body: TermHandle,
         scrutinee: TermHandle,
@@ -271,14 +271,14 @@ pub enum KernelTerm {
         ty: TermId,
         value: TermId,
     },
-    IdElim {
+    IdEliminate {
         motive: TermId,
         refl_case: TermId,
         target: TermId,
         proof: TermId,
     },
     Empty,
-    EmptyElim {
+    EmptyEliminate {
         motive: TermId,
         proof: TermId,
     },
@@ -289,7 +289,7 @@ pub enum KernelTerm {
         ty: TermId,
         value: TermId,
     },
-    SquashElim {
+    SquashEliminate {
         motive: TermId,
         value_case: TermId,
         proof: TermId,
@@ -301,7 +301,7 @@ pub enum KernelTerm {
         ty: TermId,
         value: TermId,
     },
-    BoxElim {
+    BoxEliminate {
         motive: TermId,
         value_case: TermId,
         proof: TermId,
@@ -617,14 +617,14 @@ term_layout! {
     13 CaseTwo { motive => motive: 0, zero_branch => zero_branch: 0, one_branch => one_branch: 0, scrutinee => scrutinee: 0 }
     14 Id { ty => ty: 0, left => left: 0, right => right: 0 }
     15 Refl { ty => ty: 0, value => value: 0 }
-    16 IdElim { motive => motive: 0, base => refl_case: 0, endpoint => target: 0, proof => proof: 0 }
-    18 EmptyElim { ty => motive: 0, scrutinee => proof: 0 }
+    16 IdEliminate { motive => motive: 0, base => refl_case: 0, endpoint => target: 0, proof => proof: 0 }
+    18 EmptyEliminate { ty => motive: 0, scrutinee => proof: 0 }
     19 Squash { ty => ty: 0 }
     20 SquashIntro { ty => ty: 0, value => value: 0 }
-    21 SquashElim { proposition => motive: 0, function => value_case: 0, scrutinee => proof: 0 }
+    21 SquashEliminate { proposition => motive: 0, function => value_case: 0, scrutinee => proof: 0 }
     22 Box { ty => ty: 0 }
     23 BoxIntro { ty => ty: 0, value => value: 0 }
-    24 BoxElim { motive => motive: 0, body => value_case: 0, scrutinee => proof: 0 }
+    24 BoxEliminate { motive => motive: 0, body => value_case: 0, scrutinee => proof: 0 }
 }
 
 impl KernelTerm {

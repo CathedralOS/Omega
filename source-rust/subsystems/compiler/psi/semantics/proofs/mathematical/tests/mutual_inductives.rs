@@ -207,7 +207,7 @@ fn mutual_copy_id_proofs(
             let right_term = build_ctor(arena, 2, q, Some(q));
             let goal_id = id_ty(arena, target_im, start_s, right_term);
             let elim_motive = lam_many(arena, &[rec_im, y_eq_type], goal_id);
-            proof = arena.insert(Term::IdElim {
+            proof = arena.insert(Term::IdEliminate {
                 motive: elim_motive,
                 base: proof,
                 endpoint: fj,
@@ -1368,7 +1368,7 @@ fn probe_5_binary_nat_arithmetic() {
         );
     }
 
-    // Proof 2 (genuine IH + IdElim):
+    // Proof 2 (genuine IH + IdEliminate):
     // pos_add_succ_r : Π(a : Pos). Π(b : Pos). Id Pos (pos_add a (pos_succ b)) (pos_succ (pos_add a b))
     declarations.push(Declaration::definition(
         0,
@@ -1379,7 +1379,7 @@ fn probe_5_binary_nat_arithmetic() {
     let sig2 = check_signature(&mut arena, &declarations, &mut Budget::new(STRESS_BUDGET)).unwrap();
     let ctx2 = Context::empty().with_signature(sig2);
 
-    // Helper: congr_pos(f, x, y, eq_xy) : Id Pos (f x) (f y) via IdElim
+    // Helper: congr_pos(f, x, y, eq_xy) : Id Pos (f x) (f y) via IdEliminate
     let congr_pos = |arena: &mut TermArena,
                      f: TermHandle,
                      x: TermHandle,
@@ -1396,7 +1396,7 @@ fn probe_5_binary_nat_arithmetic() {
         let motive = lam_many(arena, &[pos, eq_ty], eq_f);
         let fx = apps(arena, f, &[x]);
         let base = refl(arena, pos, fx);
-        arena.insert(Term::IdElim {
+        arena.insert(Term::IdEliminate {
             motive,
             base,
             endpoint: y,

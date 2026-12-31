@@ -130,7 +130,7 @@ public machine test_universe_levels_and_parameter_arity()
     terms[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, c0: 2, c1: 2, .. };
     terms[3] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 1, c1: 1, .. };
     terms[4] = |term_reduction|::TermNode {
-        tag: |term_reduction|::TERM_ID_ELIM,
+        tag: |term_reduction|::TERM_ID_ELIMINATE,
         c0: 0,
         c1: 3,
         c2: 3,

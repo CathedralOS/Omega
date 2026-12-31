@@ -1,8 +1,8 @@
 // Unit tests for squashed quotient relations, effectivity equivalence premises, and receiver assumption-closure policies.
 
 use crate::unit_tests::{
-    apply, box_elim, box_intro, boxed, constant, default_budget, equivalence_hypotheses,
-    equivalence_proofs, id, lambda, quotient_signature, refl, sigma, squash, squash_elim,
+    apply, box_eliminate, box_intro, boxed, constant, default_budget, equivalence_hypotheses,
+    equivalence_proofs, id, lambda, quotient_signature, refl, sigma, squash, squash_eliminate,
     squash_intro, two, two_identity, two_one, two_quotient, two_quotient_over, two_zero, variable,
 };
 use crate::{
@@ -122,7 +122,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             let p = variable(&mut arena, 0);
             family.effective(&mut arena, &laws, a, b, p)
         };
-        box_elim(&mut arena, motive, body, scrutinee)
+        box_eliminate(&mut arena, motive, body, scrutinee)
     };
     let strict_evidence = {
         let body = two_identity(&mut arena, 4, 3);
@@ -137,7 +137,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             let bound = variable(&mut arena, 0);
             lambda(&mut arena, domain, bound)
         };
-        squash_elim(&mut arena, proposition, function, unboxed)
+        squash_eliminate(&mut arena, proposition, function, unboxed)
     };
     let error = infer_type(&mut arena, &context, extraction, &mut budget).unwrap_err();
     assert!(

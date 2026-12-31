@@ -18,10 +18,10 @@ public const TERM_FST: u8 = 8u8;
 public const TERM_SND: u8 = 9u8;
 public const TERM_BOX: u8 = 10u8;
 public const TERM_BOX_INTRO: u8 = 11u8;
-public const TERM_BOX_ELIM: u8 = 12u8;
+public const TERM_BOX_ELIMINATE: u8 = 12u8;
 public const TERM_SQUASH: u8 = 13u8;
 public const TERM_SQUASH_INTRO: u8 = 14u8;
-public const TERM_SQUASH_ELIM: u8 = 15u8;
+public const TERM_SQUASH_ELIMINATE: u8 = 15u8;
 public const TERM_SORT_TYPE: u8 = 16u8;
 public const TERM_SORT_STRICT: u8 = 17u8;
 public const TERM_TWO: u8 = 18u8;
@@ -452,7 +452,7 @@ public machine node_child_arity(
                     || node_kind == TERM_BOX_INTRO || node_kind == TERM_SQUASH_INTRO {
                 true -> 2u8,
                 false ->
-                    match node_kind == TERM_ID || node_kind == TERM_BOX_ELIM || node_kind == TERM_SQUASH_ELIM {
+                    match node_kind == TERM_ID || node_kind == TERM_BOX_ELIMINATE || node_kind == TERM_SQUASH_ELIMINATE {
                         true -> 3u8,
                         false -> 0u8
                     }

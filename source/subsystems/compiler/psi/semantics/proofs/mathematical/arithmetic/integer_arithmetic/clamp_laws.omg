@@ -242,15 +242,15 @@ machine prove_int_clamp_nonneg_of_nonneg(
     );
     let id_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_for_integer_recursor);
     let two_zero: u32 = |integer_core_and_order|::term_two_zero(arena, terms);
-    let boxed_absurd: u32 = |integer_core_and_order|::term_id_elim(arena, terms, id_motive, two_zero, negative_successor_at_depth_1, nd_eq_nk);
+    let boxed_absurd: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, id_motive, two_zero, negative_successor_at_depth_1, nd_eq_nk);
     let variable_at_depth_2: u32 = |integer_core_and_order|::term_variable(arena, terms, 2);
     let negative_successor_at_depth_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, variable_at_depth_2);
     let integer_identity_for_integer_zero: u32 = |integer_core_and_order|::term_id(arena, terms, integer_type, integer_zero, negative_successor_at_depth_2);
     let box_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, box_empty, integer_identity_for_integer_zero);
-    let empty_elimination: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_identity_for_integer_zero, innermost_variable);
+    let empty_elimination: u32 = |integer_core_and_order|::term_empty_eliminate(arena, terms, integer_identity_for_integer_zero, innermost_variable);
     let box_body: u32 = |integer_core_and_order|::term_lambda(arena, terms, empty_type, empty_elimination);
-    let box_elim: u32 = |integer_core_and_order|::term_box_elim(arena, terms, box_motive, box_body, boxed_absurd);
-    let integer_less_or_equal_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_or_equal_of_integer_zero_2, box_elim);
+    let box_eliminate: u32 = |integer_core_and_order|::term_box_eliminate(arena, terms, box_motive, box_body, boxed_absurd);
+    let integer_less_or_equal_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_or_equal_of_integer_zero_2, box_eliminate);
     let natural_lambda_for_integer_less_or_equal_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_less_or_equal_lambda_2);
     let integer_recursor_at_depth_0: u32 = |integer_core_and_order|::term_apply_four(
         arena,

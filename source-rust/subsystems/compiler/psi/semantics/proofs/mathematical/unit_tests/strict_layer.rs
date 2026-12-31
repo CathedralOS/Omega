@@ -1,8 +1,8 @@
 // Unit tests for the strict proposition layer: `Empty`, `Squash`, and `Box` formation, irrelevance, and elimination boundaries.
 
 use super::{
-    apply, box_elim, box_intro, boxed, default_budget, empty, empty_elim, lambda, pi, sigma,
-    squash, squash_elim, squash_intro, strict_sort, two, type_sort, variable,
+    apply, box_eliminate, box_intro, boxed, default_budget, empty, empty_eliminate, lambda, pi,
+    sigma, squash, squash_eliminate, squash_intro, strict_sort, two, type_sort, variable,
 };
 use crate::{
     Budget, Context, CoreError, Signature, TermArena, check_type, convertible, infer_type,
@@ -31,26 +31,26 @@ fn empty_elimination_rejects_non_type_targets_and_foreign_scrutinees() {
         .extend(x_binding);
 
     let scrutinee = variable(&mut arena, 1);
-    let bad = empty_elim(&mut arena, scrutinee, scrutinee);
+    let bad = empty_eliminate(&mut arena, scrutinee, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotASort { .. }));
 
     let target = variable(&mut arena, 2);
     let wrong = variable(&mut arena, 0);
-    let bad = empty_elim(&mut arena, target, wrong);
+    let bad = empty_eliminate(&mut arena, target, wrong);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     let two_target = two(&mut arena);
     let scrutinee = variable(&mut arena, 1);
-    let elimination = empty_elim(&mut arena, two_target, scrutinee);
+    let elimination = empty_eliminate(&mut arena, two_target, scrutinee);
     let inferred = infer_type(&mut arena, &context, elimination, &mut budget).unwrap();
     let expected = two(&mut arena);
     assert!(arena.structurally_equal(inferred, expected));
 
     let target = variable(&mut arena, 2);
     let scrutinee = variable(&mut arena, 1);
-    let elimination = empty_elim(&mut arena, target, scrutinee);
+    let elimination = empty_eliminate(&mut arena, target, scrutinee);
     let wrong_claim = variable(&mut arena, 3);
     let error =
         check_type(&mut arena, &context, elimination, wrong_claim, &mut budget).unwrap_err();
@@ -74,16 +74,16 @@ fn stuck_empty_eliminations_collapse_under_scrutinee_irrelevance() {
 
     let target = variable(&mut arena, 3);
     let first_empty_proof = variable(&mut arena, 1);
-    let left = empty_elim(&mut arena, target, first_empty_proof);
+    let left = empty_eliminate(&mut arena, target, first_empty_proof);
     let target = variable(&mut arena, 3);
     let second_empty_proof = variable(&mut arena, 0);
-    let right = empty_elim(&mut arena, target, second_empty_proof);
+    let right = empty_eliminate(&mut arena, target, second_empty_proof);
     let shared = variable(&mut arena, 3);
     assert!(convertible(&mut arena, &context, left, right, shared, &mut budget).unwrap());
 
     let other_target = variable(&mut arena, 2);
     let first_empty_proof = variable(&mut arena, 1);
-    let other = empty_elim(&mut arena, other_target, first_empty_proof);
+    let other = empty_eliminate(&mut arena, other_target, first_empty_proof);
     let shared = variable(&mut arena, 3);
     assert!(matches!(
         convertible(&mut arena, &context, left, other, shared, &mut budget),
@@ -209,39 +209,39 @@ fn squashed_proofs_are_irrelevant_but_never_extract_to_relevant_data() {
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 4);
-    let elimination = squash_elim(&mut arena, proposition, function, scrutinee);
+    let elimination = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let expected = variable(&mut arena, 2);
     check_type(&mut arena, &context, elimination, expected, &mut budget).unwrap();
 
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 4);
-    let left = squash_elim(&mut arena, proposition, function, scrutinee);
+    let left = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 0);
     let scrutinee = variable(&mut arena, 4);
-    let right = squash_elim(&mut arena, proposition, function, scrutinee);
+    let right = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let shared = variable(&mut arena, 2);
     assert!(convertible(&mut arena, &context, left, right, shared, &mut budget).unwrap());
 
     let proposition = two(&mut arena);
     let function = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 4);
-    let bad = squash_elim(&mut arena, proposition, function, scrutinee);
+    let bad = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::SquashTargetNotStrict { .. }));
 
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 6);
-    let bad = squash_elim(&mut arena, proposition, function, scrutinee);
+    let bad = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotASquash { .. }));
 
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 6);
     let scrutinee = variable(&mut arena, 4);
-    let bad = squash_elim(&mut arena, proposition, function, scrutinee);
+    let bad = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 }
@@ -270,7 +270,7 @@ fn squash_elimination_computes_on_canonical_witnesses() {
     let witness = squash_intro(&mut arena, carrier, value);
     let proposition = variable(&mut arena, 1);
     let function = variable(&mut arena, 0);
-    let elimination = squash_elim(&mut arena, proposition, function, witness);
+    let elimination = squash_eliminate(&mut arena, proposition, function, witness);
     let expected = variable(&mut arena, 1);
     check_type(&mut arena, &context, elimination, expected, &mut budget).unwrap();
 
@@ -297,7 +297,7 @@ fn squash_elimination_computes_on_canonical_witnesses() {
     let proposition = variable(&mut arena, 2);
     let function = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 0);
-    let stuck = squash_elim(&mut arena, proposition, function, scrutinee);
+    let stuck = squash_eliminate(&mut arena, proposition, function, scrutinee);
     let expected = variable(&mut arena, 2);
     check_type(&mut arena, &context, stuck, expected, &mut budget).unwrap();
     let normalized =
@@ -383,7 +383,7 @@ fn unbox_computes_and_its_motive_may_land_at_either_sort() {
     let scrutinee = box_intro(&mut arena, payload, value);
     let motive = variable(&mut arena, 2);
     let body = variable(&mut arena, 1);
-    let elimination = box_elim(&mut arena, motive, body, scrutinee);
+    let elimination = box_eliminate(&mut arena, motive, body, scrutinee);
     let motive = variable(&mut arena, 2);
     let payload = variable(&mut arena, 5);
     let value = variable(&mut arena, 4);
@@ -418,14 +418,14 @@ fn unbox_computes_and_its_motive_may_land_at_either_sort() {
     let bound = variable(&mut arena, 0);
     let projection_body = lambda(&mut arena, domain, bound);
     let scrutinee = variable(&mut arena, 0);
-    let projection = box_elim(&mut arena, projection_motive, projection_body, scrutinee);
+    let projection = box_eliminate(&mut arena, projection_motive, projection_body, scrutinee);
     let expected = variable(&mut arena, 5);
     check_type(&mut arena, &context, projection, expected, &mut budget).unwrap();
 
     let motive = variable(&mut arena, 2);
     let body = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 4);
-    let bad = box_elim(&mut arena, motive, body, scrutinee);
+    let bad = box_eliminate(&mut arena, motive, body, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotABox { .. }));
 
@@ -437,7 +437,7 @@ fn unbox_computes_and_its_motive_may_land_at_either_sort() {
     };
     let body = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 0);
-    let bad = box_elim(&mut arena, bad_motive, body, scrutinee);
+    let bad = box_eliminate(&mut arena, bad_motive, body, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(
         error,
@@ -449,14 +449,14 @@ fn unbox_computes_and_its_motive_may_land_at_either_sort() {
     let wrong_domain = lambda(&mut arena, domain, body);
     let body = variable(&mut arena, 1);
     let scrutinee = variable(&mut arena, 0);
-    let bad = box_elim(&mut arena, wrong_domain, body, scrutinee);
+    let bad = box_eliminate(&mut arena, wrong_domain, body, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     let motive = variable(&mut arena, 2);
     let body = variable(&mut arena, 4);
     let scrutinee = variable(&mut arena, 0);
-    let bad = box_elim(&mut arena, motive, body, scrutinee);
+    let bad = box_eliminate(&mut arena, motive, body, scrutinee);
     let error = infer_type(&mut arena, &context, bad, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 }
@@ -533,11 +533,11 @@ fn stuck_unbox_eliminations_compare_componentwise() {
     let motive = variable(&mut arena, 6);
     let body = variable(&mut arena, 4);
     let scrutinee = variable(&mut arena, 1);
-    let left = box_elim(&mut arena, motive, body, scrutinee);
+    let left = box_eliminate(&mut arena, motive, body, scrutinee);
     let motive = variable(&mut arena, 6);
     let body = variable(&mut arena, 4);
     let scrutinee = variable(&mut arena, 1);
-    let again = box_elim(&mut arena, motive, body, scrutinee);
+    let again = box_eliminate(&mut arena, motive, body, scrutinee);
     let family = variable(&mut arena, 6);
     let argument = variable(&mut arena, 1);
     let shared = apply(&mut arena, family, argument);
@@ -546,13 +546,13 @@ fn stuck_unbox_eliminations_compare_componentwise() {
     let motive = variable(&mut arena, 6);
     let body = variable(&mut arena, 3);
     let scrutinee = variable(&mut arena, 1);
-    let other_body = box_elim(&mut arena, motive, body, scrutinee);
+    let other_body = box_eliminate(&mut arena, motive, body, scrutinee);
     assert!(!convertible(&mut arena, &context, left, other_body, shared, &mut budget).unwrap());
 
     let motive = variable(&mut arena, 6);
     let body = variable(&mut arena, 4);
     let scrutinee = variable(&mut arena, 0);
-    let other_scrutinee = box_elim(&mut arena, motive, body, scrutinee);
+    let other_scrutinee = box_eliminate(&mut arena, motive, body, scrutinee);
     assert!(matches!(
         conv!(&mut arena => &context => left => other_scrutinee => shared => &mut budget),
         Err(CoreError::TypeMismatch { .. })
@@ -561,7 +561,7 @@ fn stuck_unbox_eliminations_compare_componentwise() {
     let motive = variable(&mut arena, 5);
     let body = variable(&mut arena, 2);
     let scrutinee = variable(&mut arena, 1);
-    let other_motive = box_elim(&mut arena, motive, body, scrutinee);
+    let other_motive = box_eliminate(&mut arena, motive, body, scrutinee);
     assert!(matches!(
         conv!(&mut arena => &context => left => other_motive => shared => &mut budget),
         Err(CoreError::TypeMismatch { .. })

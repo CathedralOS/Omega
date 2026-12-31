@@ -1990,8 +1990,15 @@ machine prove_pos_lt_to_int_lt(
     let two_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1);
     let two_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda);
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, two_lambda_for_argument, two_zero_reflexivity, two_one, innermost_variable);
-    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        two_lambda_for_argument,
+        two_zero_reflexivity,
+        two_one,
+        innermost_variable
+    );
+    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_eliminate);
     let three_way_comparison_equality_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -2212,8 +2219,15 @@ machine prove_pos_le_to_int_le(
     let two_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1);
     let two_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda);
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, two_lambda_for_argument, two_zero_reflexivity, two_one, innermost_variable);
-    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        two_lambda_for_argument,
+        two_zero_reflexivity,
+        two_one,
+        innermost_variable
+    );
+    let two_equality_lambda_for_identity_elimination: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero, id_eliminate);
     let three_way_comparison_equality_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -3679,8 +3693,15 @@ machine prove_pos_div_rem_unique(
     let two_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1);
     let two_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda);
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, two_lambda_for_argument, two_zero_reflexivity, two_one, variable_at_depth_1);
-    let two_identity_for_two_one_lambda_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_one, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        two_lambda_for_argument,
+        two_zero_reflexivity,
+        two_one,
+        variable_at_depth_1
+    );
+    let two_identity_for_two_one_lambda_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_one, id_eliminate);
     let two_equality_lambda_for_two_identity_for_two_one: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,
@@ -4878,8 +4899,15 @@ machine prove_pos_isqrt_rem_unique(
     let two_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_zero_2, two_case_analysis_on_depth_1);
     let two_lambda_for_argument: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_type, two_equality_lambda);
     let two_zero_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, two_type, two_zero);
-    let id_elim: u32 = |integer_core_and_order|::term_id_elim(arena, terms, two_lambda_for_argument, two_zero_reflexivity, two_one, variable_at_depth_1);
-    let two_identity_for_two_one_lambda_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_one, id_elim);
+    let id_eliminate: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        two_lambda_for_argument,
+        two_zero_reflexivity,
+        two_one,
+        variable_at_depth_1
+    );
+    let two_identity_for_two_one_lambda_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, two_identity_for_two_one, id_eliminate);
     let two_equality_lambda_for_two_identity_for_two_one: u32 = |integer_core_and_order|::term_lambda(
         arena,
         terms,

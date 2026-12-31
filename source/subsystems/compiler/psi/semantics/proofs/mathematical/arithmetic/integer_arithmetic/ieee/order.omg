@@ -605,7 +605,7 @@ machine nonzero_identity(
     let bot: u32 = |integer_core_and_order|::term_apply(state, terms, context.v1, qz);
     let ieee_negative_zero: u32 = |integer_core_and_order|::term_constant_zero(state, terms, context.ops.ieee_neg_zero);
     let nzero_goal: u32 = |integer_core_and_order|::term_id(state, terms, context.meaning, ieee_negative_zero, target);
-    let contradiction: u32 = |integer_core_and_order|::term_empty_elim(state, terms, nzero_goal, bot);
+    let contradiction: u32 = |integer_core_and_order|::term_empty_eliminate(state, terms, nzero_goal, bot);
     let negative: u32 = |integer_core_and_order|::term_lambda3(state, terms, context.signed, nz, zero_eq, contradiction);
 
     let finite: u32 = finite_identity(state, terms, context, nz);
@@ -646,7 +646,7 @@ machine finite_identity(
     let motive: u32 = |integer_core_and_order|::term_lambda2(state, terms, context.signed, aw, position);
     let start: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, context.v3);
     let base: u32 = |integer_core_and_order|::term_refl(state, terms, context.meaning, start);
-    let proof: u32 = |integer_core_and_order|::term_id_elim(state, terms, motive, base, context.v2, eq);
+    let proof: u32 = |integer_core_and_order|::term_id_eliminate(state, terms, motive, base, context.v2, eq);
     let cases: u32 = |integer_core_and_order|::term_lambda3(state, terms, context.signed, nz, handle, proof);
     |integer_core_and_order|::term_lambda(state, terms, context.signed, cases)
 }

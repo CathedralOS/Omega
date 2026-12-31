@@ -18,8 +18,8 @@ public const STATEMENT_ENSURES: u8 = 3u8;
 // Pointwise wrapper stack frame kinds (`pointwise.rs::pointwise`).
 const WRAP_BOX_INTRO: u8 = 0u8;
 const WRAP_SQUASH_INTRO: u8 = 1u8;
-const WRAP_SQUASH_ELIM: u8 = 2u8;
-const WRAP_BOX_ELIM: u8 = 3u8;
+const WRAP_SQUASH_ELIMINATE: u8 = 2u8;
+const WRAP_BOX_ELIMINATE: u8 = 3u8;
 const WRAP_LAMBDA: u8 = 4u8;
 
 public data TermTypeBinding [copy] {
@@ -565,7 +565,7 @@ machine make_strict_elim_wrapper(
                 secondary_handle: goal_whnf_handle,
                 tertiary_handle: |arena|::NO_TERM,
                 scrutinee_handle: scrutinee_handle,
-                wrapper_kind: WRAP_SQUASH_ELIM
+                wrapper_kind: WRAP_SQUASH_ELIMINATE
             },
         false ->
             PointwiseWrapper {
@@ -573,7 +573,7 @@ machine make_strict_elim_wrapper(
                 secondary_handle: strict_match.found_type_handle,
                 tertiary_handle: lifted_goal_handle,
                 scrutinee_handle: scrutinee_handle,
-                wrapper_kind: WRAP_BOX_ELIM
+                wrapper_kind: WRAP_BOX_ELIMINATE
             }
     }
 }
@@ -606,7 +606,7 @@ machine apply_pointwise_wrapper_box_elim(
                     |arena|::arena_push_node(
                         nodes,
                         motive_term.next_length,
-                        |arena|::make_ternary_node(|arena|::TERM_BOX_ELIM, motive_term.handle, function_term.handle, wrapper.scrutinee_handle)
+                        |arena|::make_ternary_node(|arena|::TERM_BOX_ELIMINATE, motive_term.handle, function_term.handle, wrapper.scrutinee_handle)
                     )
             }
         }
@@ -639,7 +639,7 @@ machine apply_pointwise_wrapper(
                     |arena|::arena_push_node(
                         nodes,
                         function_term.next_length,
-                        |arena|::make_ternary_node(|arena|::TERM_SQUASH_ELIM, wrapper.secondary_handle, function_term.handle, wrapper.scrutinee_handle)
+                        |arena|::make_ternary_node(|arena|::TERM_SQUASH_ELIMINATE, wrapper.secondary_handle, function_term.handle, wrapper.scrutinee_handle)
                     )
             }
         },

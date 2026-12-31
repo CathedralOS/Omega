@@ -1052,7 +1052,7 @@ public machine canonicalize_ac_operands_with_scratch(
 }
 
 // ============================================================================
-// `IdElim` proof emission and algebraic rearrangement step constructors
+// `IdEliminate` proof emission and algebraic rearrangement step constructors
 // (`associativity`, `commutativity`, `next_rearrangement`, `path_to`,
 // `exchange`, `paired`) (Rust `proofs/equality/{equality,rearrangement}.rs`).
 // ============================================================================
@@ -1060,14 +1060,14 @@ public machine canonicalize_ac_operands_with_scratch(
 public const EQ_STEP_REFL: u8 = 0u8;
 public const EQ_STEP_SYMMETRY: u8 = 1u8;
 public const EQ_STEP_TRANSITIVITY: u8 = 2u8;
-public const EQ_STEP_ID_ELIM: u8 = 3u8;
+public const EQ_STEP_ID_ELIMINATE: u8 = 3u8;
 public const EQ_STEP_ASSOCIATE_LEFT: u8 = 4u8;
 public const EQ_STEP_ASSOCIATE_RIGHT: u8 = 5u8;
 public const EQ_STEP_COMMUTE: u8 = 6u8;
 public const EQ_STEP_EXCHANGE: u8 = 7u8;
 public const EQ_STEP_PAIRED: u8 = 8u8;
 
-public data IdElimRecord [copy] {
+public data IdEliminateRecord [copy] {
     ok: bool8;
     step_kind: u8;
     motive_term: u64;
@@ -1107,9 +1107,9 @@ public data PairedEqualityResult [copy] {
     second_right: u64;
 }
 
-// Mirrors Rust `equality.rs::Equality::eliminate`: emits an `IdElim` step substituting
+// Mirrors Rust `equality.rs::Equality::eliminate`: emits an `IdEliminate` step substituting
 // `lhs_term` -> `rhs_term` inside `motive_term` via equality proof `eq_proof_id`.
-public machine emit_id_elim(
+public machine emit_id_eliminate(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
     motive_term: u64,
@@ -1118,15 +1118,15 @@ public machine emit_id_elim(
     lhs_term: u64,
     rhs_term: u64,
     result_term: u64
-) -> IdElimRecord
+) -> IdEliminateRecord
     requires node_count <= nodes.length
 {
     let valid: bool8 = motive_term < node_count && lhs_term < node_count && rhs_term < node_count && result_term < node_count;
     transition valid {
         true ->
-            IdElimRecord {
+            IdEliminateRecord {
                 ok: true,
-                step_kind: EQ_STEP_ID_ELIM,
+                step_kind: EQ_STEP_ID_ELIMINATE,
                 motive_term: motive_term,
                 base_proof_id: base_proof_id,
                 eq_proof_id: eq_proof_id,
@@ -1135,9 +1135,9 @@ public machine emit_id_elim(
                 result_term: result_term
             },
         false ->
-            IdElimRecord {
+            IdEliminateRecord {
                 ok: false,
-                step_kind: EQ_STEP_ID_ELIM,
+                step_kind: EQ_STEP_ID_ELIMINATE,
                 motive_term: |abstraction|::NO_TERM,
                 base_proof_id: 0u64,
                 eq_proof_id: 0u64,
@@ -1148,20 +1148,20 @@ public machine emit_id_elim(
     }
 }
 
-// Mirrors Rust `equality.rs::Equality::reversed`: reverses an equality via `IdElim` symmetry.
+// Mirrors Rust `equality.rs::Equality::reversed`: reverses an equality via `IdEliminate` symmetry.
 public machine emit_equality_reversed(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
     eq_proof_id: u64,
     lhs_term: u64,
     rhs_term: u64
-) -> IdElimRecord
+) -> IdEliminateRecord
     requires node_count <= nodes.length
 {
     let valid: bool8 = lhs_term < node_count && rhs_term < node_count;
     transition valid {
         true ->
-            IdElimRecord {
+            IdEliminateRecord {
                 ok: true,
                 step_kind: EQ_STEP_SYMMETRY,
                 motive_term: lhs_term,
@@ -1172,7 +1172,7 @@ public machine emit_equality_reversed(
                 result_term: rhs_term
             },
         false ->
-            IdElimRecord {
+            IdEliminateRecord {
                 ok: false,
                 step_kind: EQ_STEP_SYMMETRY,
                 motive_term: |abstraction|::NO_TERM,

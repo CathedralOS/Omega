@@ -501,7 +501,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     assert_eq!(closure_len(&denoted_sym), 2);
 
-    // Non-canonicalized Boolean equality symmetry becomes IdElim.
+    // Non-canonicalized Boolean equality symmetry becomes IdEliminate.
     let bool_context = slot_bool_context(&[0, 1]);
     let (eq_b01, eq_b10) = (
         prop_eq(slot_bool(0), slot_bool(1)),
@@ -521,7 +521,7 @@ fn equality_symmetry_transitivity_order_substitution_and_semantic_axioms() {
     );
     assert!(matches!(
         denoted_bsym.arena.get(denoted_bsym.proof_evidence.term),
-        Term::IdElim { .. }
+        Term::IdEliminate { .. }
     ));
 
     let denoted_trans = verify_and_forge(
@@ -2275,7 +2275,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         );
     }
 
-    // Content conservation transitivity (IdElim), reflexivity (Refl), & rejection.
+    // Content conservation transitivity (IdEliminate), reflexivity (Refl), & rejection.
     let root = PlaceId::new(1).unwrap();
     let content_ctx = PropositionContext::from_value_types_and_places(
         [],
@@ -2326,7 +2326,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
         assert_eq!(denoted.proof_evidence.signature.len(), signature_len);
         assert!(matches!(
             denoted.arena.get(denoted.proof_evidence.term),
-            Term::IdElim { .. }
+            Term::IdEliminate { .. }
         ));
     }
     let cc_aa = conservation("a", "a");
@@ -3582,7 +3582,7 @@ fn repeated_equality_schema_is_closed_and_rejects_body_and_argument_forgery() {
             });
             let inner = arena.insert_lambda(domain, result);
             let motive = arena.insert_lambda(integer, inner);
-            arena.insert(Term::IdElim {
+            arena.insert(Term::IdEliminate {
                 motive,
                 base,
                 endpoint,

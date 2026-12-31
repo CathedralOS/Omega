@@ -66,12 +66,12 @@ pub(super) fn emit_clamp_laws(
                 let disc_negsucc = (lam [_m: nat_type] box_empty);
                 let id_motive = (lam [w: int_type, _p: (id int_type, (call core.int_nonneg, (fst (var h))), (var w))]
                     (apply irec1, disc_motive, disc_nonneg, disc_negsucc, (var w)));
-                let boxed_absurd = (id_elim id_motive, (two_zero), nk,
+                let boxed_absurd = (id_eliminate id_motive, (two_zero), nk,
                     (trans int_type, nd, z_plus_nd, nk, (sym int_type, z_plus_nd, nd, (call order_laws.int_add_zero_left, nd)),
                         (snd (var h))));
-                (box_elim (lam [_bx: box_empty] (id int_type, int_zero_term, (call core.int_negsucc, (var k)))),
+                (box_eliminate (lam [_bx: box_empty] (id int_type, int_zero_term, (call core.int_negsucc, (var k)))),
                     (lam [e: (empty)]
-                        (empty_elim (id int_type, int_zero_term, (call core.int_negsucc, (var k))), (var e))),
+                        (empty_eliminate (id int_type, int_zero_term, (call core.int_negsucc, (var k))), (var e))),
                     boxed_absurd)
             });
             (lam [x: int_type] (apply irec0, motive, nonneg, negsucc, (var x)))

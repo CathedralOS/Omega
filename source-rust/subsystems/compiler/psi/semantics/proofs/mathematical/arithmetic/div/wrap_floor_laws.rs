@@ -44,7 +44,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 ]
                     (id int_type, (call core.int_mul, (call core.int_add, (decl core.int_zero), (decl core.int_one)), (var mv)),
                         (call core.int_mul, (var w), (var mv))));
-                (id_elim motive, (refl int_type, z1m), one, z1_eq_1)
+                (id_eliminate motive, (refl int_type, z1m), one, z1_eq_1)
             };
             let mv_eq_z1m = (sym int_type, z1m, (var mv),
                 (trans int_type, z1m, (call core.int_mul, one, (var mv)), (var mv), z1m_eq_1m,
@@ -62,7 +62,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                         (call core.int_add, (call core.int_mul, (call div_ops.int_quot, (var x), (var mv)), (var mv)), remainder_term),
                         (call core.int_add, (call core.int_mul, (var w), (var mv)), remainder_term))
                 });
-                (id_elim motive, (refl int_type, qm_plus_r), int_zero_term,
+                (id_eliminate motive, (refl int_type, qm_plus_r), int_zero_term,
                     (call order_laws.int_le_antisym, quotient, int_zero_term, q_le_z, z_le_q))
             };
             let zmr_eq_zr = {
@@ -74,7 +74,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                     (id int_type, (call core.int_add, (call core.int_mul, (decl core.int_zero), (var mv)), remainder_term),
                         (call core.int_add, (var w), remainder_term))
                 });
-                (id_elim motive, (refl int_type, zm_plus_r), int_zero_term, zm_eq_z)
+                (id_eliminate motive, (refl int_type, zm_plus_r), int_zero_term, zm_eq_z)
             };
             let r_eq_qmr = (sym int_type, qm_plus_r, remainder_term,
                 (trans_chain int_type, qm_plus_r, [zm_plus_r, qmr_eq_zmr],
@@ -109,7 +109,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 let disc_negsucc = (lam [_m: nat_type] box_empty);
                 let id_motive = (lam [w: int_type, _p: (id int_type, (call core.int_nonneg, (fst (var h))), (var w))]
                     (apply irec1, disc_motive, disc_nonneg, disc_negsucc, (var w)));
-                let boxed_absurd = (id_elim id_motive, (two_zero), nk,
+                let boxed_absurd = (id_eliminate id_motive, (two_zero), nk,
                     (trans int_type, nd, z_plus_nd, nk, (sym int_type, z_plus_nd, nd, (call order_laws.int_add_zero_left, nd)),
                         (snd (var h))));
                 let box_motive = (lam [_bx: box_empty] {
@@ -118,9 +118,9 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 });
                 let box_body = (lam [e: (empty)] {
                     let nk = (call core.int_negsucc, (var k));
-                    (empty_elim (id int_type, (call div_ops.int_euc_mod_adjust, nk, (var mv)), nk), (var e))
+                    (empty_eliminate (id int_type, (call div_ops.int_euc_mod_adjust, nk, (var mv)), nk), (var e))
                 });
-                (box_elim box_motive, box_body, boxed_absurd)
+                (box_eliminate box_motive, box_body, boxed_absurd)
             });
             (apply irec0, motive, nonneg, negsucc, (var r))
         }
@@ -163,7 +163,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                     (id int_type,
                         (call core.int_add, (var x), (call core.int_add, (decl core.int_one), (call core.int_neg, (var lo)))),
                         (call core.int_add, (var x), (var w))));
-                (id_elim motive, (refl int_type, lhs1), (call core.int_add, neg_lo, one),
+                (id_eliminate motive, (refl int_type, lhs1), (call core.int_add, neg_lo, one),
                     (call order_laws.int_add_comm, one, neg_lo))
             };
             let mlo = (call core.int_add, (var mv), (var lo));
@@ -172,7 +172,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 let motive = (lam [w: int_type, _p: (id int_type, (call core.int_add, (var lo), (var mv)), (var w))]
                     (id int_type, (call core.int_sub, (call core.int_add, (var lo), (var mv)), (var lo)),
                         (call core.int_sub, (var w), (var lo))));
-                (id_elim motive, (refl int_type, rhs0), mlo, (call order_laws.int_add_comm, (var lo), (var mv)))
+                (id_eliminate motive, (refl int_type, rhs0), mlo, (call order_laws.int_add_comm, (var lo), (var mv)))
             };
             let r23 = {
                 let motive = (lam [
@@ -181,7 +181,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                 ]
                     (id int_type, (call core.int_add, (var mv), (call core.int_add, (var lo), (call core.int_neg, (var lo)))),
                         (call core.int_add, (var mv), (var w))));
-                (id_elim motive, (refl int_type, rhs2), int_zero_term, (call order_laws.int_add_neg_right, (var lo)))
+                (id_eliminate motive, (refl int_type, rhs2), int_zero_term, (call order_laws.int_add_neg_right, (var lo)))
             };
             let step_l = (call order_laws.int_le_subst_left, lhs0, lhs3, rhs0,
                 (trans_chain int_type, lhs0, [lhs1, (call order_laws.int_add_assoc, (var x), one, neg_lo)], [lhs2, l12],
@@ -203,7 +203,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                         (call div_ops.int_euc_mod_adjust, (call div_ops.int_rem, (call core.int_sub, (var x), (var lo)), (var mv)),
                             (var mv)),
                         (call div_ops.int_euc_mod_adjust, (var w), (var mv))));
-                (id_elim motive, (refl int_type, adj_rem), xm,
+                (id_eliminate motive, (refl int_type, adj_rem), xm,
                     (call int_rem_small, xm, (var mv), z_le_xm, (call order_laws.int_add_one_le_to_lt, xm, (var mv), xm1_le_mv)))
             };
             let w_term = (call core.int_add, (var lo), adj_rem);
@@ -220,7 +220,7 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
                             (var mv)));
                     (id int_type, start_term, (call core.int_add, (var lo), (var w)))
                 });
-                (id_elim motive, (refl int_type, w_term), xm,
+                (id_eliminate motive, (refl int_type, w_term), xm,
                     (trans int_type, adj_rem, (call div_ops.int_euc_mod_adjust, xm, (var mv)), xm, adj_congr,
                         (call int_euc_mod_adjust_of_nonneg, xm, (var mv), z_le_xm)))
             };
@@ -455,7 +455,7 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                                                 let x_lt_fd1_d = kernel_term!(builder, (call int_floor_div_lt_succ_mul, value_term, mv, hd));
                                                 let absurd_lt = kernel_term!(builder, (call order_laws.int_lt_le_trans, value_term, fd1_d, value_term, x_lt_fd1_d, fd1_d_le_x));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, value_term, absurd_lt));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, step_nat, fd), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, step_nat, fd), absurd))
                                             },
                                         ))
             })
@@ -508,7 +508,7 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
                                                 let k1_d_le_x = kernel_term!(builder, (call order_laws.int_le_trans, k1_d, fd_d, value_term, k1_d_le_fd_d, fd_d_le_x));
                                                 let absurd_lt = kernel_term!(builder, (call order_laws.int_lt_le_trans, value_term, k1_d, value_term, h_lt, k1_d_le_x));
                                                 let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, value_term, absurd_lt));
-                                                kernel_term!(builder, (empty_elim (call core.int_le, fd, step_nat), absurd))
+                                                kernel_term!(builder, (empty_eliminate (call core.int_le, fd, step_nat), absurd))
                                             },
                                         ))
             })

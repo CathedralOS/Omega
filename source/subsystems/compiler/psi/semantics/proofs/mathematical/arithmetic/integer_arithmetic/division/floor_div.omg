@@ -1506,7 +1506,12 @@ machine prove_int_floor_div_lower(
         variable_at_depth_4,
         integer_floor_division_at_depths_6_5
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_4, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_4,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,
@@ -1769,7 +1774,12 @@ machine prove_int_floor_div_upper(
         integer_floor_division_at_depths_6_5,
         variable_at_depth_4
     );
-    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_elim(arena, terms, integer_less_or_equal_at_depth_4, absurd);
+    let empty_elimination_into_integer_less_or_equal: u32 = |integer_core_and_order|::term_empty_eliminate(
+        arena,
+        terms,
+        integer_less_or_equal_at_depth_4,
+        absurd
+    );
     let by_order: u32 = |cases|::int_le_or_lt_elim(
         arena,
         terms,

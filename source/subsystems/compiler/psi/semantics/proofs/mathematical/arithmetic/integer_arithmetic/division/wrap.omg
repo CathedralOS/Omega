@@ -235,7 +235,7 @@ machine prove_int_rem_small(
     );
     let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda);
     let integer_product_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, integer_product_at_depth_2_step_2);
-    let z1m_eq_1m: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive, integer_product_reflexivity, one, z1_eq_1);
+    let z1m_eq_1m: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive, integer_product_reflexivity, one, z1_eq_1);
     let one_m_eq_mv: u32 = |integer_core_and_order|::term_apply1(arena, terms, multiplication_laws.int_mul_one_left, variable_at_depth_2);
     let z1m_eq_mv: u32 = |integer_core_and_order|::proof_trans(
         arena,
@@ -407,7 +407,7 @@ machine prove_int_rem_small(
     );
     let motive_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_2);
     let integer_sum_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, qm_plus_r);
-    let qmr_eq_zmr: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive_2, integer_sum_reflexivity, integer_zero, q_eq_z);
+    let qmr_eq_zmr: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive_2, integer_sum_reflexivity, integer_zero, q_eq_z);
     let integer_product_of_integer_zero_and_depth_3: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_mul, integer_zero, variable_at_depth_3);
     let integer_identity_for_integer_product_2: u32 = |integer_core_and_order|::term_id(
         arena,
@@ -440,7 +440,7 @@ machine prove_int_rem_small(
     );
     let motive_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_3);
     let integer_sum_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, zm_plus_r);
-    let zmr_eq_zr: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive_3, integer_sum_reflexivity_2, integer_zero, zm_eq_z);
+    let zmr_eq_zr: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive_3, integer_sum_reflexivity_2, integer_zero, zm_eq_z);
     let zr_eq_r: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_zero_left, integer_remainder_at_depths_3_2);
     let qmr_eq_zr: u32 = |integer_core_and_order|::proof_trans(arena, terms, memo, work, integer_type, qm_plus_r, zm_plus_r, z_plus_r, qmr_eq_zmr, zmr_eq_zr);
     let qmr_eq_r: u32 = |integer_core_and_order|::proof_trans(
@@ -628,7 +628,7 @@ machine prove_int_euc_mod_adjust_of_nonneg(
     );
     let id_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_for_integer_recursor);
     let two_zero: u32 = |integer_core_and_order|::term_two_zero(arena, terms);
-    let boxed_absurd: u32 = |integer_core_and_order|::term_id_elim(arena, terms, id_motive, two_zero, negative_successor_at_depth_1, nd_eq_nk);
+    let boxed_absurd: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, id_motive, two_zero, negative_successor_at_depth_1, nd_eq_nk);
     let variable_at_depth_2: u32 = |integer_core_and_order|::term_variable(arena, terms, 2);
     let negative_successor_at_depth_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, variable_at_depth_2);
     let variable_at_depth_3: u32 = |integer_core_and_order|::term_variable(arena, terms, 3);
@@ -647,15 +647,15 @@ machine prove_int_euc_mod_adjust_of_nonneg(
         negative_successor_at_depth_2
     );
     let box_motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, box_empty, integer_identity_for_integer_euclidean_modulo_adjust_3);
-    let empty_elimination: u32 = |integer_core_and_order|::term_empty_elim(
+    let empty_elimination: u32 = |integer_core_and_order|::term_empty_eliminate(
         arena,
         terms,
         integer_identity_for_integer_euclidean_modulo_adjust_3,
         innermost_variable
     );
     let box_body: u32 = |integer_core_and_order|::term_lambda(arena, terms, empty_type, empty_elimination);
-    let box_elim: u32 = |integer_core_and_order|::term_box_elim(arena, terms, box_motive, box_body, boxed_absurd);
-    let integer_less_or_equal_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_or_equal_of_integer_zero_2, box_elim);
+    let box_eliminate: u32 = |integer_core_and_order|::term_box_eliminate(arena, terms, box_motive, box_body, boxed_absurd);
+    let integer_less_or_equal_lambda_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_less_or_equal_of_integer_zero_2, box_eliminate);
     let natural_lambda_for_integer_less_or_equal_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, integer_less_or_equal_lambda_2);
     let integer_recursor_at_depth_1_step_2: u32 = |integer_core_and_order|::term_apply_four(
         arena,
@@ -879,7 +879,7 @@ machine prove_int_wrap_range_id(
     let integer_equality_lambda: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_identity_for_integer_sum, integer_identity_for_integer_sum_2);
     let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda);
     let integer_sum_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, integer_sum_at_depth_2_step_2);
-    let identity_elimination: u32 = |integer_core_and_order|::term_id_elim(
+    let identity_elimination: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         motive,
@@ -982,7 +982,7 @@ machine prove_int_wrap_range_id(
         integer_type,
         integer_difference_of_integer_sum_at_depths_4_3_and_depth_4
     );
-    let identity_elimination_2: u32 = |integer_core_and_order|::term_id_elim(
+    let identity_elimination_2: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         motive_2,
@@ -1030,7 +1030,7 @@ machine prove_int_wrap_range_id(
     );
     let motive_3: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_3);
     let integer_sum_reflexivity_2: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, integer_sum_of_depth_3_and_integer_sum_at_depth_4);
-    let identity_elimination_3: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive_3, integer_sum_reflexivity_2, integer_zero, lo_nlo_eq0);
+    let identity_elimination_3: u32 = |integer_core_and_order|::term_id_eliminate(arena, terms, motive_3, integer_sum_reflexivity_2, integer_zero, lo_nlo_eq0);
     let integer_add_zero_right_at_depth_3: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_zero_right, variable_at_depth_3);
     let integer_transitivity: u32 = |integer_core_and_order|::proof_trans(
         arena,
@@ -1220,7 +1220,7 @@ machine prove_int_wrap_range_id(
     );
     let motive_4: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_4);
     let integer_euclidean_modulo_adjust_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, adj_rem);
-    let adj_congr: u32 = |integer_core_and_order|::term_id_elim(
+    let adj_congr: u32 = |integer_core_and_order|::term_id_eliminate(
         arena,
         terms,
         motive_4,
@@ -1294,7 +1294,14 @@ machine prove_int_wrap_range_id(
     );
     let motive_5: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_lambda_5);
     let integer_sum_reflexivity_3: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, w_term);
-    let w_eq_loxm: u32 = |integer_core_and_order|::term_id_elim(arena, terms, motive_5, integer_sum_reflexivity_3, integer_difference_at_depths_2_4, adj_eq_xm);
+    let w_eq_loxm: u32 = |integer_core_and_order|::term_id_eliminate(
+        arena,
+        terms,
+        motive_5,
+        integer_sum_reflexivity_3,
+        integer_difference_at_depths_2_4,
+        adj_eq_xm
+    );
     let loxm_eq_xmlo: u32 = |integer_core_and_order|::term_apply2(arena, terms, order.int_add_comm, variable_at_depth_4, integer_difference_at_depths_2_4);
     let xmlo_eq_x: u32 = |integer_core_and_order|::term_apply2(arena, terms, order.int_add_cancel_sub, variable_at_depth_2, variable_at_depth_4);
     let w_eq_xmlo: u32 = |integer_core_and_order|::proof_trans(arena, terms, memo, work, integer_type, w_term, lo_plus_xm, xm_plus_lo, w_eq_loxm, loxm_eq_xmlo);

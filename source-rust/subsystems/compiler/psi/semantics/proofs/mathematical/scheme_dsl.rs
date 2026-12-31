@@ -19,12 +19,12 @@ enum SyntaxNode {
     Snd(Syntax),
     Id(Syntax, Syntax, Syntax),
     Refl(Syntax, Syntax),
-    IdElim(Syntax, Syntax, Syntax, Syntax),
+    IdEliminate(Syntax, Syntax, Syntax, Syntax),
     Squash(Syntax),
     SquashIntro(Syntax, Syntax),
     Boxed(Syntax),
     BoxIntro(Syntax, Syntax),
-    BoxElim(Syntax, Syntax, Syntax),
+    BoxEliminate(Syntax, Syntax, Syntax),
     Scheme {
         declaration: u32,
         levels_start: u32,
@@ -164,12 +164,12 @@ impl SyntaxArena {
                 let value = self.build(arena, scope, *value);
                 arena.insert(Term::Refl { ty, value })
             }
-            SyntaxNode::IdElim(motive, base, endpoint, proof) => {
+            SyntaxNode::IdEliminate(motive, base, endpoint, proof) => {
                 let motive = self.build(arena, scope, *motive);
                 let base = self.build(arena, scope, *base);
                 let endpoint = self.build(arena, scope, *endpoint);
                 let proof = self.build(arena, scope, *proof);
-                arena.insert(Term::IdElim {
+                arena.insert(Term::IdEliminate {
                     motive,
                     base,
                     endpoint,
@@ -194,11 +194,11 @@ impl SyntaxArena {
                 let value = self.build(arena, scope, *value);
                 arena.insert(Term::BoxIntro { ty, value })
             }
-            SyntaxNode::BoxElim(motive, body, scrutinee) => {
+            SyntaxNode::BoxEliminate(motive, body, scrutinee) => {
                 let motive = self.build(arena, scope, *motive);
                 let body = self.build(arena, scope, *body);
                 let scrutinee = self.build(arena, scope, *scrutinee);
-                arena.insert(Term::BoxElim {
+                arena.insert(Term::BoxEliminate {
                     motive,
                     body,
                     scrutinee,
@@ -323,7 +323,7 @@ impl SyntaxArena {
         endpoint: Syntax,
         proof: Syntax,
     ) -> Syntax {
-        self.push(SyntaxNode::IdElim(motive, base, endpoint, proof))
+        self.push(SyntaxNode::IdEliminate(motive, base, endpoint, proof))
     }
 
     pub(crate) fn squash(&mut self, type_term: Syntax) -> Syntax {
@@ -342,8 +342,13 @@ impl SyntaxArena {
         self.push(SyntaxNode::BoxIntro(type_term, value))
     }
 
-    pub(crate) fn box_elim(&mut self, motive: Syntax, body: Syntax, scrutinee: Syntax) -> Syntax {
-        self.push(SyntaxNode::BoxElim(motive, body, scrutinee))
+    pub(crate) fn box_eliminate(
+        &mut self,
+        motive: Syntax,
+        body: Syntax,
+        scrutinee: Syntax,
+    ) -> Syntax {
+        self.push(SyntaxNode::BoxEliminate(motive, body, scrutinee))
     }
 
     pub fn scheme_at(

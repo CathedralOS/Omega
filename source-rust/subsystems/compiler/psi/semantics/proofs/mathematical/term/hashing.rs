@@ -117,7 +117,7 @@ impl Term {
             | Term::BoxIntro { ty, value } => {
                 ty.arena_index() <= limit && value.arena_index() <= limit
             }
-            Term::EmptyElim { ty, scrutinee } => {
+            Term::EmptyEliminate { ty, scrutinee } => {
                 ty.arena_index() <= limit && scrutinee.arena_index() <= limit
             }
             Term::Id { ty, left, right } => {
@@ -125,7 +125,7 @@ impl Term {
                     && left.arena_index() <= limit
                     && right.arena_index() <= limit
             }
-            Term::SquashElim {
+            Term::SquashEliminate {
                 proposition,
                 function,
                 scrutinee,
@@ -134,7 +134,7 @@ impl Term {
                     && function.arena_index() <= limit
                     && scrutinee.arena_index() <= limit
             }
-            Term::BoxElim {
+            Term::BoxEliminate {
                 motive,
                 body,
                 scrutinee,
@@ -154,7 +154,7 @@ impl Term {
                     && one_branch.arena_index() <= limit
                     && scrutinee.arena_index() <= limit
             }
-            Term::IdElim {
+            Term::IdEliminate {
                 motive,
                 base,
                 endpoint,

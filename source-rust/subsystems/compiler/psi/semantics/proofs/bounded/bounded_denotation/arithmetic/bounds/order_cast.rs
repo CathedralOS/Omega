@@ -183,7 +183,7 @@ impl Denotation {
                     self.literal_order(IntegerValue::Unsigned(lv), IntegerValue::Unsigned(rv))?;
                 let cycle_proof = self.ord_trans(true, false, lt, rt, lt, ord, ev)?;
                 let absurd = self.irreflexive(lt, cycle_proof)?;
-                return Ok(Some(self.empty_elim(gty, absurd)));
+                return Ok(Some(self.empty_eliminate(gty, absurd)));
             }
             let step_order =
                 self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(lv - rv))?;
@@ -244,7 +244,7 @@ impl Denotation {
                 )?
             };
         let goal_type = self.denote(goal)?;
-        Ok(Some(self.empty_elim(goal_type, absurd)))
+        Ok(Some(self.empty_eliminate(goal_type, absurd)))
     }
 
     pub(in crate::bounded_denotation) fn subtraction_evidence(
@@ -379,7 +379,7 @@ impl Denotation {
             if cmp_integer_values(sv, bv).is_ge() {
                 let absurd = self.order_contradiction(true, smt, bgt, sv, bv, oev)?;
                 let value_type = self.denote(goal)?;
-                return Ok(Some(self.empty_elim(value_type, absurd)));
+                return Ok(Some(self.empty_eliminate(value_type, absurd)));
             }
             let dec = self.literal_order(lv, hv)?;
             let lb = self.symmetry(int, st, lot, sev);

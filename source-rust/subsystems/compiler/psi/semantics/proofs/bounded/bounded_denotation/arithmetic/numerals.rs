@@ -569,7 +569,7 @@ impl Denotation {
 
     /// Prove `Id Int (int_mul (2^exponent) factor) (int_double^exponent factor)` using checked
     /// `int_mul_one_left` and `int_double_mul_step` over applied `int_double`
-    /// chains, with pointer-equal intermediate types and zero `IdElim` nodes.
+    /// chains, with pointer-equal intermediate types and zero `IdEliminate` nodes.
     pub(in crate::bounded_denotation) fn double_pow_mul_eq_applied(
         &mut self,
         exponent: u64,
@@ -1124,7 +1124,7 @@ impl Denotation {
             let below = self.ord_trans(true, false, zero_term, difference, m2, held, hyp)?;
             let loop_ = self.ord_trans(true, true, zero_term, m2, zero_term, below, m2_z)?;
             let absurd = self.irreflexive(zero_term, loop_)?;
-            self.empty_elim(goal, absurd)
+            self.empty_eliminate(goal, absurd)
         };
         let m1_body = if negative {
             self.le_of_eq(difference, m1, hyp)?
@@ -1134,12 +1134,12 @@ impl Denotation {
             let below = at(self, m1)?;
             let loop_ = self.ord_trans(true, true, zero_term, m1, zero_term, below, m1_z)?;
             let absurd = self.irreflexive(zero_term, loop_)?;
-            self.empty_elim(goal, absurd)
+            self.empty_eliminate(goal, absurd)
         };
         let z_body = {
             let loop_ = at(self, zero_term)?;
             let absurd = self.irreflexive(zero_term, loop_)?;
-            self.empty_elim(goal, absurd)
+            self.empty_eliminate(goal, absurd)
         };
         let one_body = if negative {
             // `1 <= d < 0 < 1`.
@@ -1147,7 +1147,7 @@ impl Denotation {
             let below = self.ord_trans(false, true, one, difference, zero_term, hyp, held)?;
             let loop_ = self.ord_trans(true, true, one, zero_term, one, below, z_one)?;
             let absurd = self.irreflexive(one, loop_)?;
-            self.empty_elim(goal, absurd)
+            self.empty_eliminate(goal, absurd)
         } else {
             hyp
         };

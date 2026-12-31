@@ -547,15 +547,15 @@ pub(crate) fn check_identity_table(
                 | Term::TwoOne
                 | Term::CaseTwo { .. }
                 | Term::Refl { .. }
-                | Term::IdElim { .. }
+                | Term::IdEliminate { .. }
                 | Term::Empty
-                | Term::EmptyElim { .. }
+                | Term::EmptyEliminate { .. }
                 | Term::Squash { .. }
                 | Term::SquashIntro { .. }
-                | Term::SquashElim { .. }
+                | Term::SquashEliminate { .. }
                 | Term::Box { .. }
                 | Term::BoxIntro { .. }
-                | Term::BoxElim { .. }
+                | Term::BoxEliminate { .. }
                 | Term::Constant { .. } => None,
             }
         };

@@ -339,7 +339,8 @@ impl Denotation {
                         let prod_bound =
                             self.binary_terms(BinaryOp::Mul, bound_var, step.literal_term)?;
                         let body = self.id(int, prod_bound, value_term);
-                        let rewritten_eq = self.id_elim(int, step.next, quot_t, eq, bound_eq, body);
+                        let rewritten_eq =
+                            self.id_eliminate(int, step.next, quot_t, eq, bound_eq, body);
                         let product_term = self.integer_numeral(product_value)?;
                         let Some(product_eval_eq) = self.numeral_binary_equation(
                             BinaryOp::Mul,
@@ -556,7 +557,7 @@ impl Denotation {
             bound_ev,
             equality,
         )?;
-        Ok(self.empty_elim(target_ty, empty_proof))
+        Ok(self.empty_eliminate(target_ty, empty_proof))
     }
 
     pub(super) fn disjunct_3(&mut self, disjunct_index: usize, payload: TermHandle) -> TermHandle {
@@ -709,7 +710,7 @@ impl Denotation {
             return Ok(None);
         };
         let zero_body = match zero_outcome {
-            SolveOutcome::Refuted(empty_proof) => self.empty_elim(goal, empty_proof),
+            SolveOutcome::Refuted(empty_proof) => self.empty_eliminate(goal, empty_proof),
             SolveOutcome::Root {
                 equality,
                 quotient: quotient_val,
@@ -740,7 +741,7 @@ impl Denotation {
             return Ok(None);
         };
         let dividend_proof = match neg1_outcome {
-            SolveOutcome::Refuted(empty_proof) => self.empty_elim(dividend_safe, empty_proof),
+            SolveOutcome::Refuted(empty_proof) => self.empty_eliminate(dividend_safe, empty_proof),
             SolveOutcome::Root {
                 equality,
                 quotient: quotient_val,
@@ -803,7 +804,7 @@ impl Denotation {
                             mem,
                             eval_eq,
                         )?;
-                        self.empty_elim(dividend_safe, empty_proof)
+                        self.empty_eliminate(dividend_safe, empty_proof)
                     }
                 }
             }
