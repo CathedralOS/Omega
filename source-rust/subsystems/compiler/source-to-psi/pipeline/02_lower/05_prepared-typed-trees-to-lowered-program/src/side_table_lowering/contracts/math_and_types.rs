@@ -1794,14 +1794,13 @@ fn lower_open_callback_result_relation(
         ClauseCarrier, ClauseIdentity, ClauseOperand, ClauseValue, ProjectedClauseInput,
     };
     let unavailable = |what| Unserved::Contract(what).at_machine(scope.machine_id);
-    if !req_signature.erased.is_empty()
-        || req_signature
-            .borrowed
-            .iter()
-            .any(|borrowed_param| borrowed_param.access.is_exclusive())
+    if req_signature
+        .borrowed
+        .iter()
+        .any(|borrowed_param| borrowed_param.access.is_exclusive())
     {
         return Err(unavailable(
-            "callback result relation over mutable or erased arguments is not supported yet",
+            "callback result relation over mutable borrowed arguments is not supported",
         ));
     }
     let mut expected: Vec<ValueType> = req_signature.parameters.to_vec();
@@ -1822,7 +1821,33 @@ fn lower_open_callback_result_relation(
     for (position, (ty, &actual)) in expected.into_iter().zip(actuals.iter()).enumerate() {
         let index =
             u32::try_from(values.len()).map_err(|_| unavailable("clause term table overflow"))?;
-        if req_signature.borrowed(position).is_some() {
+        let is_erased =
+            position < req_signature.parameters.len() && req_signature.is_erased(position);
+        if is_erased {
+            let ValueType::Scalar(scalar_type, _) = ty else {
+                return Err(unavailable(
+                    "callback result relation over erased structural arguments is not supported yet",
+                ));
+            };
+            let scalar_expr = if req_signature.borrowed(position).is_some()
+                && let ExpressionNode::Borrow(borrow) =
+                    context.syntax.expressions.expression(actual)
+            {
+                if borrow.access != language_core::ReferenceAccess::Shared {
+                    return Err(unavailable(
+                        "callback result relation over mutable or write-only borrow is not supported",
+                    ));
+                }
+                borrow.target
+            } else {
+                actual
+            };
+            let (term, _) = lower_scalar_term(context, scope, scalar_expr, Some(scalar_type))?;
+            values.push(ClauseValue {
+                carrier: ClauseCarrier::Scalar(scalar_type),
+                operand: ClauseOperand::Scalar(term),
+            });
+        } else if req_signature.borrowed(position).is_some() {
             let (root, path, _) = resolve_open_borrowed_clause_projection(context, scope, actual)?;
             let record = callback_subject_record_type(
                 context,
@@ -1982,6 +2007,29 @@ pub(super) fn try_lower_callback_contract_call(
         .syntax
         .items
         .state_parameters(first_state.parameters);
+    if want_ensures
+        && formal_parameters.iter().any(|&param_handle| {
+            let param = context.syntax.items.state_parameter(param_handle);
+            let syntax_exclusive = matches!(
+                context
+                    .syntax
+                    .type_references
+                    .type_reference(param.type_reference),
+                syntax_trees::types::TypeReferenceNode::Reference { access, .. }
+                    if access.is_exclusive()
+            );
+            let typed_exclusive = context
+                .type_reference_type(param.type_reference)
+                .and_then(|ty| context.reference_access(ty))
+                .is_some_and(|access| access.is_exclusive());
+            syntax_exclusive || typed_exclusive
+        })
+    {
+        return Err(Unserved::Contract(
+            "callback result relation over mutable borrowed arguments is not supported",
+        )
+        .at_machine(scope.machine_id));
+    }
     let call_arguments = context
         .syntax
         .expressions
