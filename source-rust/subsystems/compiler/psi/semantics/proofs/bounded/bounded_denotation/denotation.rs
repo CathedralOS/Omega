@@ -61,11 +61,45 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
     }
 
     #[inline]
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
     pub(super) fn get(&self, key: &K) -> Option<&V> {
         if self.entries.is_empty() {
             return None;
         }
         self.get_with_hash(Self::hash_key(key), key)
+    }
+
+    #[inline]
+    pub(super) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let hash = Self::hash_key(key);
+        if self.buckets.is_empty() {
+            for (entry_hash, existing, value) in &mut self.entries {
+                if *entry_hash == hash && existing == key {
+                    return Some(value);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let bucket = self.buckets[slot];
+            if bucket == 0 {
+                return None;
+            }
+            let entry_index = (bucket - 1) as usize;
+            if self.entries[entry_index].0 == hash && &self.entries[entry_index].1 == key {
+                return Some(&mut self.entries[entry_index].2);
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     #[inline]
@@ -547,17 +581,59 @@ pub(super) struct Denotation {
     pub(super) transport_replacements: equality::transport::ReplacementTable,
     pub(super) no_inhabitant: equality::transport::DenseIndexSet, // Handles proved uninhabited at `no_inhabitant_version`.
     pub(super) no_inhabitant_version: u64, // `u64::MAX` when `no_inhabitant` was just reset; otherwise matches `transport_no_redex_version()`.
+    pub(super) worker_schemas: Option<Box<schema_cache::WorkerSchemaCache>>, // Present only on thread-pooled receipt-only verifiers (`T_S`).
+}
+
+enum DeclarationBase {
+    Static(&'static [Declaration]),
+    Shared(std::rc::Rc<[Declaration]>),
+}
+
+impl Default for DeclarationBase {
+    fn default() -> Self {
+        Self::Static(&[])
+    }
+}
+
+impl DeclarationBase {
+    #[inline]
+    fn as_slice(&self) -> &[Declaration] {
+        match self {
+            Self::Static(slice) => slice,
+            Self::Shared(slice) => slice,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> Option<&Declaration> {
+        self.as_slice().get(index)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct DeclarationTable {
-    base: &'static [Declaration],
+    base: DeclarationBase,
     local: Vec<Declaration>,
     materialized: bool,
 }
 impl DeclarationTable {
     fn reset_to_prefix(&mut self, base: &'static [Declaration]) {
-        self.base = base;
+        self.base = DeclarationBase::Static(base);
+        self.local.clear();
+        self.materialized = false;
+    }
+    fn reset_to_shared_prefix(&mut self, base: std::rc::Rc<[Declaration]>) {
+        self.base = DeclarationBase::Shared(base);
         self.local.clear();
         self.materialized = false;
     }
@@ -590,8 +666,9 @@ impl DeclarationTable {
     }
     pub(super) fn materialize_mut(&mut self) -> &mut Vec<Declaration> {
         if !self.materialized && !self.base.is_empty() {
-            self.local.extend_from_slice(self.base);
-            self.local.rotate_right(self.base.len());
+            let base_slice = self.base.as_slice();
+            self.local.extend_from_slice(base_slice);
+            self.local.rotate_right(base_slice.len());
             self.materialized = true;
         }
         &mut self.local
@@ -635,6 +712,12 @@ macro_rules! delegate_integer_theory {
 impl Denotation {
     pub(super) fn new() -> Self {
         Self::new_in(TermArena::new(), Vec::new())
+    }
+
+    pub(super) fn new_pooled() -> Self {
+        let mut denotation = Self::new();
+        denotation.worker_schemas = Some(Box::new(schema_cache::WorkerSchemaCache::new()));
+        denotation
     }
 
     pub(super) fn from_checked_integer_prefix(
@@ -687,6 +770,140 @@ impl Denotation {
         self.reset_common(0, mathematical_kernel::arithmetic::IntegerTheory::default());
     }
 
+    /// Resets this pooled verifier denotation to the worker-persistent
+    /// kernel-checked schema prefix (`T_S`) for `tier` when schemas have been
+    /// promoted for that tier, or to the static `CheckedIntegerPrefix` otherwise.
+    pub(super) fn reset_for_pooled_tier(
+        &mut self,
+        tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
+    ) {
+        match tier {
+            Some(tier) => {
+                let active_extended = self.worker_schemas.as_mut().and_then(|cache| {
+                    cache.set_active_tier(Some(tier));
+                    cache.active_extended_prefix(tier)
+                });
+                if let Some((prefix_len, theory, shared_decls)) = active_extended {
+                    if let Some(cache) = self.worker_schemas.as_ref()
+                        && let Some(extended) = cache.extended_prefix(tier)
+                    {
+                        extended.reset_arena(&mut self.arena);
+                    }
+                    self.declarations.reset_to_shared_prefix(shared_decls);
+                    let base_len = u32::try_from(prefix_len).unwrap_or(u32::MAX);
+                    self.reset_common(base_len, theory);
+                } else {
+                    let prefix = mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(tier);
+                    self.reset_for_checked_integer_prefix(prefix);
+                }
+            }
+            None => {
+                if let Some(cache) = self.worker_schemas.as_mut() {
+                    cache.set_active_tier(None);
+                }
+                self.reset_empty();
+            }
+        }
+    }
+
+    /// Verifies `term : expected` against the active pooled prefix (static tier
+    /// prefix or worker-persistent `T_S` extended prefix), then promotes any
+    /// newly repeated canonical schemas discovered during this verification.
+    pub(super) fn verify_delta_with_pooled_tier(
+        &mut self,
+        tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
+        context_bindings: &mut Vec<TermHandle>,
+        term: TermHandle,
+        expected: TermHandle,
+        budget: &mut Budget,
+    ) -> Result<MathematicalJudgmentReceipt, BoundedDenotationError> {
+        let receipt = match tier {
+            Some(tier) => {
+                let has_extended = self
+                    .worker_schemas
+                    .as_ref()
+                    .is_some_and(|cache| cache.extended_prefix(tier).is_some());
+                let (prefix_len, assumption_closure) = if has_extended {
+                    let worker_schemas = self
+                        .worker_schemas
+                        .as_ref()
+                        .expect("extended prefix requires worker_schemas");
+                    let extended = worker_schemas
+                        .extended_prefix(tier)
+                        .expect("checked extended prefix");
+                    let prefix_len = extended.signature_len();
+                    debug_assert!(self.declarations.len() >= prefix_len);
+                    let assumption_closure = extended
+                        .verify_delta_proof_evidence_with_assumption_count(
+                            &mut self.arena,
+                            self.declarations.delta_slice(prefix_len),
+                            0,
+                            context_bindings,
+                            term,
+                            expected,
+                            budget,
+                        )
+                        .map_err(BoundedDenotationError::Kernel)?;
+                    (prefix_len, assumption_closure)
+                } else {
+                    let prefix = mathematical_kernel::arithmetic::CheckedIntegerPrefix::get(tier);
+                    let prefix_len = prefix.signature_len();
+                    debug_assert!(self.declarations.len() >= prefix_len);
+                    let assumption_closure = prefix
+                        .verify_delta_proof_evidence_with_assumption_count(
+                            &mut self.arena,
+                            self.declarations.delta_slice(prefix_len),
+                            0,
+                            context_bindings,
+                            term,
+                            expected,
+                            budget,
+                        )
+                        .map_err(BoundedDenotationError::Kernel)?;
+                    (prefix_len, assumption_closure)
+                };
+                let _ = prefix_len;
+                Ok(MathematicalJudgmentReceipt::from_counts(
+                    self.declarations.len(),
+                    assumption_closure,
+                    context_bindings.len(),
+                    self.arena.len(),
+                ))
+            }
+            None => {
+                let evidence = MathematicalProofEvidence {
+                    signature: std::mem::take(self.declarations.materialize_mut()),
+                    level_arity: 0,
+                    context: std::mem::take(context_bindings),
+                    term,
+                    expected,
+                };
+                let verified =
+                    verify_mathematical_proof_evidence(&mut self.arena, &evidence, budget)
+                        .map_err(BoundedDenotationError::Kernel);
+                let receipt = verified.map(|()| {
+                    let assumption_closure =
+                        proof_evidence_assumption_closure_count(&self.arena, &evidence);
+                    MathematicalJudgmentReceipt::with_assumption_closure(
+                        &self.arena,
+                        &evidence,
+                        assumption_closure,
+                    )
+                });
+                *self.declarations.materialize_mut() = evidence.signature;
+                *context_bindings = evidence.context;
+                receipt
+            }
+        };
+        if receipt.is_ok()
+            && let Some(tier) = tier
+            && let Some(cache) = self.worker_schemas.as_mut()
+        {
+            cache.flush_pending(tier);
+        }
+        receipt
+    }
+
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
         let type_zero = arena.insert_type_zero();
         let two = arena.insert_two();
@@ -721,6 +938,7 @@ impl Denotation {
             transport_replacements: equality::transport::ReplacementTable::default(),
             no_inhabitant,
             no_inhabitant_version: u64::MAX,
+            worker_schemas: None,
         }
     }
 

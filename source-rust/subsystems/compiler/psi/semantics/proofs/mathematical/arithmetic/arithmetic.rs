@@ -1318,6 +1318,114 @@ impl CheckedIntegerPrefix {
         self.signature.len()
     }
 
+    #[inline]
+    pub fn frozen_term_count(&self) -> usize {
+        self.frozen.len() as usize
+    }
+
+    /// Approximate heap footprint of this checked prefix's frozen term arena
+    /// and signature table, used to enforce worker schema-cache byte budgets.
+    #[inline]
+    pub fn estimated_bytes(&self) -> usize {
+        self.frozen.len() as usize * 48 + self.signature.len() * std::mem::size_of::<Declaration>()
+    }
+
+    /// Extends this verified assumption-free prefix with closed, non-assumption
+    /// ordinary definitions (`Declaration::definition(0, ty, body)`) living in
+    /// `arena`, checking every appended declaration strictly through
+    /// `check_signature_extension_delta_with_scratch` and sealing the extended
+    /// arena into an immutable `FrozenTermPrefix`.
+    ///
+    /// Fails closed if `self` is not assumption-free closed, if `arena` does
+    /// not share `self`'s append-only prefix identity, if any declaration is an
+    /// assumption / non-ordinary / universe-polymorphic / out-of-arena handle,
+    /// if the kernel rejects any declaration, or if any frozen constant escapes
+    /// the extended signature.
+    pub fn extend_checked_definitions(
+        &self,
+        mut arena: TermArena,
+        extra_declarations: &[Declaration],
+        budget: &mut crate::Budget,
+    ) -> Result<Self, crate::CoreError> {
+        if !self.assumption_free_closed
+            || self.prefix_id == 0
+            || arena.prefix_id() != self.prefix_id
+            || !arena.is_all_valid_and_interned()
+        {
+            return Err(crate::CoreError::DummyTerm);
+        }
+        if extra_declarations.is_empty() {
+            return Ok(Self {
+                frozen: std::sync::Arc::clone(&self.frozen),
+                prefix_id: self.prefix_id,
+                signature: self.signature.clone(),
+                theory: self.theory,
+                assumption_free_closed: true,
+            });
+        }
+        for declaration in extra_declarations {
+            if !matches!(declaration.kind, crate::DeclarationKind::Ordinary)
+                || declaration.level_arity != 0
+            {
+                return Err(crate::CoreError::DummyTerm);
+            }
+            let Some(body) = declaration.body else {
+                return Err(crate::CoreError::DummyTerm);
+            };
+            arena
+                .try_node(declaration.ty)
+                .ok_or(crate::CoreError::DummyTerm)?;
+            arena.try_node(body).ok_or(crate::CoreError::DummyTerm)?;
+        }
+        let flat_signature = {
+            let mut pooled = crate::typing::VerifyScratch::acquire(&arena);
+            let scratch = pooled.get_mut();
+            let delta_buffer = std::mem::take(&mut scratch.delta_declarations);
+            let delta_signature = self
+                .signature
+                .fork_delta_reusing(delta_buffer, extra_declarations.len());
+            let checked = crate::signature::check_signature_extension_delta_with_scratch(
+                &mut arena,
+                delta_signature,
+                extra_declarations,
+                budget,
+                scratch,
+            )
+            .map_err(|failure| failure.error)?;
+            let roots = extra_declarations
+                .iter()
+                .flat_map(|decl| [decl.ty, decl.body.expect("checked body")]);
+            let assumption_count =
+                crate::signature::declaration_assumption_closure_count_beyond_prefix_delta_with_scratch(
+                    &arena,
+                    extra_declarations,
+                    roots,
+                    self.frozen.len(),
+                    self.signature.len(),
+                    scratch,
+                );
+            if assumption_count != 0 {
+                scratch.delta_declarations = checked.reclaim_delta_declarations();
+                return Err(crate::CoreError::DummyTerm);
+            }
+            let flat = checked.prefix(checked.len());
+            scratch.delta_declarations = checked.reclaim_delta_declarations();
+            flat
+        };
+        let frozen = arena.into_frozen_prefix();
+        if !frozen.all_constants_below(flat_signature.len()) {
+            return Err(crate::CoreError::DummyTerm);
+        }
+        let prefix_id = frozen.prefix_id();
+        Ok(Self {
+            frozen,
+            prefix_id,
+            signature: flat_signature,
+            theory: self.theory,
+            assumption_free_closed: true,
+        })
+    }
+
     /// Instantiates a fresh delta `TermArena` backed by the immutable verified
     /// prefix (O(1) shared base without cloning the prefix's term or intern
     /// tables), along with the prefix declaration list and theory index map.

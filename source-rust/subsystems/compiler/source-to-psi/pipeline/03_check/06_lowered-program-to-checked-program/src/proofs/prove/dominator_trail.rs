@@ -276,6 +276,121 @@ pub(crate) struct DominatorTrailState {
     origins: Vec<Origin>,
 
     pub(crate) batch: TrailBatch,
+    telemetry: TrailTelemetry,
+}
+
+struct TrailTelemetry {
+    enabled: bool,
+    sample_misses: bool,
+    samples_printed: u8,
+    queries_total: u64,
+    queries_proved: u64,
+    queries_missed: u64,
+    miss_by_kind: [u64; 14],
+}
+
+impl Default for TrailTelemetry {
+    fn default() -> Self {
+        Self {
+            enabled: std::env::var_os("OMEGA_SF1F_TELEMETRY").is_some(),
+            sample_misses: std::env::var_os("OMEGA_SF1F_TELEMETRY_SAMPLES").is_some(),
+            samples_printed: 0,
+            queries_total: 0,
+            queries_proved: 0,
+            queries_missed: 0,
+            miss_by_kind: [0; 14],
+        }
+    }
+}
+
+impl TrailTelemetry {
+    const KIND_NAMES: [&'static str; 14] = [
+        "Equal",
+        "LessThan",
+        "LessOrEqual",
+        "MathEqual",
+        "MathLessThan",
+        "MathLessOrEqual",
+        "Conjunction",
+        "Disjunction",
+        "Implication",
+        "Case",
+        "Float",
+        "Atom",
+        "Falsehood",
+        "Other",
+    ];
+
+    fn goal_kind_index(goal: &Proposition) -> usize {
+        match goal {
+            Proposition::Equal(..) => 0,
+            Proposition::LessThan(..) => 1,
+            Proposition::LessOrEqual(..) => 2,
+            Proposition::IntegerMathEqual(..) => 3,
+            Proposition::IntegerMathLessThan(..) => 4,
+            Proposition::IntegerMathLessOrEqual(..) => 5,
+            Proposition::Conjunction(_) => 6,
+            Proposition::Disjunction(_) => 7,
+            Proposition::Implication { .. } => 8,
+            Proposition::StructuralCaseMembership { .. } => 9,
+            Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. } => 10,
+            Proposition::Atom(_) => 11,
+            Proposition::Falsehood => 12,
+            Proposition::Truth
+            | Proposition::CpuSupports(_)
+            | Proposition::ContentConservation(_)
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => 13,
+        }
+    }
+
+    #[inline]
+    fn record_hit(&mut self) {
+        self.queries_total += 1;
+        self.queries_proved += 1;
+    }
+
+    #[inline]
+    fn record_miss(&mut self, goal: &Proposition) {
+        self.queries_total += 1;
+        self.queries_missed += 1;
+        self.miss_by_kind[Self::goal_kind_index(goal)] += 1;
+        if self.sample_misses && self.samples_printed < 24 {
+            self.samples_printed += 1;
+            eprintln!("[sf1f-trail-miss] {goal:?}");
+        }
+    }
+}
+
+impl Drop for TrailTelemetry {
+    fn drop(&mut self) {
+        if self.enabled && self.queries_total > 0 {
+            let mut kinds = String::new();
+            for (index, &count) in self.miss_by_kind.iter().enumerate() {
+                if count > 0 {
+                    if !kinds.is_empty() {
+                        kinds.push(' ');
+                    }
+                    kinds.push_str(Self::KIND_NAMES[index]);
+                    kinds.push('=');
+                    kinds.push_str(&count.to_string());
+                }
+            }
+            eprintln!(
+                "[sf1f-trail] queries={} proved={} missed={} misses=[{}]",
+                self.queries_total, self.queries_proved, self.queries_missed, kinds,
+            );
+        }
+    }
 }
 #[inline(always)]
 pub(super) fn integer_storage_kind(integer: IntegerType) -> Option<(u8, u64, u64)> {
@@ -1192,10 +1307,10 @@ impl DominatorTrailState {
             self.record(&first, &second, source, equal, strict);
             return;
         }
+        self.nonval_eqs.push(source);
         if !equal {
             return;
         }
-        self.nonval_eqs.push(source);
         // Track boolean definitions `b == (x < y)` / `b == (x <= y)` / `b == (x == y)` / `b == !c`.
         if let Some(ScalarTermView::Value(result_id, ScalarType::BooleanBits(_))) =
             arena.scalar_view(left)
@@ -1862,9 +1977,11 @@ impl DominatorTrailState {
                 end: tokens.len(),
                 tier,
             });
+            self.telemetry.record_hit();
         } else {
             tokens.truncate(start);
             derived.truncate(checkpoint);
+            self.telemetry.record_miss(goal);
         }
         self.batch.derived = derived;
         self.batch.tokens = tokens;
@@ -2664,6 +2781,42 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     }
                 }
             }
+            // Rule 1: Pinched-bound equality `x == c` or `c == x` when `low == high == c`.
+            let pinched_lit = if let (Some(slot), Some(bits)) =
+                (self.state.slot(left), scalar_bits(right))
+                && left.scalar_type() == right.scalar_type()
+            {
+                Some((slot, right, bits, true))
+            } else if let (Some(bits), Some(slot)) = (scalar_bits(left), self.state.slot(right))
+                && left.scalar_type() == right.scalar_type()
+            {
+                Some((slot, left, bits, false))
+            } else {
+                None
+            };
+            if let Some((slot, lit_term, bits, slot_is_left)) = pinched_lit {
+                let (low, low_step) = self.state.endpoint(slot, false);
+                let (high, high_step) = self.state.endpoint(slot, true);
+                if low == high && low == bits && self.literal(slot, low).as_ref() == Some(lit_term)
+                {
+                    let mark = (self.tokens.len(), self.derived.len());
+                    let emitted = (|| -> Option<()> {
+                        self.emit(goal.clone(), Rule::IntegerOrderAntisymmetry)?;
+                        if slot_is_left {
+                            self.bound(slot, true, high_step, 0)?;
+                            self.bound(slot, false, low_step, 0)
+                        } else {
+                            self.bound(slot, false, low_step, 0)?;
+                            self.bound(slot, true, high_step, 0)
+                        }
+                    })();
+                    if emitted.is_some() {
+                        return Some(());
+                    }
+                    self.tokens.truncate(mark.0);
+                    self.derived.truncate(mark.1);
+                }
+            }
             for &source in &self.state.nonval_eqs {
                 if let Proposition::Equal(first, second) =
                     self.state.premise(source, self.resolve)?
@@ -2686,6 +2839,9 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                         return self.cite(tail);
                     }
                 }
+            }
+            if self.transport_nonval(goal).is_some() {
+                return Some(());
             }
             return self.primitive(goal, PrimitiveJudgment::ClosedIntegerRelation);
         }
@@ -2779,20 +2935,38 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 }
                 return self.bound(second, false, second_step, 0);
             }
-            let (slot, upper, target) = if let Some(slot) = self.state.slot(left) {
-                (slot, true, scalar_bits(right)?)
-            } else if let Some(slot) = self.state.slot(right) {
-                (slot, false, scalar_bits(left)?)
+            let lit_query = if let (Some(slot), Some(target)) =
+                (self.state.slot(left), scalar_bits(right))
+            {
+                Some((slot, true, target))
+            } else if let (Some(target), Some(slot)) = (scalar_bits(left), self.state.slot(right)) {
+                Some((slot, false, target))
             } else {
-                return self.primitive(goal, PrimitiveJudgment::ClosedIntegerRelation);
+                None
             };
-            self.literal_bound(
-                goal,
-                slot,
-                upper,
-                target,
-                self.state.endpoint(slot, upper).1,
-            )
+            if let Some((slot, upper, target)) = lit_query {
+                let mark = (self.tokens.len(), self.derived.len());
+                if self
+                    .literal_bound(
+                        goal,
+                        slot,
+                        upper,
+                        target,
+                        self.state.endpoint(slot, upper).1,
+                    )
+                    .is_some()
+                {
+                    return Some(());
+                }
+                self.tokens.truncate(mark.0);
+                self.derived.truncate(mark.1);
+            } else if self
+                .primitive(goal, PrimitiveJudgment::ClosedIntegerRelation)
+                .is_some()
+            {
+                return Some(());
+            }
+            self.transport_nonval(goal)
         } else if matches!(
             goal,
             Proposition::IntegerMathEqual(..)
@@ -3310,19 +3484,24 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
         right: &Math,
         depth: u8,
     ) -> Option<()> {
-        let subject = math_value(base)?;
-        let limit = math_value(right)?;
+        let (Some(subject), Some(limit)) = (math_value(base), math_value(right)) else {
+            return self.sub_def_add_bound(goal, base, amount, right, depth);
+        };
         if *amount == numeral(1) {
             self.emit(goal.clone(), Rule::IntegerOrderDiscreteness)?;
             return self.query_conjunction(&order(subject, limit, true), None, depth + 1);
         }
-        let slot = self.state.slot(&subject)?;
+        let Some(slot) = self.state.slot(&subject) else {
+            return self.sub_def_add_bound(goal, base, amount, right, depth);
+        };
         if self.state.slot_kind[slot as usize] != 0 {
             return None;
         }
         let mut cursor = self.state.watch_heads[slot as usize];
         let definition = loop {
-            let watch = self.state.watches.get(cursor as usize)?;
+            let Some(watch) = self.state.watches.get(cursor as usize) else {
+                return self.sub_def_add_bound(goal, base, amount, right, depth);
+            };
             if let Dependency::Arithmetic(index) = watch.dependency {
                 let definition = &self.state.arith_defs_u64[index as usize];
                 if definition.add
@@ -3378,6 +3557,536 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             Rule::ImplicationIntroduction,
         )?;
         self.local(&lifted)
+    }
+    /// Rule 2: Transport a recorded compound equality/order from `nonval_eqs`
+    /// to `goal` via `Rule::ValueEqualityTransport` when they match structurally
+    /// up to union-find equivalent integer slots (zero heap allocation).
+    fn transport_nonval(&mut self, goal: &Proposition) -> Option<()> {
+        if self.state.uf_undo.is_empty() || self.state.nonval_eqs.is_empty() {
+            return None;
+        }
+        let is_leaf = |term: &ScalarTerm| {
+            matches!(
+                term,
+                ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_)
+            )
+        };
+        let (Proposition::Equal(left, right)
+        | Proposition::LessOrEqual(left, right)
+        | Proposition::LessThan(left, right)) = goal
+        else {
+            return None;
+        };
+        let has_compound = !is_leaf(left) || !is_leaf(right);
+        if !has_compound {
+            return None;
+        }
+        let mut pairs = [(0u32, 0u32); 4];
+        for idx in 0..self.state.nonval_eqs.len() {
+            let source = self.state.nonval_eqs[idx];
+            let Some(premise) = self.state.premise(source, self.resolve) else {
+                continue;
+            };
+            let mut count = 0usize;
+            let mut flipped_eq = false;
+            let matched = match (premise, goal) {
+                (Proposition::Equal(p_l, p_r), Proposition::Equal(g_l, g_r)) => {
+                    if Self::match_scalar_uf(self.state, p_l, g_l, &mut pairs, &mut count)
+                        && Self::match_scalar_uf(self.state, p_r, g_r, &mut pairs, &mut count)
+                    {
+                        true
+                    } else {
+                        count = 0;
+                        flipped_eq = true;
+                        Self::match_scalar_uf(self.state, p_r, g_l, &mut pairs, &mut count)
+                            && Self::match_scalar_uf(self.state, p_l, g_r, &mut pairs, &mut count)
+                    }
+                }
+                (Proposition::LessOrEqual(p_l, p_r), Proposition::LessOrEqual(g_l, g_r))
+                | (Proposition::LessThan(p_l, p_r), Proposition::LessThan(g_l, g_r)) => {
+                    Self::match_scalar_uf(self.state, p_l, g_l, &mut pairs, &mut count)
+                        && Self::match_scalar_uf(self.state, p_r, g_r, &mut pairs, &mut count)
+                }
+                _ => false,
+            };
+            if !matched || count == 0 {
+                continue;
+            }
+            let mark = (self.tokens.len(), self.derived.len());
+            let emitted = (|| -> Option<()> {
+                let transport_target = if flipped_eq {
+                    let Proposition::Equal(g_l, g_r) = goal else {
+                        return None;
+                    };
+                    self.emit(goal.clone(), Rule::EqualitySymmetry)?;
+                    Proposition::Equal(g_r.clone(), g_l.clone())
+                } else {
+                    goal.clone()
+                };
+                self.emit(
+                    transport_target,
+                    Rule::ValueEqualityTransport {
+                        equality_count: count,
+                    },
+                )?;
+                for &(p_slot, g_slot) in &pairs[..count] {
+                    self.path(p_slot, g_slot, true, false)?;
+                }
+                self.cite(source)
+            })();
+            if emitted.is_some() {
+                return Some(());
+            }
+            self.tokens.truncate(mark.0);
+            self.derived.truncate(mark.1);
+        }
+        None
+    }
+
+    fn match_scalar_uf(
+        state: &DominatorTrailState,
+        premise: &ScalarTerm,
+        goal: &ScalarTerm,
+        pairs: &mut [(u32, u32); 4],
+        count: &mut usize,
+    ) -> bool {
+        if premise == goal {
+            return true;
+        }
+        if let (
+            ScalarTerm::Value {
+                id: p_id,
+                scalar_type: p_ty,
+            },
+            ScalarTerm::Value {
+                id: g_id,
+                scalar_type: g_ty,
+            },
+        ) = (premise, goal)
+        {
+            if p_ty != g_ty {
+                return false;
+            }
+            if p_id == g_id {
+                return true;
+            }
+            let (Some(p_slot), Some(g_slot)) = (state.slot(premise), state.slot(goal)) else {
+                return false;
+            };
+            if state.root(p_slot) != state.root(g_slot) {
+                return false;
+            }
+            for &(prev_p, prev_g) in &pairs[..*count] {
+                if prev_p == p_slot {
+                    return prev_g == g_slot;
+                }
+            }
+            if *count >= pairs.len() {
+                return false;
+            }
+            pairs[*count] = (p_slot, g_slot);
+            *count += 1;
+            return true;
+        }
+        if let (
+            ScalarTerm::IntegerLessOrEqual {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerLessOrEqual {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::IntegerLessThan {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerLessThan {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::IntegerEqual {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerEqual {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::ExactIntegerAdd {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::ExactIntegerSubtract {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::ExactIntegerMultiply {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::WrappingIntegerAdd {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::WrappingIntegerAdd {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::WrappingIntegerSubtract {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::WrappingIntegerSubtract {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::SaturatingIntegerAdd {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::SaturatingIntegerAdd {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::SaturatingIntegerSubtract {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::IntegerBitwiseAnd {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerBitwiseAnd {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::IntegerBitwiseOr {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerBitwiseOr {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        )
+        | (
+            ScalarTerm::IntegerBitwiseXor {
+                scalar_type: p_ty,
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::IntegerBitwiseXor {
+                scalar_type: g_ty,
+                left: g_l,
+                right: g_r,
+            },
+        ) = (premise, goal)
+        {
+            return p_ty == g_ty
+                && Self::match_scalar_uf(state, p_l, g_l, pairs, count)
+                && Self::match_scalar_uf(state, p_r, g_r, pairs, count);
+        }
+        if let (
+            ScalarTerm::BooleanNot { operand: p_op },
+            ScalarTerm::BooleanNot { operand: g_op },
+        ) = (premise, goal)
+        {
+            return Self::match_scalar_uf(state, p_op, g_op, pairs, count);
+        }
+        if let (
+            ScalarTerm::BooleanEqual {
+                left: p_l,
+                right: p_r,
+            },
+            ScalarTerm::BooleanEqual {
+                left: g_l,
+                right: g_r,
+            },
+        ) = (premise, goal)
+        {
+            return Self::match_scalar_uf(state, p_l, g_l, pairs, count)
+                && Self::match_scalar_uf(state, p_r, g_r, pairs, count);
+        }
+        if let (
+            ScalarTerm::IntegerWiden {
+                source_type: p_src,
+                target_type: p_ty,
+                operand: p_op,
+            },
+            ScalarTerm::IntegerWiden {
+                source_type: g_src,
+                target_type: g_ty,
+                operand: g_op,
+            },
+        )
+        | (
+            ScalarTerm::IntegerExactCast {
+                source_type: p_src,
+                target_type: p_ty,
+                operand: p_op,
+            },
+            ScalarTerm::IntegerExactCast {
+                source_type: g_src,
+                target_type: g_ty,
+                operand: g_op,
+            },
+        ) = (premise, goal)
+        {
+            return p_src == g_src
+                && p_ty == g_ty
+                && Self::match_scalar_uf(state, p_op, g_op, pairs, count);
+        }
+        false
+    }
+
+    /// Rule 3: Prove `MathLe(Add(base, amount), limit)` or
+    /// `MathLe(Add(base, amount), MAX)` from an existing unsigned subtraction
+    /// definition `rem == limit - amount` (or `rem == limit - base`) with
+    /// `base <= rem` (or `amount <= rem`).
+    fn sub_def_add_bound(
+        &mut self,
+        goal: &Proposition,
+        base: &Math,
+        amount: &Math,
+        right: &Math,
+        depth: u8,
+    ) -> Option<()> {
+        if depth >= 10 || self.state.arith_defs_u64.is_empty() {
+            return None;
+        }
+        for (a_math, b_math) in [(base, amount), (amount, base)] {
+            let Some(a_term) = math_value(a_math) else {
+                continue;
+            };
+            let Some(a_slot) = self.state.slot(&a_term) else {
+                continue;
+            };
+            if self.state.slot_kind[a_slot as usize] != 0 {
+                continue;
+            }
+            let b_val_slot = math_value(b_math).and_then(|term| {
+                let slot = self.state.slot(&term)?;
+                (self.state.slot_kind[slot as usize] == 0).then_some(slot)
+            });
+            let b_lit = if let Math::IntegerLiteral(lit) = b_math
+                && !lit.negative()
+            {
+                u64::try_from(lit.magnitude()).ok().filter(|&v| v > 0)
+            } else {
+                None
+            };
+            if b_val_slot.is_none() && b_lit.is_none() {
+                continue;
+            }
+
+            // Target limit can either be `right` directly (`MathValue`) or any
+            // unsigned slot whose carrier upper bound satisfies `limit <= right`
+            // (`IntegerCarrierBound`, e.g. `u64 <= u64::MAX`).
+            let direct_limit_slot = math_value(right).and_then(|term| {
+                let slot = self.state.slot(&term)?;
+                (self.state.slot_kind[slot as usize] == 0).then_some(slot)
+            });
+            let right_is_literal = matches!(right, Math::IntegerLiteral(_));
+            if direct_limit_slot.is_none() && !right_is_literal {
+                continue;
+            }
+
+            // Scan subtraction definitions matching `b_val_slot` or `b_lit`.
+            // Prefer O(degree) watch list on `direct_limit_slot` or `b_val_slot`,
+            // falling back to a small bounded scan of `arith_defs_u64` for literals.
+            let sub_count = self.state.arith_defs_u64.len();
+            for sub_idx in 0..sub_count {
+                let sub_def = self.state.arith_defs_u64[sub_idx];
+                if sub_def.add {
+                    continue;
+                }
+                if let Some(target_limit) = direct_limit_slot
+                    && sub_def.left != target_limit
+                {
+                    continue;
+                }
+                let amount_matches = if let Some(b_slot) = b_val_slot {
+                    sub_def.right == b_slot
+                } else if let Some(lit) = b_lit {
+                    sub_def.right == NONE && sub_def.literal == lit
+                } else {
+                    false
+                };
+                if !amount_matches {
+                    continue;
+                }
+                let limit_term = self.subject(sub_def.left);
+                if limit_term.scalar_type() != a_term.scalar_type() {
+                    continue;
+                }
+                let Some(limit_math) = Math::embed(limit_term.clone()) else {
+                    continue;
+                };
+                let need_carrier_cap = direct_limit_slot.is_none();
+                if need_carrier_cap {
+                    let cap_prop = MathLe(limit_math.clone(), right.clone());
+                    if decide_primitive(
+                        self.context,
+                        &cap_prop,
+                        PrimitiveJudgment::IntegerCarrierBound,
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
+                }
+                let Some(Proposition::Equal(_, sub_op)) =
+                    self.state.premise(sub_def.source, self.resolve)
+                else {
+                    continue;
+                };
+                let sub_op = sub_op.clone();
+                let rem_term = self.subject(sub_def.result);
+                let unfolded_le = order(a_term.clone(), sub_op, false);
+                let Some(lifted_unfolded) = super::lift_exact_integer_order(&unfolded_le) else {
+                    continue;
+                };
+                let MathLe(unf_l, unf_r) = &lifted_unfolded else {
+                    continue;
+                };
+                let trans_l = sum(unf_l, b_math);
+                let trans_r = sum(unf_r, b_math);
+                let sum_goal_left = sum(base, amount);
+                let eq_l = super::sorted_math_equal(trans_l.clone(), sum_goal_left.clone());
+                let eq_r = super::sorted_math_equal(trans_r.clone(), limit_math.clone());
+                if decide_primitive(
+                    self.context,
+                    &eq_l,
+                    PrimitiveJudgment::ClosedIntegerRelation,
+                )
+                .is_err()
+                    || decide_primitive(
+                        self.context,
+                        &eq_r,
+                        PrimitiveJudgment::ClosedIntegerRelation,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                let a_le_rem = order(a_term.clone(), rem_term, false);
+                let Some(lifted_a_le_rem) = proof_admission::lift_fixed_integer_relation(&a_le_rem)
+                else {
+                    continue;
+                };
+                let mark = (self.tokens.len(), self.derived.len());
+                let ok = (|| -> Option<()> {
+                    let inner_goal = MathLe(sum_goal_left.clone(), limit_math.clone());
+                    if need_carrier_cap {
+                        self.emit(goal.clone(), transitivity(false))?;
+                    }
+                    self.emit(
+                        inner_goal,
+                        Rule::IntegerOrderSubstitution {
+                            endpoint: 1,
+                            order_mode: 0,
+                        },
+                    )?;
+                    self.primitive(&eq_r, PrimitiveJudgment::ClosedIntegerRelation)?;
+                    self.emit(
+                        MathLe(sum_goal_left, trans_r.clone()),
+                        Rule::IntegerOrderSubstitution {
+                            endpoint: 0,
+                            order_mode: 0,
+                        },
+                    )?;
+                    self.primitive(&eq_l, PrimitiveJudgment::ClosedIntegerRelation)?;
+                    self.emit(
+                        MathLe(trans_l, trans_r),
+                        Rule::IntegerMathOrderTranslation {
+                            addend: Arc::new(b_math.clone()),
+                        },
+                    )?;
+                    self.emit(
+                        lifted_unfolded.clone(),
+                        Rule::ValueEqualityTransport { equality_count: 1 },
+                    )?;
+                    self.cite(sub_def.source)?;
+                    self.query_conjunction(&lifted_a_le_rem, None, depth + 1)?;
+                    if need_carrier_cap {
+                        self.primitive(
+                            &MathLe(limit_math, right.clone()),
+                            PrimitiveJudgment::IntegerCarrierBound,
+                        )?;
+                    }
+                    Some(())
+                })();
+                if ok.is_some() {
+                    return Some(());
+                }
+                self.tokens.truncate(mark.0);
+                self.derived.truncate(mark.1);
+            }
+        }
+        None
     }
     fn literal_bound(
         &mut self,
@@ -6083,6 +6792,146 @@ mod tests {
             forged[0].is_err(),
             "forged token claiming unsafe goal must fail closed"
         );
+    }
+
+    #[test]
+    fn sf1f_pinched_literal_uf_compound_transport_and_sub_def_add_bounds() {
+        let ty = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap();
+        let bool_ty = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+        let uval = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Integer(ty));
+        let bval = |n: u64| ScalarTerm::value(ValueId::new(n).unwrap(), bool_ty);
+        let lit = |n: u64| ScalarTerm::integer(ty, IntegerValue::Unsigned(u128::from(n))).unwrap();
+        let math_val = |n: u64| Math::MathValue {
+            value: ValueId::new(n).unwrap(),
+            source_type: ty,
+        };
+        let math_lit = |n: u64| Math::literal(IntegerValue::Unsigned(u128::from(n)));
+
+        // Rule 1: Pinched-bound Equal(Value, Literal) and Equal(Literal, Value)
+        // Positive: `0 <= x` (unsigned) && `x <= 0` => `x == 0` AND `0 == x`.
+        // Negative twin: `y <= 1` must NOT prove `y == 0` or `y == 1`.
+        let x = uval(1);
+        let y = uval(2);
+        check_typed_branch(
+            ty,
+            &[
+                (false, Proposition::LessOrEqual(x.clone(), lit(0))),
+                (false, Proposition::LessOrEqual(y.clone(), lit(1))),
+            ],
+            &[
+                Proposition::Equal(x.clone(), lit(0)),
+                Proposition::Equal(lit(0), x.clone()),
+            ],
+            &[
+                Proposition::Equal(y.clone(), lit(0)),
+                Proposition::Equal(y.clone(), lit(1)),
+                Proposition::Equal(x.clone(), lit(1)),
+            ],
+        );
+
+        // Rule 2: UF ValueEqualityTransport over compound Equal & LessOrEqual
+        // Positive: `b == (v1 <= ExactIntegerSubtract(v2, 2))`, `v1 <= ExactIntegerSubtract(v2, 2)`,
+        //           and `v2 == v3` => `b == (v1 <= ExactIntegerSubtract(v3, 2))` AND
+        //           `v1 <= ExactIntegerSubtract(v3, 2)`!
+        // Negative twin: unrelated `v1` (NOT equal to `v2`) must FAIL CLOSED!
+        let v1 = uval(1);
+        let v2 = uval(2);
+        let v3 = uval(3);
+        let b = bval(4);
+        let sub_v2 = ScalarTerm::exact_integer_subtract(ty, v2.clone(), lit(2)).unwrap();
+        let sub_v3 = ScalarTerm::exact_integer_subtract(ty, v3.clone(), lit(2)).unwrap();
+        let sub_v1 = ScalarTerm::exact_integer_subtract(ty, v1.clone(), lit(2)).unwrap();
+        let cmp_v2 = ScalarTerm::integer_less_or_equal(ty, v1.clone(), sub_v2.clone()).unwrap();
+        let cmp_v3 = ScalarTerm::integer_less_or_equal(ty, v1.clone(), sub_v3.clone()).unwrap();
+        let cmp_v1 = ScalarTerm::integer_less_or_equal(ty, v1.clone(), sub_v1.clone()).unwrap();
+        check_typed_branch(
+            ty,
+            &[
+                (false, Proposition::Equal(b.clone(), cmp_v2)),
+                (false, Proposition::LessOrEqual(v1.clone(), sub_v2)),
+                (false, Proposition::Equal(v2.clone(), v3.clone())),
+            ],
+            &[
+                Proposition::Equal(b.clone(), cmp_v3),
+                Proposition::LessOrEqual(v1.clone(), sub_v3),
+            ],
+            &[
+                Proposition::Equal(b.clone(), cmp_v1),
+                Proposition::LessOrEqual(v1.clone(), sub_v1),
+            ],
+        );
+
+        // Rule 3: sub_def_add_bound â€” `rem == len - n` & `pos <= rem` proves BOTH
+        // `pos + n <= len` AND `pos + n <= u64::MAX`, and `rem2 == len - 2` & `pos <= rem2`
+        // proves `pos + 2 <= len` AND `pos + 2 <= u64::MAX`.
+        // Negative twin: `pos + 3 <= len` or `pos + m <= len` (unrelated `m`) must FAIL CLOSED!
+        let pos = uval(1);
+        let len = uval(2);
+        let n = uval(3);
+        let rem = uval(4);
+        let rem2 = uval(5);
+        let len_minus_n = ScalarTerm::exact_integer_subtract(ty, len.clone(), n.clone()).unwrap();
+        let len_minus_2 = ScalarTerm::exact_integer_subtract(ty, len.clone(), lit(2)).unwrap();
+        let ctx6 = PropositionContext::from_value_types(
+            (1..=6).map(|index| (ValueId::new(index).unwrap(), ScalarType::Integer(ty))),
+        )
+        .unwrap();
+        let rows3: Vec<(bool, Proposition)> = vec![
+            (false, Proposition::Equal(rem.clone(), len_minus_n)),
+            (false, Proposition::LessOrEqual(pos.clone(), rem)),
+            (false, Proposition::Equal(rem2.clone(), len_minus_2)),
+            (false, Proposition::LessOrEqual(pos.clone(), rem2)),
+        ];
+        let goals3 = [
+            MathLe(sum(&math_val(1), &math_val(3)), math_val(2)),
+            MathLe(sum(&math_val(3), &math_val(1)), math_val(2)),
+            MathLe(sum(&math_val(1), &math_val(3)), math_lit(u64::MAX)),
+            MathLe(sum(&math_val(1), &math_lit(2)), math_val(2)),
+            MathLe(sum(&math_val(1), &math_lit(2)), math_lit(u64::MAX)),
+        ];
+        let missing3 = [
+            MathLe(sum(&math_val(1), &math_lit(3)), math_val(2)),
+            MathLe(sum(&math_val(1), &math_val(6)), math_val(2)),
+            MathLe(sum(&math_val(1), &math_val(6)), math_lit(u64::MAX)),
+        ];
+        let mut arena3 = MachinePropositions::default();
+        let mut trail3 = DominatorTrailState::default();
+        trail3.begin(6);
+        let resolve3 = |row: u32| &rows3[row as usize].1;
+        for (index, (axiom, row)) in rows3.iter().enumerate() {
+            let id = arena3.intern_ref(row);
+            trail3.ingest(&arena3, id, length(index), *axiom);
+        }
+        for goal in &missing3 {
+            trail3.query(0, goal, &arena3, &ctx6, resolve3);
+            assert!(trail3.batch.items.is_empty(), "unexpected {goal:?}");
+        }
+        for goal in &goals3 {
+            trail3.query(0, goal, &arena3, &ctx6, resolve3);
+            assert_eq!(trail3.batch.items.len(), 1, "missing {goal:?}");
+            let checked = trail3.batch.verify_with_proof_requests(
+                &ctx6,
+                rows3.len(),
+                |_| goal,
+                |_, row| Some((rows3[row as usize].0, resolve3(row))),
+                |_| true,
+            );
+            let hit = checked[0]
+                .as_ref()
+                .unwrap_or_else(|_| panic!("rejected {goal:?}"));
+            proof_admission::verify_proof_evidence_borrowed(
+                &ctx6,
+                goal,
+                &hit.assumptions,
+                &hit.axioms,
+                proof_admission::ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(1).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: hit.proof.as_ref().expect("requested proof"),
+                },
+            )
+            .unwrap_or_else(|error| panic!("re-admission rejected {goal:?}: {error:?}"));
+        }
     }
 
     #[test]

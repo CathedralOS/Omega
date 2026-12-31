@@ -13,10 +13,7 @@
 
 use std::sync::Arc;
 
-use mathematical_kernel::{
-    Budget, MathematicalProofEvidence, Term, TermHandle, proof_evidence_assumption_closure_count,
-    verify_mathematical_proof_evidence,
-};
+use mathematical_kernel::{Budget, Term, TermHandle};
 use semantic_vocabulary::{
     EvidenceIdentity, IntegerMathTerm, Proposition, PropositionContext, ValueId,
 };
@@ -32,8 +29,8 @@ use super::{
 };
 use crate::admission::{AcceptedFactRoute, EvidenceError};
 use crate::proof::{
-    AcceptanceBuilder, AcceptedProofRule, AssumptionScope, MathematicalCoreDecision,
-    MathematicalJudgmentReceipt, ProofError, check_node_locally,
+    AcceptanceBuilder, AcceptedProofRule, AssumptionScope, MathematicalCoreDecision, ProofError,
+    check_node_locally,
 };
 
 /// Shallow, non-recursive rule header streamed from an oracle bitstream
@@ -275,7 +272,6 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
     }
 
     let tier = stream_tier(goal, assumptions, semantic_axioms);
-    let prefix = tier.map(mathematical_kernel::arithmetic::CheckedIntegerPrefix::get);
     let mut verifier_guard = BoundedVerifierGuard::acquire();
     let verifier = verifier_guard.get_mut();
 
@@ -283,10 +279,10 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         .denotation
         .take()
         .expect("pooled verifier holds a denotation");
-    match prefix {
-        Some(checked_prefix) => denotation.reset_for_checked_integer_prefix(checked_prefix),
-        None => denotation.reset_empty(),
+    if let Some(cache) = denotation.worker_schemas.as_mut() {
+        cache.record_online_stream_call();
     }
+    denotation.reset_for_pooled_tier(tier);
 
     let scratch = std::mem::take(&mut verifier.scratch);
     let machine_parameters: &[ValueId] = &[];
@@ -316,8 +312,16 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
             &mut budget,
             stream,
         );
-        if result.is_ok() {
+        let mut result = result;
+        if let Ok(ref mut term) = result {
             initial_scope.assert_current(&elaboration);
+            if !matches!(goal, Proposition::Conjunction(_))
+                && elaboration.scope_id == 0
+                && let Err(error) =
+                    super::schema_cache::instantiate_single(&mut elaboration, goal, term)
+            {
+                result = Err(map_denotation_error(error));
+            }
         } else {
             initial_scope.restore(&mut elaboration);
         }
@@ -333,53 +337,15 @@ pub fn verify_online_proof_stream<Stream: OnlineProofStream>(
         .denotation
         .as_mut()
         .expect("pooled verifier holds a denotation");
-    let receipt = match prefix {
-        Some(checked_prefix) => {
-            let prefix_len = checked_prefix.signature_len();
-            debug_assert!(denotation.declarations.len() >= prefix_len);
-            let assumption_closure = checked_prefix
-                .verify_delta_proof_evidence_with_assumption_count(
-                    &mut denotation.arena,
-                    denotation.declarations.delta_slice(prefix_len),
-                    0,
-                    &verifier.scratch.context_bindings,
-                    elaborated_term,
-                    expected,
-                    &mut budget,
-                )
-                .map_err(|error| map_denotation_error(BoundedDenotationError::Kernel(error)))?;
-            MathematicalJudgmentReceipt::from_counts(
-                denotation.declarations.len(),
-                assumption_closure,
-                verifier.scratch.context_bindings.len(),
-                denotation.arena.len(),
-            )
-        }
-        None => {
-            let evidence = MathematicalProofEvidence {
-                signature: std::mem::take(denotation.declarations.materialize_mut()),
-                level_arity: 0,
-                context: std::mem::take(&mut verifier.scratch.context_bindings),
-                term: elaborated_term,
-                expected,
-            };
-            let verified =
-                verify_mathematical_proof_evidence(&mut denotation.arena, &evidence, &mut budget)
-                    .map_err(|error| map_denotation_error(BoundedDenotationError::Kernel(error)));
-            let computed = verified.map(|()| {
-                let assumption_closure =
-                    proof_evidence_assumption_closure_count(&denotation.arena, &evidence);
-                MathematicalJudgmentReceipt::with_assumption_closure(
-                    &denotation.arena,
-                    &evidence,
-                    assumption_closure,
-                )
-            });
-            *denotation.declarations.materialize_mut() = evidence.signature;
-            verifier.scratch.context_bindings = evidence.context;
-            computed?
-        }
-    };
+    let receipt = denotation
+        .verify_delta_with_pooled_tier(
+            tier,
+            &mut verifier.scratch.context_bindings,
+            elaborated_term,
+            expected,
+            &mut budget,
+        )
+        .map_err(map_denotation_error)?;
 
     Ok(AcceptedFactRoute::ProofEvidenceDerived {
         identity,
@@ -552,6 +518,19 @@ fn check_and_elaborate_shallow_node(
         )
         .map_err(EvidenceError::ProofEvidence)
     })?;
+
+    if matches!(shallow_node.rule, ProofRule::ConjunctionIntroduction(_))
+        && elaboration.scope_id == 0
+    {
+        super::schema_cache::instantiate_repeated_online(
+            elaboration,
+            child_nodes
+                .iter()
+                .map(Arc::as_ref)
+                .zip(children.iter_mut().map(|(_, term)| term)),
+        )
+        .map_err(map_denotation_error)?;
+    }
 
     let pairs = child_nodes
         .iter()

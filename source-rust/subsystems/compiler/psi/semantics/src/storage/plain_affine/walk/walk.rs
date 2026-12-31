@@ -800,6 +800,104 @@ pub(super) fn walk_with_publication(
     if first >= machine.blocks.len() {
         return Err(Error::malformed("entry block is outside the machine"));
     }
+    // Copyable/scalar-only machines with zero logical claims skip liveness,
+    // EnteringTable, and FindJoins completely in one reachable-block pass.
+    let mut claim_flow = claim_flow;
+    if stops_without_claims
+        && initial_claims.is_default_empty()
+        && claim_flow.as_ref().is_some_and(claims::Flow::is_claim_free)
+        && !machine.operations().any(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+            )
+        })
+        && !machine.blocks.iter().any(|block| {
+            block.terminator.cleanup_rosters().any(|(_, actions)| {
+                actions
+                    .iter()
+                    .any(|action| matches!(action, TerminalAffineCleanupAction::InvokeOwned(_)))
+            })
+        })
+    {
+        let mut flow = claim_flow.take().expect("checked Some");
+        let block_count = machine.blocks.len();
+        arena.seen.clear();
+        arena.seen.resize(block_count, 0);
+        arena.dfs.clear();
+        arena.dfs.push((first, false));
+        arena.seen[first] = 1;
+        while let Some((slot, _)) = arena.dfs.pop() {
+            let block = &machine.blocks[slot];
+            if block.id.get() != slot as u64 + 1 {
+                return Err(Error::malformed("block is not at its identity"));
+            }
+            for target in block.terminator.successor_target_iter() {
+                let target_slot = index(target.get())?;
+                if target_slot >= block_count {
+                    return Err(Error::malformed("successor block is outside the machine"));
+                }
+                if arena.seen[target_slot] == 0 {
+                    arena.seen[target_slot] = 1;
+                    arena.dfs.push((target_slot, false));
+                }
+            }
+        }
+        let mut empty_claims = initial_claims;
+        let empty_roots: &[Option<Root>] = arena.roots.as_slice();
+        for (slot, block) in machine.blocks.iter().enumerate() {
+            if arena.seen[slot] == 0 {
+                flow.unreachable_block(block);
+                continue;
+            }
+            for operation in &block.operations {
+                let site = Site::Operation(operation.id);
+                flow.operation_with_indices(
+                    &mut empty_claims,
+                    operation,
+                    type_index,
+                    empty_roots,
+                    None,
+                    true,
+                    |_| None,
+                )
+                .map_err(|error| error.at(site))?;
+            }
+            let site = Site::Edge(
+                block
+                    .terminator
+                    .edges()
+                    .next()
+                    .ok_or(Error::malformed("terminator has no edge"))?,
+            );
+            flow.terminal(&mut empty_claims, &block.terminator, true)
+                .map_err(|error| error.at(site))?;
+            for (edge, actions) in block.terminator.cleanup_rosters() {
+                flow.cleanup(&mut empty_claims, edge, actions, true)
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+            }
+            for (edge, target, arguments) in block.terminator.successor_edge_transfers() {
+                flow.select_case(&mut empty_claims, &block.terminator, edge)
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+                flow.successor(&mut empty_claims, machine, target, arguments)
+                    .map_err(|error| error.at(Site::Edge(edge)))?;
+            }
+        }
+        let claims_plan = flow.finish(machine)?;
+        return finish(
+            Walked {
+                plan: Plan {
+                    copyable_owned_roots,
+                    claims: Some(claims_plan),
+                    ..Plan::default()
+                },
+                stops_without_claims,
+            },
+            None,
+        );
+    }
+
     let needs_backing = placed_transfers
         || has_referent_field_move
         || roots
@@ -904,13 +1002,20 @@ pub(super) fn walk_with_publication(
         &mut arena.live,
         walks.and_then(MachineAffine::tile_summary),
     )?;
+    let place_words = place_count.div_ceil(64);
     arena.borrowed_headers.clear();
-    arena.borrowed_headers.extend(
-        machine
-            .block_structural_parameters()
-            .filter(|parameter| parameter.access != StructuralAccess::Owned)
-            .map(|parameter| parameter.place),
-    );
+    arena.borrowed_headers_bits.clear();
+    arena.borrowed_headers_bits.resize(place_words, 0);
+    for parameter in machine
+        .block_structural_parameters()
+        .filter(|parameter| parameter.access != StructuralAccess::Owned)
+    {
+        arena.borrowed_headers.push(parameter.place);
+        let raw = index(parameter.place.get())?;
+        if raw < place_count {
+            arena.borrowed_headers_bits[raw >> 6] |= 1u64 << (raw & 63);
+        }
+    }
     let mut assembly_disposed_parameters = IdSet::new();
     let mut has_assembly_disposed = false;
     if let Some(module) = module
@@ -973,28 +1078,25 @@ pub(super) fn walk_with_publication(
     };
     arena.borrowed_roots.clear();
     arena.lent_window_roots.clear();
+    arena.borrowed_roots_bits.clear();
+    arena.borrowed_roots_bits.resize(place_words, 0);
+    arena.lent_window_roots_bits.clear();
+    arena.lent_window_roots_bits.resize(place_words, 0);
     for (raw, root) in arena.roots.iter().enumerate() {
         if let Some(root) = root
             && !root.owned
         {
             arena.borrowed_roots.push(raw);
+            arena.borrowed_roots_bits[raw >> 6] |= 1u64 << (raw & 63);
             if root.parameter && (root.affine || placed_transfers) {
                 arena.lent_window_roots.push(raw);
+                arena.lent_window_roots_bits[raw >> 6] |= 1u64 << (raw & 63);
             }
         }
     }
     arena.work_state.clear();
     erased::sources_into(machine, &mut arena.work_state.erased_sources)?;
-    arena
-        .work_state
-        .regions
-        .extend(arena.roots.iter().map(|root| {
-            if root.as_ref().is_some_and(|root| root.parameter) {
-                RegionHandle::WHOLE_AVAILABLE
-            } else {
-                RegionHandle::NONE
-            }
-        }));
+    arena.work_state.init_regions_from_roots(&arena.roots);
     for (slot, root) in arena.roots.iter().enumerate() {
         if root
             .as_ref()
@@ -1020,6 +1122,9 @@ pub(super) fn walk_with_publication(
         borrowed_roots: std::mem::take(&mut arena.borrowed_roots),
         lent_window_roots: std::mem::take(&mut arena.lent_window_roots),
         borrowed_headers: std::mem::take(&mut arena.borrowed_headers),
+        borrowed_roots_bits: std::mem::take(&mut arena.borrowed_roots_bits),
+        lent_window_roots_bits: std::mem::take(&mut arena.lent_window_roots_bits),
+        borrowed_headers_bits: std::mem::take(&mut arena.borrowed_headers_bits),
         plan: Plan {
             affine_roots,
             scheduled_roots,
@@ -1322,6 +1427,9 @@ pub(super) fn walk_with_publication(
     arena.borrowed_roots = analysis.borrowed_roots;
     arena.lent_window_roots = analysis.lent_window_roots;
     arena.borrowed_headers = analysis.borrowed_headers;
+    arena.borrowed_roots_bits = analysis.borrowed_roots_bits;
+    arena.lent_window_roots_bits = analysis.lent_window_roots_bits;
+    arena.borrowed_headers_bits = analysis.borrowed_headers_bits;
     arena.residences = analysis.residences;
     arena.scratch_selectors = analysis.scratch_selectors;
     arena.resolving_formations = analysis.resolving_formations;

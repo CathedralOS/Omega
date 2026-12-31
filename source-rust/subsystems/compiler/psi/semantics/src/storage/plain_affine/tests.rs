@@ -2139,6 +2139,7 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
             active: active.clone(),
             claims: Default::default(),
             residents: Default::default(),
+            ..WorkState::default()
         }
         .meet_in(
             &WorkState {
@@ -2147,6 +2148,7 @@ fn a_component_partition_keeps_fields_live_without_recreating_the_wrapper() {
                 active,
                 claims: Default::default(),
                 residents: Default::default(),
+                ..WorkState::default()
             },
             &mut pool,
         )
@@ -2303,6 +2305,9 @@ pub(super) fn owned_analysis<'a>(
         borrowed_roots: Vec::new(),
         lent_window_roots: Vec::new(),
         borrowed_headers: Vec::new(),
+        borrowed_roots_bits: Vec::new(),
+        lent_window_roots_bits: Vec::new(),
+        borrowed_headers_bits: Vec::new(),
         roots: vec![Some(Root {
             lexical_cleanup: false,
             structural_type: StructuralTypeId::new(1).unwrap(),
@@ -2368,6 +2373,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
+        ..WorkState::default()
     };
     let live = LiveBits::empty_for_blocks(0);
     let result = analysis.walk(
@@ -2404,6 +2410,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
+        ..WorkState::default()
     };
     let release = Operation::unsuspended(
         OperationId::new(1).unwrap(),
@@ -2445,6 +2452,7 @@ fn a_reference_release_consumes_only_the_owned_descriptor() {
         active: Vec::new(),
         claims: Default::default(),
         residents: Default::default(),
+        ..WorkState::default()
     };
     let before = borrowed_state.clone();
     assert!(matches!(
@@ -2587,6 +2595,7 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
+        ..WorkState::default()
     };
     let before = state.clone();
     analysis
@@ -2645,6 +2654,7 @@ fn a_reference_observation_needs_its_descriptor_without_owning_its_backing() {
         active: vec![place],
         claims: Default::default(),
         residents: Default::default(),
+        ..WorkState::default()
     };
     let mut argument = StructuralArgument {
         place,
@@ -5043,4 +5053,97 @@ fn sparse_entering_table_matches_dense_meet_load_and_rejects_mismatches() {
         &mut static_index_relation,
     );
     assert!(selector_pool.has_runtime_selector());
+}
+
+#[test]
+fn bitset_work_state_matches_sparse_table_across_large_place_set_and_joins() {
+    let place_count = 320usize;
+    let mut borrowed_roots: Vec<usize> = (0..160).collect();
+    borrowed_roots.sort_unstable();
+    let mut pool = RegionPool::default();
+
+    let mut first = WorkState {
+        regions: vec![RegionHandle::NONE; place_count],
+        active: vec![id(201), id(250), id(319)],
+        ..WorkState::default()
+    };
+    first.regions[3] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[77] = RegionHandle::WHOLE_VACANT;
+    first.regions[155] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[200] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[249] = RegionHandle::WHOLE_AVAILABLE;
+    first.regions[318] = RegionHandle::WHOLE_VACANT;
+    first.sync_bitsets_from_regions();
+    assert_eq!(first.live_count, 6);
+    assert!(first.has_any_non_whole());
+
+    let mut second = WorkState {
+        regions: vec![RegionHandle::NONE; place_count],
+        active: vec![id(201), id(319)],
+        ..WorkState::default()
+    };
+    second.regions[3] = RegionHandle::WHOLE_AVAILABLE;
+    second.regions[77] = RegionHandle::WHOLE_AVAILABLE;
+    second.regions[200] = RegionHandle::WHOLE_AVAILABLE;
+    second.regions[318] = RegionHandle::WHOLE_AVAILABLE;
+    second.sync_bitsets_from_regions();
+    assert_eq!(second.live_count, 4);
+    assert!(!second.has_any_non_whole());
+
+    let mut copied = WorkState::default();
+    copied.copy_from_sparse(&first, &borrowed_roots);
+    assert_eq!(copied, first);
+    assert_eq!(copied.live_count, first.live_count);
+    assert!(copied.bitsets_synced);
+
+    copied.copy_from_sparse(&second, &borrowed_roots);
+    assert_eq!(copied, second);
+    assert_eq!(copied.live_count, second.live_count);
+    assert!(!copied.has_any_non_whole());
+
+    let mut entering = EnteringTable::default();
+    entering.reset_for(2, place_count, 0);
+    entering.store_from_sparse(0, &first, &borrowed_roots);
+    assert!(entering.matches_work_state_sparse(0, &first, Some(&borrowed_roots), &pool));
+    assert!(!entering.matches_work_state_sparse(0, &second, Some(&borrowed_roots), &pool));
+
+    let mut scratch_active = Vec::new();
+    let changed = entering
+        .meet_with(
+            0,
+            &second,
+            Some(&borrowed_roots),
+            &mut pool,
+            &mut scratch_active,
+        )
+        .expect("compatible join succeeds");
+    assert!(changed);
+
+    let mut loaded = WorkState::default();
+    entering.load_into_sparse(0, &mut loaded, &borrowed_roots);
+    assert_eq!(loaded.live_count, 4);
+    assert_eq!(loaded.regions[3], RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(loaded.regions[77], RegionHandle::WHOLE_VACANT);
+    assert_eq!(loaded.regions[155], RegionHandle::NONE);
+    assert_eq!(loaded.regions[200], RegionHandle::WHOLE_AVAILABLE);
+    assert_eq!(loaded.regions[249], RegionHandle::NONE);
+    assert_eq!(loaded.regions[318], RegionHandle::WHOLE_VACANT);
+    assert_eq!(loaded.active, vec![id(201), id(319)]);
+    assert!(entering.matches_work_state_sparse(0, &loaded, Some(&borrowed_roots), &pool));
+
+    // Negative twin: conflicting active order must still refuse!
+    let mut bad_order = second.clone();
+    bad_order.active = vec![id(319), id(201)];
+    assert!(
+        entering
+            .meet_with(
+                0,
+                &bad_order,
+                Some(&borrowed_roots),
+                &mut pool,
+                &mut scratch_active
+            )
+            .is_err(),
+        "mismatched active order at join must refuse"
+    );
 }
