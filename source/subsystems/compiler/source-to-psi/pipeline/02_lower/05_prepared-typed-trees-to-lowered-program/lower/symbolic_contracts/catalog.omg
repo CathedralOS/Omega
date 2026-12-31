@@ -1461,9 +1461,9 @@ public machine lower_machine_symbolic_contracts_full(
                             );
 
                             // 3. Inherited `satisfies` / conformance requirement contracts.
-                            match satisfied_requirement_symbol != |resolved_side|::SYMBOL_NONE {
-                                true -> inherit_satisfied_contract(catalog, machine_id, satisfied_requirement_symbol),
-                                false -> {}
+                            let inherit_ok: bool8 = match satisfied_requirement_symbol != |resolved_side|::SYMBOL_NONE {
+                                true -> inherit_satisfied_contract(resolved, @scope, catalog, machine_id, satisfied_requirement_symbol),
+                                false -> true
                             };
 
                             // 4. `terminates by` symbolic rank terms (`ranking_subjects`).
@@ -1506,12 +1506,12 @@ public machine lower_machine_symbolic_contracts_full(
                             |sc|::symbolic_contract_scratch_release(move scratch);
                             |sc|::clause_scope_release(move scope);
 
-                            let combined_ok: bool8 = span_ok && clauses_res.ok && rank_res.ok;
+                            let combined_ok: bool8 = span_ok && inherit_ok && clauses_res.ok && rank_res.ok;
                             let combined_err: u8 = match combined_ok {
                                 true -> |sc|::SYM_LOWER_OK,
                                 false ->
                                     match {
-                                        !span_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
+                                        !span_ok || !inherit_ok -> |sc|::SYM_LOWER_ERR_CAPACITY,
                                         !clauses_res.ok -> clauses_res.error_kind,
                                         _ -> rank_res.error_kind
                                     }
@@ -1582,14 +1582,78 @@ public machine lower_machine_symbolic_contracts_full(
     }
 
     machine inherit_satisfied_contract(
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        scope: @|sc|::ClauseScope,
         catalog: @mutable |sym_tables|::SymbolicCatalog,
         machine_id: u32,
         requirement_symbol: u32
-    )
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
         let boundary_count: u64 = catalog.boundary_contracts.length;
-        find_boundary_loop(catalog, machine_id, requirement_symbol, boundary_count)
+        find_boundary_loop(resolved, scope, catalog, machine_id, requirement_symbol, boundary_count)
+
+        machine collect_req_params_loop(
+            resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+            requirement_symbol: u32,
+            previous: u32,
+            out_syms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            fuel: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            terminates by fuel
+        {
+            let outcome: bool8 = match fuel == 0u64 {
+                true -> true,
+                false -> {
+                    let child: u32 = |resolved_side|::next_child_symbol(resolved, requirement_symbol, previous);
+                    match child == |resolved_side|::SYMBOL_NONE {
+                        true -> true,
+                        false -> {
+                            let slot: u64 = (child as u64) -| 1u64;
+                            let is_param: bool8 = child > 0u32 && slot < resolved.symbol_kind.length && |resolved_side|::symbol_kind_get(resolved, slot) == |resolved_side|::KIND_PARAMETER;
+                            let step_ok: bool8 = match is_param {
+                                true -> |dynamic_buffer|::push_in_place::<u32>(out_syms, child),
+                                false -> true
+                            };
+                            match !step_ok {
+                                true -> false,
+                                false -> collect_req_params_loop(resolved, requirement_symbol, child, out_syms, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine collect_impl_params_loop(
+            bindings: @[|sc|::ClauseBindingRow],
+            cursor: u64,
+            out_syms: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            out_places: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires cursor <= bindings.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by bindings.length - cursor
+        {
+            let outcome: bool8 = match cursor == bindings.length {
+                true -> true,
+                false -> {
+                    let row: |sc|::ClauseBindingRow = bindings[cursor];
+                    let step_ok: bool8 = match !row.is_result && !row.is_self {
+                        true ->
+                            |dynamic_buffer|::push_in_place::<u32>(out_syms, row.symbol_id) && |dynamic_buffer|::push_in_place::<u32>(out_places, row.place_id),
+                        false -> true
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> collect_impl_params_loop(bindings, cursor + 1u64, out_syms, out_places)
+                    }
+                }
+            };
+            outcome
+        }
 
         machine copy_clauses_loop(
             catalog: @mutable |sym_tables|::SymbolicCatalog,
@@ -1597,66 +1661,172 @@ public machine lower_machine_symbolic_contracts_full(
             is_ensures: bool8,
             start: u32,
             count: u32,
-            offset: u32
-        )
-            requires offset <= count
+            offset: u32,
+            from_syms: @[u32],
+            to_syms: @[u32],
+            to_places: @[u32]
+        ) -> bool8
+            requires offset <= count && from_syms.length == to_syms.length && from_syms.length == to_places.length
             reaches |virtual_memory|::OsPageMemory
             terminates by count - offset
         {
-            match offset == count {
-                true -> {},
+            let outcome: bool8 = match offset == count {
+                true -> true,
                 false -> {
                     let clauses_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@catalog.boundary_clauses);
                     let slot: u64 = (start as u64) +| (offset as u64);
-                    match slot < clauses_ro.length {
-                        true -> {
-                            let prop_id: u32 = clauses_ro[slot];
-                            let row: |sym_tables|::ContractClauseRow = |sym_tables|::ContractClauseRow {
-                                machine_id: machine_id,
-                                clause_index: offset,
-                                prop_id: prop_id,
-                                flags: CLAUSE_FLAG_INHERITED
+                    match slot >= clauses_ro.length {
+                        true -> false,
+                        false -> {
+                            let raw_prop_id: u32 = clauses_ro[slot];
+                            let prop_id: u32 = match from_syms.length > 0u64 {
+                                true ->
+                                    |props|::remap_contract_prop_params_in_arena(@mutable catalog.contract_props, raw_prop_id, from_syms, to_syms, to_places),
+                                false -> raw_prop_id
                             };
-                            match is_ensures {
-                                true -> {
-                                    _ = |sym_tables|::symbolic_catalog_push_machine_ensures(catalog, row);
-                                },
+                            match prop_id == |sa|::SYMBOLIC_NONE {
+                                true -> false,
                                 false -> {
-                                    _ = |sym_tables|::symbolic_catalog_push_machine_requires(catalog, row);
+                                    let row: |sym_tables|::ContractClauseRow = |sym_tables|::ContractClauseRow {
+                                        machine_id: machine_id,
+                                        clause_index: offset,
+                                        prop_id: prop_id,
+                                        flags: CLAUSE_FLAG_INHERITED
+                                    };
+                                    let pushed_id: u32 = match is_ensures {
+                                        true -> |sym_tables|::symbolic_catalog_push_machine_ensures(catalog, row),
+                                        false -> |sym_tables|::symbolic_catalog_push_machine_requires(catalog, row)
+                                    };
+                                    match pushed_id == 0u32 {
+                                        true -> false,
+                                        false -> copy_clauses_loop(catalog, machine_id, is_ensures, start, count, offset + 1u32, from_syms, to_syms, to_places)
+                                    }
                                 }
-                            };
-                        },
-                        false -> {}
-                    };
-                    copy_clauses_loop(catalog, machine_id, is_ensures, start, count, offset + 1u32)
+                            }
+                        }
+                    }
                 }
             };
+            outcome
         }
 
         machine find_boundary_loop(
+            resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+            scope: @|sc|::ClauseScope,
             catalog: @mutable |sym_tables|::SymbolicCatalog,
             machine_id: u32,
             requirement_symbol: u32,
             remaining: u64
-        )
+        ) -> bool8
             reaches |virtual_memory|::OsPageMemory
             terminates by remaining
         {
-            match remaining == 0u64 {
-                true -> {},
+            let outcome: bool8 = match remaining == 0u64 {
+                true -> true,
                 false -> {
                     let rows: @[|sym_tables|::BoundaryContractRow] = |dynamic_buffer|::as_slice::<|sym_tables|::BoundaryContractRow>(@catalog.boundary_contracts);
                     let idx: u64 = remaining - 1u64;
                     match idx < rows.length && rows[idx].boundary_id == requirement_symbol {
                         true -> {
                             let b_row: |sym_tables|::BoundaryContractRow = rows[idx];
-                            copy_clauses_loop(catalog, machine_id, false, b_row.requires_start, b_row.requires_len, 0u32);
-                            copy_clauses_loop(catalog, machine_id, true, b_row.ensures_start, b_row.ensures_len, 0u32);
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as req_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move req_init);
+                                            false
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as impl_sym_init } ->
+                                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u32>(move impl_sym_init);
+                                                    |dynamic_buffer|::release::<u32>(move req_init);
+                                                    false
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as impl_place_init } -> {
+                                                    mutable req_syms: |dynamic_buffer|::DynamicBuffer<u32> = move req_init;
+                                                    mutable impl_syms: |dynamic_buffer|::DynamicBuffer<u32> = move impl_sym_init;
+                                                    mutable impl_places: |dynamic_buffer|::DynamicBuffer<u32> = move impl_place_init;
+                                                    let fuel: u64 = (resolved.symbol_count as u64) +| 1u64;
+                                                    let bindings: @[|sc|::ClauseBindingRow] = |dynamic_buffer|::as_slice::<|sc|::ClauseBindingRow>(@scope.bindings);
+                                                    let collected: bool8 = collect_req_params_loop(
+                                                        resolved,
+                                                        requirement_symbol,
+                                                        |resolved_side|::SYMBOL_NONE,
+                                                        @mutable req_syms,
+                                                        fuel
+                                                    ) && collect_impl_params_loop(bindings, 0u64, @mutable impl_syms, @mutable impl_places);
+                                                    let from_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@req_syms);
+                                                    let to_s_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@impl_syms);
+                                                    let to_p_all: @[u32] = |dynamic_buffer|::as_slice::<u32>(@impl_places);
+                                                    let use_remap: bool8 = collected && from_all.length > 0u64 && from_all.length == to_s_all.length
+                                                        && to_s_all.length == to_p_all.length;
+                                                    let empty_u32: [u32; 0] = [];
+                                                    let ok_copy: bool8 = match !collected {
+                                                        true -> false,
+                                                        false ->
+                                                            match use_remap {
+                                                                true ->
+                                                                    copy_clauses_loop(
+                                                                        catalog,
+                                                                        machine_id,
+                                                                        false,
+                                                                        b_row.requires_start,
+                                                                        b_row.requires_len,
+                                                                        0u32,
+                                                                        from_all,
+                                                                        to_s_all,
+                                                                        to_p_all
+                                                                    ) && copy_clauses_loop(
+                                                                        catalog,
+                                                                        machine_id,
+                                                                        true,
+                                                                        b_row.ensures_start,
+                                                                        b_row.ensures_len,
+                                                                        0u32,
+                                                                        from_all,
+                                                                        to_s_all,
+                                                                        to_p_all
+                                                                    ),
+                                                                false ->
+                                                                    copy_clauses_loop(
+                                                                        catalog,
+                                                                        machine_id,
+                                                                        false,
+                                                                        b_row.requires_start,
+                                                                        b_row.requires_len,
+                                                                        0u32,
+                                                                        @empty_u32[..],
+                                                                        @empty_u32[..],
+                                                                        @empty_u32[..]
+                                                                    ) && copy_clauses_loop(
+                                                                        catalog,
+                                                                        machine_id,
+                                                                        true,
+                                                                        b_row.ensures_start,
+                                                                        b_row.ensures_len,
+                                                                        0u32,
+                                                                        @empty_u32[..],
+                                                                        @empty_u32[..],
+                                                                        @empty_u32[..]
+                                                                    )
+                                                            }
+                                                    };
+                                                    |dynamic_buffer|::release::<u32>(move impl_places);
+                                                    |dynamic_buffer|::release::<u32>(move impl_syms);
+                                                    |dynamic_buffer|::release::<u32>(move req_syms);
+                                                    ok_copy
+                                                }
+                                            }
+                                    }
+                            }
                         },
-                        false -> find_boundary_loop(catalog, machine_id, requirement_symbol, remaining - 1u64)
+                        false -> find_boundary_loop(resolved, scope, catalog, machine_id, requirement_symbol, remaining - 1u64)
                     }
                 }
             };
+            outcome
         }
     }
 
