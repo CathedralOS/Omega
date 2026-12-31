@@ -1,0 +1,12 @@
+machine first(
+    op: @[u8]
+) -> u8
+    requires op == "&"
+    reaches none
+{
+    0
+}
+
+machine main() {
+    _ = first("&");
+}

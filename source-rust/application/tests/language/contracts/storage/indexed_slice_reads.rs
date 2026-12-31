@@ -2,6 +2,22 @@
 
 use super::program;
 
+#[test]
+fn byte_view_contract_observes_contents() {
+    let source = include_str!("../../../fixtures/contracts/run/byte_view_equality/main.omg");
+    program::assert_silent_return(source);
+    let different = source.replace("first(\"&\")", "first(\"|\")");
+    program::assert_check_refused(&different, &["cannot prove requires contract for call first"]);
+    let post = source.replace("requires op", "ensures op");
+    program::assert_check_refused(&post, &["cannot prove ensures contract for exit from first"]);
+    let inequality = source.replace("== \"&\"", "!= \"x\"");
+    program::assert_silent_return(&inequality);
+    let longer = source.replace("\"&\"", "\"abc\"");
+    program::assert_silent_return(&longer);
+    let mismatch = longer.replace("first(\"abc\")", "first(\"abd\")");
+    program::assert_check_refused(&mismatch, &["cannot prove requires contract for call first"]);
+}
+
 const SOURCE: &str = r#"machine take(view: @[u8], i: u64) -> u8
 requires i < view.length
 requires view[i] == 47u8
