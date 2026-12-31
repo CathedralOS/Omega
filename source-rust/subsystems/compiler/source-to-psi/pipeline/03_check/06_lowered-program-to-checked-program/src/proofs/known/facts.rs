@@ -460,13 +460,21 @@ impl Fact<'_> {
             Origin::Transport {
                 premise,
                 equalities,
-            } => ProofRule::ValueEqualityTransport {
-                premise: facts[*premise].proof_arc_with_work(facts, work),
-                equalities: equalities
-                    .iter()
-                    .map(|&index| facts[index].proof_arc_with_work(facts, work))
-                    .collect(),
-            },
+            } => {
+                if equalities.is_empty() {
+                    ProofRule::PredicateDenotation {
+                        premise: facts[*premise].proof_arc_with_work(facts, work),
+                    }
+                } else {
+                    ProofRule::ValueEqualityTransport {
+                        premise: facts[*premise].proof_arc_with_work(facts, work),
+                        equalities: equalities
+                            .iter()
+                            .map(|&index| facts[index].proof_arc_with_work(facts, work))
+                            .collect(),
+                    }
+                }
+            }
         };
         work.record_node();
         ProofNode {

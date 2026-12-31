@@ -2480,6 +2480,233 @@ machine guarded_equality_cases(
     }
 }
 
+data IntegerLiteralMatch [copy] {
+    subject: u32;
+    literal_handle: u32;
+    literal_value: |terms|::Literal;
+    valid: bool8;
+}
+
+machine integer_literal_equality(
+    storage: @|arena|::SymbolicPropArena,
+    proposition: |arena|::PropositionNode
+) -> IntegerLiteralMatch {
+    let left_literal: |terms|::Literal = |terms|::literal(storage, proposition.a);
+    let right_literal: |terms|::Literal = |terms|::literal(storage, proposition.b);
+    let flipped: bool8 = left_literal.valid && !right_literal.valid;
+    let subject: u32 = match flipped {
+        true -> proposition.b,
+        false -> proposition.a
+    };
+    let literal_handle: u32 = match flipped {
+        true -> proposition.a,
+        false -> proposition.b
+    };
+    let literal_value: |terms|::Literal = match flipped {
+        true -> left_literal,
+        false -> right_literal
+    };
+    let carrier: |terms|::Carrier = |terms|::carrier(storage, subject);
+    let matches_integer: bool8 = proposition.kind == |arena|::PROP_NODE_EQUAL && literal_value.valid && (left_literal.valid != right_literal.valid)
+        && carrier.kind == |terms|::INTEGER && |terms|::same(carrier, |terms|::from_int_type(storage, literal_value.int_type));
+    transition matches_integer {
+        true -> IntegerLiteralMatch {
+                subject: subject,
+                literal_handle: literal_handle,
+                literal_value: literal_value,
+                valid: true
+            },
+        false -> IntegerLiteralMatch { .. }
+    }
+}
+
+machine integer_equality_in_arm(
+    storage: @|arena|::SymbolicPropArena,
+    arm: |arena|::PropositionNode,
+    position: u32,
+    count: u32
+) -> IntegerLiteralMatch
+    requires position <= count
+    terminates by count - position
+{
+    transition position == count {
+        true -> IntegerLiteralMatch { .. },
+        false -> integer_equality_in_arm_step(storage, arm, position, count)
+    }
+
+    machine integer_equality_in_arm_step(
+        storage: @|arena|::SymbolicPropArena,
+        arm: |arena|::PropositionNode,
+        position: u32,
+        count: u32
+    ) -> IntegerLiteralMatch
+        requires position < count
+        terminates by count - position
+    {
+        let child: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, arm, position);
+        let child_prop: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, child.handle);
+        let member: |arena|::PropositionNode = match arm.kind == |arena|::PROP_NODE_CONJUNCTION {
+            true -> child_prop.node,
+            false -> arm
+        };
+        let candidate: IntegerLiteralMatch = integer_literal_equality(storage, member);
+        transition candidate.valid {
+            true -> candidate,
+            false -> integer_equality_in_arm(storage, arm, position + 1u32, count)
+        }
+    }
+}
+
+machine arm_integer_equality(
+    storage: @|arena|::SymbolicPropArena,
+    disjunction: |arena|::PropositionNode,
+    arm_index: u32
+) -> IntegerLiteralMatch {
+    let slot: |arena|::U32HandleLookup = |arena|::symbolic_arena_member_at(storage, disjunction, arm_index);
+    let entry: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(storage, slot.handle);
+    let entry_part_count: u32 = part_count(entry.node);
+    let count: u32 = match entry.found {
+        true -> entry_part_count,
+        false -> 0u32
+    };
+    transition entry.found && count > 0u32 {
+        true -> integer_equality_in_arm(storage, entry.node, 0u32, count),
+        false -> IntegerLiteralMatch { .. }
+    }
+}
+
+machine has_smaller_literal_for_subject(
+    storage: @|arena|::SymbolicPropArena,
+    disjunction: |arena|::PropositionNode,
+    subject: u32,
+    pivot: |terms|::Literal,
+    arm_index: u32,
+    arm_count: u32
+) -> bool8
+    requires arm_index <= arm_count
+    terminates by arm_count - arm_index
+{
+    transition arm_index == arm_count {
+        true -> false,
+        false -> has_smaller_literal_step(storage, disjunction, subject, pivot, arm_index, arm_count)
+    }
+
+    machine has_smaller_literal_step(
+        storage: @|arena|::SymbolicPropArena,
+        disjunction: |arena|::PropositionNode,
+        subject: u32,
+        pivot: |terms|::Literal,
+        arm_index: u32,
+        arm_count: u32
+    ) -> bool8
+        requires arm_index < arm_count
+        terminates by arm_count - arm_index
+    {
+        let candidate: IntegerLiteralMatch = arm_integer_equality(storage, disjunction, arm_index);
+        let order_verdict: u8 = |terms|::compare_literals(candidate.literal_value, pivot, |arena|::PROP_NODE_LESS_THAN);
+        let strictly_smaller: bool8 = candidate.valid && candidate.subject == subject && order_verdict == |terms|::HOLDS;
+        transition strictly_smaller {
+            true -> true,
+            false -> has_smaller_literal_for_subject(storage, disjunction, subject, pivot, arm_index + 1u32, arm_count)
+        }
+    }
+}
+
+machine build_integer_equality_cases(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    candidate: IntegerLiteralMatch
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let comparison: u32 = |arena|::symbolic_arena_intern_scalar_binary(
+        storage,
+        |kinds|::SCALAR_KIND_INTEGER_LESS_THAN,
+        candidate.subject,
+        candidate.literal_handle,
+        candidate.literal_value.int_type
+    );
+    let less_fact: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_LESS_THAN, candidate.subject, candidate.literal_handle);
+    let ge_fact: u32 = |arena|::symbolic_arena_intern_scalar_relation(storage, |arena|::PROP_NODE_LESS_OR_EQUAL, candidate.literal_handle, candidate.subject);
+    let less_decided: bool8 = |transport|::exact_or_closed(storage, @scratch.checking.context, less_fact);
+    let ge_decided: bool8 = |transport|::exact_or_closed(storage, @scratch.checking.context, ge_fact);
+    let already_decided: bool8 = (less_fact != 0u32 && less_decided) || (ge_fact != 0u32 && ge_decided);
+    transition comparison != 0u32 && !already_decided {
+        true -> boolean_cases(storage, @scratch.checking.context, comparison),
+        false -> 0u32
+    }
+}
+
+machine integer_equality_cases_loop(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    disjunction: |arena|::PropositionNode,
+    arm_index: u32,
+    arm_count: u32
+) -> u32
+    requires arm_index <= arm_count
+    terminates by arm_count - arm_index
+    reaches |vm|::OsPageMemory
+{
+    transition arm_index == arm_count {
+        true -> 0u32,
+        false -> integer_equality_cases_step(storage, scratch, disjunction, arm_index, arm_count)
+    }
+
+    machine integer_equality_cases_step(
+        storage: @mutable |arena|::SymbolicPropArena,
+        scratch: @mutable SearchScratch,
+        disjunction: |arena|::PropositionNode,
+        arm_index: u32,
+        arm_count: u32
+    ) -> u32
+        requires arm_index < arm_count
+        terminates by arm_count - arm_index
+        reaches |vm|::OsPageMemory
+    {
+        let candidate: IntegerLiteralMatch = arm_integer_equality(@$storage, disjunction, arm_index);
+        let has_smaller: bool8 = has_smaller_literal_for_subject(@$storage, disjunction, candidate.subject, candidate.literal_value, 0u32, arm_count);
+        transition candidate.valid && has_smaller {
+            true -> try_candidate(storage, scratch, disjunction, arm_index, arm_count, candidate),
+            false -> integer_equality_cases_loop(storage, scratch, disjunction, arm_index + 1u32, arm_count)
+        }
+    }
+
+    machine try_candidate(
+        storage: @mutable |arena|::SymbolicPropArena,
+        scratch: @mutable SearchScratch,
+        disjunction: |arena|::PropositionNode,
+        arm_index: u32,
+        arm_count: u32,
+        candidate: IntegerLiteralMatch
+    ) -> u32
+        requires arm_index < arm_count
+        terminates by arm_count - arm_index
+        reaches |vm|::OsPageMemory
+    {
+        let cases: u32 = build_integer_equality_cases(storage, scratch, candidate);
+        transition cases != 0u32 {
+            true -> cases,
+            false -> integer_equality_cases_loop(storage, scratch, disjunction, arm_index + 1u32, arm_count)
+        }
+    }
+}
+
+machine fallback_integer_equality_cases(
+    storage: @mutable |arena|::SymbolicPropArena,
+    scratch: @mutable SearchScratch,
+    initial_cases: u32,
+    entry: |arena|::PropNodeLookup
+) -> u32
+    reaches |vm|::OsPageMemory
+{
+    let should_scan: bool8 = initial_cases == 0u32 && entry.found && entry.node.kind == |arena|::PROP_NODE_DISJUNCTION && entry.node.b >= 2u32;
+    transition should_scan {
+        true -> integer_equality_cases_loop(storage, scratch, entry.node, 0u32, entry.node.b),
+        false -> initial_cases
+    }
+}
+
 machine split_boolean_alternatives(
     storage: @mutable |arena|::SymbolicPropArena,
     scratch: @mutable SearchScratch,
@@ -2495,7 +2722,7 @@ machine split_boolean_alternatives(
     let second: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, right.handle);
     let pair: bool8 = entry.found && entry.node.kind == |arena|::PROP_NODE_DISJUNCTION && entry.node.b == 2u32 && left.found && right.found && first.found
         && second.found;
-    let cases: u32 = match {
+    let initial_cases: u32 = match {
         pair && second.node.kind == |arena|::PROP_NODE_EQUAL && (first.node.kind == |arena|::PROP_NODE_LESS_THAN || first.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
             guarded_equality_cases(storage, scratch, first.node),
         pair && first.node.kind == |arena|::PROP_NODE_EQUAL && (second.node.kind == |arena|::PROP_NODE_LESS_THAN || second.node.kind == |arena|::PROP_NODE_LESS_OR_EQUAL) ->
@@ -2505,6 +2732,7 @@ machine split_boolean_alternatives(
             split_integer_bound(storage, scratch, frame, entry.node),
         _ -> 0u32
     };
+    let cases: u32 = fallback_integer_equality_cases(storage, scratch, initial_cases, entry);
     let node: |arena|::PropNodeLookup = |arena|::symbolic_arena_get_prop(@$storage, cases);
     let selected: Selection = match cases != 0u32 && node.found && !|tables|::cut_contains(
             |db|::as_slice::<|tables|::ActiveCut>(@scratch.checking.worker.active_cuts),
