@@ -297,23 +297,35 @@ impl BlockDeltaPlan {
         if prev_occs.len() != curr_occs.len() {
             return false;
         }
-        prev_occs.iter().zip(curr_occs).all(|(a, b)| {
-            if a.access != b.access {
+        let mut frag_cursor = 0usize;
+        prev_occs.iter().zip(curr_occs).all(|(prev_occ, curr_occ)| {
+            if prev_occ.access != curr_occ.access {
                 return false;
             }
-            if a.access == register_model::RegisterOperandAccess::Use {
+            if prev_occ.access == register_model::RegisterOperandAccess::Use {
                 return true;
             }
-            let Some(frag) = prev_frags
-                .iter()
-                .find(|frag| frag.start <= a.point && a.point < frag.end)
-            else {
-                return false;
+            while frag_cursor < prev_frags.len() && prev_frags[frag_cursor].end <= prev_occ.point {
+                frag_cursor += 1;
+            }
+            let frag = if frag_cursor < prev_frags.len()
+                && prev_frags[frag_cursor].start <= prev_occ.point
+                && prev_occ.point < prev_frags[frag_cursor].end
+            {
+                &prev_frags[frag_cursor]
+            } else {
+                let Some(found) = prev_frags
+                    .iter()
+                    .find(|frag| frag.start <= prev_occ.point && prev_occ.point < frag.end)
+                else {
+                    return false;
+                };
+                found
             };
             let Some(delta) = self.unchanged_delta(frag.block) else {
                 return false;
             };
-            shift_point(a.point, delta) == Some(b.point)
+            shift_point(prev_occ.point, delta) == Some(curr_occ.point)
         })
     }
 }
@@ -480,9 +492,20 @@ impl LegalityScratch {
                     .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
         };
         let mut early_scratch: Vec<&selected_instructions::EarlyClobberConstraint> = Vec::new();
-        let mut spans_local: Vec<VirtualLegalitySpan> = Vec::new();
+        let mut spans_local: Vec<VirtualLegalitySpan> = Vec::with_capacity(
+            function
+                .virtual_fragments
+                .len()
+                .max(function.virtual_registers.len()),
+        );
         let spans_buf = &mut spans_local;
         let mut candidate_sets: Vec<std::sync::Arc<[register_model::RegisterViewId]>> = Vec::new();
+        let mut point_count = 0usize;
+        let mut candidate_count = 0usize;
+        let mut entry_transition_count = 0usize;
+        let overflow = || AllocationLegalityError::PointOverflow {
+            function: function_index,
+        };
         let result = (|| -> Result<FunctionAllocationLegality, AllocationLegalityError> {
             let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
             for (reg_index, register) in function.virtual_registers.iter().enumerate() {
@@ -609,12 +632,27 @@ impl LegalityScratch {
                         });
                     }
                     if all_shifted {
+                        let entry_transitions = fixed_views::entry_transitions(fixed_constraints);
+                        entry_transition_count = entry_transition_count
+                            .checked_add(entry_transitions.len())
+                            .ok_or_else(overflow)?;
+                        for span in &spans_buf[start..] {
+                            let width = usize::try_from(span.end.0 - span.start.0)
+                                .map_err(|_| overflow())?;
+                            point_count = point_count.checked_add(width).ok_or_else(overflow)?;
+                            let candidates = width
+                                .checked_mul(candidate_sets[span.candidates_id as usize].len())
+                                .ok_or_else(overflow)?;
+                            candidate_count = candidate_count
+                                .checked_add(candidates)
+                                .ok_or_else(overflow)?;
+                        }
                         virtual_registers.push(VirtualRegisterAllocationLegality {
                             virtual_register: prev_leg.virtual_register,
                             class: prev_leg.class,
                             spans: LegalitySpanSlice::from_parts(start, spans_buf.len() - start),
                             early_clobber_points: Vec::new(),
-                            entry_transitions: fixed_views::entry_transitions(fixed_constraints),
+                            entry_transitions,
                         });
                         continue;
                     }
@@ -682,6 +720,20 @@ impl LegalityScratch {
                     candidates,
                 )?;
                 let entry_transitions = fixed_views::entry_transitions(fixed_constraints);
+                entry_transition_count = entry_transition_count
+                    .checked_add(entry_transitions.len())
+                    .ok_or_else(overflow)?;
+                for span in &spans_buf[spans.as_range()] {
+                    let width =
+                        usize::try_from(span.end.0 - span.start.0).map_err(|_| overflow())?;
+                    point_count = point_count.checked_add(width).ok_or_else(overflow)?;
+                    let candidates = width
+                        .checked_mul(candidate_sets[span.candidates_id as usize].len())
+                        .ok_or_else(overflow)?;
+                    candidate_count = candidate_count
+                        .checked_add(candidates)
+                        .ok_or_else(overflow)?;
+                }
                 virtual_registers.push(VirtualRegisterAllocationLegality {
                     virtual_register: register.virtual_register,
                     class: register.class,

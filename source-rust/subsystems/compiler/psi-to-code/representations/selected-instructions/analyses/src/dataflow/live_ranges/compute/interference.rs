@@ -129,8 +129,49 @@ impl<'a> InterferenceView<'a> {
             .is_ok_and(|index| self.words[index].bits & (1 << (higher & 63)) != 0)
     }
 
+    #[inline]
+    pub fn rows(self) -> &'a [VirtualLiveRange] {
+        self.rows
+    }
+
+    /// Visits packed `(row, base, bits)` upper-triangular interference words when
+    /// this view borrows streamed scratch storage, returning `None` when backed
+    /// by a published `VirtualInterferences` table.
+    #[inline]
+    pub fn try_for_each_word<E>(
+        self,
+        mut visit: impl FnMut(u32, u32, u64) -> Result<(), E>,
+    ) -> Option<Result<(), E>> {
+        if self.published.is_some() {
+            return None;
+        }
+        for word in self.words {
+            if let Err(error) = visit(word.row, word.base, word.bits) {
+                return Some(Err(error));
+            }
+        }
+        Some(Ok(()))
+    }
+
     pub fn materialize(self) -> VirtualInterferences {
-        let mut pairs: VirtualInterferences = self.iter().collect();
+        if let Some(published) = self.published {
+            return published.clone();
+        }
+        let mut pairs = VirtualInterferences::new();
+        let mut row_highers = Vec::<VirtualRegisterId>::new();
+        for run in self.words.chunk_by(|left, right| left.row == right.row) {
+            let lower = self.rows[run[0].row as usize].virtual_register;
+            row_highers.clear();
+            for word in run {
+                let mut bits = word.bits;
+                while bits != 0 {
+                    let row = word.base + bits.trailing_zeros();
+                    bits &= bits - 1;
+                    row_highers.push(self.rows[row as usize].virtual_register);
+                }
+            }
+            pairs.extend_lower_run_from_slice(lower, &row_highers);
+        }
         if !self
             .rows
             .windows(2)
@@ -139,6 +180,116 @@ impl<'a> InterferenceView<'a> {
             pairs.sort_unstable_and_dedup();
         }
         pairs
+    }
+}
+
+pub(super) const DIRECT_INTERF_LIMIT: usize = 2048;
+const DIRECT_INTERF_WORDS: usize = 32;
+const DIRECT_RETAIN_WORDS: usize = 32_768;
+const SWEEP_TILE_STRIPES: usize = 8;
+
+pub(super) struct DirectInterferenceBuilder<'a> {
+    adj: &'a mut [u64],
+    tile_dirty: &'a mut [u32; DIRECT_INTERF_WORDS],
+    width: usize,
+    live_words: [u64; DIRECT_INTERF_WORDS],
+    live_nonempty: u32,
+    entry_words: [u64; DIRECT_INTERF_WORDS],
+    entry_nonempty: u32,
+    consistent: bool,
+}
+
+impl DirectInterferenceBuilder<'_> {
+    #[inline]
+    pub(super) fn set_live(&mut self, register_slot: usize) {
+        let word_index = register_slot >> 6;
+        self.live_words[word_index] |= 1u64 << (register_slot & 63);
+        self.live_nonempty |= 1u32 << word_index;
+    }
+
+    #[inline]
+    pub(super) fn clear_live(&mut self, register_slot: usize) {
+        let word_index = register_slot >> 6;
+        let updated = self.live_words[word_index] & !(1u64 << (register_slot & 63));
+        self.live_words[word_index] = updated;
+        if updated == 0 {
+            self.live_nonempty &= !(1u32 << word_index);
+        }
+    }
+
+    #[inline]
+    pub(super) fn record_live_interference(&mut self, register_slot: usize) {
+        let mut active = self.live_nonempty;
+        if active == 0 {
+            return;
+        }
+        self.tile_dirty[register_slot >> 6] |= active;
+        let row_base = register_slot * self.width;
+        while active != 0 {
+            let word_index = active.trailing_zeros() as usize;
+            active &= active - 1;
+            self.adj[row_base + word_index] |= self.live_words[word_index];
+        }
+    }
+
+    #[inline]
+    pub(super) fn mark_entry(&mut self, register_slot: usize) {
+        let word_index = register_slot >> 6;
+        self.entry_words[word_index] |= 1u64 << (register_slot & 63);
+        self.entry_nonempty |= 1u32 << word_index;
+    }
+
+    #[inline]
+    pub(super) fn flush_block_entry(&mut self) {
+        let entry_mask = self.entry_nonempty;
+        if entry_mask != self.live_nonempty {
+            self.consistent = false;
+        } else {
+            let mut check = entry_mask;
+            while check != 0 {
+                let word_index = check.trailing_zeros() as usize;
+                check &= check - 1;
+                if self.entry_words[word_index] != self.live_words[word_index] {
+                    self.consistent = false;
+                    break;
+                }
+            }
+        }
+        if entry_mask != 0 {
+            let mut row_words = entry_mask;
+            while row_words != 0 {
+                let row_stripe = row_words.trailing_zeros() as usize;
+                row_words &= row_words - 1;
+                self.tile_dirty[row_stripe] |= entry_mask;
+                let mut bits = self.entry_words[row_stripe];
+                let base_register = row_stripe << 6;
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let row_base = (base_register + bit) * self.width;
+                    let mut col_words = entry_mask;
+                    while col_words != 0 {
+                        let col_index = col_words.trailing_zeros() as usize;
+                        col_words &= col_words - 1;
+                        self.adj[row_base + col_index] |= self.entry_words[col_index];
+                    }
+                }
+                self.entry_words[row_stripe] = 0;
+            }
+            self.entry_nonempty = 0;
+        }
+        let mut live_mask = self.live_nonempty;
+        while live_mask != 0 {
+            let word_index = live_mask.trailing_zeros() as usize;
+            live_mask &= live_mask - 1;
+            self.live_words[word_index] = 0;
+        }
+        self.live_nonempty = 0;
+    }
+
+    #[inline]
+    pub(super) fn is_consistent(&self) -> bool {
+        self.consistent
     }
 }
 
@@ -151,9 +302,12 @@ pub(super) struct InterferenceScratch {
     events: Vec<(u32, u32, bool, u32)>,
     depth: Vec<u32>,
     live: Vec<u64>,
+    live_nonempty: Vec<u64>,
     forward: Vec<u64>,
     reverse: Vec<u64>,
     equivalent: Vec<u64>,
+    adj: Vec<u64>,
+    tile_dirty: [u32; DIRECT_INTERF_WORDS],
     words: Vec<Word>,
 }
 
@@ -191,9 +345,11 @@ impl InterferenceScratch {
             + self.param_write_pairs.capacity() * size_of::<(u32, LiveRangePoint)>()
             + self.events.capacity() * size_of::<(u32, u32, bool, u32)>()
             + (self.live.capacity()
+                + self.live_nonempty.capacity()
                 + self.forward.capacity()
                 + self.reverse.capacity()
-                + self.equivalent.capacity())
+                + self.equivalent.capacity()
+                + self.adj.capacity())
                 * size_of::<u64>()
             + self.words.capacity() * size_of::<Word>()
     }
@@ -206,10 +362,190 @@ impl InterferenceScratch {
         }
     }
 
+    pub(super) fn begin_direct(
+        &mut self,
+        register_count: usize,
+    ) -> Option<DirectInterferenceBuilder<'_>> {
+        if !(2..=DIRECT_INTERF_LIMIT).contains(&register_count) {
+            return None;
+        }
+        let width = register_count.div_ceil(64);
+        let needed = register_count * width;
+        if self.adj.len() < needed {
+            self.adj.resize(needed, 0u64);
+        }
+        self.tile_dirty[..width].fill(0);
+        Some(DirectInterferenceBuilder {
+            adj: &mut self.adj[..needed],
+            tile_dirty: &mut self.tile_dirty,
+            width,
+            live_words: [0u64; DIRECT_INTERF_WORDS],
+            live_nonempty: 0,
+            entry_words: [0u64; DIRECT_INTERF_WORDS],
+            entry_nonempty: 0,
+            consistent: true,
+        })
+    }
+
+    pub(super) fn discard_direct(&mut self, register_count: usize) {
+        let width = register_count.div_ceil(64).min(DIRECT_INTERF_WORDS);
+        for row_stripe in 0..width {
+            let mut dirty = self.tile_dirty[row_stripe];
+            if dirty == 0 {
+                continue;
+            }
+            let first = row_stripe * 64;
+            let end = (first + 64).min(register_count);
+            while dirty != 0 {
+                let col_stripe = dirty.trailing_zeros() as usize;
+                dirty &= dirty - 1;
+                for row in first..end {
+                    self.adj[row * width + col_stripe] = 0;
+                }
+            }
+            self.tile_dirty[row_stripe] = 0;
+        }
+        if self.adj.capacity() > DIRECT_RETAIN_WORDS {
+            self.adj = Vec::new();
+        }
+    }
+
+    pub(super) fn finish_direct(&mut self, inputs: CopyEquivalenceInputs<'_>, has_edge_subs: bool) {
+        self.words.clear();
+        let rows = inputs.virtual_rows;
+        let row_count = rows.len();
+        if row_count < 2 {
+            return;
+        }
+        let width = row_count.div_ceil(64);
+        let copies = self.prepare_copy_roots(inputs, has_edge_subs);
+        let mut upper_dirty = [0u32; DIRECT_INTERF_WORDS];
+        let mut tile = [0u64; 64];
+        for row_stripe in 0..width {
+            let dirty = self.tile_dirty[row_stripe];
+            if dirty == 0 {
+                continue;
+            }
+            let first = row_stripe * 64;
+            let len = (row_count - first).min(64);
+            let upper_bits = dirty & !((1u32 << row_stripe) - 1);
+            upper_dirty[row_stripe] |= upper_bits;
+            let mut lower_cols = dirty & ((1u32 << row_stripe) - 1);
+            while lower_cols != 0 {
+                let col_stripe = lower_cols.trailing_zeros() as usize;
+                lower_cols &= lower_cols - 1;
+                for offset in 0..len {
+                    tile[offset] = self.adj[(first + offset) * width + col_stripe];
+                }
+                if len < 64 {
+                    tile[len..64].fill(0);
+                }
+                transpose(&mut tile);
+                let col_first = col_stripe * 64;
+                let col_len = (row_count - col_first).min(64);
+                for offset in 0..col_len {
+                    self.adj[(col_first + offset) * width + row_stripe] |= tile[offset];
+                }
+                upper_dirty[col_stripe] |= 1u32 << row_stripe;
+            }
+            if (dirty & (1u32 << row_stripe)) != 0 {
+                let side = len.next_power_of_two();
+                for offset in 0..len {
+                    tile[offset] = self.adj[(first + offset) * width + row_stripe];
+                }
+                if len < side {
+                    tile[len..side].fill(0);
+                }
+                transpose(&mut tile[..side]);
+                for offset in 0..len {
+                    self.adj[(first + offset) * width + row_stripe] |= tile[offset];
+                }
+            }
+        }
+        if copies {
+            if self.equivalent.len() < row_count {
+                self.equivalent.resize(row_count, 0);
+            }
+            let mut active_cols = 0u32;
+            for &mask in &upper_dirty[..width] {
+                active_cols |= mask;
+            }
+            while active_cols != 0 {
+                let col_stripe = active_cols.trailing_zeros() as usize;
+                active_cols &= active_cols - 1;
+                let col_base = col_stripe * 64;
+                let group = &self.copy_rows[col_base..(col_base + 64).min(row_count)];
+                for (bit, row) in group.iter().enumerate() {
+                    self.equivalent[row.root as usize] |= 1u64 << bit;
+                }
+                let col_bit = 1u32 << col_stripe;
+                for (row_stripe, &row_dirty) in upper_dirty.iter().enumerate().take(col_stripe + 1)
+                {
+                    if (row_dirty & col_bit) == 0 {
+                        continue;
+                    }
+                    let first = row_stripe * 64;
+                    let end = (first + 64).min(row_count);
+                    for (offset, row) in self.copy_rows[first..end].iter().enumerate() {
+                        self.adj[(first + offset) * width + col_stripe] &=
+                            !self.equivalent[row.root as usize];
+                    }
+                }
+                for row in group {
+                    self.equivalent[row.root as usize] = 0;
+                }
+            }
+        }
+        for row_stripe in 0..width {
+            let row_upper = upper_dirty[row_stripe];
+            let first = row_stripe * 64;
+            let end = (first + 64).min(row_count);
+            if row_upper != 0 {
+                for row in first..end {
+                    let row_base = row * width;
+                    self.adj[row_base + row_stripe] &= (u64::MAX - 1) << (row - first);
+                    let mut cols = row_upper;
+                    while cols != 0 {
+                        let col_stripe = cols.trailing_zeros() as usize;
+                        cols &= cols - 1;
+                        let bits = self.adj[row_base + col_stripe];
+                        if bits != 0 {
+                            self.words.push(Word {
+                                row: row as u32,
+                                base: (col_stripe * 64) as u32,
+                                bits,
+                            });
+                        }
+                    }
+                }
+            }
+            let mut clear_cols = self.tile_dirty[row_stripe] | row_upper;
+            while clear_cols != 0 {
+                let col_stripe = clear_cols.trailing_zeros() as usize;
+                clear_cols &= clear_cols - 1;
+                for row in first..end {
+                    self.adj[row * width + col_stripe] = 0;
+                }
+            }
+            self.tile_dirty[row_stripe] = 0;
+        }
+        if self.adj.capacity() > DIRECT_RETAIN_WORDS {
+            self.adj = Vec::new();
+        }
+    }
+
     pub(super) fn build(&mut self, inputs: CopyEquivalenceInputs<'_>) {
+        self.build_with_edge_subs(inputs, true);
+    }
+
+    pub(super) fn build_with_edge_subs(
+        &mut self,
+        inputs: CopyEquivalenceInputs<'_>,
+        has_edge_subs: bool,
+    ) {
         let rows = inputs.virtual_rows;
         let fragments = inputs.virtual_fragments;
-        let copies = self.prepare_copy_roots(inputs);
+        let copies = self.prepare_copy_roots(inputs, has_edge_subs);
         self.sweep(rows, fragments, copies);
     }
 
@@ -251,95 +587,150 @@ impl InterferenceScratch {
         // fragments of the same register without removing it too early.
         self.events.sort_unstable();
         let width = rows.len().div_ceil(64);
+        let nonempty_words = width.div_ceil(64);
         self.depth.clear();
         self.depth.resize(rows.len(), 0);
         self.live.clear();
         self.live.resize(width, 0);
-        self.reverse.resize(width * 64, 0);
-        self.forward.resize(width * 64, 0);
+        self.live_nonempty.clear();
+        self.live_nonempty.resize(nonempty_words, 0);
         if copies {
             self.equivalent.resize(rows.len(), 0);
         }
-        for stripe in 0..width {
-            let first = stripe * 64;
-            let end = (first + 64).min(rows.len());
-            let stride = width - stripe;
-            self.forward[..(end - first) * stride].fill(0);
-            self.reverse[first..].fill(0);
+        let mut stripe_start = 0usize;
+        while stripe_start < width {
+            let stripe_end = (stripe_start + SWEEP_TILE_STRIPES).min(width);
+            let tile_stripes = stripe_end - stripe_start;
+            let first_row = stripe_start * 64;
+            let end_row = (stripe_end * 64).min(rows.len());
+            let tile_rows = end_row - first_row;
+            let stride = width - stripe_start;
+            let forward_len = tile_rows * stride;
+            if self.forward.len() < forward_len {
+                self.forward.resize(forward_len, 0);
+            }
+            self.forward[..forward_len].fill(0);
+            let reverse_rows = width * 64 - first_row;
+            let reverse_len = reverse_rows * tile_stripes;
+            if self.reverse.len() < reverse_len {
+                self.reverse.resize(reverse_len, 0);
+            }
+            self.reverse[..reverse_len].fill(0);
             for &(_, _, start, row) in &self.events {
                 let row = row as usize;
-                if row < first {
+                if row < first_row {
                     continue;
                 }
+                let word_index = row >> 6;
                 let bit = 1u64 << (row & 63);
                 if !start {
                     self.depth[row] -= 1;
                     if self.depth[row] == 0 {
-                        self.live[row >> 6] &= !bit;
+                        let updated = self.live[word_index] & !bit;
+                        self.live[word_index] = updated;
+                        if updated == 0 {
+                            self.live_nonempty[word_index >> 6] &= !(1u64 << (word_index & 63));
+                        }
                     }
                     continue;
                 }
                 self.depth[row] += 1;
-                if row < end {
-                    let offset = (row - first) * stride;
-                    for (target, active) in self.forward[offset..offset + stride]
-                        .iter_mut()
-                        .zip(&self.live[stripe..])
-                    {
-                        *target |= active;
+                if row < end_row {
+                    let offset = (row - first_row) * stride;
+                    let first_meta = stripe_start >> 6;
+                    for meta_index in first_meta..nonempty_words {
+                        let mut meta_bits = self.live_nonempty[meta_index];
+                        if meta_index == first_meta {
+                            meta_bits &= u64::MAX << (stripe_start & 63);
+                        }
+                        while meta_bits != 0 {
+                            let active_word =
+                                (meta_index << 6) + meta_bits.trailing_zeros() as usize;
+                            meta_bits &= meta_bits - 1;
+                            self.forward[offset + active_word - stripe_start] |=
+                                self.live[active_word];
+                        }
                     }
                 }
-                self.reverse[row] |= self.live[stripe];
-                self.live[row >> 6] |= bit;
+                let rev_base = (row - first_row) * tile_stripes;
+                for local_stripe in 0..tile_stripes {
+                    let live_stripe = self.live[stripe_start + local_stripe];
+                    if live_stripe != 0 {
+                        self.reverse[rev_base + local_stripe] |= live_stripe;
+                    }
+                }
+                self.live[word_index] |= bit;
+                self.live_nonempty[word_index >> 6] |= 1u64 << (word_index & 63);
             }
-            for column in stripe..width {
-                let base = column * 64;
-                // Only the last diagonal tile can be smaller than 64 in
-                // both dimensions. Keep tiny functions off the full transpose.
-                let side = if column == stripe {
-                    (end - first).next_power_of_two()
-                } else {
-                    64
-                };
-                let tile = &mut self.reverse[base..base + side];
-                if tile.iter().any(|&bits| bits != 0) {
-                    transpose(tile);
-                    for (offset, &bits) in tile[..end - first].iter().enumerate() {
-                        self.forward[offset * stride + column - stripe] |= bits;
+            let mut transpose_buf = [0u64; 64];
+            for local_stripe in 0..tile_stripes {
+                let stripe = stripe_start + local_stripe;
+                let first = stripe * 64;
+                let end = (first + 64).min(rows.len());
+                let local_row_offset = first - first_row;
+                for column in stripe..width {
+                    let base = column * 64;
+                    let side = if column == stripe {
+                        (end - first).next_power_of_two()
+                    } else {
+                        64
+                    };
+                    let col_len = (rows.len().saturating_sub(base)).min(side);
+                    let mut any_nonzero = false;
+                    for row_offset in 0..col_len {
+                        let bits = self.reverse
+                            [(base + row_offset - first_row) * tile_stripes + local_stripe];
+                        transpose_buf[row_offset] = bits;
+                        any_nonzero |= bits != 0;
+                    }
+                    if any_nonzero {
+                        if col_len < side {
+                            transpose_buf[col_len..side].fill(0);
+                        }
+                        transpose(&mut transpose_buf[..side]);
+                        for offset in 0..(end - first) {
+                            self.forward
+                                [(local_row_offset + offset) * stride + column - stripe_start] |=
+                                transpose_buf[offset];
+                        }
+                    }
+                    if copies {
+                        let group = &self.copy_rows[base..(base + 64).min(rows.len())];
+                        for (bit, row) in group.iter().enumerate() {
+                            self.equivalent[row.root as usize] |= 1 << bit;
+                        }
+                        for (offset, row) in self.copy_rows[first..end].iter().enumerate() {
+                            self.forward
+                                [(local_row_offset + offset) * stride + column - stripe_start] &=
+                                !self.equivalent[row.root as usize];
+                        }
+                        for row in group {
+                            self.equivalent[row.root as usize] = 0;
+                        }
                     }
                 }
-                if copies {
-                    // Each root is class homogeneous by construction. Clear
-                    // the entire equivalence class before counting or emitting.
-                    let group = &self.copy_rows[base..(base + 64).min(rows.len())];
-                    for (bit, row) in group.iter().enumerate() {
-                        self.equivalent[row.root as usize] |= 1 << bit;
-                    }
-                    for (offset, row) in self.copy_rows[first..end].iter().enumerate() {
-                        self.forward[offset * stride + column - stripe] &=
-                            !self.equivalent[row.root as usize];
-                    }
-                    for row in group {
-                        self.equivalent[row.root as usize] = 0;
+                for row in first..end {
+                    let offset = (row - first_row) * stride + local_stripe;
+                    let chunk = &mut self.forward[offset..offset + (width - stripe)];
+                    chunk[0] &= (u64::MAX - 1) << (row - first);
+                    for (column, &bits) in chunk.iter().enumerate() {
+                        if bits != 0 {
+                            self.words.push(Word {
+                                row: row as u32,
+                                base: ((stripe + column) * 64) as u32,
+                                bits,
+                            });
+                        }
                     }
                 }
             }
-            for row in first..end {
-                let offset = (row - first) * stride;
-                let chunk = &mut self.forward[offset..offset + stride];
-                // Keep only neighbors strictly above this row, including
-                // the empty diagonal suffix at bit 63.
-                chunk[0] &= (u64::MAX - 1) << (row - first);
-                for (column, &bits) in chunk.iter().enumerate() {
-                    if bits != 0 {
-                        self.words.push(Word {
-                            row: row as u32,
-                            base: ((stripe + column) * 64) as u32,
-                            bits,
-                        });
-                    }
-                }
-            }
+            stripe_start = stripe_end;
+        }
+        if self.forward.capacity() > DIRECT_RETAIN_WORDS {
+            self.forward = Vec::new();
+        }
+        if self.reverse.capacity() > DIRECT_RETAIN_WORDS {
+            self.reverse = Vec::new();
         }
     }
 }
@@ -384,7 +775,11 @@ impl InterferenceScratch {
     /// by a pure same-class register copy from `src` and `src` is never written
     /// while `dst` is live, both registers hold the exact same value throughout
     /// their overlap and may safely share one physical register.
-    fn prepare_copy_roots(&mut self, inputs: CopyEquivalenceInputs<'_>) -> bool {
+    fn prepare_copy_roots(
+        &mut self,
+        inputs: CopyEquivalenceInputs<'_>,
+        has_edge_subs: bool,
+    ) -> bool {
         let scratch = self;
         let CopyEquivalenceInputs {
             selected,
@@ -399,6 +794,19 @@ impl InterferenceScratch {
         const MULTI_COPY: u32 = u32::MAX - 1;
         let row_count = virtual_rows.len();
         if row_count <= 1 {
+            return false;
+        }
+        let any_possible_copy = (0..selected.blocks.len()).any(|block_index| {
+            if let Some(copy_indices) = selected.blocks.block_pure_copy_indices(block_index) {
+                !copy_indices.is_empty()
+            } else {
+                !selected
+                    .blocks
+                    .block_copy_affinities(block_index)
+                    .is_some_and(|(affinities, malformed)| !malformed && affinities.is_empty())
+            }
+        });
+        if !any_possible_copy {
             return false;
         }
 
@@ -582,19 +990,23 @@ impl InterferenceScratch {
         for transfer in edge_transfers {
             record_param_write(transfer.parameter, transfer.target);
         }
-        for block in &selected.blocks {
-            for successor in terminator_successors(&block.terminator) {
-                for binding in &successor.bindings {
-                    if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
-                        record_param_write(parameter, successor.block);
-                    }
-                }
-                if let Some(case) = &successor.structural_case {
-                    for payload in &case.payloads {
-                        if let SelectedCasePayloadTransport::Registers { parameter, .. } =
-                            payload.transport
+        if has_edge_subs {
+            for block in &selected.blocks {
+                for successor in terminator_successors(&block.terminator) {
+                    for binding in &successor.bindings {
+                        if let SelectedValueTransport::Registers { parameter, .. } =
+                            binding.transport
                         {
                             record_param_write(parameter, successor.block);
+                        }
+                    }
+                    if let Some(case) = &successor.structural_case {
+                        for payload in &case.payloads {
+                            if let SelectedCasePayloadTransport::Registers { parameter, .. } =
+                                payload.transport
+                            {
+                                record_param_write(parameter, successor.block);
+                            }
                         }
                     }
                 }

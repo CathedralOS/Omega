@@ -34,7 +34,7 @@ pub(super) struct CandidateViewsScratch {
     boundaries: Vec<LiveRangePoint>,
     cell_masks: Vec<RegisterMask>,
     read_boundaries: Vec<LiveRangePoint>,
-    read_views: Vec<Arc<[RegisterViewId]>>,
+    read_slots: Vec<usize>,
     read_run_ids: Vec<u32>,
     /// Retained filtered views per `(active_mask, check_write_units)` for `retained_base_views`.
     retained_base_views: Option<Arc<[RegisterViewId]>>,
@@ -96,12 +96,22 @@ impl<'a> CandidateViews<'a> {
             }
             buffers.arch_unit_indices.push(unit_index);
             for fragment in function.arch_fragments(unit) {
-                buffers.boundaries.extend([fragment.start, fragment.end]);
+                if buffers.boundaries.last() != Some(&fragment.start) {
+                    buffers.boundaries.push(fragment.start);
+                }
+                if buffers.boundaries.last() != Some(&fragment.end) {
+                    buffers.boundaries.push(fragment.end);
+                }
             }
             for action in function.arch_actions(unit) {
-                buffers.boundaries.push(action.point);
+                if buffers.boundaries.last() != Some(&action.point) {
+                    buffers.boundaries.push(action.point);
+                }
                 if let Some(end) = action.point.0.checked_add(1) {
-                    buffers.boundaries.push(LiveRangePoint(end));
+                    let end_point = LiveRangePoint(end);
+                    if buffers.boundaries.last() != Some(&end_point) {
+                        buffers.boundaries.push(end_point);
+                    }
                 }
             }
         }
@@ -114,12 +124,12 @@ impl<'a> CandidateViews<'a> {
             buffers.retained_base_views = Some(Arc::clone(&base.views));
         }
         buffers.read_boundaries.clear();
-        buffers.read_views.clear();
+        buffers.read_slots.clear();
         buffers.read_run_ids.clear();
         if buffers.arch_unit_indices.is_empty() && base.masks.is_some() {
             buffers.cell_masks.clear();
             buffers.cell_masks.push(RegisterMask::EMPTY);
-            buffers.read_views.push(Arc::clone(&base.views));
+            buffers.read_slots.push(BASE_VIEW_SLOT);
             buffers.read_run_ids.push(u32::MAX);
             buffers.cells.clear();
             buffers.singleton_views.clear();
@@ -154,11 +164,11 @@ impl<'a> CandidateViews<'a> {
                 &buffers.cell_masks,
                 &mut buffers.mask_views,
                 &mut buffers.read_boundaries,
-                &mut buffers.read_views,
+                &mut buffers.read_slots,
             );
             buffers
                 .read_run_ids
-                .resize(buffers.read_views.len(), u32::MAX);
+                .resize(buffers.read_slots.len(), u32::MAX);
         }
         buffers.cells.clear();
         if !use_cell_masks {
@@ -191,9 +201,8 @@ impl<'a> CandidateViews<'a> {
         &self.buffers.boundaries
     }
 
-    pub(super) fn read_runs(&self) -> Option<(&[LiveRangePoint], &[Arc<[RegisterViewId]>])> {
-        (!self.buffers.read_views.is_empty())
-            .then_some((&self.buffers.read_boundaries, &self.buffers.read_views))
+    pub(super) fn read_run_boundaries(&self) -> Option<&[LiveRangePoint]> {
+        (!self.buffers.read_slots.is_empty()).then_some(&self.buffers.read_boundaries)
     }
 
     /// Returns the pre-merged read run views together with its stable interned id
@@ -203,16 +212,17 @@ impl<'a> CandidateViews<'a> {
         run_index: usize,
         candidate_sets: &mut Vec<Arc<[RegisterViewId]>>,
     ) -> (&Arc<[RegisterViewId]>, u32) {
-        let views = &self.buffers.read_views[run_index];
-        let slot = &mut self.buffers.read_run_ids[run_index];
-        let id = if *slot != u32::MAX {
-            *slot
+        let view_slot = self.buffers.read_slots[run_index];
+        let views = view_arc_for_slot(view_slot, self.base, &self.buffers.mask_views);
+        let id_slot = &mut self.buffers.read_run_ids[run_index];
+        let id = if *id_slot != u32::MAX {
+            *id_slot
         } else {
             let interned = register_homes::FunctionAllocationLegality::intern_candidate_set(
                 candidate_sets,
                 views,
             );
-            *slot = interned;
+            *id_slot = interned;
             interned
         };
         (views, id)
@@ -231,7 +241,12 @@ impl<'a> CandidateViews<'a> {
         is_write: bool,
     ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         if !is_write {
-            return Ok(&self.buffers.read_views[run_index]);
+            let view_slot = self.buffers.read_slots[run_index];
+            return Ok(view_arc_for_slot(
+                view_slot,
+                self.base,
+                &self.buffers.mask_views,
+            ));
         }
         let cell = self
             .buffers
@@ -487,16 +502,16 @@ fn fill_merged_read_runs(
     cell_masks: &[RegisterMask],
     mask_views: &mut Vec<(RegisterMask, bool, Arc<[RegisterViewId]>)>,
     read_boundaries: &mut Vec<LiveRangePoint>,
-    read_views: &mut Vec<Arc<[RegisterViewId]>>,
+    read_slots: &mut Vec<usize>,
 ) {
     read_boundaries.clear();
-    read_views.clear();
+    read_slots.clear();
     if boundaries.is_empty() || cell_masks.len() <= 1 {
         let slot = match cell_masks.first().copied() {
             Some(mask) => resolve_read_mask_slot(base, mask, mask_views),
             None => BASE_VIEW_SLOT,
         };
-        read_views.push(Arc::clone(view_arc_for_slot(slot, base, mask_views)));
+        read_slots.push(slot);
         return;
     }
     let mut prev_mask = RegisterMask::EMPTY;
@@ -532,7 +547,7 @@ fn fill_merged_read_runs(
             if cell_idx > 0 {
                 read_boundaries.push(boundaries[cell_idx - 1]);
             }
-            read_views.push(Arc::clone(views));
+            read_slots.push(slot);
             prev_mask = mask;
             prev_slot = slot;
             prev_empty = current_empty;

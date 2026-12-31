@@ -89,12 +89,55 @@ pub(super) fn compute(
     // `write_points`, querying `candidates_at` only at the rare write points.
     if pinned_owner.is_none()
         && !has_fixed_constraints
-        && let Some((read_boundaries, _)) = views.read_runs()
+        && let Some(read_boundaries) = views.read_run_boundaries()
     {
         let read_boundaries_owned_len = read_boundaries.len();
+        if read_boundaries_owned_len == 0 && write_points.is_empty() && boundaries.is_empty() {
+            if fragments
+                .iter()
+                .any(|fragment| fragment.start < fragment.end)
+            {
+                let (views_ref, candidates_id) = views.read_run_views_and_id(0, candidate_sets);
+                let is_empty = views_ref.is_empty();
+                let allow_empty_after_call = is_empty
+                    && available.first().is_some_and(|&view| {
+                        use target_x86_64::X86VectorBank::{Ymm, Zmm};
+                        Ymm.encoding(physical, view).is_some()
+                            || Zmm.encoding(physical, view).is_some()
+                    });
+                for fragment in fragments {
+                    if fragment.start >= fragment.end {
+                        continue;
+                    }
+                    if is_empty
+                        && (!allow_empty_after_call
+                            || fragment.end.0 - fragment.start.0 != 1
+                            || !after_direct_call(fragment.block, fragment.start))
+                    {
+                        return Err(AllocationLegalityError::NoCandidateViews {
+                            function: function_index,
+                            register: register.virtual_register.0,
+                            block: fragment.block.0,
+                            point: fragment.start.0,
+                        });
+                    }
+                    spans_buf.push(VirtualLegalitySpan {
+                        block: fragment.block,
+                        start: fragment.start,
+                        end: fragment.end,
+                        candidates_id,
+                    });
+                }
+            }
+            return Ok(LegalitySpanSlice::from_parts(
+                spans_start,
+                spans_buf.len() - spans_start,
+            ));
+        }
         let mut run_cursor = 0usize;
         let mut write_cursor = 0usize;
         let mut fixed_cursor = 0usize;
+        let no_write_boundaries = write_points.is_empty() && boundaries.is_empty();
         for fragment in fragments {
             if fragment.start >= fragment.end {
                 continue;
@@ -103,7 +146,9 @@ pub(super) fn compute(
             let mut last_candidates_id: Option<u32> = None;
             let mut point = fragment.start;
             let mut run_index = {
-                let read_boundaries = views.read_runs().expect("read runs present").0;
+                let read_boundaries = views
+                    .read_run_boundaries()
+                    .expect("read run boundaries present");
                 if run_cursor > 0 && read_boundaries[run_cursor - 1] > point {
                     read_boundaries.partition_point(|boundary| *boundary <= point)
                 } else {
@@ -121,6 +166,43 @@ pub(super) fn compute(
                     index
                 }
             };
+            if no_write_boundaries {
+                let next_read = views
+                    .read_run_boundaries()
+                    .expect("read run boundaries present")
+                    .get(run_index)
+                    .copied();
+                if next_read.is_none_or(|boundary| boundary >= fragment.end) {
+                    let (candidates, candidates_id) =
+                        views.read_run_views_and_id(run_index, candidate_sets);
+                    if candidates.is_empty()
+                        && (!available.first().is_some_and(|&view| {
+                            use target_x86_64::X86VectorBank::{Ymm, Zmm};
+                            Ymm.encoding(physical, view).is_some()
+                                || Zmm.encoding(physical, view).is_some()
+                        }) || fragment.end.0 - point.0 != 1
+                            || !after_direct_call(fragment.block, point))
+                    {
+                        return Err(AllocationLegalityError::NoCandidateViews {
+                            function: function_index,
+                            register: register.virtual_register.0,
+                            block: fragment.block.0,
+                            point: point.0,
+                        });
+                    }
+                    spans_buf.push(VirtualLegalitySpan {
+                        block: fragment.block,
+                        start: point,
+                        end: fragment.end,
+                        candidates_id,
+                    });
+                    if next_read == Some(fragment.end) {
+                        run_index += 1;
+                    }
+                    run_cursor = run_index;
+                    continue;
+                }
+            }
             let mut fixed_index = if boundaries.is_empty() {
                 0
             } else if fixed_cursor > 0 && boundaries[fixed_cursor - 1] > point {
@@ -134,18 +216,22 @@ pub(super) fn compute(
             };
             while point < fragment.end {
                 let next_read = views
-                    .read_runs()
-                    .expect("read runs present")
-                    .0
+                    .read_run_boundaries()
+                    .expect("read run boundaries present")
                     .get(run_index)
                     .copied();
                 let next_fixed = boundaries.get(fixed_index).copied();
-                let end = next_read
-                    .into_iter()
-                    .chain(next_fixed)
-                    .min()
-                    .unwrap_or(fragment.end)
-                    .min(fragment.end);
+                let mut end = fragment.end;
+                if let Some(read_end) = next_read
+                    && read_end < end
+                {
+                    end = read_end;
+                }
+                if let Some(fixed_end) = next_fixed
+                    && fixed_end < end
+                {
+                    end = fixed_end;
+                }
                 let cur_run = run_index;
                 if next_read == Some(end) {
                     run_index += 1;

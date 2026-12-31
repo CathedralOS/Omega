@@ -71,49 +71,47 @@ fn lookup_reg(
     }
 }
 
-/// Consume the row IDs in `events` to form one linked list per row.
-/// Prepending in reverse preserves program order within each row, even when
-/// architectural units are published in a different order from discovery.
-/// The output slab receives each payload once, with no placeholder copies.
+/// Two-pass counting CSR scatter: reads `events` linearly (avoiding linked-list
+/// pointer-chasing latency chains) while preserving program order within every row
+/// and arbitrary row permutations.
 fn gather_csr<T: Copy>(
     rows: impl ExactSizeIterator<Item = usize>,
     events: &mut [(u32, T)],
-    heads: &mut Vec<u32>,
+    counts: &mut Vec<u32>,
     mut assign: impl FnMut(usize, LiveRangeSlice),
 ) -> Box<[T]> {
     if events.is_empty() {
         return Box::new([]);
     }
-    const END: u32 = u32::MAX;
-    if heads.len() < rows.len() {
-        heads.resize(rows.len(), END);
+    let row_count = rows.len();
+    counts.clear();
+    counts.resize(row_count, 0u32);
+    let _ = u32::try_from(events.len()).expect("live-range event indices fit in u32");
+    for &(row, _) in events.iter() {
+        counts[row as usize] += 1;
     }
-    let heads = &mut heads[..rows.len()];
-    let event_count = u32::try_from(events.len()).expect("live-range event indices fit in u32");
-    for (index, (row, _)) in (0..event_count).zip(events.iter_mut()).rev() {
-        *row = std::mem::replace(&mut heads[*row as usize], index);
-    }
-    let mut output = Vec::with_capacity(events.len());
+    let mut offset = 0u32;
     for (destination, source) in rows.enumerate() {
-        let head = &mut heads[source];
-        if *head == END {
+        let count = counts[source];
+        if count == 0 {
             continue;
         }
-        // Restore only occupied heads. Subsequent slabs and functions reuse
-        // the same worker storage, including when their row count shrinks.
-        let mut current = std::mem::replace(head, END);
-        let start = output.len();
-        while current != END {
-            let (next, value) = events[current as usize];
-            output.push(value);
-            current = next;
-        }
+        let start = offset;
+        offset += count;
+        counts[source] = start;
         assign(
             destination,
-            LiveRangeSlice::from_parts(start, output.len() - start),
+            LiveRangeSlice::from_parts(start as usize, count as usize),
         );
     }
-    debug_assert_eq!(output.len(), events.len());
+    debug_assert_eq!(offset as usize, events.len());
+    let mut output = vec![events[0].1; events.len()];
+    for &(row, value) in events.iter() {
+        let cursor = &mut counts[row as usize];
+        let position = *cursor as usize;
+        *cursor = (position + 1) as u32;
+        output[position] = value;
+    }
     output.into_boxed_slice()
 }
 
@@ -275,12 +273,13 @@ impl FromFlowScratch {
             });
         }
 
-        scratch.register_fragments(
+        let direct_interference_ready = scratch.register_fragments(
             selected,
             flow,
             &block_domains,
             register_count,
             regs_identity,
+            !has_duplicate_register_ids,
         );
         let virtual_fragments = gather_csr(
             0..register_count,
@@ -367,10 +366,19 @@ impl FromFlowScratch {
             scratch.occ_events.clear();
             let occ_events = &mut scratch.occ_events;
             let has_assembly_view = assembly_view.is_some();
+            let has_packed_ops = selected
+                .opt_flags()
+                .contains(selected_instructions::FunctionOptFlags::HAS_PACKED);
             for (block_index, block) in selected.blocks.iter().enumerate() {
                 let first_pos = scratch.block_first_pos[block_index];
                 let body_len = block.instructions.len();
                 let check_constraints = selected.blocks.block_has_constraint_operands(block_index);
+                let block_has_fixed_views = has_assembly_view
+                    || !matches!(
+                        selected.blocks.block_unit_masks(block_index),
+                        Some((_, _, _, fixed_views_mask, _, false))
+                            if fixed_views_mask == RegisterMask::EMPTY
+                    );
                 let block_affinities_entry = selected.blocks.block_copy_affinities(block_index);
                 let has_precomputed_affinities =
                     if let Some((block_affinities, has_malformed_copy)) = block_affinities_entry {
@@ -389,10 +397,12 @@ impl FromFlowScratch {
                     let position = LivenessPosition(pos_raw);
                     let before_raw = pos_raw * 2;
                     if instruction_index < body_len {
-                        super::copy_affinities::push_consecutive_tuple(
-                            instruction,
-                            &mut consecutive_tuples,
-                        );
+                        if has_packed_ops {
+                            super::copy_affinities::push_consecutive_tuple(
+                                instruction,
+                                &mut consecutive_tuples,
+                            );
+                        }
                         if !has_precomputed_affinities {
                             super::copy_affinities::push_instruction_affinity(
                                 function_index,
@@ -485,43 +495,45 @@ impl FromFlowScratch {
                                 access: operand.access,
                             },
                         ));
-                        let authored = if has_assembly_view
-                            && operand.access == RegisterOperandAccess::Def
-                            && observed_definitions[canonical_index] == Some(instruction.id)
-                        {
-                            assembly_view
-                        } else {
-                            None
-                        };
-                        if has_assembly_view
-                            && operand
-                                .fixed_view
-                                .zip(authored)
-                                .is_some_and(|(catalog, authored)| catalog != authored)
-                        {
-                            return Err(LiveRangeError::VirtualRegisterMismatch {
-                                function: function_index,
-                                register: operand.virtual_register.0,
-                            });
-                        }
-                        if let Some(view) = if has_assembly_view {
-                            authored.or(operand.fixed_view)
-                        } else {
-                            operand.fixed_view
-                        } {
-                            fixed_events.push((
-                                canonical_index as u32,
-                                VirtualFixedConstraint {
-                                    site: VirtualFixedConstraintSite::Operand {
-                                        position,
-                                        point,
-                                        instruction: instruction.id,
-                                        operand: operand.operand,
-                                        access: operand.access,
+                        if block_has_fixed_views {
+                            let authored = if has_assembly_view
+                                && operand.access == RegisterOperandAccess::Def
+                                && observed_definitions[canonical_index] == Some(instruction.id)
+                            {
+                                assembly_view
+                            } else {
+                                None
+                            };
+                            if has_assembly_view
+                                && operand
+                                    .fixed_view
+                                    .zip(authored)
+                                    .is_some_and(|(catalog, authored)| catalog != authored)
+                            {
+                                return Err(LiveRangeError::VirtualRegisterMismatch {
+                                    function: function_index,
+                                    register: operand.virtual_register.0,
+                                });
+                            }
+                            if let Some(view) = if has_assembly_view {
+                                authored.or(operand.fixed_view)
+                            } else {
+                                operand.fixed_view
+                            } {
+                                fixed_events.push((
+                                    canonical_index as u32,
+                                    VirtualFixedConstraint {
+                                        site: VirtualFixedConstraintSite::Operand {
+                                            position,
+                                            point,
+                                            instruction: instruction.id,
+                                            operand: operand.operand,
+                                            access: operand.access,
+                                        },
+                                        view,
                                     },
-                                    view,
-                                },
-                            ));
+                                ));
+                            }
                         }
                     }
                 }
@@ -569,7 +581,28 @@ impl FromFlowScratch {
                         target: successor.block,
                     };
                     if substitutions.is_empty() {
-                        if regs_identity {
+                        if regs_identity && flow.is_compact_virtual() {
+                            let (low_word, words) = flow.compact_virtual_entry_slice(target);
+                            for (offset, &word) in words.iter().enumerate() {
+                                let mut bits = word;
+                                if bits == 0 {
+                                    continue;
+                                }
+                                let base_register = (low_word + offset) << 6;
+                                if base_register >= register_count {
+                                    break;
+                                }
+                                let remaining = register_count - base_register;
+                                if remaining < 64 {
+                                    bits &= (1u64 << remaining) - 1;
+                                }
+                                while bits != 0 {
+                                    let bit = bits.trailing_zeros() as usize;
+                                    bits &= bits - 1;
+                                    edge_events.push(((base_register + bit) as u32, conn));
+                                }
+                            }
+                        } else if regs_identity {
                             flow.for_each_virtual_entry(target, |register| {
                                 let register_slot = register.0 as usize;
                                 if register_slot < register_count {
@@ -683,17 +716,24 @@ impl FromFlowScratch {
         let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
             scratch.architectural_units(selected, flow, &block_domains, unit_filter)?;
 
-        scratch
-            .interference
-            .build(super::interference::CopyEquivalenceInputs {
-                selected,
-                virtual_rows: &virtual_rows,
-                virtual_occurrences: &virtual_occurrences,
-                virtual_fixed_constraints: &virtual_fixed_constraints,
-                virtual_fragments: &virtual_fragments,
-                block_domains: &block_domains,
-                edge_transfers: &edge_transfers,
-            });
+        let copy_inputs = super::interference::CopyEquivalenceInputs {
+            selected,
+            virtual_rows: &virtual_rows,
+            virtual_occurrences: &virtual_occurrences,
+            virtual_fixed_constraints: &virtual_fixed_constraints,
+            virtual_fragments: &virtual_fragments,
+            block_domains: &block_domains,
+            edge_transfers: &edge_transfers,
+        };
+        if direct_interference_ready {
+            scratch
+                .interference
+                .finish_direct(copy_inputs, flow.has_edge_subs());
+        } else {
+            scratch
+                .interference
+                .build_with_edge_subs(copy_inputs, flow.has_edge_subs());
+        }
         let interference = if defer_interference {
             selected_instructions::VirtualInterferences::new()
         } else {
@@ -927,12 +967,18 @@ impl FromFlowScratch {
         block_domains: &[BlockPointDomain],
         register_count: usize,
         regs_identity: bool,
-    ) {
+        allow_direct_interference: bool,
+    ) -> bool {
         let block_first_pos = &self.block_first_pos;
         let register_index = &self.register_index;
         let frag_events = &mut self.frag_events;
         let open_end = &mut self.open_end;
         let frag_word_scratch = &mut self.frag_word_scratch;
+        let mut direct_builder = if allow_direct_interference {
+            self.interference.begin_direct(register_count)
+        } else {
+            None
+        };
         let lookup_reg =
             |reg: VirtualRegisterId| lookup_reg(regs_identity, register_count, register_index, reg);
         frag_events.clear();
@@ -945,6 +991,8 @@ impl FromFlowScratch {
         }
         let (scratch_exit, scratch_parameter) =
             frag_word_scratch[..needed_scratch].split_at_mut(word_count);
+        let mut overflow_defs = Vec::<(usize, bool)>::new();
+        let mut overflow_uses = Vec::<usize>::new();
         for (block_index, block) in selected.blocks.iter().enumerate() {
             let block_start = block_domains[block_index].start.0;
             let block_end = block_domains[block_index].end.0;
@@ -953,69 +1001,180 @@ impl FromFlowScratch {
             flow.for_each_virtual_exit(block_index, scratch_exit, scratch_parameter, |register| {
                 if let Some(canonical_index) = lookup_reg(register) {
                     open_end[canonical_index] = block_end;
+                    if let Some(builder) = direct_builder.as_mut() {
+                        builder.set_live(canonical_index);
+                    }
                 }
             });
             let term = terminator_instruction(&block.terminator);
             let terminator_index = block.instructions.len();
             let mut visit_inst = |inst_idx: usize, instruction: &SelectedInstruction| {
                 // `block_domains` already validated `after_point` and `end` (`after + 1`) for every block.
+                let operands = instruction.operands.as_slice();
+                if operands.is_empty() {
+                    return;
+                }
                 let after = (first_pos + inst_idx as u32) * 2 + 1;
                 let after_end = after + 1;
-                let operands = instruction.operands.as_slice();
-                for (op_idx, operand) in operands.iter().enumerate() {
-                    if !matches!(
-                        operand.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        continue;
-                    }
-                    let register = operand.virtual_register;
-                    if op_idx > 0
-                        && operands[..op_idx].iter().any(|prev| {
-                            prev.virtual_register == register
-                                && matches!(
-                                    prev.access,
-                                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                                )
-                        })
-                    {
-                        continue;
-                    }
-                    if let Some(canonical_index) = lookup_reg(register) {
-                        if open_end[canonical_index] == u32::MAX {
-                            open_end[canonical_index] = after_end;
+                if operands.len() <= 8 {
+                    let mut defs = [(0usize, false); 8];
+                    let mut def_count = 0usize;
+                    let mut uses = [0usize; 8];
+                    let mut use_count = 0usize;
+                    for operand in operands {
+                        let Some(canonical_index) = lookup_reg(operand.virtual_register) else {
+                            continue;
+                        };
+                        match operand.access {
+                            RegisterOperandAccess::Use => {
+                                uses[use_count] = canonical_index;
+                                use_count += 1;
+                            }
+                            RegisterOperandAccess::Def => {
+                                if !defs[..def_count]
+                                    .iter()
+                                    .any(|&(slot, _)| slot == canonical_index)
+                                {
+                                    defs[def_count] = (canonical_index, false);
+                                    def_count += 1;
+                                }
+                            }
+                            RegisterOperandAccess::UseDef => {
+                                uses[use_count] = canonical_index;
+                                use_count += 1;
+                                if let Some(entry) = defs[..def_count]
+                                    .iter_mut()
+                                    .find(|(slot, _)| *slot == canonical_index)
+                                {
+                                    entry.1 = true;
+                                } else {
+                                    defs[def_count] = (canonical_index, true);
+                                    def_count += 1;
+                                }
+                            }
                         }
-                        let also_used = operand.access == RegisterOperandAccess::UseDef
-                            || (operands.len() > 1
-                                && operands.iter().any(|other| {
-                                    other.virtual_register == register
-                                        && matches!(
-                                            other.access,
-                                            RegisterOperandAccess::Use
-                                                | RegisterOperandAccess::UseDef
-                                        )
-                                }));
+                    }
+                    if def_count > 0 {
+                        if use_count > 0 {
+                            for (def_slot, also_used) in &mut defs[..def_count] {
+                                if !*also_used && uses[..use_count].contains(def_slot) {
+                                    *also_used = true;
+                                }
+                            }
+                        }
+                        for &(def_slot, _) in &defs[..def_count] {
+                            if open_end[def_slot] == u32::MAX {
+                                open_end[def_slot] = after_end;
+                                if let Some(builder) = direct_builder.as_mut() {
+                                    builder.set_live(def_slot);
+                                }
+                            }
+                        }
+                        for &(def_slot, also_used) in &defs[..def_count] {
+                            if !also_used {
+                                frag_events.push((
+                                    def_slot as u32,
+                                    LiveRangeFragment {
+                                        block: block.id,
+                                        start: LiveRangePoint(after),
+                                        end: LiveRangePoint(open_end[def_slot]),
+                                    },
+                                ));
+                                if let Some(builder) = direct_builder.as_mut() {
+                                    builder.record_live_interference(def_slot);
+                                }
+                            }
+                        }
+                        for &(def_slot, also_used) in &defs[..def_count] {
+                            if !also_used {
+                                open_end[def_slot] = u32::MAX;
+                                if let Some(builder) = direct_builder.as_mut() {
+                                    builder.clear_live(def_slot);
+                                }
+                            }
+                        }
+                    }
+                    for &use_slot in &uses[..use_count] {
+                        if open_end[use_slot] == u32::MAX {
+                            open_end[use_slot] = after;
+                            if let Some(builder) = direct_builder.as_mut() {
+                                builder.set_live(use_slot);
+                            }
+                        }
+                    }
+                } else {
+                    overflow_defs.clear();
+                    overflow_uses.clear();
+                    for operand in operands {
+                        let Some(canonical_index) = lookup_reg(operand.virtual_register) else {
+                            continue;
+                        };
+                        match operand.access {
+                            RegisterOperandAccess::Use => overflow_uses.push(canonical_index),
+                            RegisterOperandAccess::Def => {
+                                if !overflow_defs
+                                    .iter()
+                                    .any(|&(slot, _)| slot == canonical_index)
+                                {
+                                    overflow_defs.push((canonical_index, false));
+                                }
+                            }
+                            RegisterOperandAccess::UseDef => {
+                                overflow_uses.push(canonical_index);
+                                if let Some(entry) = overflow_defs
+                                    .iter_mut()
+                                    .find(|(slot, _)| *slot == canonical_index)
+                                {
+                                    entry.1 = true;
+                                } else {
+                                    overflow_defs.push((canonical_index, true));
+                                }
+                            }
+                        }
+                    }
+                    for (def_slot, also_used) in &mut overflow_defs {
+                        if !*also_used && overflow_uses.contains(def_slot) {
+                            *also_used = true;
+                        }
+                    }
+                    for &(def_slot, _) in &overflow_defs {
+                        if open_end[def_slot] == u32::MAX {
+                            open_end[def_slot] = after_end;
+                            if let Some(builder) = direct_builder.as_mut() {
+                                builder.set_live(def_slot);
+                            }
+                        }
+                    }
+                    for &(def_slot, also_used) in &overflow_defs {
                         if !also_used {
                             frag_events.push((
-                                canonical_index as u32,
+                                def_slot as u32,
                                 LiveRangeFragment {
                                     block: block.id,
                                     start: LiveRangePoint(after),
-                                    end: LiveRangePoint(open_end[canonical_index]),
+                                    end: LiveRangePoint(open_end[def_slot]),
                                 },
                             ));
-                            open_end[canonical_index] = u32::MAX;
+                            if let Some(builder) = direct_builder.as_mut() {
+                                builder.record_live_interference(def_slot);
+                            }
                         }
                     }
-                }
-                for operand in operands {
-                    if matches!(
-                        operand.access,
-                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                    ) && let Some(canonical_index) = lookup_reg(operand.virtual_register)
-                        && open_end[canonical_index] == u32::MAX
-                    {
-                        open_end[canonical_index] = after;
+                    for &(def_slot, also_used) in &overflow_defs {
+                        if !also_used {
+                            open_end[def_slot] = u32::MAX;
+                            if let Some(builder) = direct_builder.as_mut() {
+                                builder.clear_live(def_slot);
+                            }
+                        }
+                    }
+                    for &use_slot in &overflow_uses {
+                        if open_end[use_slot] == u32::MAX {
+                            open_end[use_slot] = after;
+                            if let Some(builder) = direct_builder.as_mut() {
+                                builder.set_live(use_slot);
+                            }
+                        }
                     }
                 }
             };
@@ -1036,12 +1195,27 @@ impl FromFlowScratch {
                         },
                     ));
                     open_end[canonical_index] = u32::MAX;
+                    if let Some(builder) = direct_builder.as_mut() {
+                        builder.mark_entry(canonical_index);
+                    }
                 }
             });
+            if let Some(builder) = direct_builder.as_mut() {
+                builder.flush_block_entry();
+            }
             // Reversing this block's reverse-order events restores ascending `(start, end)`
             // order for every register touched in this block.
             frag_events[block_frag_start..].reverse();
         }
+        let (used_direct, consistent) = match direct_builder {
+            Some(builder) => (true, builder.is_consistent()),
+            None => (false, false),
+        };
+        if used_direct && !consistent {
+            self.interference.discard_direct(register_count);
+            return false;
+        }
+        consistent
     }
 
     fn architectural_units(
@@ -1109,6 +1283,73 @@ impl FromFlowScratch {
             let first_pos = block_first_pos[block_index];
             let block_frag_start = frag_events.len();
             let block_action_start = action_events.len();
+            let block_unit_summary = if flow.can_use_unit_masks {
+                selected.blocks.block_unit_masks(block_index)
+            } else {
+                None
+            };
+            if let Some((implicit_use_mask, _, unit_kills_mask, _, has_high_units, _)) =
+                block_unit_summary
+                && (!has_high_units || filter_drops_high)
+                && ((implicit_use_mask | unit_kills_mask) & active_unit_mask) == RegisterMask::EMPTY
+            {
+                if state.unit_entry_mask != RegisterMask::EMPTY {
+                    for unit_index in state.unit_entry_mask.iter_ones() {
+                        ensure_row(
+                            RegisterUnitId(unit_index),
+                            unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
+                    }
+                }
+                if state.unit_exit_mask != RegisterMask::EMPTY {
+                    let pass_through_mask = state.unit_exit_mask & state.unit_entry_mask;
+                    for unit_index in pass_through_mask.iter_ones() {
+                        let slot = ensure_row(
+                            RegisterUnitId(unit_index),
+                            unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
+                        frag_events.push((
+                            slot as u32,
+                            LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(block_start),
+                                end: LiveRangePoint(block_end),
+                            },
+                        ));
+                    }
+                }
+                let term = terminator_instruction(&block.terminator);
+                for (ordinal, successor) in
+                    terminator_successors(&block.terminator).iter().enumerate()
+                {
+                    let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
+                    let entry_mask = flow.blocks[target].unit_entry_mask;
+                    if entry_mask == RegisterMask::EMPTY {
+                        continue;
+                    }
+                    let conn = LiveRangeEdgeConnector {
+                        source: block.id,
+                        terminator: term.id,
+                        polarity_ordinal: ordinal as u8,
+                        psi_edge: successor.psi_edge,
+                        target: successor.block,
+                    };
+                    for unit_index in entry_mask.iter_ones() {
+                        let slot = ensure_row(
+                            RegisterUnitId(unit_index),
+                            unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
+                        edge_events.push((slot as u32, conn));
+                    }
+                }
+                continue;
+            }
             if flow.can_use_unit_masks {
                 if state.unit_entry_mask != RegisterMask::EMPTY {
                     for unit_index in state.unit_entry_mask.iter_ones() {
@@ -1441,8 +1682,18 @@ impl FromFlowScratch {
                 }
             };
             visit_rev(term_idx, term);
-            for (inst_idx, sel_inst) in block.instructions.iter().enumerate().rev() {
-                visit_rev(inst_idx, sel_inst);
+            if let Some((implicit_use_mask, _, _, _, has_high_units, _)) = block_unit_summary
+                && (!has_high_units || filter_drops_high)
+                && (implicit_use_mask & active_unit_mask) == RegisterMask::EMPTY
+                && let Some(writer_indices) = selected.blocks.block_unit_writer_indices(block_index)
+            {
+                for &inst_idx in writer_indices.iter().rev() {
+                    visit_rev(inst_idx, &block.instructions[inst_idx]);
+                }
+            } else {
+                for (inst_idx, sel_inst) in block.instructions.iter().enumerate().rev() {
+                    visit_rev(inst_idx, sel_inst);
+                }
             }
             if flow.can_use_unit_masks {
                 if state.unit_entry_mask != RegisterMask::EMPTY {
