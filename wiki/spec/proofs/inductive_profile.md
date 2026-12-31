@@ -81,6 +81,12 @@ elimination target relevant `Type`; strict targets go through `Box` and
 unboxing. Relevant empty and unit types still derive from strict empty/unit and
 boxing.
 
+The source rules for [reflexivity and identity elimination](mathematical_bindings.md#constructing-and-using-identity-proofs)
+use these same computation rules. Ordinary mathematical `match` on Boolean
+truth uses `caseTwo` with the false branch at zero and the true branch at
+one. Check a dependent result at the corresponding constructor in each arm.
+Preserve the source carrier's type identity when interpreting its truth.
+
 ## Native inductive declarations
 
 The kernel validates each declaration block before adding its families,
