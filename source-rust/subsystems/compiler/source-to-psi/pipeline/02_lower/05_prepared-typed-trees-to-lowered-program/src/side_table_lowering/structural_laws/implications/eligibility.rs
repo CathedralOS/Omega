@@ -14,12 +14,14 @@ use syntax_trees::expression::{
 };
 use syntax_trees::item::{DataMember, DataProperties, ProofFact, TypeParameter, TypeParameterKind};
 
-pub(super) fn ordered_eligible_definitions(
+pub(super) fn ordered_eligible_definition_groups(
     context: &SideTableContext<'_>,
-) -> Vec<(
-    SymbolId,
-    arena::Handle<syntax_trees::item::MathematicalDefinition>,
-)> {
+) -> Vec<
+    Vec<(
+        SymbolId,
+        arena::Handle<syntax_trees::item::MathematicalDefinition>,
+    )>,
+> {
     let all_defs = &context.resolved.mathematical_definitions;
     let count = all_defs.len();
     if count == 0 {
@@ -81,9 +83,6 @@ pub(super) fn ordered_eligible_definitions(
         }
     }
 
-    // Kahn's topological sort over eligible definitions, tie-broken by
-    // `(file_rank, decl_ordinal)` so independent definitions keep deterministic
-    // import-then-declaration order.
     let rank_of = |index: usize| -> (usize, usize) {
         let source_id = syntax
             .root_mathematical_definition(all_defs[index].1)
@@ -97,58 +96,144 @@ pub(super) fn ordered_eligible_definitions(
         (file_rank, index)
     };
 
-    let mut in_degree = vec![0usize; count];
-    for owner in 0..count {
-        if !eligible[owner] {
-            continue;
-        }
-        for &dep in &deps[owner] {
-            if eligible[dep] {
-                in_degree[owner] += 1;
-            }
-        }
+    // Compute strongly connected components (Tarjan) over eligible definitions so
+    // mutually recursive definitions over a mutual inductive block are grouped
+    // together while acyclic definitions remain singleton groups.
+    struct TarjanState {
+        next_index: usize,
+        indices: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        components: Vec<Vec<usize>>,
     }
 
-    let mut ready: BinaryHeap<Reverse<(usize, usize, usize)>> = BinaryHeap::new();
-    for index in 0..count {
-        if eligible[index] && in_degree[index] == 0 {
-            let (file_rank, ordinal) = rank_of(index);
-            ready.push(Reverse((file_rank, ordinal, index)));
-        }
-    }
+    fn strongconnect(node: usize, eligible: &[bool], deps: &[Vec<usize>], state: &mut TarjanState) {
+        let idx = state.next_index;
+        state.next_index += 1;
+        state.indices[node] = Some(idx);
+        state.lowlink[node] = idx;
+        state.stack.push(node);
+        state.on_stack[node] = true;
 
-    let mut emitted = vec![false; count];
-    let mut ordered = Vec::with_capacity(count);
-    while let Some(Reverse((_, _, node))) = ready.pop() {
-        if emitted[node] {
-            continue;
-        }
-        emitted[node] = true;
-        ordered.push(all_defs[node]);
-        for &dependent in &dependents[node] {
-            if !eligible[dependent] || emitted[dependent] {
+        for &dep in &deps[node] {
+            if !eligible[dep] {
                 continue;
             }
-            in_degree[dependent] -= 1;
-            if in_degree[dependent] == 0 {
-                let (file_rank, ordinal) = rank_of(dependent);
-                ready.push(Reverse((file_rank, ordinal, dependent)));
+            if state.indices[dep].is_none() {
+                strongconnect(dep, eligible, deps, state);
+                if state.lowlink[dep] < state.lowlink[node] {
+                    state.lowlink[node] = state.lowlink[dep];
+                }
+            } else if state.on_stack[dep] {
+                let dep_idx = state.indices[dep].unwrap_or(usize::MAX);
+                if dep_idx < state.lowlink[node] {
+                    state.lowlink[node] = dep_idx;
+                }
             }
+        }
+
+        if state.lowlink[node] == idx {
+            let mut component = Vec::new();
+            while let Some(member) = state.stack.pop() {
+                state.on_stack[member] = false;
+                component.push(member);
+                if member == node {
+                    break;
+                }
+            }
+            state.components.push(component);
         }
     }
 
-    // Any remaining eligible nodes belong to a mutual dependency cycle; append
-    // deterministically so Stage 05 fails closed on them rather than dropping them.
-    let mut remaining: Vec<(usize, usize, usize)> = (0..count)
-        .filter(|&i| eligible[i] && !emitted[i])
-        .map(|i| {
-            let (file_rank, ordinal) = rank_of(i);
-            (file_rank, ordinal, i)
-        })
-        .collect();
-    remaining.sort_unstable();
-    for (_, _, node) in remaining {
-        ordered.push(all_defs[node]);
+    let mut tarjan = TarjanState {
+        next_index: 0,
+        indices: vec![None; count],
+        lowlink: vec![0; count],
+        on_stack: vec![false; count],
+        stack: Vec::new(),
+        components: Vec::new(),
+    };
+    for node in 0..count {
+        if eligible[node] && tarjan.indices[node].is_none() {
+            strongconnect(node, &eligible, &deps, &mut tarjan);
+        }
+    }
+
+    let comp_count = tarjan.components.len();
+    let mut node_to_comp = vec![usize::MAX; count];
+    let mut comp_ranks: Vec<(usize, usize)> = Vec::with_capacity(comp_count);
+    for (comp_id, members) in tarjan.components.iter_mut().enumerate() {
+        members.sort_unstable_by_key(|&member| rank_of(member));
+        for &member in members.iter() {
+            node_to_comp[member] = comp_id;
+        }
+        let min_rank = members
+            .first()
+            .copied()
+            .map(rank_of)
+            .unwrap_or((usize::MAX, usize::MAX));
+        comp_ranks.push(min_rank);
+    }
+
+    let mut comp_deps: Vec<Vec<usize>> = vec![Vec::new(); comp_count];
+    let mut comp_dependents: Vec<Vec<usize>> = vec![Vec::new(); comp_count];
+    for (owner, owner_deps) in deps.iter().enumerate() {
+        let owner_comp = node_to_comp[owner];
+        if owner_comp == usize::MAX {
+            continue;
+        }
+        for &dep in owner_deps {
+            let dep_comp = node_to_comp[dep];
+            if dep_comp != usize::MAX && dep_comp != owner_comp {
+                comp_deps[owner_comp].push(dep_comp);
+            }
+        }
+    }
+    let mut comp_in_degree = vec![0usize; comp_count];
+    for comp_id in 0..comp_count {
+        comp_deps[comp_id].sort_unstable();
+        comp_deps[comp_id].dedup();
+        comp_in_degree[comp_id] = comp_deps[comp_id].len();
+        for &dep_comp in &comp_deps[comp_id] {
+            comp_dependents[dep_comp].push(comp_id);
+        }
+    }
+
+    // Kahn's topological sort over the SCC DAG, tie-broken by each SCC's minimum
+    // `(file_rank, decl_ordinal)` so independent definitions keep deterministic
+    // import-then-declaration order.
+    let mut ready: BinaryHeap<Reverse<(usize, usize, usize)>> = BinaryHeap::new();
+    for comp_id in 0..comp_count {
+        if comp_in_degree[comp_id] == 0 {
+            let (file_rank, ordinal) = comp_ranks[comp_id];
+            ready.push(Reverse((file_rank, ordinal, comp_id)));
+        }
+    }
+
+    let mut emitted = vec![false; comp_count];
+    let mut ordered = Vec::with_capacity(comp_count);
+    while let Some(Reverse((_, _, comp_id))) = ready.pop() {
+        if emitted[comp_id] {
+            continue;
+        }
+        emitted[comp_id] = true;
+        ordered.push(
+            tarjan.components[comp_id]
+                .iter()
+                .map(|&member| all_defs[member])
+                .collect(),
+        );
+        for &dependent_comp in &comp_dependents[comp_id] {
+            if emitted[dependent_comp] {
+                continue;
+            }
+            comp_in_degree[dependent_comp] -= 1;
+            if comp_in_degree[dependent_comp] == 0 {
+                let (file_rank, ordinal) = comp_ranks[dependent_comp];
+                ready.push(Reverse((file_rank, ordinal, dependent_comp)));
+            }
+        }
     }
 
     ordered
@@ -783,21 +868,22 @@ fn check_data_definition(
     }
 
     if has_variants {
-        if !data.requires_facts.is_empty() || data.properties != DataProperties::default() {
+        if data.properties.erased {
             return false;
         }
         let mut local_params: Vec<SymbolId> = Vec::new();
         for parameter in type_parameters {
-            if !matches!(parameter.kind, TypeParameterKind::Type)
-                || parameter.bounds != DataProperties::default()
-            {
+            if !check_static_parameter(
+                context,
+                parameter,
+                &mut local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                /*allow_plain_type=*/ true,
+                /*allow_const_level=*/ false,
+            ) {
                 return false;
-            }
-            if let Some(sym) = context
-                .resolved
-                .parameter_symbol(parameter.name.source_span())
-            {
-                local_params.push(sym);
             }
         }
         for member in members {
@@ -807,18 +893,53 @@ fn check_data_definition(
             if !variant.requires_facts.is_empty() {
                 return false;
             }
+            let saved_len = local_params.len();
             for field in syntax.items.data_payload_fields(variant.payload) {
-                if !check_type_reference(
-                    context,
-                    field.type_reference,
-                    &local_params,
-                    symbol_to_index,
-                    active_data,
-                    deps,
-                    /*in_level=*/ false,
-                ) {
+                let field_ok = if let Some(math_ty) = field.mathematical_type {
+                    check_mathematical_type(
+                        context,
+                        math_ty,
+                        &local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                    )
+                } else {
+                    check_type_reference(
+                        context,
+                        field.type_reference,
+                        &local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        /*in_level=*/ false,
+                    )
+                };
+                if !field_ok {
+                    local_params.truncate(saved_len);
                     return false;
                 }
+                if let Some(sym) = context.resolved.parameter_symbol(field.name.source_span()) {
+                    local_params.push(sym);
+                }
+            }
+            local_params.truncate(saved_len);
+        }
+        for fact in syntax.items.proof_facts(data.requires_facts) {
+            match fact {
+                ProofFact::Expression(expression) => {
+                    if !check_sum_requires_expression(
+                        context,
+                        *expression,
+                        &local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                    ) {
+                        return false;
+                    }
+                }
+                ProofFact::Membership(_) => return false,
             }
         }
         return true;
@@ -898,6 +1019,68 @@ fn check_data_definition(
     true
 }
 
+fn check_sum_requires_expression(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    if !expression.is_valid() {
+        return false;
+    }
+    let expressions = &context.syntax.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Block(block)
+            if context
+                .syntax
+                .statements
+                .block_statements(block.statements)
+                .is_empty()
+                && block.tail.is_valid() =>
+        {
+            check_sum_requires_expression(
+                context,
+                block.tail,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        }
+        ExpressionNode::Binary(binary)
+            if matches!(binary.operator, BinaryOperator::Or | BinaryOperator::And) =>
+        {
+            check_sum_requires_expression(
+                context,
+                binary.left,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            ) && check_sum_requires_expression(
+                context,
+                binary.right,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        }
+        ExpressionNode::Membership(_) => true,
+        _ => check_expression(
+            context,
+            expression,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ false,
+        ),
+    }
+}
+
 fn check_type_symbol(
     context: &SideTableContext<'_>,
     symbol: SymbolId,
@@ -917,6 +1100,9 @@ fn check_type_symbol(
     if let Some(dep_idx) = lookup_math_def(symbol_to_index, symbol) {
         deps.push(dep_idx);
         return true;
+    }
+    if let Some((owner, _)) = context.resolved.variant_owner(symbol) {
+        return check_data_symbol(context, owner, symbol_to_index, active_data, deps);
     }
     check_data_symbol(context, symbol, symbol_to_index, active_data, deps)
 }

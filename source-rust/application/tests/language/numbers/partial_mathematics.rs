@@ -5735,3 +5735,663 @@ public machine bad_divides_zero(value: |nat|::Nat)
         "false 3-ary let predicate law must fail closed: {report}"
     );
 }
+
+#[test]
+fn generalized_math_match_covers_non_parameter_payloads_and_dependent_fields() {
+    // 1. Ordinary and parameterized constructors with non-parameter payloads,
+    //    shared declaration identity with proof machines, and strict/relevant motives.
+    let parameterized_non_param = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data TaggedTree {
+    case Leaf(tag: |nat|::Nat);
+    case Node(left: TaggedTree, right: TaggedTree);
+}
+
+public let tree_depth(tree: TaggedTree): |nat|::Nat =
+    match tree {
+        TaggedTree::Leaf { tag } -> tag,
+        TaggedTree::Node { left, right } -> |nat|::Nat::Succ { prev: tree_depth(left) }
+    };
+
+public let tree_depth_leaf(tag: |nat|::Nat):
+    |proof|::Identity::<|nat|::Nat>(tree_depth(TaggedTree::Leaf { tag: tag }), tag) =
+    |proof|::reflexivity::<|nat|::Nat>(tag);
+
+public machine tree_refl(tree: TaggedTree)
+    ensures |proof|::Identity::<TaggedTree>(tree, tree)
+{}
+
+public data TaggedList<X> {
+    case Nil;
+    case Cons(tag: |nat|::Nat, head: X, tail: TaggedList<X>);
+}
+
+public let first_tag<u: |proof|::Level, X: |proof|::Type<u>>(xs: TaggedList<X>): |nat|::Nat =
+    match xs {
+        TaggedList::Nil -> |nat|::Nat::Zero,
+        TaggedList::Cons { tag, head, tail } -> tag
+    };
+
+public let count_tags<u: |proof|::Level, X: |proof|::Type<u>>(xs: TaggedList<X>): |nat|::Nat =
+    match xs {
+        TaggedList::Nil -> |nat|::Nat::Zero,
+        TaggedList::Cons { tag, head, tail } ->
+            |nat|::Nat::Succ { prev: count_tags::<u, X>(tail) }
+    };
+
+public let tagged_list_strict<u: |proof|::Level, v: |proof|::Level, X: |proof|::Type<u>>(
+    P: |nat|::Nat -> |proof|::Strict<v>,
+    on_zero: P(|nat|::Nat::Zero),
+    on_tag: (t: |nat|::Nat) -> P(t),
+    xs: TaggedList<X>
+): P(first_tag::<u, X>(xs)) =
+    match xs {
+        TaggedList::Nil -> on_zero,
+        TaggedList::Cons { tag, head, tail } -> on_tag(tag)
+    };
+
+// Ordinary runtime sum remains unaffected by mathematical induction and adds no public eliminator.
+public data Flag [copy] {
+    case Off;
+    case On;
+}
+
+public machine main() {
+    let flag: Flag = Flag::On;
+    transition flag {
+        Flag::Off -> {},
+        Flag::On -> {}
+    }
+}
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"], &["run"][..]] {
+        let (output, report) = invoke(parameterized_non_param, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Verify saved Psi shares one inductive declaration identity between proof machines
+    // and mathematical definitions, and emits no runtime machine for mathematical `let`s.
+    let shared_identity_source = format!(
+        "{parameterized_non_param}\npublic machine tree_refl(tree: TaggedTree)\n    ensures |proof|::Identity::<TaggedTree>(tree, tree)\n{{}}\n"
+    );
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "generalized-math-match-shared-id",
+        false,
+    )
+    .unwrap();
+    let psi_path = scratch.path().join("shared.psi");
+    let (output, report) = invoke(
+        &shared_identity_source,
+        &["--emit-psi", psi_path.to_str().unwrap()],
+    );
+    assert!(output.status.success(), "emit-psi: {report}");
+    let bytes = std::fs::read(&psi_path).expect("emit-psi writes artifact");
+    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+        .expect("saved artifact decodes");
+    let module = saved.semantic_module();
+    let tagged_tree_carriers: Vec<_> = module
+        .types
+        .mathematical_carriers
+        .iter()
+        .filter(|carrier| {
+            module
+                .identities
+                .text(carrier.type_identity)
+                .is_some_and(|text| text.contains("TaggedTree"))
+        })
+        .collect();
+    assert_eq!(
+        tagged_tree_carriers.len(),
+        1,
+        "proof machine and mathematical `let` must share one TaggedTree mathematical carrier"
+    );
+    let mut decoded =
+        terminal_codec::decode_mathematical_proof_evidence(&tagged_tree_carriers[0].carrier_key)
+            .expect("saved mathematical evidence decodes");
+    let mut budget =
+        mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+    let signature = mathematical_kernel::check_signature(
+        &mut decoded.arena,
+        &decoded.proof_evidence.signature,
+        &mut budget,
+    )
+    .expect("saved mathematical signature re-checks cleanly in kernel");
+    let tagged_tree_inductives = signature
+        .declarations()
+        .iter()
+        .filter(|decl| {
+            matches!(
+                decl.kind,
+                mathematical_kernel::DeclarationKind::Inductive {
+                    num_mutual: 1,
+                    mutual_index: 0,
+                    num_params: 0,
+                    num_constructors: 2,
+                }
+            )
+        })
+        .count();
+    // Only `Nat` (2 constructors) and `TaggedTree` (2 constructors) exist as 0-param 2-ctor inductives.
+    assert_eq!(
+        tagged_tree_inductives, 2,
+        "expected exactly Nat and one shared TaggedTree inductive declaration (no duplicate)"
+    );
+    let runtime_machine_names: Vec<String> = module
+        .machines
+        .iter()
+        .filter_map(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .map(str::to_owned)
+        })
+        .collect();
+    for forbidden in [
+        "tree_depth",
+        "first_tag",
+        "count_tags",
+        "tagged_list_strict",
+    ] {
+        assert!(
+            !runtime_machine_names
+                .iter()
+                .any(|name| name.contains(forbidden)),
+            "mathematical `let` `{forbidden}` must not emit a runtime machine: {runtime_machine_names:?}"
+        );
+    }
+
+    // Verify negative control: unjustified recursion on `xs` instead of `tail`.
+    let bad_recursion =
+        parameterized_non_param.replace("count_tags::<u, X>(tail)", "count_tags::<u, X>(xs)");
+    let (output, report) = invoke(&bad_recursion, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "unjustified recursion on parameterized sum must fail closed: {report}"
+    );
+
+    // Verify negative control: no public eliminator on ordinary inductive data.
+    let bad_public_elim = format!(
+        "{parameterized_non_param}\npublic let forged(t: TaggedTree): |nat|::Nat = TaggedTree::eliminate(t);\n"
+    );
+    let (output, report) = invoke(&bad_public_elim, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "ordinary inductive data must not expose a public eliminator: {report}"
+    );
+
+    // 2. Dependent field inside a constructor: `case Pair(value: A, proof: B(value))`
+    let dependent_field_source = |sort: &str, pair_arm: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+
+public data TaggedEvidence<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+> {{
+    case Empty;
+    case Pair(value: A, proof: B(value));
+}}
+
+public let make_pair<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(x: A, px: B(x)): TaggedEvidence<u, v, A, B> =
+    TaggedEvidence::Pair {{ value: x, proof: px }};
+
+public let use_evidence<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    w: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    R: TaggedEvidence<u, v, A, B> -> |proof|::{sort}<w>,
+    on_empty: R(TaggedEvidence::Empty),
+    on_pair: (a: A) -> (p: B(a)) -> R(TaggedEvidence::Pair {{ value: a, proof: p }}),
+    item: TaggedEvidence<u, v, A, B>
+): R(item) =
+    match item {{
+        TaggedEvidence::Empty -> on_empty,
+        TaggedEvidence::Pair {{ value, proof }} -> {pair_arm}
+    }};
+
+public let use_evidence_beta<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    w: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    R: TaggedEvidence<u, v, A, B> -> |proof|::Type<w>,
+    on_empty: R(TaggedEvidence::Empty),
+    on_pair: (a: A) -> (p: B(a)) -> R(TaggedEvidence::Pair {{ value: a, proof: p }}),
+    x: A,
+    px: B(x)
+): |proof|::Identity::<R(TaggedEvidence::Pair {{ value: x, proof: px }})>(
+    use_evidence::<u, v, w, A, B>(R, on_empty, on_pair, make_pair::<u, v, A, B>(x, px)),
+    on_pair(x, px)
+) =
+    |proof|::reflexivity::<R(TaggedEvidence::Pair {{ value: x, proof: px }})>(on_pair(x, px));
+"#
+        )
+    };
+
+    for sort in ["Type", "Strict"] {
+        let valid = dependent_field_source(sort, "on_pair(value, proof)");
+        // Remove Type-only beta lemma when sort is Strict so the Strict motive test checks cleanly.
+        let valid = if sort == "Strict" {
+            valid
+                .split("public let use_evidence_beta")
+                .next()
+                .unwrap()
+                .to_owned()
+        } else {
+            valid
+        };
+        for flags in [&["--check"][..], &["--check", "--verify"]] {
+            let (output, report) = invoke(&valid, flags);
+            assert!(output.status.success(), "{sort} {flags:?}: {report}");
+        }
+    }
+
+    // Negative: swapped dependent field index at construction (`px: B(y)` paired with `value: x`).
+    let bad_dep_ctor = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data TaggedEvidence<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+> {
+    case Empty;
+    case Pair(value: A, proof: B(value));
+}
+
+public let bad_pair<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(x: A, y: A, py: B(y)): TaggedEvidence<u, v, A, B> =
+    TaggedEvidence::Pair { value: x, proof: py };
+"#;
+    let (output, report) = invoke(bad_dep_ctor, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "swapped dependent constructor field must fail closed: {report}"
+    );
+}
+
+#[test]
+fn generalized_math_match_specializes_indexed_families_and_rejects_bad_indices() {
+    let indexed_source = |sort: &str, nil_arm: &str, cons_arm: &str| {
+        format!(
+            r#"
+use {{omega}}/language/core/proof/foundation.omg as proof;
+use {{omega}}/language/core/math/nat.omg as nat;
+
+public data Vec<T, n: |nat|::Nat>
+    requires ((self in Vec::Nil) && |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero))
+          || ((self in Vec::Cons) && |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Succ {{ prev: self.prev }}))
+{{
+    case Nil;
+    case Cons(prev: |nat|::Nat, head: T, tail: Vec<T, prev>);
+}}
+
+public let empty_vec<u: |proof|::Level, T: |proof|::Type<u>>(): Vec<T, |nat|::Nat::Zero> =
+    Vec::Nil;
+
+public let push_vec<u: |proof|::Level, T: |proof|::Type<u>>(
+    k: |nat|::Nat,
+    head: T,
+    tail: Vec<T, k>
+): Vec<T, |nat|::Nat::Succ {{ prev: k }}> =
+    Vec::Cons {{ prev: k, head: head, tail: tail }};
+
+public let vec_ind<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<u>>(
+    P: |nat|::Nat -> |proof|::{sort}<v>,
+    on_nil: P(|nat|::Nat::Zero),
+    on_cons: (k: |nat|::Nat) -> T -> P(k) -> P(|nat|::Nat::Succ {{ prev: k }}),
+    n: |nat|::Nat,
+    xs: Vec<T, n>
+): P(n) =
+    match xs {{
+        Vec::Nil -> {nil_arm},
+        Vec::Cons {{ prev, head, tail }} -> {cons_arm}
+    }};
+"#
+        )
+    };
+
+    for sort in ["Type", "Strict"] {
+        let valid = indexed_source(
+            sort,
+            "on_nil",
+            "on_cons(prev, head, vec_ind::<u, v, T>(P, on_nil, on_cons, prev, tail))",
+        );
+        for flags in [&["--check"][..], &["--check", "--verify"]] {
+            let (output, report) = invoke(&valid, flags);
+            assert!(output.status.success(), "{sort} {flags:?}: {report}");
+        }
+    }
+
+    // Computation check via `reflexivity` on both `Vec::Nil` and `Vec::Cons`,
+    // plus a genuinely dependent motive `Q(n, xs)` specializing both index and constructor value.
+    let with_beta = format!(
+        r#"{}
+public let vec_dep_ind<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<u>>(
+    Q: (k: |nat|::Nat) -> Vec<T, k> -> |proof|::Type<v>,
+    on_nil: Q(|nat|::Nat::Zero, Vec::Nil),
+    on_cons: (k: |nat|::Nat) -> (h: T) -> (t: Vec<T, k>) -> Q(k, t) -> Q(|nat|::Nat::Succ {{ prev: k }}, Vec::Cons {{ prev: k, head: h, tail: t }}),
+    n: |nat|::Nat,
+    xs: Vec<T, n>
+): Q(n, xs) =
+    match xs {{
+        Vec::Nil -> on_nil,
+        Vec::Cons {{ prev, head, tail }} ->
+            on_cons(prev, head, tail, vec_dep_ind::<u, v, T>(Q, on_nil, on_cons, prev, tail))
+    }};
+
+public let vec_ind_nil_beta<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<u>>(
+    P: |nat|::Nat -> |proof|::Type<v>,
+    on_nil: P(|nat|::Nat::Zero),
+    on_cons: (k: |nat|::Nat) -> T -> P(k) -> P(|nat|::Nat::Succ {{ prev: k }})
+): |proof|::Identity::<P(|nat|::Nat::Zero)>(
+    vec_ind::<u, v, T>(P, on_nil, on_cons, |nat|::Nat::Zero, empty_vec::<u, T>()),
+    on_nil
+) =
+    |proof|::reflexivity::<P(|nat|::Nat::Zero)>(on_nil);
+
+public let vec_ind_cons_beta<u: |proof|::Level, v: |proof|::Level, T: |proof|::Type<u>>(
+    P: |nat|::Nat -> |proof|::Type<v>,
+    on_nil: P(|nat|::Nat::Zero),
+    on_cons: (k: |nat|::Nat) -> T -> P(k) -> P(|nat|::Nat::Succ {{ prev: k }}),
+    k: |nat|::Nat,
+    head: T,
+    tail: Vec<T, k>
+): |proof|::Identity::<P(|nat|::Nat::Succ {{ prev: k }})>(
+    vec_ind::<u, v, T>(
+        P,
+        on_nil,
+        on_cons,
+        |nat|::Nat::Succ {{ prev: k }},
+        push_vec::<u, T>(k, head, tail)
+    ),
+    on_cons(k, head, vec_ind::<u, v, T>(P, on_nil, on_cons, k, tail))
+) =
+    |proof|::reflexivity::<P(|nat|::Nat::Succ {{ prev: k }})>(
+        on_cons(k, head, vec_ind::<u, v, T>(P, on_nil, on_cons, k, tail))
+    );
+"#,
+        indexed_source(
+            "Type",
+            "on_nil",
+            "on_cons(prev, head, vec_ind::<u, v, T>(P, on_nil, on_cons, prev, tail))",
+        )
+    );
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&with_beta, flags);
+        assert!(output.status.success(), "beta {flags:?}: {report}");
+    }
+
+    // Negative 1: incorrect constructor output index (`Vec::Nil` claimed at `Succ(k)`).
+    let bad_nil_index = format!(
+        r#"{}
+public let bad_nil<u: |proof|::Level, T: |proof|::Type<u>>(k: |nat|::Nat): Vec<T, |nat|::Nat::Succ {{ prev: k }}> =
+    Vec::Nil;
+"#,
+        indexed_source(
+            "Type",
+            "on_nil",
+            "on_cons(prev, head, vec_ind::<u, v, T>(P, on_nil, on_cons, prev, tail))",
+        )
+    );
+    let (output, report) = invoke(&bad_nil_index, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Vec::Nil at Succ(k) must fail closed: {report}"
+    );
+
+    // Negative 2: incorrect child index at construction (`tail: Vec<T, m>` passed for `prev: k`).
+    let bad_child_index = format!(
+        r#"{}
+public let bad_cons<u: |proof|::Level, T: |proof|::Type<u>>(
+    k: |nat|::Nat,
+    m: |nat|::Nat,
+    head: T,
+    tail: Vec<T, m>
+): Vec<T, |nat|::Nat::Succ {{ prev: k }}> =
+    Vec::Cons {{ prev: k, head: head, tail: tail }};
+"#,
+        indexed_source(
+            "Type",
+            "on_nil",
+            "on_cons(prev, head, vec_ind::<u, v, T>(P, on_nil, on_cons, prev, tail))",
+        )
+    );
+    let (output, report) = invoke(&bad_child_index, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "Vec::Cons with mismatched child index must fail closed: {report}"
+    );
+
+    // Negative 3: recursive call passes wrong index `n` instead of child index `prev`.
+    let bad_rec_index = indexed_source(
+        "Type",
+        "on_nil",
+        "on_cons(prev, head, vec_ind::<u, v, T>(P, on_nil, on_cons, n, tail))",
+    );
+    let (output, report) = invoke(&bad_rec_index, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "recursive call with wrong index must fail closed: {report}"
+    );
+
+    // Negative 4: cons arm returns `P(prev)` instead of `P(Succ(prev))`.
+    let bad_arm_index = indexed_source(
+        "Type",
+        "on_nil",
+        "vec_ind::<u, v, T>(P, on_nil, on_cons, prev, tail)",
+    );
+    let (output, report) = invoke(&bad_arm_index, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "cons arm at wrong index must fail closed: {report}"
+    );
+}
+
+#[test]
+fn generalized_math_match_covers_mutual_recursion_and_rejects_negative_and_missing_hypotheses() {
+    let mutual_positive = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data EvenTree {
+    case Zero;
+    case FromOdd(odd: OddTree);
+}
+
+public data OddTree {
+    case FromEven(even: EvenTree);
+}
+
+// Single-member case analysis over one member of a mutual pair.
+public let is_zero_tree(e: EvenTree): bool =
+    match e {
+        EvenTree::Zero -> true,
+        EvenTree::FromOdd { odd } -> false
+    };
+
+// Mutually recursive pair returning relevant `Nat`.
+public let count_even(e: EvenTree): |nat|::Nat =
+    match e {
+        EvenTree::Zero -> |nat|::Nat::Zero,
+        EvenTree::FromOdd { odd } -> |nat|::Nat::Succ { prev: count_odd(odd) }
+    };
+
+public let count_odd(o: OddTree): |nat|::Nat =
+    match o {
+        OddTree::FromEven { even } -> |nat|::Nat::Succ { prev: count_even(even) }
+    };
+
+// Mutual iota computation checks by pure reflexivity.
+public let count_even_step(o: OddTree):
+    |proof|::Identity::<|nat|::Nat>(
+        count_even(EvenTree::FromOdd { odd: o }),
+        |nat|::Nat::Succ { prev: count_odd(o) }
+    ) =
+    |proof|::reflexivity::<|nat|::Nat>(|nat|::Nat::Succ { prev: count_odd(o) });
+
+public let count_odd_step(e: EvenTree):
+    |proof|::Identity::<|nat|::Nat>(
+        count_odd(OddTree::FromEven { even: e }),
+        |nat|::Nat::Succ { prev: count_even(e) }
+    ) =
+    |proof|::reflexivity::<|nat|::Nat>(|nat|::Nat::Succ { prev: count_even(e) });
+
+// Mutually recursive dependent proof into `Strict<0>`.
+public let even_ok(
+    P_e: EvenTree -> |proof|::Strict<0>,
+    P_o: OddTree -> |proof|::Strict<0>,
+    h_zero: P_e(EvenTree::Zero),
+    h_from_odd: (o: OddTree) -> P_o(o) -> P_e(EvenTree::FromOdd { odd: o }),
+    h_from_even: (e: EvenTree) -> P_e(e) -> P_o(OddTree::FromEven { even: e }),
+    e: EvenTree
+): P_e(e) =
+    match e {
+        EvenTree::Zero -> h_zero,
+        EvenTree::FromOdd { odd } ->
+            h_from_odd(odd, odd_ok(P_e, P_o, h_zero, h_from_odd, h_from_even, odd))
+    };
+
+public let odd_ok(
+    P_e: EvenTree -> |proof|::Strict<0>,
+    P_o: OddTree -> |proof|::Strict<0>,
+    h_zero: P_e(EvenTree::Zero),
+    h_from_odd: (o: OddTree) -> P_o(o) -> P_e(EvenTree::FromOdd { odd: o }),
+    h_from_even: (e: EvenTree) -> P_e(e) -> P_o(OddTree::FromEven { even: e }),
+    o: OddTree
+): P_o(o) =
+    match o {
+        OddTree::FromEven { even } ->
+            h_from_even(even, even_ok(P_e, P_o, h_zero, h_from_odd, h_from_even, even))
+    };
+
+// Proof machine shares the exact same declaration identity for `EvenTree`.
+public machine even_tree_refl(e: EvenTree)
+    ensures |proof|::Identity::<EvenTree>(e, e)
+{}
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(mutual_positive, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Negative 1: missing mutual hypothesis (proving `even_ok` without a partner `odd_ok`).
+    let missing_mutual_hyp = r#"
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public data EvenTree {
+    case Zero;
+    case FromOdd(odd: OddTree);
+}
+
+public data OddTree {
+    case FromEven(even: EvenTree);
+}
+
+public let even_only(
+    P_e: EvenTree -> |proof|::Strict<0>,
+    P_o: OddTree -> |proof|::Strict<0>,
+    h_zero: P_e(EvenTree::Zero),
+    h_from_odd: (o: OddTree) -> P_o(o) -> P_e(EvenTree::FromOdd { odd: o }),
+    e: EvenTree
+): P_e(e) =
+    match e {
+        EvenTree::Zero -> h_zero,
+        EvenTree::FromOdd { odd } -> h_from_odd(odd, even_only(P_e, P_o, h_zero, h_from_odd, e))
+    };
+"#;
+    let (output, report) = invoke(missing_mutual_hyp, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "missing mutual hypothesis must fail closed: {report}"
+    );
+
+    // Negative 2: unjustified mutual recursion (non-structural mutual cycle on `Nat`).
+    let unjustified_mutual = r#"
+use {omega}/language/core/math/nat.omg as nat;
+
+public let ping(n: |nat|::Nat): |nat|::Nat = pong(n);
+public let pong(n: |nat|::Nat): |nat|::Nat = ping(n);
+"#;
+    let (output, report) = invoke(unjustified_mutual, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "unjustified mutual recursion must fail closed: {report}"
+    );
+
+    // Negative 3: direct negative recursive field (`Bad -> Nat`).
+    let direct_negative = r#"
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Bad {
+    case Mk(f: Bad -> |nat|::Nat);
+}
+
+public let probe(b: Bad): |nat|::Nat =
+    match b {
+        Bad::Mk { f } -> |nat|::Nat::Zero
+    };
+"#;
+    let (output, report) = invoke(direct_negative, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "direct negative recursive field must fail closed: {report}"
+    );
+
+    // Negative 4: mutual negative recursive field (`BadA` stores `BadB -> Nat`, `BadB` stores `BadA`).
+    let mutual_negative = r#"
+use {omega}/language/core/math/nat.omg as nat;
+
+public data BadA {
+    case MkA(f: BadB -> |nat|::Nat);
+}
+
+public data BadB {
+    case MkB(a: BadA);
+}
+
+public let probe_a(a: BadA): |nat|::Nat =
+    match a {
+        BadA::MkA { f } -> |nat|::Nat::Zero
+    };
+"#;
+    let (output, report) = invoke(mutual_negative, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "mutual negative recursive field must fail closed: {report}"
+    );
+}

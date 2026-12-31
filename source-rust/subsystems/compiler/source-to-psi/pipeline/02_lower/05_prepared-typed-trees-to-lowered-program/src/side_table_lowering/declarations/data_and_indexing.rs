@@ -597,13 +597,14 @@ fn data_item_is_mathematical_only(
                 .data_payload_fields(variant.payload)
                 .iter()
                 .any(|field| {
-                    context
-                        .type_reference_type(field.type_reference)
-                        .is_some_and(|field_ty| {
-                            type_is_mathematical_only(context, field_ty, visiting, depth + 1)
-                        })
+                    field.mathematical_type.is_some()
+                        || context
+                            .type_reference_type(field.type_reference)
+                            .is_some_and(|field_ty| {
+                                type_is_mathematical_only(context, field_ty, visiting, depth + 1)
+                            })
                 }),
-            _ => false,
+            syntax_trees::item::DataMember::Retired(_) => false,
         })
 }
 

@@ -146,7 +146,37 @@ where
         .declare(&mut self.signature.arena, &mut self.signature.declarations)
         .map_err(|_| reject_signature(id, "indexed data the kernel's family builder refuses"))?;
         let name = self.family_name(family.declaration);
-        self.sync(&name);
+        let start = self.signature.entries.len();
+        let total = self.signature.declarations.len();
+        for position in start..total {
+            let pos = position as u32;
+            let (kind, label) = if pos == declared.inductive {
+                (
+                    SignatureEntryKind::GenericData {
+                        declaration: family.declaration,
+                    },
+                    Box::from(name.as_str()),
+                )
+            } else if pos > declared.inductive {
+                let case_offset = (pos - declared.inductive - 1) as usize;
+                let label = if let Some(case) = family.cases.get(case_offset) {
+                    format!("{name}::{}", case.name).into_boxed_str()
+                } else {
+                    format!("{name} induction").into_boxed_str()
+                };
+                (
+                    SignatureEntryKind::Encoding {
+                        data: declared.inductive,
+                    },
+                    label,
+                )
+            } else {
+                (SignatureEntryKind::Scheme, Box::from(name.as_str()))
+            };
+            self.signature
+                .entries
+                .push(SignatureEntry { kind, name: label });
+        }
         let position = index(id, self.signature.families.len())?;
         self.signature.families.push(declared);
         self.families.push(FamilyDeclared {

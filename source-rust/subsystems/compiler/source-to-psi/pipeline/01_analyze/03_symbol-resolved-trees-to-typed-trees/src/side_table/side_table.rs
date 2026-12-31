@@ -804,6 +804,7 @@ struct PayloadDeclaration<Name> {
     field_index: u32,
     field_name: Name,
     field_type: TypeId,
+    is_mathematical_evidence: bool,
 }
 
 type DataVariantEntry<'input> = VariantDeclaration<&'input str>;

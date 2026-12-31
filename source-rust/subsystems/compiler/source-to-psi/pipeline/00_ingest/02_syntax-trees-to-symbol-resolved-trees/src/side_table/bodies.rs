@@ -1260,14 +1260,6 @@ fn resolve_item_body_inner(
                         );
                         for payload_field in ast.items.data_payload_fields(variant.payload) {
                             let field_name = symbols.intern_identifier(ast, &payload_field.name);
-                            symbols.insert_symbol(
-                                SideTableSymbolKind::Parameter,
-                                Some(variant_fact_scope),
-                                field_name,
-                                source_id,
-                                false,
-                                None,
-                            );
                             if payload_field.type_reference.is_valid() {
                                 resolve_type_reference(
                                     ast,
@@ -1278,6 +1270,28 @@ fn resolve_item_body_inner(
                                     payload_field.type_reference,
                                 );
                             }
+                            if let Some(math_ty) = payload_field.mathematical_type {
+                                resolve_mathematical_type(
+                                    ast,
+                                    sink,
+                                    symbols,
+                                    variant_fact_scope,
+                                    source_id,
+                                    math_ty,
+                                );
+                            }
+                            let field_symbol = symbols.insert_symbol(
+                                SideTableSymbolKind::GenericConstParam,
+                                Some(variant_fact_scope),
+                                field_name,
+                                source_id,
+                                false,
+                                None,
+                            );
+                            sink.side_table.bind_parameter_symbol(
+                                payload_field.name.source_span(),
+                                field_symbol,
+                            );
                         }
                         resolve_proof_facts(
                             ast,

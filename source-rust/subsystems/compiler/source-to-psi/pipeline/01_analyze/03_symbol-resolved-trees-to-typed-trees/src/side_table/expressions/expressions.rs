@@ -1045,8 +1045,21 @@ impl<'input> SideTableTyper<'input> {
                             );
                         }
                     }
-                    let field_is_mathematical_evidence =
-                        named_field.is_some_and(|field| field.requires_evidence);
+                    let variant_field_is_mathematical_evidence = owner_symbol
+                        .zip(variant_name)
+                        .and_then(|(owner, var_name)| {
+                            self.lookup_variant_by_owner_and_name(owner, var_name)
+                        })
+                        .and_then(|variant| {
+                            variant
+                                .fields
+                                .iter()
+                                .find(|payload| payload.field_name == field_name)
+                        })
+                        .is_some_and(|payload| payload.is_mathematical_evidence);
+                    let field_is_mathematical_evidence = named_field
+                        .is_some_and(|field| field.requires_evidence)
+                        || variant_field_is_mathematical_evidence;
                     if field_is_mathematical_evidence && !self.in_mathematical_definition {
                         let cited_symbol = self
                             .resolved

@@ -862,11 +862,14 @@ fn parse_case_payload_fields<'tokens, 'source>(
         input = next.take_punctuation(PunctuationKind::Colon, ":")?;
         // A type declared in a case payload is named under the enclosing
         // data; a case is not a scope.
-        let (type_reference, next) = if input.at_keyword(tokens::KeywordKind::Data) {
-            parse_inline_nested_data(syntax_trees, input, owner, nested_names, family)?
-        } else {
-            parse_type_reference_handle_allowing_borrow(syntax_trees, input)?
-        };
+        let ((type_reference, mathematical_type), next) =
+            if input.at_keyword(tokens::KeywordKind::Data) {
+                let (type_reference, next) =
+                    parse_inline_nested_data(syntax_trees, input, owner, nested_names, family)?;
+                ((type_reference, None), next)
+            } else {
+                parse_field_type_with_delimiters(syntax_trees, input, true)?
+            };
         input = next;
 
         fields.push(DataField {
@@ -874,7 +877,7 @@ fn parse_case_payload_fields<'tokens, 'source>(
             name: field_name,
             relevance,
             type_reference,
-            mathematical_type: None,
+            mathematical_type,
         });
 
         if input.at_punctuation(PunctuationKind::Comma) {
@@ -955,6 +958,21 @@ pub(crate) fn parse_field_type<'tokens, 'source>(
         Option<syntax_trees::item::MathematicalTypeHandle>,
     ),
 > {
+    parse_field_type_with_delimiters(syntax_trees, input, false)
+}
+
+fn parse_field_type_with_delimiters<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    in_case_payload: bool,
+) -> ParseResult<
+    'tokens,
+    'source,
+    (
+        TypeReferenceHandle,
+        Option<syntax_trees::item::MathematicalTypeHandle>,
+    ),
+> {
     if input.at_punctuation(PunctuationKind::LeftParen) {
         let after_paren = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
         let is_unit = after_paren.at_punctuation(PunctuationKind::RightParen)
@@ -1024,10 +1042,17 @@ pub(crate) fn parse_field_type<'tokens, 'source>(
                     syntax_trees::item::MathematicalTypeNode::Application { .. }
                         | syntax_trees::item::MathematicalTypeNode::Arrow { .. }
                 )
-                && matches!(
-                    next.first_punctuation(),
-                    Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
-                )
+                && (if in_case_payload {
+                    matches!(
+                        next.first_punctuation(),
+                        Some(PunctuationKind::Comma | PunctuationKind::RightParen)
+                    )
+                } else {
+                    matches!(
+                        next.first_punctuation(),
+                        Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
+                    )
+                })
             {
                 return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
             }

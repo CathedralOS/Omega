@@ -355,3 +355,955 @@ public machine plan_eligible_mathematical_definitions(
         outcome
     }
 }
+
+// Strongly connected component grouping for mutually recursive mathematical
+// definitions, plus generalized inductive match admission mirroring Rust's
+// `eligibility.rs`, `positivity.rs`, and `inductives.rs`.
+
+public data MathDefinitionGroup [copy] {
+    start_offset: u32;
+    member_count: u32;
+}
+
+public data MathDefinitionGroupPlanOutcome [copy] {
+    status: u8;
+    emitted_count: u64;
+    group_count: u64;
+}
+
+data GroupEmitCounts [copy] {
+    emitted_count: u64;
+    group_count: u64;
+}
+
+public machine plan_eligible_mathematical_definition_groups(
+    definitions: @[MathDefinitionInfo],
+    dependencies: @[MathDependencyEdge],
+    eligible: @mutable [bool8],
+    reachable: @mutable [bool8],
+    assigned: @mutable [bool8],
+    component_id: @mutable [u32],
+    component_in_degree: @mutable [u32],
+    component_emitted: @mutable [bool8],
+    ordered_indices: @mutable [u32],
+    groups: @mutable [MathDefinitionGroup]
+) -> MathDefinitionGroupPlanOutcome
+    requires definitions.length <= 4294967295u64
+    requires definitions.length <= eligible.length
+    requires definitions.length <= assigned.length
+    requires definitions.length <= component_id.length
+    requires definitions.length <= component_in_degree.length
+    requires definitions.length <= component_emitted.length
+    requires definitions.length <= ordered_indices.length
+    requires definitions.length <= groups.length
+    requires definitions.length * definitions.length <= reachable.length
+{
+    let count: u64 = definitions.length;
+    init_group_state(definitions, eligible, assigned, component_id, component_in_degree, component_emitted, count, 0u64);
+    propagate_ineligible_groups(dependencies, eligible, count, count);
+    clear_reachability(reachable, count * count, 0u64);
+    seed_reachability(dependencies, @eligible[..], reachable, count, 0u64);
+    close_reachability(reachable, count, 0u64);
+    let total_components: u64 = assign_components(definitions, @eligible[..], @reachable[..], assigned, component_id, count, 0u64, 0u64);
+    compute_component_in_degrees(dependencies, @eligible[..], @component_id[..], component_in_degree, count, total_components, 0u64);
+    let result: GroupEmitCounts = emit_components(
+        definitions,
+        dependencies,
+        @eligible[..],
+        @component_id[..],
+        component_in_degree,
+        component_emitted,
+        ordered_indices,
+        groups,
+        count,
+        total_components,
+        0u64,
+        0u64,
+        total_components
+    );
+    MathDefinitionGroupPlanOutcome {
+        status: PLAN_OK,
+        emitted_count: result.emitted_count,
+        group_count: result.group_count
+    }
+
+    machine init_group_state(
+        definitions: @[MathDefinitionInfo],
+        eligible: @mutable [bool8],
+        assigned: @mutable [bool8],
+        component_id: @mutable [u32],
+        component_in_degree: @mutable [u32],
+        component_emitted: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= assigned.length
+        requires count <= component_id.length
+        requires count <= component_in_degree.length
+        requires count <= component_emitted.length
+        requires index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                eligible[index] = definitions[index].directly_eligible;
+                assigned[index] = false;
+                component_id[index] = 0u32;
+                component_in_degree[index] = 0u32;
+                component_emitted[index] = false;
+            }
+        };
+        transition index < count {
+            false -> {},
+            true -> init_group_state(definitions, eligible, assigned, component_id, component_in_degree, component_emitted, count, index + 1u64)
+        }
+    }
+
+    machine propagate_ineligible_groups(
+        dependencies: @[MathDependencyEdge],
+        eligible: @mutable [bool8],
+        count: u64,
+        rounds_remaining: u64
+    )
+        requires count <= eligible.length
+        terminates by rounds_remaining
+    {
+        let changed: bool8 = match rounds_remaining > 0u64 {
+            false -> false,
+            true -> propagate_group_pass(dependencies, eligible, count, 0u64, false)
+        };
+        transition rounds_remaining > 0u64 && changed {
+            false -> {},
+            true -> propagate_ineligible_groups(dependencies, eligible, count, rounds_remaining - 1u64)
+        }
+    }
+
+    machine propagate_group_pass(
+        dependencies: @[MathDependencyEdge],
+        eligible: @mutable [bool8],
+        count: u64,
+        edge_index: u64,
+        changed: bool8
+    ) -> bool8
+        requires count <= eligible.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < dependencies.length {
+            false -> changed,
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dependency: u64 = edge.dependency_index as u64;
+                let updated: bool8 = match owner != dependency && owner < count && dependency < count && eligible[owner] && !eligible[dependency] {
+                    true -> {
+                        eligible[owner] = false;
+                        true
+                    },
+                    false -> changed
+                };
+                propagate_group_pass(dependencies, eligible, count, edge_index + 1u64, updated)
+            }
+        };
+        outcome
+    }
+
+    machine clear_reachability(
+        reachable: @mutable [bool8],
+        total_cells: u64,
+        cell_index: u64
+    )
+        requires total_cells <= reachable.length
+        requires cell_index <= total_cells
+        terminates by total_cells - cell_index
+    {
+        match cell_index < total_cells {
+            false -> {},
+            true -> {
+                reachable[cell_index] = false;
+            }
+        };
+        transition cell_index < total_cells {
+            false -> {},
+            true -> clear_reachability(reachable, total_cells, cell_index + 1u64)
+        }
+    }
+
+    machine seed_reachability(
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        reachable: @mutable [bool8],
+        count: u64,
+        edge_index: u64
+    )
+        requires count <= 4294967295u64
+        requires count <= eligible.length
+        requires count * count <= reachable.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        match edge_index < dependencies.length {
+            false -> {},
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dependency: u64 = edge.dependency_index as u64;
+                match owner < count && dependency < count && eligible[owner] && eligible[dependency] {
+                    true -> {
+                        let cell: u64 = owner * count + dependency;
+                        match cell < reachable.length {
+                            true -> {
+                                reachable[cell] = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition edge_index < dependencies.length {
+            false -> {},
+            true -> seed_reachability(dependencies, eligible, reachable, count, edge_index + 1u64)
+        }
+    }
+
+    machine close_reachability(
+        reachable: @mutable [bool8],
+        count: u64,
+        pivot: u64
+    )
+        requires count <= 4294967295u64
+        requires count * count <= reachable.length
+        requires pivot <= count
+        terminates by count - pivot
+    {
+        match pivot < count {
+            false -> {},
+            true -> {
+                close_reachability_rows(reachable, count, pivot, 0u64);
+            }
+        };
+        transition pivot < count {
+            false -> {},
+            true -> close_reachability(reachable, count, pivot + 1u64)
+        }
+    }
+
+    machine close_reachability_rows(
+        reachable: @mutable [bool8],
+        count: u64,
+        pivot: u64,
+        source_node: u64
+    )
+        requires count <= 4294967295u64
+        requires count * count <= reachable.length
+        requires pivot < count
+        requires source_node <= count
+        terminates by count - source_node
+    {
+        match source_node < count {
+            false -> {},
+            true -> {
+                let source_to_pivot: u64 = source_node * count + pivot;
+                match source_to_pivot < reachable.length && reachable[source_to_pivot] {
+                    true -> {
+                        close_reachability_cols(reachable, count, pivot, source_node, 0u64);
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition source_node < count {
+            false -> {},
+            true -> close_reachability_rows(reachable, count, pivot, source_node + 1u64)
+        }
+    }
+
+    machine close_reachability_cols(
+        reachable: @mutable [bool8],
+        count: u64,
+        pivot: u64,
+        source_node: u64,
+        target_node: u64
+    )
+        requires count <= 4294967295u64
+        requires count * count <= reachable.length
+        requires pivot < count
+        requires source_node < count
+        requires target_node <= count
+        terminates by count - target_node
+    {
+        match target_node < count {
+            false -> {},
+            true -> {
+                let pivot_to_target: u64 = pivot * count + target_node;
+                let source_to_target: u64 = source_node * count + target_node;
+                match pivot_to_target < reachable.length && source_to_target < reachable.length && reachable[pivot_to_target] {
+                    true -> {
+                        reachable[source_to_target] = true;
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition target_node < count {
+            false -> {},
+            true -> close_reachability_cols(reachable, count, pivot, source_node, target_node + 1u64)
+        }
+    }
+
+    machine assign_components(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        reachable: @[bool8],
+        assigned: @mutable [bool8],
+        component_id: @mutable [u32],
+        count: u64,
+        node_index: u64,
+        next_component: u64
+    ) -> u64
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= assigned.length
+        requires count <= component_id.length
+        requires count * count <= reachable.length
+        requires node_index <= count
+        requires next_component <= node_index
+        ensures result <= count
+        terminates by count - node_index
+    {
+        let outcome: u64 = match node_index < count {
+            false -> next_component,
+            true -> {
+                let should_start: bool8 = eligible[node_index] && !assigned[node_index];
+                let updated_next: u64 = match should_start {
+                    false -> next_component,
+                    true -> {
+                        mark_mutual_members(eligible, reachable, assigned, component_id, count, node_index, next_component as u32, 0u64);
+                        next_component + 1u64
+                    }
+                };
+                assign_components(definitions, eligible, reachable, assigned, component_id, count, node_index + 1u64, updated_next)
+            }
+        };
+        outcome
+    }
+
+    machine mark_mutual_members(
+        eligible: @[bool8],
+        reachable: @[bool8],
+        assigned: @mutable [bool8],
+        component_id: @mutable [u32],
+        count: u64,
+        anchor: u64,
+        assigned_component: u32,
+        candidate: u64
+    )
+        requires count <= 4294967295u64
+        requires count <= eligible.length
+        requires count <= assigned.length
+        requires count <= component_id.length
+        requires count * count <= reachable.length
+        requires anchor < count
+        requires candidate <= count
+        terminates by count - candidate
+    {
+        match candidate < count {
+            false -> {},
+            true -> {
+                let forward_cell: u64 = anchor * count + candidate;
+                let backward_cell: u64 = candidate * count + anchor;
+                let mutually_reachable: bool8 = candidate == anchor || (forward_cell < reachable.length && backward_cell < reachable.length && reachable[forward_cell]
+                    && reachable[backward_cell]);
+                match eligible[candidate] && !assigned[candidate] && mutually_reachable {
+                    true -> {
+                        assigned[candidate] = true;
+                        component_id[candidate] = assigned_component;
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition candidate < count {
+            false -> {},
+            true -> mark_mutual_members(eligible, reachable, assigned, component_id, count, anchor, assigned_component, candidate + 1u64)
+        }
+    }
+
+    machine compute_component_in_degrees(
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        component_id: @[u32],
+        component_in_degree: @mutable [u32],
+        count: u64,
+        total_components: u64,
+        edge_index: u64
+    )
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires total_components <= component_in_degree.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        match edge_index < dependencies.length {
+            false -> {},
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dependency: u64 = edge.dependency_index as u64;
+                match owner < count && dependency < count && eligible[owner] && eligible[dependency] {
+                    true -> {
+                        let owner_component: u64 = component_id[owner] as u64;
+                        let dependency_component: u64 = component_id[dependency] as u64;
+                        match owner_component != dependency_component && owner_component < total_components && dependency_component < total_components {
+                            true -> {
+                                component_in_degree[owner_component] = component_in_degree[owner_component] +| 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition edge_index < dependencies.length {
+            false -> {},
+            true -> compute_component_in_degrees(dependencies, eligible, component_id, component_in_degree, count, total_components, edge_index + 1u64)
+        }
+    }
+
+    machine better_group_rank(
+        candidate: MathDefinitionInfo,
+        best: MathDefinitionInfo
+    ) -> bool8 {
+        candidate.file_rank < best.file_rank || (candidate.file_rank == best.file_rank && candidate.decl_ordinal < best.decl_ordinal)
+    }
+
+    machine best_member_in_component(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        component_id: @[u32],
+        count: u64,
+        target_component: u32,
+        node_index: u64,
+        best_index: u64
+    ) -> u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires node_index <= count
+        requires best_index <= count
+        ensures result <= count
+        terminates by count - node_index
+    {
+        let outcome: u64 = match node_index < count {
+            false -> best_index,
+            true -> {
+                let in_component: bool8 = eligible[node_index] && component_id[node_index] == target_component;
+                let next_best: u64 = match in_component {
+                    false -> best_index,
+                    true ->
+                        match best_index == count {
+                            true -> node_index,
+                            false ->
+                                match better_group_rank(definitions[node_index], definitions[best_index]) {
+                                    true -> node_index,
+                                    false -> best_index
+                                }
+                        }
+                };
+                best_member_in_component(definitions, eligible, component_id, count, target_component, node_index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine pick_ready_component(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        component_id: @[u32],
+        component_in_degree: @[u32],
+        component_emitted: @[bool8],
+        count: u64,
+        total_components: u64,
+        candidate_component: u64,
+        best_component: u64,
+        best_anchor: u64
+    ) -> u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires total_components <= component_in_degree.length
+        requires total_components <= component_emitted.length
+        requires total_components <= 4294967295u64
+        requires candidate_component <= total_components
+        requires best_component <= total_components
+        requires best_anchor <= count
+        ensures result <= total_components
+        terminates by total_components - candidate_component
+    {
+        let outcome: u64 = match candidate_component < total_components {
+            false -> best_component,
+            true -> {
+                let is_ready: bool8 = !component_emitted[candidate_component] && component_in_degree[candidate_component] == 0u32;
+                let candidate_anchor: u64 = match is_ready {
+                    false -> count,
+                    true -> best_member_in_component(definitions, eligible, component_id, count, candidate_component as u32, 0u64, count)
+                };
+                let choose_candidate: bool8 = match is_ready && candidate_anchor < count {
+                    false -> false,
+                    true ->
+                        match best_component == total_components || best_anchor == count {
+                            true -> true,
+                            false -> better_group_rank(definitions[candidate_anchor], definitions[best_anchor])
+                        }
+                };
+                let next_component: u64 = match choose_candidate {
+                    true -> candidate_component,
+                    false -> best_component
+                };
+                let next_anchor: u64 = match choose_candidate {
+                    true -> candidate_anchor,
+                    false -> best_anchor
+                };
+                pick_ready_component(
+                    definitions,
+                    eligible,
+                    component_id,
+                    component_in_degree,
+                    component_emitted,
+                    count,
+                    total_components,
+                    candidate_component + 1u64,
+                    next_component,
+                    next_anchor
+                )
+            }
+        };
+        outcome
+    }
+
+    machine emit_component_members(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        component_id: @[u32],
+        ordered_indices: @mutable [u32],
+        count: u64,
+        target_component: u32,
+        written: u64,
+        start_written: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires count <= ordered_indices.length
+        requires start_written <= written
+        requires written <= count
+        ensures result >= written && result <= count
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match steps_remaining == 0u64 || written == count {
+            true -> written,
+            false -> {
+                let next_member: u64 = pick_next_unwritten_member(
+                    definitions,
+                    eligible,
+                    component_id,
+                    @ordered_indices[..],
+                    count,
+                    target_component,
+                    start_written,
+                    written,
+                    0u64,
+                    count
+                );
+                match next_member == count {
+                    true -> written,
+                    false -> {
+                        ordered_indices[written] = next_member as u32;
+                        emit_component_members(
+                            definitions,
+                            eligible,
+                            component_id,
+                            ordered_indices,
+                            count,
+                            target_component,
+                            written + 1u64,
+                            start_written,
+                            steps_remaining - 1u64
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine already_written_in_slice(
+        ordered_indices: @[u32],
+        cursor: u64,
+        limit: u64,
+        candidate: u32
+    ) -> bool8
+        requires limit <= ordered_indices.length
+        requires cursor <= limit
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor < limit {
+            false -> false,
+            true ->
+                match ordered_indices[cursor] == candidate {
+                    true -> true,
+                    false -> already_written_in_slice(ordered_indices, cursor + 1u64, limit, candidate)
+                }
+        };
+        outcome
+    }
+
+    machine pick_next_unwritten_member(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        component_id: @[u32],
+        ordered_indices: @[u32],
+        count: u64,
+        target_component: u32,
+        start_written: u64,
+        written: u64,
+        node_index: u64,
+        best_index: u64
+    ) -> u64
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires count <= ordered_indices.length
+        requires start_written <= written
+        requires written <= count
+        requires node_index <= count
+        requires best_index <= count
+        ensures result <= count
+        terminates by count - node_index
+    {
+        let outcome: u64 = match node_index < count {
+            false -> best_index,
+            true -> {
+                let candidate_matches: bool8 = eligible[node_index] && component_id[node_index] == target_component && !already_written_in_slice(
+                    ordered_indices,
+                    start_written,
+                    written,
+                    node_index as u32
+                );
+                let next_best: u64 = match candidate_matches {
+                    false -> best_index,
+                    true ->
+                        match best_index == count {
+                            true -> node_index,
+                            false ->
+                                match better_group_rank(definitions[node_index], definitions[best_index]) {
+                                    true -> node_index,
+                                    false -> best_index
+                                }
+                        }
+                };
+                pick_next_unwritten_member(
+                    definitions,
+                    eligible,
+                    component_id,
+                    ordered_indices,
+                    count,
+                    target_component,
+                    start_written,
+                    written,
+                    node_index + 1u64,
+                    next_best
+                )
+            }
+        };
+        outcome
+    }
+
+    machine release_component_dependents(
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        component_id: @[u32],
+        component_emitted: @[bool8],
+        component_in_degree: @mutable [u32],
+        count: u64,
+        total_components: u64,
+        completed_component: u32,
+        edge_index: u64
+    )
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires total_components <= component_emitted.length
+        requires total_components <= component_in_degree.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        match edge_index < dependencies.length {
+            false -> {},
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dependency: u64 = edge.dependency_index as u64;
+                match owner < count && dependency < count && eligible[owner] && eligible[dependency] {
+                    true -> {
+                        let owner_component: u64 = component_id[owner] as u64;
+                        let dependency_component: u32 = component_id[dependency];
+                        match dependency_component == completed_component && owner_component < total_components && owner_component != (completed_component as u64)
+                                && !component_emitted[owner_component] {
+                            true -> {
+                                component_in_degree[owner_component] = component_in_degree[owner_component] -| 1u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition edge_index < dependencies.length {
+            false -> {},
+            true ->
+                release_component_dependents(
+                    dependencies,
+                    eligible,
+                    component_id,
+                    component_emitted,
+                    component_in_degree,
+                    count,
+                    total_components,
+                    completed_component,
+                    edge_index + 1u64
+                )
+        }
+    }
+
+    machine emit_components(
+        definitions: @[MathDefinitionInfo],
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        component_id: @[u32],
+        component_in_degree: @mutable [u32],
+        component_emitted: @mutable [bool8],
+        ordered_indices: @mutable [u32],
+        groups: @mutable [MathDefinitionGroup],
+        count: u64,
+        total_components: u64,
+        emitted_count: u64,
+        group_count: u64,
+        steps_remaining: u64
+    ) -> GroupEmitCounts
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= component_id.length
+        requires count <= ordered_indices.length
+        requires count <= groups.length
+        requires total_components <= count
+        requires total_components <= component_in_degree.length
+        requires total_components <= component_emitted.length
+        requires emitted_count <= count
+        requires group_count <= total_components
+        terminates by steps_remaining
+    {
+        let outcome: GroupEmitCounts = match steps_remaining == 0u64 || group_count == total_components {
+            true -> GroupEmitCounts { emitted_count: emitted_count, group_count: group_count },
+            false -> {
+                let chosen: u64 = pick_ready_component(
+                    definitions,
+                    eligible,
+                    component_id,
+                    @component_in_degree[..],
+                    @component_emitted[..],
+                    count,
+                    total_components,
+                    0u64,
+                    total_components,
+                    count
+                );
+                match chosen == total_components {
+                    true -> GroupEmitCounts { emitted_count: emitted_count, group_count: group_count },
+                    false -> {
+                        component_emitted[chosen] = true;
+                        let after_written: u64 = emit_component_members(
+                            definitions,
+                            eligible,
+                            component_id,
+                            ordered_indices,
+                            count,
+                            chosen as u32,
+                            emitted_count,
+                            emitted_count,
+                            count
+                        );
+                        groups[group_count] = MathDefinitionGroup {
+                            start_offset: emitted_count as u32,
+                            member_count: (after_written -| emitted_count) as u32
+                        };
+                        release_component_dependents(
+                            dependencies,
+                            eligible,
+                            component_id,
+                            @component_emitted[..],
+                            component_in_degree,
+                            count,
+                            total_components,
+                            chosen as u32,
+                            0u64
+                        );
+                        emit_components(
+                            definitions,
+                            dependencies,
+                            eligible,
+                            component_id,
+                            component_in_degree,
+                            component_emitted,
+                            ordered_indices,
+                            groups,
+                            count,
+                            total_components,
+                            after_written,
+                            group_count + 1u64,
+                            steps_remaining - 1u64
+                        )
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public const MATCH_OK: u8 = 0u8;
+public const MATCH_ERR_NEGATIVE_RECURSIVE_FIELD: u8 = 1u8;
+public const MATCH_ERR_INDEX_MISMATCH: u8 = 2u8;
+public const MATCH_ERR_MISSING_MUTUAL_HYPOTHESIS: u8 = 3u8;
+public const MATCH_ERR_UNJUSTIFIED_RECURSION: u8 = 4u8;
+public const MATCH_ERR_PUBLIC_ELIMINATOR_FORBIDDEN: u8 = 5u8;
+public const MATCH_ERR_DECLARATION_IDENTITY_MISMATCH: u8 = 6u8;
+
+public data InductiveFieldOccurrence [copy] {
+    owner_member: u32;
+    target_member: u32;
+    in_arrow_domain: bool8;
+    is_dependent_on_earlier_field: bool8;
+    child_index_tag: u32;
+    expected_child_index_tag: u32;
+}
+
+public data MatchRecursiveCallCheck [copy] {
+    callee_member: u32;
+    targets_pattern_recursive_field: bool8;
+    parameters_match: bool8;
+    supplied_child_index_tag: u32;
+    expected_child_index_tag: u32;
+    partner_defined_in_group: bool8;
+}
+
+public data GeneralizedInductiveMatchInput [copy] {
+    data_declaration_symbol: u32;
+    proof_machine_declaration_symbol: u32;
+    member_count: u32;
+    has_non_parameter_payload: bool8;
+    has_dependent_field: bool8;
+    is_strict_result: bool8;
+    requests_public_eliminator: bool8;
+    constructor_output_index_tag: u32;
+    expected_output_index_tag: u32;
+    motive_specializes_actual_indices: bool8;
+}
+
+public data GeneralizedInductiveMatchOutcome [copy] {
+    status: u8;
+    shares_declaration_identity: bool8;
+    preserves_independent_runtime_layout: bool8;
+}
+
+public machine admit_generalized_inductive_match(
+    input: GeneralizedInductiveMatchInput,
+    field_occurrences: @[InductiveFieldOccurrence],
+    recursive_calls: @[MatchRecursiveCallCheck]
+) -> GeneralizedInductiveMatchOutcome {
+    let field_status: u8 = check_field_occurrences(field_occurrences, input.member_count, 0u64);
+    let call_status: u8 = check_recursive_calls(recursive_calls, input.member_count, 0u64);
+    let status: u8 = match input.requests_public_eliminator {
+        true -> MATCH_ERR_PUBLIC_ELIMINATOR_FORBIDDEN,
+        false ->
+            match input.data_declaration_symbol == 0u32 || input.data_declaration_symbol != input.proof_machine_declaration_symbol {
+                true -> MATCH_ERR_DECLARATION_IDENTITY_MISMATCH,
+                false ->
+                    match field_status != MATCH_OK {
+                        true -> field_status,
+                        false ->
+                            match input.constructor_output_index_tag != input.expected_output_index_tag || !input.motive_specializes_actual_indices {
+                                true -> MATCH_ERR_INDEX_MISMATCH,
+                                false ->
+                                    match call_status != MATCH_OK {
+                                        true -> call_status,
+                                        false -> MATCH_OK
+                                    }
+                            }
+                    }
+            }
+    };
+    GeneralizedInductiveMatchOutcome {
+        status: status,
+        shares_declaration_identity: status == MATCH_OK,
+        preserves_independent_runtime_layout: status == MATCH_OK
+    }
+
+    machine check_field_occurrences(
+        occurrences: @[InductiveFieldOccurrence],
+        member_count: u32,
+        index: u64
+    ) -> u8
+        requires index <= occurrences.length
+        terminates by occurrences.length - index
+    {
+        let outcome: u8 = match index < occurrences.length {
+            false -> MATCH_OK,
+            true -> {
+                let occurrence: InductiveFieldOccurrence = occurrences[index];
+                let mentions_block_member: bool8 = occurrence.target_member < member_count;
+                match {
+                    mentions_block_member && occurrence.in_arrow_domain -> MATCH_ERR_NEGATIVE_RECURSIVE_FIELD,
+                    occurrence.child_index_tag != occurrence.expected_child_index_tag -> MATCH_ERR_INDEX_MISMATCH,
+                    _ -> check_field_occurrences(occurrences, member_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine check_recursive_calls(
+        calls: @[MatchRecursiveCallCheck],
+        member_count: u32,
+        index: u64
+    ) -> u8
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        let outcome: u8 = match index < calls.length {
+            false -> MATCH_OK,
+            true -> {
+                let call: MatchRecursiveCallCheck = calls[index];
+                match {
+                    call.callee_member >= member_count -> MATCH_ERR_UNJUSTIFIED_RECURSION,
+                    !call.partner_defined_in_group -> MATCH_ERR_MISSING_MUTUAL_HYPOTHESIS,
+                    !call.targets_pattern_recursive_field || !call.parameters_match -> MATCH_ERR_UNJUSTIFIED_RECURSION,
+                    call.supplied_child_index_tag != call.expected_child_index_tag -> MATCH_ERR_INDEX_MISMATCH,
+                    _ -> check_recursive_calls(calls, member_count, index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}

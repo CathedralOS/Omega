@@ -1624,10 +1624,19 @@ pub(in crate::side_table_lowering) fn is_directly_recursive_proof_data(
     definition: &syntax_trees::item::DataDefinition,
 ) -> bool {
     let data_name = definition.name.as_str(context.syntax);
-    let members = context.syntax.items.data_members(definition.members);
-    for member in members {
-        match member {
-            syntax_trees::item::DataMember::Field(field) => {
+    let mut visited = Vec::new();
+    let mut stack = vec![(data_symbol_id, definition, true)];
+    while let Some((current_symbol, current_def, is_root)) = stack.pop() {
+        let members = context.syntax.items.data_members(current_def.members);
+        for member in members {
+            let fields = match member {
+                syntax_trees::item::DataMember::Field(field) => std::slice::from_ref(field),
+                syntax_trees::item::DataMember::Variant(variant) => {
+                    context.syntax.items.data_payload_fields(variant.payload)
+                }
+                syntax_trees::item::DataMember::Retired { .. } => continue,
+            };
+            for field in fields {
                 if type_ref_mentions_self_data(
                     context,
                     field.type_reference,
@@ -1636,20 +1645,25 @@ pub(in crate::side_table_lowering) fn is_directly_recursive_proof_data(
                 ) {
                     return true;
                 }
-            }
-            syntax_trees::item::DataMember::Variant(variant) => {
-                for field in context.syntax.items.data_payload_fields(variant.payload) {
-                    if type_ref_mentions_self_data(
-                        context,
-                        field.type_reference,
-                        data_symbol_id,
-                        data_name,
-                    ) {
-                        return true;
-                    }
+                let next_sym = context
+                    .type_reference_type(field.type_reference)
+                    .and_then(|ty| context.typed.type_pool.row(ty))
+                    .and_then(|row| {
+                        (row.kind == typed_trees::side_table::TypeKind::Data)
+                            .then_some(row.data_first)
+                    });
+                if let Some(target_sym) = next_sym
+                    && target_sym != current_symbol
+                    && (is_root || target_sym != data_symbol_id)
+                    && !visited.contains(&target_sym)
+                    && let Some(item_handle) = context.item_for_symbol(target_sym)
+                    && let syntax_trees::item::Item::Data(target_def) =
+                        context.syntax.items.item(item_handle)
+                {
+                    visited.push(target_sym);
+                    stack.push((target_sym, target_def, false));
                 }
             }
-            syntax_trees::item::DataMember::Retired { .. } => {}
         }
     }
     false

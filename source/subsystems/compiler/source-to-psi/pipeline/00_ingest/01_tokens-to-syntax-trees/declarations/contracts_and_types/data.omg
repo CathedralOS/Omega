@@ -1030,6 +1030,7 @@ machine payload_fields(
                         FieldResult::Parsed { field, rest as next } -> {
                             let separator: u8 = |input|::cursor_code(stream, next);
                             match {
+                                separator == |input|::PUNCT_LEFT_PAREN || separator == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
                                 separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
                                     MemberResult::Refused {
                                         error: |expected|::token(stream, next, |input|::PUNCT_RIGHT_PAREN)

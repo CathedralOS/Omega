@@ -5,8 +5,10 @@
 // - `rankings.omg`: termination ranking expression lowering.
 // - `theorems.omg`: proof theorem lowering.
 // - `quotient_relations.omg`: quotient relation preservation and lift congruence checks.
+// - `mathematical_definitions.omg`: mathematical definition SCC planning and inductive match admission.
 // - `rankings_and_theorems_test.omg`: Psi + native verification suite.
 
+use mathematical_definitions.omg;
 use quotient_relations.omg;
 use rankings.omg;
 use theorems.omg;
@@ -248,4 +250,50 @@ public machine admit_quotient_representative_theorem(
     input: |quotient_relations|::QuotientRepTheoremInput
 ) -> u8 {
     |quotient_relations|::admit_quotient_representative_theorem(input)
+}
+
+// mathematical_definitions.omg
+
+public machine plan_eligible_mathematical_definition_groups(
+    definitions: @[|mathematical_definitions|::MathDefinitionInfo],
+    dependencies: @[|mathematical_definitions|::MathDependencyEdge],
+    eligible: @mutable [bool8],
+    reachable: @mutable [bool8],
+    assigned: @mutable [bool8],
+    component_id: @mutable [u32],
+    component_in_degree: @mutable [u32],
+    component_emitted: @mutable [bool8],
+    ordered_indices: @mutable [u32],
+    groups: @mutable [|mathematical_definitions|::MathDefinitionGroup]
+) -> |mathematical_definitions|::MathDefinitionGroupPlanOutcome
+    requires definitions.length <= 4294967295u64
+    requires definitions.length <= eligible.length
+    requires definitions.length <= assigned.length
+    requires definitions.length <= component_id.length
+    requires definitions.length <= component_in_degree.length
+    requires definitions.length <= component_emitted.length
+    requires definitions.length <= ordered_indices.length
+    requires definitions.length <= groups.length
+    requires definitions.length * definitions.length <= reachable.length
+{
+    |mathematical_definitions|::plan_eligible_mathematical_definition_groups(
+        definitions,
+        dependencies,
+        eligible,
+        reachable,
+        assigned,
+        component_id,
+        component_in_degree,
+        component_emitted,
+        ordered_indices,
+        groups
+    )
+}
+
+public machine admit_generalized_inductive_match(
+    input: |mathematical_definitions|::GeneralizedInductiveMatchInput,
+    field_occurrences: @[|mathematical_definitions|::InductiveFieldOccurrence],
+    recursive_calls: @[|mathematical_definitions|::MatchRecursiveCallCheck]
+) -> |mathematical_definitions|::GeneralizedInductiveMatchOutcome {
+    |mathematical_definitions|::admit_generalized_inductive_match(input, field_occurrences, recursive_calls)
 }

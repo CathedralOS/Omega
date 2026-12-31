@@ -1929,3 +1929,278 @@ public machine test_quotient_law_retention_and_rep_theorem_admission()
     };
     assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(unsupported_stmt_rep_theorem) == |quotient_relations|::REP_THEOREM_ERR_UNSUPPORTED_STATEMENT);
 }
+
+public machine test_generalized_mathematical_match_scc_and_admission()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // SCC grouping for a mutually recursive pair (`count_even` <-> `count_odd`)
+    // plus a downstream consumer (`count_even_step`) and an ineligible helper.
+    let definitions: [|mathematical_definitions|::MathDefinitionInfo; 4] = [
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 10u32,
+            file_rank: 0u32,
+            decl_ordinal: 1u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 11u32,
+            file_rank: 0u32,
+            decl_ordinal: 2u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 12u32,
+            file_rank: 0u32,
+            decl_ordinal: 3u32,
+            directly_eligible: true
+        },
+        |mathematical_definitions|::MathDefinitionInfo {
+            symbol: 13u32,
+            file_rank: 0u32,
+            decl_ordinal: 4u32,
+            directly_eligible: false
+        }
+    ];
+    let dependencies: [|mathematical_definitions|::MathDependencyEdge; 3] = [
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 0u32, dependency_index: 1u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 1u32, dependency_index: 0u32 },
+        |mathematical_definitions|::MathDependencyEdge { owner_index: 2u32, dependency_index: 0u32 }
+    ];
+    mutable eligible: [bool8; 4];
+    mutable reachable: [bool8; 16];
+    mutable assigned: [bool8; 4];
+    mutable component_id: [u32; 4];
+    mutable component_in_degree: [u32; 4];
+    mutable component_emitted: [bool8; 4];
+    mutable ordered_indices: [u32; 4];
+    mutable groups: [|mathematical_definitions|::MathDefinitionGroup; 4];
+
+    let plan: |mathematical_definitions|::MathDefinitionGroupPlanOutcome = |rankings_and_theorems|::plan_eligible_mathematical_definition_groups(
+        @definitions[..],
+        @dependencies[..],
+        @mutable eligible[..],
+        @mutable reachable[..],
+        @mutable assigned[..],
+        @mutable component_id[..],
+        @mutable component_in_degree[..],
+        @mutable component_emitted[..],
+        @mutable ordered_indices[..],
+        @mutable groups[..]
+    );
+    assert_true(plan.status == |mathematical_definitions|::PLAN_OK && plan.emitted_count == 3u64 && plan.group_count == 2u64);
+    assert_true(groups[0u64].start_offset == 0u32 && groups[0u64].member_count == 2u32);
+    assert_true(groups[1u64].start_offset == 2u32 && groups[1u64].member_count == 1u32);
+    assert_true(ordered_indices[0u64] == 0u32 && ordered_indices[1u64] == 1u32 && ordered_indices[2u64] == 2u32);
+
+    // Positive 1: Parameterized non-parameter payload + dependent field + indexed child index + Strict result.
+    let indexed_fields: [|mathematical_definitions|::InductiveFieldOccurrence; 2] = [
+        |mathematical_definitions|::InductiveFieldOccurrence {
+            owner_member: 0u32,
+            target_member: 99u32,
+            in_arrow_domain: false,
+            is_dependent_on_earlier_field: true,
+            child_index_tag: 7u32,
+            expected_child_index_tag: 7u32
+        },
+        |mathematical_definitions|::InductiveFieldOccurrence {
+            owner_member: 0u32,
+            target_member: 0u32,
+            in_arrow_domain: false,
+            is_dependent_on_earlier_field: true,
+            child_index_tag: 7u32,
+            expected_child_index_tag: 7u32
+        }
+    ];
+    let indexed_calls: [|mathematical_definitions|::MatchRecursiveCallCheck; 1] = [|mathematical_definitions|::MatchRecursiveCallCheck { callee_member: 0u32, targets_pattern_recursive_field: true, parameters_match: true, supplied_child_index_tag: 7u32, expected_child_index_tag: 7u32, partner_defined_in_group: true }];
+    let indexed_ok: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 42u32,
+            proof_machine_declaration_symbol: 42u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: true,
+            is_strict_result: true,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 8u32,
+            expected_output_index_tag: 8u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..],
+        @indexed_calls[..]
+    );
+    assert_true(indexed_ok.status == |mathematical_definitions|::MATCH_OK && indexed_ok.shares_declaration_identity && indexed_ok.preserves_independent_runtime_layout);
+
+    // Positive 2: Mutually recursive pair (`EvenTree` / `OddTree`) with both partners defined.
+    let mutual_fields: [|mathematical_definitions|::InductiveFieldOccurrence; 2] = [
+        |mathematical_definitions|::InductiveFieldOccurrence {
+            owner_member: 0u32,
+            target_member: 1u32,
+            in_arrow_domain: false,
+            is_dependent_on_earlier_field: false,
+            child_index_tag: 0u32,
+            expected_child_index_tag: 0u32
+        },
+        |mathematical_definitions|::InductiveFieldOccurrence {
+            owner_member: 1u32,
+            target_member: 0u32,
+            in_arrow_domain: false,
+            is_dependent_on_earlier_field: false,
+            child_index_tag: 0u32,
+            expected_child_index_tag: 0u32
+        }
+    ];
+    let mutual_calls: [|mathematical_definitions|::MatchRecursiveCallCheck; 1] = [|mathematical_definitions|::MatchRecursiveCallCheck { callee_member: 1u32, targets_pattern_recursive_field: true, parameters_match: true, supplied_child_index_tag: 0u32, expected_child_index_tag: 0u32, partner_defined_in_group: true }];
+    let mutual_ok: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 50u32,
+            proof_machine_declaration_symbol: 50u32,
+            member_count: 2u32,
+            has_non_parameter_payload: false,
+            has_dependent_field: false,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @mutual_fields[..],
+        @mutual_calls[..]
+    );
+    assert_true(mutual_ok.status == |mathematical_definitions|::MATCH_OK);
+
+    // Negative 1: Direct and mutual negative recursive fields fail closed.
+    let negative_field: [|mathematical_definitions|::InductiveFieldOccurrence; 1] = [|mathematical_definitions|::InductiveFieldOccurrence { owner_member: 0u32, target_member: 1u32, in_arrow_domain: true, is_dependent_on_earlier_field: false, child_index_tag: 0u32, expected_child_index_tag: 0u32 }];
+    let negative_outcome: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 60u32,
+            proof_machine_declaration_symbol: 60u32,
+            member_count: 2u32,
+            has_non_parameter_payload: false,
+            has_dependent_field: false,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @negative_field[..],
+        @mutual_calls[..0]
+    );
+    assert_true(negative_outcome.status == |mathematical_definitions|::MATCH_ERR_NEGATIVE_RECURSIVE_FIELD);
+
+    // Negative 2: Incorrect constructor output index and mismatched recursive child index.
+    let bad_output_index: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 42u32,
+            proof_machine_declaration_symbol: 42u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: true,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 9u32,
+            expected_output_index_tag: 8u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..],
+        @indexed_calls[..]
+    );
+    assert_true(bad_output_index.status == |mathematical_definitions|::MATCH_ERR_INDEX_MISMATCH);
+
+    let bad_call_index: [|mathematical_definitions|::MatchRecursiveCallCheck; 1] = [|mathematical_definitions|::MatchRecursiveCallCheck { callee_member: 0u32, targets_pattern_recursive_field: true, parameters_match: true, supplied_child_index_tag: 99u32, expected_child_index_tag: 7u32, partner_defined_in_group: true }];
+    let bad_rec_index: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 42u32,
+            proof_machine_declaration_symbol: 42u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: true,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 8u32,
+            expected_output_index_tag: 8u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..],
+        @bad_call_index[..]
+    );
+    assert_true(bad_rec_index.status == |mathematical_definitions|::MATCH_ERR_INDEX_MISMATCH);
+
+    // Negative 3: Missing mutual hypothesis.
+    let missing_partner_calls: [|mathematical_definitions|::MatchRecursiveCallCheck; 1] = [|mathematical_definitions|::MatchRecursiveCallCheck { callee_member: 1u32, targets_pattern_recursive_field: true, parameters_match: true, supplied_child_index_tag: 0u32, expected_child_index_tag: 0u32, partner_defined_in_group: false }];
+    let missing_partner: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 50u32,
+            proof_machine_declaration_symbol: 50u32,
+            member_count: 2u32,
+            has_non_parameter_payload: false,
+            has_dependent_field: false,
+            is_strict_result: true,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @mutual_fields[..],
+        @missing_partner_calls[..]
+    );
+    assert_true(missing_partner.status == |mathematical_definitions|::MATCH_ERR_MISSING_MUTUAL_HYPOTHESIS);
+
+    // Negative 4: Unjustified recursion on non-subterm.
+    let unjustified_calls: [|mathematical_definitions|::MatchRecursiveCallCheck; 1] = [|mathematical_definitions|::MatchRecursiveCallCheck { callee_member: 0u32, targets_pattern_recursive_field: false, parameters_match: true, supplied_child_index_tag: 0u32, expected_child_index_tag: 0u32, partner_defined_in_group: true }];
+    let unjustified: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 50u32,
+            proof_machine_declaration_symbol: 50u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: false,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..],
+        @unjustified_calls[..]
+    );
+    assert_true(unjustified.status == |mathematical_definitions|::MATCH_ERR_UNJUSTIFIED_RECURSION);
+
+    // Negative 5: Public eliminator on ordinary inductive data and mismatched declaration identity.
+    let public_elim: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 42u32,
+            proof_machine_declaration_symbol: 42u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: false,
+            is_strict_result: false,
+            requests_public_eliminator: true,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..0],
+        @indexed_calls[..0]
+    );
+    assert_true(public_elim.status == |mathematical_definitions|::MATCH_ERR_PUBLIC_ELIMINATOR_FORBIDDEN);
+
+    let split_identity: |mathematical_definitions|::GeneralizedInductiveMatchOutcome = |rankings_and_theorems|::admit_generalized_inductive_match(
+        |mathematical_definitions|::GeneralizedInductiveMatchInput {
+            data_declaration_symbol: 42u32,
+            proof_machine_declaration_symbol: 43u32,
+            member_count: 1u32,
+            has_non_parameter_payload: true,
+            has_dependent_field: false,
+            is_strict_result: false,
+            requests_public_eliminator: false,
+            constructor_output_index_tag: 0u32,
+            expected_output_index_tag: 0u32,
+            motive_specializes_actual_indices: true
+        },
+        @indexed_fields[..0],
+        @indexed_calls[..0]
+    );
+    assert_true(split_identity.status == |mathematical_definitions|::MATCH_ERR_DECLARATION_IDENTITY_MISMATCH);
+}

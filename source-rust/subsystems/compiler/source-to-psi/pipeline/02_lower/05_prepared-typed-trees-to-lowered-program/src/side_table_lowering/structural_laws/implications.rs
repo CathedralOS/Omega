@@ -1,7 +1,7 @@
 // Named implications are transparent definitions. Preserve the written result
 // separately from the body so Stage 06 must check the latter against the former.
 use super::*;
-use mathematical_kernel::{GenericPlainData, GenericPlainField, PlainData, PlainField};
+use mathematical_kernel::{PlainData, PlainField};
 use symbol_resolved_trees::side_table::{IntrinsicDeclaration, SymbolId};
 use syntax_trees::item::{
     MathematicalDefinitionBody, MathematicalParameterHandle, MathematicalTypeHandle,
@@ -14,7 +14,7 @@ mod inductives;
 pub(super) mod parameters;
 mod quotients;
 mod records;
-use inductives::GenericFamily;
+use inductives::{ActiveMutualEntry, InductiveBlock, PendingInductiveBlock};
 use parameters::{Definition, Parameter};
 use records::DependentRecord;
 
@@ -74,6 +74,8 @@ pub(super) enum BinderKind<'syntax> {
     RecursiveResult {
         definition: SymbolId,
         subject: usize,
+        index_positions: Vec<Option<usize>>,
+        child_indices: Vec<TermHandle>,
         field: usize,
         parameters: usize,
         strict: bool,
@@ -96,8 +98,8 @@ pub(in crate::side_table_lowering) fn append(
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
-    let ordered_definitions = eligibility::ordered_eligible_definitions(context);
-    if ordered_definitions.is_empty() {
+    let ordered_groups = eligibility::ordered_eligible_definition_groups(context);
+    if ordered_groups.is_empty() {
         return Ok(());
     }
     if !collect_mathematics {
@@ -108,19 +110,42 @@ pub(in crate::side_table_lowering) fn append(
     }
 
     // Only earlier kernel declarations become available for applications.
-    // Keep dependency-sorted order for emission and a sorted index for symbol lookups.
-    let mut definitions: Vec<_> = ordered_definitions
+    // Keep dependency-sorted SCC order for emission and a sorted index for symbol lookups.
+    let mut definitions: Vec<_> = ordered_groups
         .iter()
-        .map(|&(symbol, _)| (symbol, None))
+        .flat_map(|group| group.iter().map(|&(symbol, _)| (symbol, None)))
         .collect();
     definitions.sort_unstable_by_key(|row| row.0);
     let mut layouts = Vec::new();
     let mut levels = Vec::new();
     let mut sort_binders = Vec::new();
-    let mut generics: Vec<GenericFamily<'_>> = Vec::new();
+    let mut blocks: Vec<InductiveBlock<'_>> = Vec::new();
+    let mut pending_block: Option<PendingInductiveBlock> = None;
     let mut records: Vec<DependentRecord<'_>> = Vec::new();
 
-    for (symbol, handle) in ordered_definitions {
+    for group in ordered_groups {
+        if group.len() > 1 {
+            let mut reader = Reader {
+                entry,
+                current_definition: group[0].0,
+                current_layout: 0..0,
+                context,
+                definitions: &mut definitions,
+                levels: &mut levels,
+                sort_binders: &mut sort_binders,
+                layouts: &mut layouts,
+                blocks: &mut blocks,
+                pending_block: &mut pending_block,
+                records: &mut records,
+                signature,
+                scope: None,
+                active_mutual: Vec::new(),
+                allow_self_field_lookup: false,
+            };
+            reader.elaborate_mutual_group(&group)?;
+            continue;
+        }
+        let (symbol, handle) = group[0];
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
@@ -146,10 +171,13 @@ pub(in crate::side_table_lowering) fn append(
                 levels: &mut levels,
                 sort_binders: &mut sort_binders,
                 layouts: &mut layouts,
-                generics: &mut generics,
+                blocks: &mut blocks,
+                pending_block: &mut pending_block,
                 records: &mut records,
                 signature,
                 scope: None,
+                active_mutual: Vec::new(),
+                allow_self_field_lookup: false,
             };
             let mut domains = Vec::new();
             let layout = reader
@@ -246,11 +274,14 @@ struct Reader<'scope, 'syntax> {
     layouts: &'scope mut Vec<Parameter>,
     levels: &'scope mut Vec<SymbolId>,
     sort_binders: &'scope mut Vec<(SymbolId, Level)>,
-    generics: &'scope mut Vec<GenericFamily<'syntax>>,
+    blocks: &'scope mut Vec<InductiveBlock<'syntax>>,
+    pending_block: &'scope mut Option<PendingInductiveBlock>,
     records: &'scope mut Vec<DependentRecord<'syntax>>,
     context: &'scope SideTableContext<'syntax>,
     signature: &'scope mut MathematicalSignature,
     scope: Option<usize>,
+    active_mutual: Vec<ActiveMutualEntry>,
+    allow_self_field_lookup: bool,
 }
 
 impl<'syntax> Reader<'_, 'syntax> {
@@ -524,7 +555,12 @@ impl<'syntax> Reader<'_, 'syntax> {
         if self.context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::ProofEmpty) {
             return Some(self.signature.arena.insert(Term::Empty));
         }
-        self.named_data_type(binders, symbol, &[])
+        if let Some((owner, ordinal)) = self.context.resolved.variant_owner(symbol) {
+            return self
+                .named_unit_constructor(binders, None, owner, ordinal as usize)
+                .ok();
+        }
+        self.named_zero_arg_inductive(symbol)
             .or_else(|| self.named_zero_arg_record(symbol))
             .or_else(|| self.named_zero_arg_quotient(binders, symbol))
             .or_else(|| self.instantiate_type_references(binders, symbol, &[]))
@@ -581,11 +617,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         if let Some(quotient_ty) = self.instantiate_quotient_static(binders, symbol, arguments) {
             return Some(quotient_ty);
         }
-        let mut lowered = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            lowered.push(self.static_carrier_type(binders, argument)?);
-        }
-        self.named_data_type(binders, symbol, &lowered)
+        self.instantiate_inductive_static(binders, symbol, arguments)
     }
 
     pub(super) fn reference_ty(
@@ -634,8 +666,12 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         match syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Named(identifier) => {
-                if identifier.as_str(syntax) == "bool" {
+                let spelling = identifier.as_str(syntax);
+                if spelling == "bool" {
                     return Some(self.signature.arena.insert(Term::Two));
+                }
+                if let Some(term) = self.variable_with_name(binders, symbol, Some(spelling)) {
+                    return Some(term);
                 }
                 self.named_type_or_variable(binders, symbol)
             }
@@ -675,11 +711,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 {
                     return Some(quotient_ty);
                 }
-                let mut lowered_args = Vec::with_capacity(arg_handles.len());
-                for &arg_ref in arg_handles {
-                    lowered_args.push(self.reference_ty(binders, arg_ref)?);
-                }
-                self.named_data_type(binders, symbol, &lowered_args)
+                self.instantiate_inductive_type_references(binders, symbol, arg_handles)
             }
             TypeReferenceNode::StaticSelection(selection) => {
                 if let Some(application) = &selection.application {
@@ -812,6 +844,31 @@ impl<'syntax> Reader<'_, 'syntax> {
             ),
             ExpressionNode::Member(member_handle) => {
                 let member = expressions.member(*member_handle);
+                if self.allow_self_field_lookup
+                    && let ExpressionNode::Name {
+                        members,
+                        application: None,
+                    } = expressions.expression(member.receiver)
+                    && let [ident] = expressions.identifier_path_members(*members)
+                    && ident.as_str(context.syntax) == "self"
+                {
+                    let member_name = member.member.as_str(context.syntax);
+                    if let Some(distance) = binders.iter().rev().position(|binder| {
+                        binder.kind == BinderKind::Parameter
+                            && binder.pattern_name == Some(member_name)
+                    }) {
+                        return Ok(self.signature.arena.insert(Term::Variable(
+                            u32::try_from(distance).map_err(|_| {
+                                Unserved::Expression("self field binder distance")
+                                    .at_machine(self.entry)
+                            })?,
+                        )));
+                    }
+                    return Err(Unserved::Expression(
+                        "self field is not bound by the current constructor",
+                    )
+                    .at_machine(self.entry));
+                }
                 if let ExpressionNode::SavedSubject(saved) = expressions.expression(member.receiver)
                 {
                     let member_name = member.member.as_str(context.syntax);
@@ -913,7 +970,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                                         == Some(IntrinsicDeclaration::ProofEmpty))
                                     .then(|| self.signature.arena.insert(Term::Empty))
                                 })
-                                .or_else(|| self.named_data_type(binders, symbol, &[]))
+                                .or_else(|| self.named_zero_arg_inductive(symbol))
                                 .or_else(|| self.named_zero_arg_record(symbol))
                                 .or_else(|| self.named_zero_arg_quotient(binders, symbol))
                                 .ok_or_else(|| {
@@ -1029,8 +1086,18 @@ impl<'syntax> Reader<'_, 'syntax> {
                             );
                         }
                     }
-                    if callee_symbol == self.current_definition {
-                        return self.named_recursive_call(binders, call);
+                    if callee_symbol == self.current_definition
+                        || self
+                            .active_mutual
+                            .iter()
+                            .any(|entry| entry.symbol == callee_symbol)
+                    {
+                        return self.named_recursive_call(
+                            binders,
+                            callee_symbol,
+                            static_arguments,
+                            call,
+                        );
                     }
                 }
                 let function = if static_arguments.is_empty() {

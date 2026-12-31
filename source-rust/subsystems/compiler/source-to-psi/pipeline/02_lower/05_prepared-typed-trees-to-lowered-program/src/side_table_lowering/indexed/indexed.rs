@@ -163,7 +163,23 @@ pub(super) fn declare(
     let syntax = context.syntax;
     let params = syntax.items.type_parameters(data.type_parameters);
     let members = syntax.items.data_members(data.members);
-    if !params.iter().any(|param| matches!(param.kind, TypeParameterKind::Value {..}))
+    let has_integer_value_params = params
+        .iter()
+        .any(|param| matches!(param.kind, TypeParameterKind::Value { .. }))
+        && params.iter().all(|param| match param.kind {
+            TypeParameterKind::Value { type_reference } => context
+                .type_reference_type(type_reference)
+                .and_then(|ty| context.integer_type(ty))
+                .is_some(),
+            TypeParameterKind::Type => true,
+            TypeParameterKind::Const { .. }
+            | TypeParameterKind::Implementation
+            | TypeParameterKind::Proof { .. }
+            | TypeParameterKind::Machine { .. }
+            | TypeParameterKind::Proposition { .. }
+            | TypeParameterKind::SomeType => false,
+        });
+    if !has_integer_value_params
         || !members.iter().any(|member| matches!(member, DataMember::Variant(variant)
             if syntax.items.data_payload_fields(variant.payload).iter().any(|field| owner(context,field.type_reference)==Some(symbol)))) {
         return Ok(());
