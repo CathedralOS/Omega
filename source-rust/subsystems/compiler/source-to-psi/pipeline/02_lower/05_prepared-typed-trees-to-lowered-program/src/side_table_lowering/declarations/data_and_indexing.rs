@@ -494,11 +494,37 @@ fn type_is_mathematical_only(
         return false;
     };
     match row.kind {
+        typed_trees::side_table::TypeKind::MathematicalSort => true,
+        typed_trees::side_table::TypeKind::Machine => {
+            let return_is_math = typed_trees::side_table::TypeId::new(row.data_third)
+                .is_some_and(|ret| type_is_mathematical_only(context, ret, visiting, depth + 1));
+            if return_is_math {
+                return true;
+            }
+            pool.arguments_slice(row.data_first, row.data_second)
+                .iter()
+                .any(|&raw| {
+                    typed_trees::side_table::TypeId::new(raw).is_some_and(|param_ty| {
+                        type_is_mathematical_only(context, param_ty, visiting, depth + 1)
+                    })
+                })
+        }
         typed_trees::side_table::TypeKind::GenericInstance => {
             if matches!(
                 context.resolved.intrinsic(row.data_first),
                 Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness)
             ) {
+                return true;
+            }
+            if pool
+                .arguments_slice(row.data_second, row.data_third)
+                .iter()
+                .any(|&raw| {
+                    typed_trees::side_table::TypeId::new(raw).is_some_and(|arg_ty| {
+                        type_is_mathematical_only(context, arg_ty, visiting, depth + 1)
+                    })
+                })
+            {
                 return true;
             }
             if visiting.contains(&row.data_first) {
@@ -630,7 +656,8 @@ pub(super) fn is_mathematical_proof_only_machine(
                         .is_some_and(|ty| type_is_mathematical_only(context, ty, &mut visiting, 0))
                 });
         if carries_mathematical_type
-            && machine_declaration.type_parameters.is_empty()
+            && (machine_declaration.type_parameters.is_empty()
+                || (machine_declaration.contracts.is_empty() && state.contracts.is_empty()))
             && context.indexed.records.is_empty()
         {
             return true;

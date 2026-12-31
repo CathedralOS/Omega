@@ -1110,18 +1110,64 @@ pub(in super::super) fn data_references_any_symbol(
     if symbols.is_empty() {
         return false;
     }
+    fn type_id_hits(
+        context: &SideTableContext<'_>,
+        type_id: TypeId,
+        symbols: &[u32],
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let pool = &context.typed.type_pool;
+        let Some(row) = pool.row(type_id) else {
+            return false;
+        };
+        match row.kind {
+            typed_trees::side_table::TypeKind::Data => symbols.contains(&row.data_first),
+            typed_trees::side_table::TypeKind::GenericInstance => {
+                symbols.contains(&row.data_first)
+                    || pool
+                        .arguments_slice(row.data_second, row.data_third)
+                        .iter()
+                        .any(|&raw| {
+                            TypeId::new(raw)
+                                .is_some_and(|arg| type_id_hits(context, arg, symbols, depth + 1))
+                        })
+            }
+            typed_trees::side_table::TypeKind::Machine => {
+                TypeId::new(row.data_third)
+                    .is_some_and(|ret| type_id_hits(context, ret, symbols, depth + 1))
+                    || pool
+                        .arguments_slice(row.data_first, row.data_second)
+                        .iter()
+                        .any(|&raw| {
+                            TypeId::new(raw).is_some_and(|param| {
+                                type_id_hits(context, param, symbols, depth + 1)
+                            })
+                        })
+            }
+            typed_trees::side_table::TypeKind::Reference
+            | typed_trees::side_table::TypeKind::Slice
+            | typed_trees::side_table::TypeKind::Array => TypeId::new(row.data_first)
+                .is_some_and(|inner| type_id_hits(context, inner, symbols, depth + 1)),
+            typed_trees::side_table::TypeKind::Tuple => pool
+                .arguments_slice(row.data_first, row.data_second)
+                .iter()
+                .any(|&raw| {
+                    TypeId::new(raw)
+                        .is_some_and(|elem| type_id_hits(context, elem, symbols, depth + 1))
+                }),
+            _ => false,
+        }
+    }
     let type_ref_hits = |type_ref: syntax_trees::types::TypeReferenceHandle| -> bool {
         if !type_ref.is_valid() {
             return false;
         }
-        if let Some(type_id) = context.type_reference_type(type_ref)
-            && let Some(row) = context.typed.type_pool.row(type_id)
-            && row.kind == typed_trees::side_table::TypeKind::Data
-            && symbols.contains(&row.data_first)
-        {
-            return true;
-        }
-        false
+        context
+            .type_reference_type(type_ref)
+            .is_some_and(|type_id| type_id_hits(context, type_id, symbols, 0))
     };
     if let Some(quotient) = &definition.quotient
         && type_ref_hits(quotient.carrier)

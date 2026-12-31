@@ -15,6 +15,35 @@ use inductives::GenericFamily;
 use parameters::{Definition, Parameter};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum FoundationWrapper {
+    Squash,
+    Box,
+}
+
+fn foundation_wrapper(
+    context: &SideTableContext<'_>,
+    path: &[syntax_trees::identifier::Identifier],
+) -> Option<FoundationWrapper> {
+    if super::super::access::library_member(
+        context,
+        path,
+        &["language", "core", "proof", "foundation"],
+        "Squash",
+    ) {
+        Some(FoundationWrapper::Squash)
+    } else if super::super::access::library_member(
+        context,
+        path,
+        &["language", "core", "proof", "foundation"],
+        "Box",
+    ) {
+        Some(FoundationWrapper::Box)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BinderKind<'syntax> {
     Parameter,
     Field {
@@ -60,13 +89,118 @@ pub(in crate::side_table_lowering) fn append(
     let mut levels = Vec::new();
     let mut sort_binders = Vec::new();
     let mut generics: Vec<GenericFamily<'_>> = Vec::new();
-    for &(symbol, handle) in &context.resolved.mathematical_definitions {
+    // Order source files topologically by import edges (dependencies before
+    // importers) while preserving exact declaration order within each file.
+    let mut source_order: Vec<source_text::SourceId> = Vec::new();
+    for &(_, handle) in &context.resolved.mathematical_definitions {
+        let source_id = syntax
+            .root_mathematical_definition(handle)
+            .name
+            .source_span()
+            .source_id;
+        if !source_order.contains(&source_id) {
+            source_order.push(source_id);
+        }
+    }
+    let mut sorted_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    let mut visited_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    fn visit_source(
+        source: source_text::SourceId,
+        aliases: &[(source_text::SourceId, Box<str>, source_text::SourceId)],
+        present: &[source_text::SourceId],
+        visited: &mut Vec<source_text::SourceId>,
+        sorted: &mut Vec<source_text::SourceId>,
+    ) {
+        if visited.contains(&source) {
+            return;
+        }
+        visited.push(source);
+        for &(importer, _, target) in aliases {
+            if importer == source {
+                visit_source(target, aliases, present, visited, sorted);
+            }
+        }
+        if present.contains(&source) {
+            sorted.push(source);
+        }
+    }
+    for &source_id in &source_order {
+        visit_source(
+            source_id,
+            &context.resolved.file_alias_spellings,
+            &source_order,
+            &mut visited_sources,
+            &mut sorted_sources,
+        );
+    }
+    let ordered_definitions: Vec<_> = sorted_sources
+        .iter()
+        .flat_map(|&source_id| {
+            context
+                .resolved
+                .mathematical_definitions
+                .iter()
+                .copied()
+                .filter(move |&(_, handle)| {
+                    syntax
+                        .root_mathematical_definition(handle)
+                        .name
+                        .source_span()
+                        .source_id
+                        == source_id
+                })
+        })
+        .collect();
+    for (symbol, handle) in ordered_definitions {
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
         // A proposition can itself be a generic parameter. Its witnesses
         // then have a named domain, not a literal Strict domain.
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
-        if !parameters::has_sort_parameter(context, generics_params)
+        let is_pure_nullary_strict = parameters.is_empty()
+            && matches!(
+                syntax.items.mathematical_type(definition.result),
+                MathematicalTypeNode::Ordinary(reference)
+                    if context.resolved.is_strict_type(context.dense_index, *reference)
+            )
+            && match definition.body {
+                MathematicalDefinitionBody::DependentArrow { .. } => true,
+                MathematicalDefinitionBody::Definition(body) => {
+                    match syntax.expressions.expression(body) {
+                        ExpressionNode::Name { members, .. } => {
+                            let path = syntax.expressions.identifier_path_members(*members);
+                            foundation_wrapper(context, path).is_some()
+                                || context
+                                    .resolved
+                                    .expression_symbol(context.dense_index, body)
+                                    .is_some_and(|sym| {
+                                        context.resolved.intrinsic(sym.raw())
+                                            == Some(IntrinsicDeclaration::Identity)
+                                            || context.item_for_symbol(sym.raw()).is_some_and(
+                                                |item| {
+                                                    matches!(syntax.items.item(item), Item::Data(_))
+                                                },
+                                            )
+                                    })
+                        }
+                        ExpressionNode::Call(call) => {
+                            let callee = call.callee;
+                            callee.is_valid()
+                                && context
+                                    .resolved
+                                    .expression_symbol(context.dense_index, callee)
+                                    .is_some_and(|sym| {
+                                        context.resolved.intrinsic(sym.raw())
+                                            == Some(IntrinsicDeclaration::Identity)
+                                    })
+                        }
+                        _ => false,
+                    }
+                }
+                MathematicalDefinitionBody::Assumption => false,
+            };
+        if !parameters::has_sort_or_level_parameter(context, generics_params)
+            && !is_pure_nullary_strict
             && !parameters.iter().any(|&parameter| {
                 let domain = syntax.items.mathematical_parameter(parameter).ty;
                 matches!(syntax.items.mathematical_type(domain),
@@ -335,6 +469,87 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
     }
 
+    fn is_empty_data(&self, symbol: SymbolId) -> bool {
+        let context = self.context;
+        let syntax = context.syntax;
+        let Some(item_handle) = context.item_for_symbol(symbol.raw()) else {
+            return false;
+        };
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            return false;
+        };
+        data.supply_mode == language_core::DataSupplyMode::CheckedShape
+            && data.generic_instance.is_none()
+            && data.type_parameters.is_empty()
+            && data.lifetime_parameters.is_empty()
+            && data.requires_facts.is_empty()
+            && data.quotient.is_none()
+            && data.access_policy.is_none()
+            && data.properties == syntax_trees::item::DataProperties::default()
+            && syntax.items.data_members(data.members).is_empty()
+    }
+
+    pub(super) fn named_type_or_variable(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        symbol: SymbolId,
+    ) -> Option<TermHandle> {
+        if let Some(term) = self.variable(binders, symbol) {
+            return Some(term);
+        }
+        if self.is_empty_data(symbol) {
+            return Some(self.signature.arena.insert(Term::Empty));
+        }
+        None
+    }
+
+    pub(super) fn apply_static_type(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        path: &[syntax_trees::identifier::Identifier],
+        symbol: SymbolId,
+        arguments: &[syntax_trees::expression::StaticMachineArgument],
+    ) -> Option<TermHandle> {
+        if let Some(wrapper) = foundation_wrapper(self.context, path) {
+            let [argument] = arguments else {
+                return None;
+            };
+            let ty = self.static_carrier_type(binders, argument)?;
+            return Some(match wrapper {
+                FoundationWrapper::Squash => self.signature.arena.insert(Term::Squash { ty }),
+                FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
+            });
+        }
+        if let Some(intrinsic) = self.context.resolved.intrinsic(symbol.raw()) {
+            let [argument] = arguments else {
+                return None;
+            };
+            return match intrinsic {
+                IntrinsicDeclaration::Strict => {
+                    let level = self.static_level(argument)?;
+                    Some(self.signature.arena.insert(Term::Sort(Sort::Strict(level))))
+                }
+                IntrinsicDeclaration::TypeWitness => {
+                    let level = self.static_level(argument)?;
+                    Some(self.signature.arena.insert(Term::Sort(Sort::Type(level))))
+                }
+                _ => None,
+            };
+        }
+        if self
+            .definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .is_ok()
+        {
+            return self.instantiate(binders, symbol, arguments);
+        }
+        let mut lowered = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            lowered.push(self.static_carrier_type(binders, argument)?);
+        }
+        self.named_data_type(binders, symbol, &lowered)
+    }
+
     pub(super) fn reference_ty(
         &mut self,
         binders: &[Binder<'syntax>],
@@ -342,6 +557,28 @@ impl<'syntax> Reader<'_, 'syntax> {
     ) -> Option<TermHandle> {
         let context = self.context;
         let syntax = context.syntax;
+        if let TypeReferenceNode::StaticSelection(selection) =
+            syntax.type_references.type_reference(reference)
+            && let Some(wrapper) = foundation_wrapper(context, &selection.path)
+        {
+            let application = selection.application.as_ref()?;
+            if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                return None;
+            }
+            let [argument] = application.arguments.as_ref() else {
+                return None;
+            };
+            let ty = self.static_carrier_type(binders, argument)?;
+            return Some(match wrapper {
+                FoundationWrapper::Squash => self.signature.arena.insert(Term::Squash { ty }),
+                FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
+            });
+        }
+        if let TypeReferenceNode::ConstExpression(expression) =
+            syntax.type_references.type_reference(reference)
+        {
+            return self.term(binders, *expression, None, None).ok();
+        }
         let symbol = context
             .resolved
             .type_symbol(context.dense_index, reference)?;
@@ -355,7 +592,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                     if identifier.as_str(syntax) == "bool" {
                         return Some(self.signature.arena.insert(Term::Two));
                     }
-                    self.variable(binders, symbol)
+                    self.named_type_or_variable(binders, symbol)
                 }
                 TypeReferenceNode::Generic {
                     arguments,
@@ -363,11 +600,34 @@ impl<'syntax> Reader<'_, 'syntax> {
                     ..
                 } if lifetime_arguments.is_empty() => {
                     let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                    if self
+                        .definitions
+                        .binary_search_by_key(&symbol, |row| row.0)
+                        .is_ok()
+                    {
+                        return self.instantiate_type_references(binders, symbol, arg_handles);
+                    }
                     let mut lowered_args = Vec::with_capacity(arg_handles.len());
                     for &arg_ref in arg_handles {
                         lowered_args.push(self.reference_ty(binders, arg_ref)?);
                     }
                     self.named_data_type(binders, symbol, &lowered_args)
+                }
+                TypeReferenceNode::StaticSelection(selection) => {
+                    if let Some(application) = &selection.application {
+                        if !application.lifetime_arguments.is_empty()
+                            || application.member.is_valid()
+                        {
+                            return None;
+                        }
+                        return self.apply_static_type(
+                            binders,
+                            &selection.path,
+                            symbol,
+                            &application.arguments,
+                        );
+                    }
+                    self.named_type_or_variable(binders, symbol)
                 }
                 _ => None,
             },
@@ -481,6 +741,35 @@ impl<'syntax> Reader<'_, 'syntax> {
                 members,
                 application,
             } => {
+                let path = expressions.identifier_path_members(*members);
+                if path.is_empty() {
+                    return Err(
+                        Unserved::Expression("named implication proof term").at_machine(self.entry)
+                    );
+                }
+                if let Some(wrapper) = foundation_wrapper(context, path) {
+                    let Some(app) = application else {
+                        return Err(Unserved::Expression("named implication proof term")
+                            .at_machine(self.entry));
+                    };
+                    if !app.lifetime_arguments.is_empty() || app.member.is_valid() {
+                        return Err(Unserved::Expression("named implication proof term")
+                            .at_machine(self.entry));
+                    }
+                    let [argument] = app.arguments.as_ref() else {
+                        return Err(Unserved::Expression("named implication proof term")
+                            .at_machine(self.entry));
+                    };
+                    let ty = self.static_carrier_type(binders, argument).ok_or_else(|| {
+                        Unserved::Expression("named implication proof term").at_machine(self.entry)
+                    })?;
+                    return Ok(match wrapper {
+                        FoundationWrapper::Squash => {
+                            self.signature.arena.insert(Term::Squash { ty })
+                        }
+                        FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
+                    });
+                }
                 let symbol = context
                     .resolved
                     .expression_symbol(context.dense_index, handle)
@@ -492,22 +781,28 @@ impl<'syntax> Reader<'_, 'syntax> {
                 {
                     return self.named_unit_constructor(expected, owner, ordinal as usize);
                 }
-                let path = expressions.identifier_path_members(*members);
-                if path.len() != 1 {
-                    return Err(
-                        Unserved::Expression("named implication proof term").at_machine(self.entry)
-                    );
-                }
-                let spelling = path[0].as_str(context.syntax);
                 match application {
-                    None => self
-                        .variable_with_name(binders, symbol, Some(spelling))
-                        .ok_or_else(|| {
-                            Unserved::Expression("named implication proof term")
-                                .at_machine(self.entry)
-                        }),
+                    None => {
+                        if path.len() == 1 {
+                            let spelling = path[0].as_str(context.syntax);
+                            self.variable_with_name(binders, symbol, Some(spelling))
+                                .or_else(|| {
+                                    self.is_empty_data(symbol)
+                                        .then(|| self.signature.arena.insert(Term::Empty))
+                                })
+                                .ok_or_else(|| {
+                                    Unserved::Expression("named implication proof term")
+                                        .at_machine(self.entry)
+                                })
+                        } else {
+                            self.named_type_or_variable(binders, symbol).ok_or_else(|| {
+                                Unserved::Expression("named implication proof term")
+                                    .at_machine(self.entry)
+                            })
+                        }
+                    }
                     Some(app) if app.lifetime_arguments.is_empty() && !app.member.is_valid() => {
-                        self.instantiate(binders, symbol, &app.arguments)
+                        self.apply_static_type(binders, path, symbol, &app.arguments)
                             .ok_or_else(|| {
                                 Unserved::Expression("named implication proof term")
                                     .at_machine(self.entry)
@@ -540,7 +835,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                     ExpressionNode::Name {
                         members,
                         application: None,
-                    } if expressions.identifier_path_members(*members).len() == 1 => context
+                    } if !expressions.identifier_path_members(*members).is_empty() => context
                         .resolved
                         .expression_symbol(context.dense_index, call.callee),
                     _ => None,
