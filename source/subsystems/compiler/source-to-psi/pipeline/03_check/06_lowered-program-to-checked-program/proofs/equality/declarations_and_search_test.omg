@@ -1272,9 +1272,18 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     nodes[8u64] = make_apply_node(0u64, 6u64);
     nodes[9u64] = make_lambda_node(5u64, 8u64);
 
-    // Proper subterm check (`occurs`).
-    assert_true(|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64, @mutable terms));
-    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64, @mutable terms));
+    // 10: Var(1), 11: f(Var(1)), 12: lam(Two, f(Var(1))) (outer Var(0) shifted under 1 binder).
+    nodes[10u64] = make_variable_node(1u64);
+    nodes[11u64] = make_apply_node(0u64, 10u64);
+    nodes[12u64] = make_lambda_node(5u64, 11u64);
+
+    // Proper subterm check (`occurs`), including binder-aware checks under lambdas.
+    assert_true(|search|::occurs_proper_subterm(@nodes[..], 13u64, 1u64, 3u64, @mutable terms));
+    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 13u64, 1u64, 1u64, @mutable terms));
+    // Under `lam(Two, f(Var(0)))`, `Var(0)` is the bound parameter, not outer `Var(0)` (node 6).
+    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 13u64, 6u64, 9u64, @mutable terms));
+    // Under `lam(Two, f(Var(1)))`, `Var(1)` is outer `Var(0)` shifted by 1 binder.
+    assert_true(|search|::occurs_proper_subterm(@nodes[..], 13u64, 6u64, 12u64, @mutable terms));
 
     mutable order_stack: [|declarations|::OrderPair; 64];
     mutable rewrite_stack: [|declarations|::RewriteWalkFrame; 64];

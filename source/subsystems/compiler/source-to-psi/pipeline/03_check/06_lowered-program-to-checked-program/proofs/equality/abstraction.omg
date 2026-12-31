@@ -48,6 +48,7 @@ public data EqPair [copy] {
 
 public data DepthNode [copy] {
     node: u64;
+    depth: u64;
 }
 
 public data WalkFrame [copy] {
@@ -358,8 +359,8 @@ machine term_size_step(
                         true ->
                             match top_index + 1u64 < stack.length {
                                 true -> {
-                                    stack[top_index] = DepthNode { node: count.left };
-                                    stack[top_index + 1u64] = DepthNode { node: count.right };
+                                    stack[top_index] = DepthNode { node: count.left, depth: 0u64 };
+                                    stack[top_index + 1u64] = DepthNode { node: count.right, depth: 0u64 };
                                     term_size_step(nodes, byte_length, stack, top_index + 2u64, accumulator + 1u64, steps_remaining - 1u64)
                                 },
                                 false -> accumulator + 1u64
@@ -384,7 +385,7 @@ public machine term_size_with_scratch(
     let outcome: u64 = match root < byte_length && stack.length >= 1u64 {
         false -> 0u64,
         true -> {
-            stack[0u64] = DepthNode { node: root };
+            stack[0u64] = DepthNode { node: root, depth: 0u64 };
             term_size_step(nodes, byte_length, stack, 1u64, 0u64, compute_term_step_budget(byte_length))
         }
     };
@@ -394,6 +395,7 @@ public machine term_size_with_scratch(
 machine push_unvisited_term_node(
     byte_length: u64,
     child: u64,
+    depth: u64,
     stack: @mutable [DepthNode],
     sp: u64,
     visited: @mutable [bool8]
@@ -401,19 +403,29 @@ machine push_unvisited_term_node(
     requires byte_length <= visited.length && sp <= stack.length
     ensures result <= stack.length
 {
-    let outcome: u64 = match child < byte_length && !visited[child] && sp < stack.length {
+    let outcome: u64 = match child < byte_length && sp < stack.length {
         false -> sp,
-        true -> {
-            visited[child] = true;
-            stack[sp] = DepthNode { node: child };
-            sp + 1u64
-        }
+        true ->
+            match depth == 0u64 && visited[child] {
+                true -> sp,
+                false -> {
+                    match depth == 0u64 {
+                        true -> {
+                            visited[child] = true;
+                        },
+                        false -> {}
+                    };
+                    stack[sp] = DepthNode { node: child, depth: depth };
+                    sp + 1u64
+                }
+            }
     };
     outcome
 }
 
-// Whether `needle` appears as a subterm of `root` (mirrors `mentions` / `occurs`).
-// Marks arena nodes visited on push so shared DAG subtrees are checked once.
+// Whether `needle` appears as a subterm of `root` (mirrors `mentions` / `occurs`),
+// shifting `needle` by the surrounding binder depth under lambdas.
+// Marks depth-0 arena nodes visited on push so shared top-level DAG subtrees are checked once.
 machine mentions_step(
     nodes: @[TermNode],
     byte_length: u64,
@@ -437,14 +449,18 @@ machine mentions_step(
             match frame.node < byte_length {
                 false -> mentions_step(nodes, byte_length, needle, stack, top_index, eq_stack, visited, steps_remaining - 1u64),
                 true ->
-                    match structurally_equal_shifted_with_scratch(nodes, byte_length, frame.node, needle, 0u64, eq_stack) {
+                    match structurally_equal_shifted_with_scratch(nodes, byte_length, needle, frame.node, frame.depth, eq_stack) {
                         true -> true,
                         false -> {
                             let count: TermNode = nodes[frame.node];
                             match count.kind == TERM_APPLY || count.kind == TERM_LAMBDA {
                                 true -> {
-                                    let sp1: u64 = push_unvisited_term_node(byte_length, count.left, stack, top_index, visited);
-                                    let sp2: u64 = push_unvisited_term_node(byte_length, count.right, stack, sp1, visited);
+                                    let right_depth: u64 = match count.kind == TERM_LAMBDA {
+                                        true -> frame.depth +| 1u64,
+                                        false -> frame.depth
+                                    };
+                                    let sp1: u64 = push_unvisited_term_node(byte_length, count.left, frame.depth, stack, top_index, visited);
+                                    let sp2: u64 = push_unvisited_term_node(byte_length, count.right, right_depth, stack, sp1, visited);
                                     mentions_step(nodes, byte_length, needle, stack, sp2, eq_stack, visited, steps_remaining - 1u64)
                                 },
                                 false -> mentions_step(nodes, byte_length, needle, stack, top_index, eq_stack, visited, steps_remaining - 1u64)
@@ -452,6 +468,35 @@ machine mentions_step(
                         }
                     }
             }
+        }
+    };
+    outcome
+}
+
+public machine mentions_at_depth_with_scratch(
+    nodes: @[TermNode],
+    byte_length: u64,
+    needle: u64,
+    root: u64,
+    initial_depth: u64,
+    stack: @mutable [DepthNode],
+    eq_stack: @mutable [EqPair],
+    visited: @mutable [bool8]
+) -> bool8
+    requires byte_length <= nodes.length
+{
+    let outcome: bool8 = match root < byte_length && needle < byte_length && stack.length >= 1u64 && byte_length <= visited.length {
+        false -> false,
+        true -> {
+            clear_visited_flags(visited, 0u64, byte_length);
+            match initial_depth == 0u64 {
+                true -> {
+                    visited[root] = true;
+                },
+                false -> {}
+            };
+            stack[0u64] = DepthNode { node: root, depth: initial_depth };
+            mentions_step(nodes, byte_length, needle, stack, 1u64, eq_stack, visited, compute_term_step_budget(byte_length))
         }
     };
     outcome
@@ -468,16 +513,7 @@ public machine mentions_with_scratch(
 ) -> bool8
     requires byte_length <= nodes.length
 {
-    let outcome: bool8 = match root < byte_length && needle < byte_length && stack.length >= 1u64 && byte_length <= visited.length {
-        false -> false,
-        true -> {
-            clear_visited_flags(visited, 0u64, byte_length);
-            visited[root] = true;
-            stack[0u64] = DepthNode { node: root };
-            mentions_step(nodes, byte_length, needle, stack, 1u64, eq_stack, visited, byte_length)
-        }
-    };
-    outcome
+    mentions_at_depth_with_scratch(nodes, byte_length, needle, root, 0u64, stack, eq_stack, visited)
 }
 
 // Single-pass iterative post-order de Bruijn shift (`shift(arena, term, cutoff, delta)`).

@@ -2928,3 +2928,415 @@ public machine bad_runtime(
         );
     }
 }
+
+#[test]
+fn quotient_induct_real_commutativity_arity_premises_and_refusals() {
+    // 1. Positive: `core/math/real.omg` exposes `add_comm` and `mul_comm`,
+    //    and external callers can also prove `Real` commutativity via
+    //    `Quotient::induct::<|real|::sum_classes>` and `product_classes`
+    //    with zero runtime machines emitted and exact saved-Psi verification.
+    const REAL_COMM_PASS: &str = r#"use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine check_add_comm(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::add(left, right), |real|::add(right, left))
+{
+    Quotient::induct::<|real|::sum_classes>(left, right);
+}
+
+public machine check_mul_comm(left: |real|::Real, right: |real|::Real)
+    ensures |proof|::Identity::<|real|::Real>(|real|::multiply(left, right), |real|::multiply(right, left))
+{
+    Quotient::induct::<|real|::product_classes>(left, right);
+}
+"#;
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(REAL_COMM_PASS, flags);
+        assert!(output.status.success(), "{flags:?}: {report}");
+    }
+
+    // Verify saved-Psi evidence, independent kernel signature check, exact
+    // transitive assumption closure (lifted `add`/`multiply` depend on
+    // `QUOTIENT_ELIM` and `QUOTIENT_BETA`, never `QUOTIENT_EFFECTIVE`), and
+    // zero runtime machine emission for proof laws.
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "quotient-induct-real-psi",
+        false,
+    )
+    .unwrap();
+    let artifact_path = scratch.path().join("real_comm.psi");
+    let artifact_str = artifact_path.to_str().unwrap();
+    let real_with_envelope = format!(
+        r#"{REAL_COMM_PASS}
+public data Envelope {{
+    case Unit;
+}}
+
+public machine main() {{
+}}
+"#
+    );
+    let (emit_out, emit_report) = invoke(&real_with_envelope, &["--emit-psi", artifact_str]);
+    assert!(emit_out.status.success(), "emit-psi: {emit_report}");
+    let bytes = std::fs::read(&artifact_path).expect("saved Psi artifact");
+    let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+        .expect("saved artifact decodes");
+    let module = saved.semantic_module();
+    let runtime_machine_names: Vec<String> = module
+        .machines
+        .iter()
+        .filter_map(|machine| {
+            machine
+                .declaration
+                .as_ref()
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                .map(str::to_owned)
+        })
+        .collect();
+    for forbidden in [
+        "check_add_comm",
+        "check_mul_comm",
+        "add_comm",
+        "mul_comm",
+        "sum_classes",
+        "product_classes",
+    ] {
+        assert!(
+            !runtime_machine_names
+                .iter()
+                .any(|name| name.contains(forbidden)),
+            "proof-only `{forbidden}` leaked into runtime Psi: {runtime_machine_names:?}"
+        );
+    }
+    let real_carrier = module
+        .types
+        .mathematical_carriers
+        .iter()
+        .find(|carrier| {
+            module
+                .identities
+                .text(carrier.type_identity)
+                .is_some_and(|text| text == "Real")
+        })
+        .expect("Real mathematical carrier retained in saved Psi");
+    let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&real_carrier.carrier_key)
+        .expect("decode saved Real mathematical evidence");
+    let mut budget =
+        mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+    let checked_sig = mathematical_kernel::check_signature(
+        &mut decoded.arena,
+        &decoded.proof_evidence.signature,
+        &mut budget,
+    )
+    .expect("saved-Psi Real signature must re-verify");
+    let last_decl = (checked_sig.declarations().len() - 1) as u32;
+    let real_closure =
+        mathematical_kernel::assumption_closure(&decoded.arena, &checked_sig, &[last_decl]);
+    assert!(
+        real_closure.contains(&mathematical_kernel::QUOTIENT),
+        "Real carrier closure must include QUOTIENT: {real_closure:?}"
+    );
+    assert!(
+        !real_closure.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
+        "Real carrier closure must not depend on QUOTIENT_EFFECTIVE: {real_closure:?}"
+    );
+
+    // 2. Negative twins on `Real`: swapped theorem and dropped citation.
+    let neg_swapped_real = REAL_COMM_PASS.replacen(
+        "Quotient::induct::<|real|::sum_classes>(left, right);",
+        "Quotient::induct::<|real|::product_classes>(left, right);",
+        1,
+    );
+    let (output, report) = invoke(&neg_swapped_real, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_swapped_real: {report}");
+    assert!(
+        report.contains("cannot prove ensures contract for `check_add_comm`"),
+        "neg_swapped_real: {report}"
+    );
+
+    let neg_dropped_real = REAL_COMM_PASS.replacen(
+        "Quotient::induct::<|real|::sum_classes>(left, right);",
+        "",
+        1,
+    );
+    let (output, report) = invoke(&neg_dropped_real, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_dropped_real: {report}");
+
+    // 3. Positive: 3-input quotient law (3-level `QUOTIENT_LIFT` + `QUOTIENT_LIFT_BETA`),
+    //    mixed quotient + non-quotient formal with `requires` premise, repeated formal,
+    //    and `Strict` (`Squash`) goal via `QUOTIENT_IND_PROP`.
+    const MULTI_BASE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Carrier {
+    value: |nat|::Nat;
+}
+
+public let same_carrier(left: Carrier, right: Carrier): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.value, right.value)>>;
+
+public SameCarrier satisfies |relation|::MereEquivalence<Carrier, same_carrier> {
+    machine reflexive(a: Carrier) {}
+    machine symmetric(a: Carrier, b: Carrier) {}
+    machine transitive(a: Carrier, b: Carrier, c: Carrier) {}
+    machine proofs_agree(a: Carrier, b: Carrier) {}
+}
+
+public data Q = Carrier % same_carrier
+    requires same_carrier satisfies |relation|::MereEquivalence<Carrier, same_carrier> as SameCarrier;
+
+public machine op3_rep(a: Carrier, b: Carrier, c: Carrier) -> Carrier {
+    b
+}
+
+public machine op3_respects(
+    a1: Carrier, a2: Carrier, b1: Carrier, b2: Carrier, c1: Carrier, c2: Carrier
+)
+    requires
+        |proof|::Identity::<|nat|::Nat>(a1.value, a2.value),
+        |proof|::Identity::<|nat|::Nat>(b1.value, b2.value),
+        |proof|::Identity::<|nat|::Nat>(c1.value, c2.value)
+    ensures |proof|::Identity::<|nat|::Nat>(op3_rep(a1, b1, c1).value, op3_rep(a2, b2, c2).value)
+{}
+
+public machine op3(a: Q, b: Q, c: Q) -> Q {
+    Quotient::define::<op3_rep, op3_respects>(a, b, c)
+}
+
+public machine op3_other_rep(a: Carrier, b: Carrier, c: Carrier) -> Carrier {
+    a
+}
+
+public machine op3_rep_law(a: Carrier, b: Carrier, c: Carrier)
+    ensures |proof|::Identity::<Q>(op3_rep(a, b, c) as Q, op3_rep(c, b, a) as Q)
+{}
+
+public machine op3_wrong_rep_law(a: Carrier, b: Carrier, c: Carrier)
+    ensures |proof|::Identity::<Q>(op3_other_rep(a, b, c) as Q, a as Q)
+{}
+
+public machine shift_rep(a: Carrier, n: |nat|::Nat) -> Carrier {
+    a
+}
+
+public machine shift_respects(a1: Carrier, a2: Carrier, n: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(a1.value, a2.value)
+    ensures |proof|::Identity::<|nat|::Nat>(shift_rep(a1, n).value, shift_rep(a2, n).value)
+{}
+
+public machine shift_q(a: Q, n: |nat|::Nat) -> Q {
+    Quotient::define::<shift_rep, shift_respects>(a, n)
+}
+
+public machine shift_rep_law(a: Carrier, n: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+    ensures |proof|::Identity::<Q>(shift_rep(a, n) as Q, a as Q)
+{}
+
+public machine diag_rep(a: Carrier, b: Carrier) -> Carrier {
+    a
+}
+
+public machine diag_respects(a1: Carrier, a2: Carrier, b1: Carrier, b2: Carrier)
+    requires
+        |proof|::Identity::<|nat|::Nat>(a1.value, a2.value),
+        |proof|::Identity::<|nat|::Nat>(b1.value, b2.value)
+    ensures |proof|::Identity::<|nat|::Nat>(diag_rep(a1, b1).value, diag_rep(a2, b2).value)
+{}
+
+public machine diag_q(a: Q, b: Q) -> Q {
+    Quotient::define::<diag_rep, diag_respects>(a, b)
+}
+
+public machine diag_rep_law(a: Carrier, b: Carrier)
+    ensures |proof|::Identity::<Q>(diag_rep(a, b) as Q, a as Q)
+{}
+
+public let Good(x: Q): |proof|::Type<0> = |proof|::Identity::<Q>(x, x);
+
+public machine good_rep_law(a: Carrier)
+    ensures |proof|::Squash::<Good(a as Q)>
+{}
+"#;
+
+    let multi_pass = format!(
+        r#"{MULTI_BASE}
+public machine op3_symmetry(a: Q, b: Q, c: Q)
+    ensures |proof|::Identity::<Q>(op3(a, b, c), op3(c, b, a))
+{{
+    Quotient::induct::<op3_rep_law>(a, b, c);
+}}
+
+public machine mixed_zero(a: Q, n: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(n, |nat|::Nat::Zero)
+    ensures |proof|::Identity::<Q>(shift_q(a, n), a)
+{{
+    Quotient::induct::<shift_rep_law>(a, n);
+}}
+
+public machine diag_idempotent(x: Q)
+    ensures |proof|::Identity::<Q>(diag_q(x, x), x)
+{{
+    Quotient::induct::<diag_rep_law>(x, x);
+}}
+
+public machine strict_good(x: Q)
+    ensures |proof|::Squash::<Good(x)>
+{{
+    Quotient::induct::<good_rep_law>(x);
+}}
+"#
+    );
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(&multi_pass, flags);
+        assert!(output.status.success(), "multi_pass {flags:?}: {report}");
+    }
+
+    // 4. Negative: 3-input law claiming an unproved permutation with a mismatched theorem.
+    let neg_op3_wrong = format!(
+        r#"{MULTI_BASE}
+public machine bad_op3(a: Q, b: Q, c: Q)
+    ensures |proof|::Identity::<Q>(op3(a, b, c), op3(b, a, c))
+{{
+    Quotient::induct::<op3_wrong_rep_law>(a, b, c);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_op3_wrong, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_op3_wrong: {report}");
+
+    // 5. Negative: unmet premise on cited theorem.
+    let neg_unmet_premise = format!(
+        r#"{MULTI_BASE}
+public machine bad_mixed(a: Q, n: |nat|::Nat)
+    ensures |proof|::Identity::<Q>(shift_q(a, n), a)
+{{
+    Quotient::induct::<shift_rep_law>(a, n);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_unmet_premise, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_unmet_premise: {report}");
+    assert!(
+        report.contains("premise is not established"),
+        "neg_unmet_premise: {report}"
+    );
+
+    // 6. Negative: unjustified mere target (Identity on an opaque non-set type; no UIP).
+    let neg_unjustified_mere = format!(
+        r#"{MULTI_BASE}
+public data OpaqueTarget {{
+    raw: |nat|::Nat -> |nat|::Nat;
+}}
+
+public machine tag_q(x: Q, seed: OpaqueTarget) -> OpaqueTarget {{
+    seed
+}}
+
+public machine bad_opaque_rep(a: Carrier, seed: OpaqueTarget)
+    ensures |proof|::Identity::<OpaqueTarget>(tag_q(a as Q, seed), tag_q(a as Q, seed))
+{{}}
+
+public machine bad_opaque_law(x: Q, seed: OpaqueTarget)
+    ensures |proof|::Identity::<OpaqueTarget>(tag_q(x, seed), tag_q(x, seed))
+{{
+    Quotient::induct::<bad_opaque_rep>(x, seed);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_unjustified_mere, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_unjustified_mere: {report}"
+    );
+    assert!(
+        report.contains("mere-proposition"),
+        "neg_unjustified_mere: {report}"
+    );
+
+    // 7. Negative: zero quotient positions.
+    let neg_zero_positions = format!(
+        r#"{MULTI_BASE}
+public machine nat_rep(n: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(n, n)
+{{}}
+
+public machine bad_zero_pos(n: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(n, n)
+{{
+    Quotient::induct::<nat_rep>(n);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_zero_positions, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_zero_positions: {report}"
+    );
+
+    // 8. Negative: ambiguous non-formal quotient argument substitution.
+    let neg_ambiguous_arg = format!(
+        r#"{MULTI_BASE}
+public machine bad_ambiguous(a: Q, b: Q)
+    ensures |proof|::Identity::<Q>(diag_q(diag_q(a, b), b), diag_q(a, b))
+{{
+    Quotient::induct::<diag_rep_law>(diag_q(a, b), b);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_ambiguous_arg, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_ambiguous_arg: {report}");
+
+    // 9. Negative: representative extraction (non-unit return).
+    let neg_extract = format!(
+        r#"{MULTI_BASE}
+public machine bad_extract(x: Q) -> Carrier {{
+    Quotient::induct::<diag_rep_law>(x, x)
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_extract, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_extract: {report}");
+
+    // 10. Negative: circular citation (self-citation).
+    let neg_circular = format!(
+        r#"{MULTI_BASE}
+public machine bad_circular(x: Q)
+    ensures |proof|::Identity::<Q>(x, x)
+{{
+    Quotient::induct::<bad_circular>(x);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_circular, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_circular: {report}");
+
+    // 11. Negative: bodyless boundary theorem cited by `Quotient::induct`.
+    let neg_boundary = format!(
+        r#"{MULTI_BASE}
+public boundary machine assumed_rep(a: Carrier, b: Carrier)
+    ensures |proof|::Identity::<Q>(diag_rep(a, b) as Q, a as Q);
+
+public machine bad_boundary(x: Q)
+    ensures |proof|::Identity::<Q>(diag_q(x, x), x)
+{{
+    Quotient::induct::<assumed_rep>(x, x);
+}}
+"#
+    );
+    let (output, report) = invoke(&neg_boundary, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_boundary: {report}");
+
+    // 12. Negative: `Quotient::induct` inside mathematical `let`.
+    let neg_in_math_let = format!(
+        r#"{MULTI_BASE}
+public let bad_math_let(x: Q): |proof|::Identity::<Q>(x, x) =
+    Quotient::induct::<diag_rep_law>(x, x);
+"#
+    );
+    let (output, report) = invoke(&neg_in_math_let, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "neg_in_math_let: {report}");
+}

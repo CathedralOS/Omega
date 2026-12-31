@@ -469,6 +469,16 @@ pub enum LawProof {
     /// Pointwise theorem application (`wiki/spec/proofs/mathematical_bindings.md`):
     /// introduces binders and applies `row` with each premise met by a hypothesis.
     Pointwise { row: u32, binders: u32 },
+    /// Quotient induction (`wiki/spec/proofs/quotients.md#induction-in-proof-machines`):
+    /// peels each distinct `(formal_slot, quotient_entry)` position in order via
+    /// `QUOTIENT_IND_PROP` (`Strict` goals) or `QUOTIENT_ELIM` with checked
+    /// mere-proposition evidence (`Type` goals, without UIP or function
+    /// extensionality), introducing carrier representatives and delegating the
+    /// specialized goal to `script`.
+    QuotientInduction {
+        positions: Vec<(u32, u32)>,
+        script: LawCase,
+    },
 }
 
 /// A branch of an applied sum's eliminator. Its goal and source operands

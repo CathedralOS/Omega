@@ -2047,6 +2047,19 @@ pub(crate) fn lower_declarations_and_signatures(
                             next_order_pos += 1;
                             continue;
                         }
+                        if super::structural_laws::quotient_induct::handles_quotient_law(
+                            context, decl,
+                        ) && super::structural_laws::lower(
+                            context,
+                            decl,
+                            entry.declaration_symbol_id,
+                            MachineId::new(next_machine_raw).expect("nonzero machine id"),
+                        )? {
+                            wave_actions
+                                .push(WaveAction::ErasedPrivate(entry.declaration_symbol_id));
+                            next_order_pos += 1;
+                            continue;
+                        }
                         if super::contracts::content::is_projection(context, decl)
                             || (super::views::is_plan(context, source) && !compiling_plan_entry)
                             || is_mathematical_proof_only_machine(context, decl)

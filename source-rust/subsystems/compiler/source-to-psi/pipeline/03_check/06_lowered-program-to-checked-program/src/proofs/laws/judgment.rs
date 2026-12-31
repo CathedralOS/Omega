@@ -267,7 +267,8 @@ pub(super) fn script(law: &Law, case: usize) -> Option<&LawCase> {
         | LawProof::Family { .. }
         | LawProof::Integers
         | LawProof::Assumed
-        | LawProof::Pointwise { .. } => None,
+        | LawProof::Pointwise { .. }
+        | LawProof::QuotientInduction { .. } => None,
         LawProof::Cases { cases, .. } => cases.get(case),
         LawProof::AppliedCases { cases, .. } => cases.get(case).map(|branch| &branch.script),
     }

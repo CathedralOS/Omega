@@ -185,6 +185,7 @@ pub(in crate::side_table_lowering) use trait_laws::{
     has_identity_ensures_clause, is_abstract_trait_law,
 };
 pub(super) mod quotient_contracts;
+pub(in crate::side_table_lowering) mod quotient_induct;
 use crate::Unserved;
 use semantic_vocabulary::MachineId;
 use syntax_trees::expression::{
@@ -801,6 +802,45 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
         return trait_laws::inherited_trait_law(context, machine)
             .map(|(carrier_sym, _, _)| carrier_sym);
     }
+    let ensures_non_recursive_quotient = facts.iter().any(|(kind, expression)| {
+        if *kind != CapabilityContractKind::Ensures {
+            return false;
+        }
+        if let Some(sym) = carrier_for(context, *expression) {
+            if let Some(row) = context
+                .resolved
+                .quotient_carriers
+                .iter()
+                .find(|row| row.0.raw() == sym)
+            {
+                return !is_recursive(context, row.1.raw());
+            }
+            if has_non_data_field(context, sym)
+                && !is_stored_integer_quotient_carrier(context, sym)
+                && !pointwise::handles(context, &facts)
+            {
+                return true;
+            }
+        }
+        if let ExpressionNode::Name {
+            members,
+            application: Some(_),
+        } = syntax.expressions.expression(*expression)
+            && super::access::library_member(
+                context,
+                syntax.expressions.identifier_path_members(*members),
+                &["language", "core", "proof", "foundation"],
+                "Squash",
+            )
+            && !pointwise::handles(context, &facts)
+        {
+            return true;
+        }
+        false
+    });
+    if ensures_non_recursive_quotient {
+        return None;
+    }
     let recursive_carrier = recursive_result(context, machine)
         .or_else(|| {
             data_symbol(context, state.return_type).and_then(|sym| record_carrier(context, sym))
@@ -837,6 +877,27 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
         return None;
     }
     stored_quotient_equivalence_carrier(context, machine, state, &facts)
+}
+
+fn has_non_data_field(context: &SideTableContext<'_>, symbol: u32) -> bool {
+    let Some(item_handle) = context.item_for_symbol(symbol) else {
+        return false;
+    };
+    let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+        return false;
+    };
+    if definition.quotient.is_some() {
+        return false;
+    }
+    let members = context.syntax.items.data_members(definition.members);
+    !members.is_empty()
+        && members.iter().any(|member| {
+            let DataMember::Field(field) = member else {
+                return false;
+            };
+            field.relevance != language_core::BindingRelevance::Erased
+                && data_symbol(context, field.type_reference).is_none()
+        })
 }
 
 fn is_stored_integer_quotient_carrier(context: &SideTableContext<'_>, symbol: u32) -> bool {
@@ -1057,6 +1118,12 @@ pub(super) fn lower<'syntax>(
         context.structural_laws.push((machine, owner, id, 0));
         return Ok(true);
     }
+    if quotient_induct::handles_quotient_law(context, machine) {
+        context
+            .structural_laws
+            .push((machine, owner, id, quotient_induct::QUOTIENT_INDUCT_MARKER));
+        return Ok(true);
+    }
     if has_proof_signature(machine)
         && !machine.boundary
         && machine.nested_machines.is_empty()
@@ -1131,6 +1198,10 @@ pub(super) fn append(
             trait_laws::append_abstract_trait_law(context, sources, signature, machine, owner, id)?;
             continue;
         }
+        if symbol == quotient_induct::QUOTIENT_INDUCT_MARKER {
+            quotient_induct::append_quotient_induct_law(context, signature, machine, owner, id)?;
+            continue;
+        }
         append_law(
             context,
             signature,
@@ -1148,7 +1219,10 @@ pub(super) fn has_mathematical_obligation(
     context: &SideTableContext<'_>,
     machine: &Machine,
 ) -> bool {
-    if law_carrier(context, machine).is_some() || is_abstract_trait_law(context, machine) {
+    if law_carrier(context, machine).is_some()
+        || is_abstract_trait_law(context, machine)
+        || quotient_induct::handles_quotient_law(context, machine)
+    {
         return true;
     }
     if has_proof_signature(machine)

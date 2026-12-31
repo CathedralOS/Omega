@@ -231,7 +231,20 @@ pub(crate) fn prove_licensed(
     }
     if env.definitions.abbreviates() {
         env.definitions.2.set(true);
-        let as_written = prove_as(env, goal, citations, licenses, search_steps);
+        let mut abbreviated_budget = Budget::new(env.conversion.remaining());
+        let mut abbreviated_env = EqualitySearchEnv {
+            arena: env.arena,
+            context: env.context,
+            definitions: env.definitions,
+            conversion: &mut abbreviated_budget,
+        };
+        let as_written = prove_as(
+            &mut abbreviated_env,
+            goal,
+            citations,
+            licenses,
+            search_steps,
+        );
         env.definitions.2.set(false);
         match as_written {
             Err(SearchError::NoProof | SearchError::Budget(_)) => {}

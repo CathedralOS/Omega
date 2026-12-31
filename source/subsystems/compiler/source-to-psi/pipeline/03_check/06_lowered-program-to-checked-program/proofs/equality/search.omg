@@ -11,7 +11,8 @@ use declarations.omg;
 // Section 3: Term ordering, occurs check, plug, rewrite search, and completion
 // ---------------------------------------------------------------------------
 
-// 1:1 with `equality.rs::occurs`: whether `needle` is a PROPER subterm of `term`.
+// 1:1 with `equality.rs::occurs`: whether `needle` is a PROPER subterm of `term`
+// (respecting de Bruijn binder depth under lambdas).
 public machine occurs_proper_subterm(
     nodes: @[|abstraction|::TermNode],
     node_count: u64,
@@ -27,24 +28,31 @@ public machine occurs_proper_subterm(
             let term_node: |abstraction|::TermNode = nodes[term];
             match term_node.kind == |abstraction|::TERM_APPLY || term_node.kind == |abstraction|::TERM_LAMBDA {
                 false -> false,
-                true ->
-                    |abstraction|::mentions_with_scratch(
+                true -> {
+                    let right_depth: u64 = match term_node.kind == |abstraction|::TERM_LAMBDA {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    |abstraction|::mentions_at_depth_with_scratch(
                         nodes,
                         node_count,
                         needle,
                         term_node.left,
+                        0u64,
                         |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
                         |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
                         |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
-                    ) || |abstraction|::mentions_with_scratch(
+                    ) || |abstraction|::mentions_at_depth_with_scratch(
                         nodes,
                         node_count,
                         needle,
                         term_node.right,
+                        right_depth,
                         |dynamic_buffer|::as_mut_slice::<|abstraction|::DepthNode>(@mutable terms.depths),
                         |dynamic_buffer|::as_mut_slice::<|abstraction|::EqPair>(@mutable terms.pairs),
                         |dynamic_buffer|::as_mut_slice::<bool8>(@mutable terms.visited)
                     )
+                }
             }
         }
     };

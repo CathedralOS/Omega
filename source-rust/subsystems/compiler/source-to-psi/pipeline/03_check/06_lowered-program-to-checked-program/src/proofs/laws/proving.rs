@@ -229,17 +229,18 @@ impl Proving<'_> {
         {
             return points;
         }
-        let Ok(goal) = normal(
-            self.arena,
-            context,
-            self.definitions,
-            goal,
-            &mut Budget::new(SEARCH_COMPUTING),
-        ) else {
-            return points;
-        };
+        let retain = |declaration: u32| self.definitions.retains_in_whnf(declaration);
         let mut pending = vec![goal];
-        while let Some(term) = pending.pop() {
+        while let Some(raw_term) = pending.pop() {
+            let Ok(term) = proof_admission::weak_head_normalize_retaining(
+                self.arena,
+                context.signature(),
+                raw_term,
+                &mut Budget::new(SEARCH_COMPUTING),
+                &retain,
+            ) else {
+                continue;
+            };
             let (head, arguments) = super::super::equality::spine(self.arena, term);
             if let (
                 Term::Constant {
@@ -249,7 +250,15 @@ impl Proving<'_> {
                 [carrier, relation, result, sets, operation, respect, class],
             ) = (self.arena.get(head), arguments.as_slice())
             {
-                let (projected, projection) = super::super::equality::spine(self.arena, *class);
+                let class_whnf = proof_admission::weak_head_normalize_retaining(
+                    self.arena,
+                    context.signature(),
+                    *class,
+                    &mut Budget::new(SEARCH_COMPUTING),
+                    &retain,
+                )
+                .unwrap_or(*class);
+                let (projected, projection) = super::super::equality::spine(self.arena, class_whnf);
                 if let (
                     Term::Constant {
                         declaration: proof_admission::QUOTIENT_PROJECT,
@@ -277,18 +286,10 @@ impl Proving<'_> {
                         ],
                     ));
                     // What the point computes to may apply a lifted
-                    // operation again: an operation on two classes is
-                    // `lift` out of the first of a `lift` out of the second.
+                    // operation again: an operation on k classes is a
+                    // chain of hoisted `lift` levels.
                     let computed = self.arena.apply_arguments(*operation, &[*representative]);
-                    if let Ok(computed) = normal(
-                        self.arena,
-                        context,
-                        self.definitions,
-                        computed,
-                        &mut Budget::new(SEARCH_COMPUTING),
-                    ) {
-                        pending.push(computed);
-                    }
+                    pending.push(computed);
                 }
             }
             pending.extend(
@@ -407,17 +408,70 @@ impl Proving<'_> {
         {
             return Ok(None);
         }
-        let prop = normal(
+        self.mere_proof(context, prop, &[])
+    }
+
+    /// Reads the checked `QuotientFamily` (`levels`, `carrier`, `relation`) of
+    /// a `SignatureEntryKind::Quotient` declaration.
+    pub(super) fn quotient_family(
+        &mut self,
+        signature: &Signature,
+        quotient_entry: u32,
+    ) -> Option<proof_admission::QuotientFamily> {
+        if !matches!(
+            self.entries
+                .get(quotient_entry as usize)
+                .map(|entry| &entry.kind),
+            Some(SignatureEntryKind::Quotient { .. })
+        ) {
+            return None;
+        }
+        let definition = signature.get(quotient_entry)?;
+        let body = definition.body?;
+        let (head, arguments) = super::super::equality::spine(self.arena, body);
+        let Term::Constant {
+            declaration: proof_admission::QUOTIENT,
+            levels,
+        } = self.arena.get(head)
+        else {
+            return None;
+        };
+        let [carrier, relation] = arguments.as_slice() else {
+            return None;
+        };
+        Some(proof_admission::QuotientFamily {
+            levels: levels.try_into().ok()?,
+            carrier: *carrier,
+            relation: *relation,
+        })
+    }
+
+    /// Constructs a checked kernel proof of `IsMere(prop)`
+    /// (`(p q : prop) -> Id prop p q`) without UIP or function extensionality:
+    /// - `Box<S>` via `QUOTIENT_BOX_PROP`
+    /// - `Id Q x y` via `QUOTIENT_SET`
+    /// - `Id D x y` via `PlainData::is_set` (Hedberg) or `SourceIntegerTheory::set_proof`
+    /// - or an explicit `IsMere(prop)` witness already in `evidence`.
+    ///
+    /// Returns `Ok(None)` (fails closed) on any unproved target type.
+    pub(super) fn mere_proof(
+        &mut self,
+        context: &Context,
+        prop: TermHandle,
+        evidence: &[TermHandle],
+    ) -> Result<Option<TermHandle>, SearchError> {
+        let retain = |declaration: u32| self.definitions.retains_in_whnf(declaration);
+        let prop_normal = proof_admission::weak_head_normalize_retaining(
             self.arena,
-            context,
-            self.definitions,
+            context.signature(),
             prop,
             &mut Budget::new(SEARCH_COMPUTING),
+            &retain,
         )?;
         // Any two boxes of one strict type are equal (`QUOTIENT_BOX_PROP`,
         // from the quotient scheme, which every signature with a quotient
         // carries), so a boxed squash relation is a mere proposition.
-        if let Term::Box { ty: strict } = self.arena.get(prop) {
+        if let Term::Box { ty: strict } = self.arena.get(prop_normal) {
             if !self
                 .entries
                 .iter()
@@ -440,39 +494,131 @@ impl Proving<'_> {
             });
             return Ok(Some(self.arena.apply_arguments(mere, &[strict])));
         }
-        let Term::Id { ty, left, right } = self.arena.get(prop) else {
-            return Ok(None);
-        };
-        let Term::Constant { declaration, .. } = self.arena.get(ty) else {
-            return Ok(None);
-        };
-        let set_proof = match self
-            .entries
-            .get(declaration as usize)
-            .map(|entry| &entry.kind)
-        {
-            Some(SignatureEntryKind::Data { shape, .. }) => shape.is_set(self.arena, declaration),
-            _ => {
+        if let Term::Id { ty, left, right } = self.arena.get(prop_normal) {
+            let mut set_proof = None;
+            if let Term::Constant { declaration, .. } = self.arena.get(ty) {
+                match self
+                    .entries
+                    .get(declaration as usize)
+                    .map(|entry| &entry.kind)
+                {
+                    Some(SignatureEntryKind::Quotient { .. }) => {
+                        set_proof =
+                            self.quotient_family(context.signature(), declaration)
+                                .map(|family| {
+                                    family.law(
+                                        self.arena,
+                                        proof_admission::QUOTIENT_SET,
+                                        Vec::new(),
+                                        &[],
+                                    )
+                                });
+                    }
+                    Some(SignatureEntryKind::Data { shape, .. }) => {
+                        set_proof = shape.is_set(self.arena, declaration);
+                    }
+                    Some(
+                        SignatureEntryKind::Record { .. }
+                        | SignatureEntryKind::Boolean
+                        | SignatureEntryKind::TypeParameter { .. }
+                        | SignatureEntryKind::FunctionType
+                        | SignatureEntryKind::GenericData { .. }
+                        | SignatureEntryKind::Constructor { .. }
+                        | SignatureEntryKind::Encoding { .. }
+                        | SignatureEntryKind::Function { .. }
+                        | SignatureEntryKind::Statement { .. }
+                        | SignatureEntryKind::BodyGuarantee { .. }
+                        | SignatureEntryKind::Proof { .. }
+                        | SignatureEntryKind::Scheme,
+                    )
+                    | None => {}
+                }
+            }
+            if set_proof.is_none() {
                 let carrier = proof_admission::weak_head_normalize(
                     self.arena,
                     context.signature(),
                     ty,
                     &mut Budget::new(SEARCH_COMPUTING),
                 )?;
-                let Term::Constant { declaration, .. } = self.arena.get(carrier) else {
-                    return Ok(None);
-                };
-                proof_admission::SourceIntegerTheory::set_proof(
-                    self.arena,
-                    context.signature().declarations(),
-                    declaration,
-                )
+                let (head, arguments) = super::super::equality::spine(self.arena, carrier);
+                if let (
+                    Term::Constant {
+                        declaration: proof_admission::QUOTIENT,
+                        levels,
+                    },
+                    [carrier_arg, relation_arg],
+                ) = (self.arena.get(head), arguments.as_slice())
+                {
+                    if let Ok(levels) = levels.try_into() {
+                        let family = proof_admission::QuotientFamily {
+                            levels,
+                            carrier: *carrier_arg,
+                            relation: *relation_arg,
+                        };
+                        set_proof = Some(family.law(
+                            self.arena,
+                            proof_admission::QUOTIENT_SET,
+                            Vec::new(),
+                            &[],
+                        ));
+                    }
+                } else if let (Term::Constant { declaration, .. }, []) =
+                    (self.arena.get(head), arguments.as_slice())
+                {
+                    set_proof = proof_admission::SourceIntegerTheory::set_proof(
+                        self.arena,
+                        context.signature().declarations(),
+                        declaration,
+                    );
+                }
             }
-        };
-        let Some(set_proof) = set_proof else {
-            return Ok(None);
-        };
-        Ok(Some(self.arena.apply_arguments(set_proof, &[left, right])))
+            if let Some(set_proof) = set_proof {
+                return Ok(Some(self.arena.apply_arguments(set_proof, &[left, right])));
+            }
+        }
+        // Check whether an explicit `IsMere(prop)` witness is already in `evidence`.
+        if !evidence.is_empty() {
+            let prop_1 = shift(self.arena, prop, 0, 1);
+            let prop_2 = shift(self.arena, prop, 0, 2);
+            let left_var = variable(self.arena, 1);
+            let right_var = variable(self.arena, 0);
+            let eq = self.arena.insert(Term::Id {
+                ty: prop_2,
+                left: left_var,
+                right: right_var,
+            });
+            let inner = self.arena.insert(Term::Pi {
+                domain: prop_1,
+                codomain: eq,
+            });
+            let expected_mere = self.arena.insert(Term::Pi {
+                domain: prop,
+                codomain: inner,
+            });
+            let mut budget = Budget::new(SEARCH_COMPUTING);
+            if let Ok(mere_sort) =
+                proof_admission::infer_type(self.arena, context, expected_mere, &mut budget)
+            {
+                for &candidate in evidence {
+                    if let Ok(found) =
+                        proof_admission::infer_type(self.arena, context, candidate, &mut budget)
+                        && convertible(
+                            self.arena,
+                            context,
+                            found,
+                            expected_mere,
+                            mere_sort,
+                            &mut budget,
+                        )
+                        .unwrap_or(false)
+                    {
+                        return Ok(Some(candidate));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// A proof of `R(a, b)` from evidence of `Id Q (project a) (project b)`,
@@ -1043,5 +1189,342 @@ impl Proving<'_> {
             .map(|&other| variable(self.arena, count - 1 - other))
             .collect();
         Ok(self.arena.apply_arguments(induction, &arguments))
+    }
+
+    /// Proves the frame's goal by quotient induction over one or more distinct
+    /// quotient-typed formals (`(formal_slot, quotient_entry)` in argument order).
+    ///
+    /// For `Strict` goals, peels each quotient formal via `QUOTIENT_IND_PROP`
+    /// (binding later variables inside the strict motive). For relevant `Type`
+    /// goals, peels each quotient formal via `QUOTIENT_ELIM` with checked
+    /// mere-proposition evidence (`mere_proof` + `QUOTIENT_PROP_IS_SET`) while
+    /// keeping outer binders outside the motive — avoiding both UIP and
+    /// function extensionality. Once every position has been replaced by the
+    /// projection of a fresh representative (appended to `frame.names` in
+    /// `positions` order), delegates to `Proving::case`.
+    pub(super) fn quotient_induction(
+        &mut self,
+        frame: Frame,
+        positions: &[(u32, u32)],
+        script: &LawCase,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let unproved = || failure(reported, SearchError::NoProof);
+        if positions.is_empty() {
+            return Err(unproved());
+        }
+        let formal_count = self.law.formals.len();
+        for (index, &(formal_slot, _)) in positions.iter().enumerate() {
+            if formal_slot as usize >= formal_count
+                || positions[..index]
+                    .iter()
+                    .any(|&(earlier, _)| earlier == formal_slot)
+            {
+                return Err(unproved());
+            }
+        }
+        self.peel_quotient(frame, positions, script, reported)
+    }
+
+    fn peel_quotient(
+        &mut self,
+        frame: Frame,
+        positions: &[(u32, u32)],
+        script: &LawCase,
+        reported: Option<usize>,
+    ) -> Result<TermHandle, Failure> {
+        let Some((&(formal_slot, quotient_entry), rest)) = positions.split_first() else {
+            return self.case(frame, script, reported);
+        };
+        let unproved = || failure(reported, SearchError::NoProof);
+        let mut context = self.closed.clone();
+        for &domain in &frame.telescope {
+            context = context.extend(domain);
+        }
+        let family = self
+            .quotient_family(context.signature(), quotient_entry)
+            .ok_or_else(unproved)?;
+        let count = frame.telescope.len();
+        let Some(&subject_term) = frame.names.get(formal_slot as usize) else {
+            return Err(unproved());
+        };
+        let Term::Variable(subject_var) = self.arena.get(subject_term) else {
+            return Err(unproved());
+        };
+        let Some(place) = count.checked_sub(subject_var as usize + 1) else {
+            return Err(unproved());
+        };
+        let quotient_ty = constant(self.arena, quotient_entry);
+        let mut budget = Budget::new(SEARCH_COMPUTING);
+        let quotient_sort =
+            proof_admission::infer_type(self.arena, &context, quotient_ty, &mut budget)
+                .map_err(|error| failure(reported, error.into()))?;
+        if !convertible(
+            self.arena,
+            &context,
+            frame.telescope[place],
+            quotient_ty,
+            quotient_sort,
+            &mut budget,
+        )
+        .unwrap_or(false)
+        {
+            return Err(unproved());
+        }
+        let goal_sort = proof_admission::infer_sort(self.arena, &context, frame.goal, &mut budget)
+            .map_err(|error| failure(reported, error.into()))?;
+
+        match goal_sort {
+            Sort::Strict(_) => {
+                // `Pi` into `Strict` stays `Strict`, so later binders (including
+                // quotient-dependent premises) abstract cleanly into the motive
+                // without function extensionality.
+                let others: Vec<usize> = (place + 1..count).collect();
+                let bound = |arena: &mut TermArena, inner: u32| variable(arena, inner as usize);
+                let actuals = rename(self.arena, &others, count, place, count, 1, &bound);
+                let mut landing = instantiate(self.arena, frame.goal, &actuals);
+                for &other in others.iter().rev() {
+                    let other_actuals = rename(self.arena, &others, count, place, other, 1, &bound);
+                    let domain = instantiate(self.arena, frame.telescope[other], &other_actuals);
+                    landing = self.arena.insert(Term::Pi {
+                        domain,
+                        codomain: landing,
+                    });
+                }
+                let motive_ctx = context.extend(quotient_ty);
+                let Sort::Strict(motive_level) =
+                    proof_admission::infer_sort(self.arena, &motive_ctx, landing, &mut budget)
+                        .map_err(|error| failure(reported, error.into()))?
+                else {
+                    return Err(unproved());
+                };
+                let motive = self.arena.insert(Term::Lambda {
+                    domain: quotient_ty,
+                    body: landing,
+                });
+
+                let project_value = |arena: &mut TermArena, inner: u32| {
+                    let rep_var = variable(arena, inner as usize);
+                    family.project(arena, rep_var)
+                };
+                let mut inner_telescope = frame.telescope.clone();
+                inner_telescope.push(family.carrier);
+                let after_rep = inner_telescope.len();
+                for &other in &others {
+                    let other_actuals =
+                        rename(self.arena, &others, count, place, other, 1, &project_value);
+                    let domain = instantiate(self.arena, frame.telescope[other], &other_actuals);
+                    inner_telescope.push(domain);
+                }
+                let body_actuals =
+                    rename(self.arena, &others, count, place, count, 1, &project_value);
+                let mut inner_names: Vec<TermHandle> = frame
+                    .names
+                    .iter()
+                    .map(|&name| instantiate(self.arena, name, &body_actuals))
+                    .collect();
+                inner_names.push(variable(self.arena, others.len()));
+                let inner_evidence: Vec<TermHandle> = frame
+                    .evidence
+                    .iter()
+                    .map(|&held| instantiate(self.arena, held, &body_actuals))
+                    .collect();
+                let inner_hypotheses: Vec<Option<TermHandle>> = frame
+                    .hypotheses
+                    .iter()
+                    .map(|held| held.map(|held| instantiate(self.arena, held, &body_actuals)))
+                    .collect();
+                let bound_again = inner_telescope[after_rep..].to_vec();
+                let inner_frame = Frame {
+                    telescope: inner_telescope,
+                    goal: instantiate(self.arena, frame.goal, &body_actuals),
+                    names: inner_names,
+                    evidence: inner_evidence,
+                    hypotheses: inner_hypotheses,
+                    companions: frame.companions,
+                };
+                let mut on_rep = self.peel_quotient(inner_frame, rest, script, reported)?;
+                for &domain in bound_again.iter().rev() {
+                    on_rep = self.arena.insert(Term::Lambda {
+                        domain,
+                        body: on_rep,
+                    });
+                }
+                let on_rep = self.arena.insert(Term::Lambda {
+                    domain: family.carrier,
+                    body: on_rep,
+                });
+                let subject_handle = variable(self.arena, subject_var as usize);
+                let inducted = family.law(
+                    self.arena,
+                    proof_admission::QUOTIENT_IND_PROP,
+                    vec![motive_level],
+                    &[motive, on_rep, subject_handle],
+                );
+                let other_args: Vec<TermHandle> = others
+                    .iter()
+                    .map(|&other| variable(self.arena, count - 1 - other))
+                    .collect();
+                Ok(self.arena.apply_arguments(inducted, &other_args))
+            }
+            Sort::Type(motive_level) => {
+                // Keep all other binders in the outer context so `motive(z)` is
+                // the bare goal (never a `Pi`), requiring neither UIP nor
+                // function extensionality.
+                let bound = |arena: &mut TermArena, inner: u32| variable(arena, inner as usize);
+                let motive_actuals = rename(self.arena, &[], count, place, count, 1, &bound);
+                let motive_body = instantiate(self.arena, frame.goal, &motive_actuals);
+                let motive = self.arena.insert(Term::Lambda {
+                    domain: quotient_ty,
+                    body: motive_body,
+                });
+
+                // Require a checked mere-proposition proof for `motive(z)` under `z : Q`.
+                let motive_ctx = context.extend(quotient_ty);
+                let shifted_evidence: Vec<TermHandle> = frame
+                    .evidence
+                    .iter()
+                    .map(|&held| shift(self.arena, held, 0, 1))
+                    .collect();
+                let Some(mere_at_z) = self
+                    .mere_proof(&motive_ctx, motive_body, &shifted_evidence)
+                    .map_err(|error| failure(reported, error))?
+                else {
+                    return Err(Failure {
+                        case: reported,
+                        cause: UnprovedCause::NoDerivation,
+                        detail: std::sync::Arc::from(
+                            "quotient induction into a relevant goal requires checked mere-proposition evidence",
+                        ),
+                        call: None,
+                    });
+                };
+                let sets_body = family.identity_law(
+                    self.arena,
+                    proof_admission::QUOTIENT_PROP_IS_SET,
+                    motive_level.clone(),
+                    &[motive_body, mere_at_z],
+                );
+                let sets = self.arena.insert(Term::Lambda {
+                    domain: quotient_ty,
+                    body: sets_body,
+                });
+
+                // Prove `motive(project(rep))` under `frame.telescope ++ [rep : A]`.
+                let project_value = |arena: &mut TermArena, inner: u32| {
+                    let rep_var = variable(arena, inner as usize);
+                    family.project(arena, rep_var)
+                };
+                let body_actuals = rename(self.arena, &[], count, place, count, 1, &project_value);
+                let mut inner_telescope = frame.telescope;
+                inner_telescope.push(family.carrier);
+                let mut inner_names: Vec<TermHandle> = frame
+                    .names
+                    .iter()
+                    .map(|&name| instantiate(self.arena, name, &body_actuals))
+                    .collect();
+                inner_names.push(variable(self.arena, 0));
+                let inner_evidence: Vec<TermHandle> = frame
+                    .evidence
+                    .iter()
+                    .map(|&held| shift(self.arena, held, 0, 1))
+                    .collect();
+                let inner_hypotheses: Vec<Option<TermHandle>> = frame
+                    .hypotheses
+                    .iter()
+                    .map(|held| held.map(|held| shift(self.arena, held, 0, 1)))
+                    .collect();
+                let inner_goal = instantiate(self.arena, frame.goal, &body_actuals);
+                let inner_frame = Frame {
+                    telescope: inner_telescope,
+                    goal: inner_goal,
+                    names: inner_names,
+                    evidence: inner_evidence,
+                    hypotheses: inner_hypotheses,
+                    companions: frame.companions,
+                };
+                let inner_proof = self.peel_quotient(inner_frame, rest, script, reported)?;
+                let on_rep = self.arena.insert(Term::Lambda {
+                    domain: family.carrier,
+                    body: inner_proof,
+                });
+                let on_rep_ty = self.arena.insert(Term::Pi {
+                    domain: family.carrier,
+                    codomain: inner_goal,
+                });
+
+                // Bind `f := on_rep` once via `(λf. QUOTIENT_ELIM(..., f, coherence(f), subject)) on_rep`
+                // so multi-argument quotient induction stays O(k) instead of O(3^k) when
+                // typechecked by the kernel.
+                let motive_1 = shift(self.arena, motive, 0, 1);
+                let sets_1 = shift(self.arena, sets, 0, 1);
+                let f_var = variable(self.arena, 0);
+                let subject_1 = variable(self.arena, subject_var as usize + 1);
+
+                // Coherence under `frame.telescope ++ [f: on_rep_ty, a: A, b: A, r: R a b]`:
+                // `λ(a: A) (b: A) (r: R a b). mere(project b, transport(P, a, b, r, f a), f b)`.
+                let f_in_coh = variable(self.arena, 3);
+                let var_a = variable(self.arena, 2);
+                let var_b = variable(self.arena, 1);
+                let var_r = variable(self.arena, 0);
+                let proj_b = family.project(self.arena, var_b);
+                let motive_4 = shift(self.arena, motive, 0, 4);
+                let d_a = self.arena.insert(Term::Apply {
+                    function: f_in_coh,
+                    argument: var_a,
+                });
+                let d_b = self.arena.insert(Term::Apply {
+                    function: f_in_coh,
+                    argument: var_b,
+                });
+                let transported = family.law(
+                    self.arena,
+                    proof_admission::QUOTIENT_TRANSPORT,
+                    vec![motive_level.clone()],
+                    &[motive_4, var_a, var_b, var_r, d_a],
+                );
+                let mut coh_actuals = Vec::with_capacity(count + 1);
+                for slot in 0..count {
+                    coh_actuals.push(variable(self.arena, count - 1 - slot + 4));
+                }
+                coh_actuals.push(proj_b);
+                let mere_at_proj_b = instantiate(self.arena, mere_at_z, &coh_actuals);
+                let coherence_body = self
+                    .arena
+                    .apply_arguments(mere_at_proj_b, &[transported, d_b]);
+                let rel_arg_a = variable(self.arena, 1);
+                let rel_arg_b = variable(self.arena, 0);
+                let rel_ab = self
+                    .arena
+                    .apply_arguments(family.relation, &[rel_arg_a, rel_arg_b]);
+                let coh_lam_r = self.arena.insert(Term::Lambda {
+                    domain: rel_ab,
+                    body: coherence_body,
+                });
+                let coh_lam_b = self.arena.insert(Term::Lambda {
+                    domain: family.carrier,
+                    body: coh_lam_r,
+                });
+                let coherence = self.arena.insert(Term::Lambda {
+                    domain: family.carrier,
+                    body: coh_lam_b,
+                });
+
+                let elim_body = family.law(
+                    self.arena,
+                    proof_admission::QUOTIENT_ELIM,
+                    vec![motive_level],
+                    &[motive_1, sets_1, f_var, coherence, subject_1],
+                );
+                let share_on_rep = self.arena.insert(Term::Lambda {
+                    domain: on_rep_ty,
+                    body: elim_body,
+                });
+                Ok(self.arena.insert(Term::Apply {
+                    function: share_on_rep,
+                    argument: on_rep,
+                }))
+            }
+        }
     }
 }

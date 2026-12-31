@@ -497,3 +497,21 @@ public machine product_classes(
     convergent_pair(product_representative(left, right), product_representative(right, left));
     same_class(product_representative(left, right), product_representative(right, left));
 }
+
+public machine add_comm(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(add(left, right), add(right, left))
+{
+    Quotient::induct::<sum_classes>(left, right);
+}
+
+public machine mul_comm(
+    left: Real,
+    right: Real
+)
+    ensures |proof|::Identity::<Real>(multiply(left, right), multiply(right, left))
+{
+    Quotient::induct::<product_classes>(left, right);
+}

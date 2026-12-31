@@ -190,7 +190,8 @@ fn judge_laws(
             | LawProof::Cases { .. }
             | LawProof::Fuel { .. }
             | LawProof::Assumed
-            | LawProof::Pointwise { .. } => prove_law(
+            | LawProof::Pointwise { .. }
+            | LawProof::QuotientInduction { .. } => prove_law(
                 &mut arena,
                 &checked_signature,
                 &declarations,
@@ -232,7 +233,17 @@ fn judge_laws(
                         LawProof::Family { cases, .. } => {
                             cases.get(case).and_then(|case| case.source)
                         }
-                        LawProof::Direct(_) | LawProof::UnderPremises { .. } | LawProof::AppliedCases { .. } | LawProof::Cases { .. } | LawProof::Fuel { .. } | LawProof::Integers | LawProof::Assumed | LawProof::Pointwise { .. } => judgment::script(law, case).and_then(|script| script.source),
+                        LawProof::Direct(_)
+                        | LawProof::UnderPremises { .. }
+                        | LawProof::AppliedCases { .. }
+                        | LawProof::Cases { .. }
+                        | LawProof::Fuel { .. }
+                        | LawProof::Integers
+                        | LawProof::Assumed
+                        | LawProof::Pointwise { .. }
+                        | LawProof::QuotientInduction { .. } => {
+                            judgment::script(law, case).and_then(|script| script.source)
+                        }
                     })
                     .or(law.source),
                 cause,

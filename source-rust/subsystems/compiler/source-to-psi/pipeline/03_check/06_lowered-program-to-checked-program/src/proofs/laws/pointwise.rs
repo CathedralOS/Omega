@@ -442,6 +442,9 @@ pub(super) fn prove_law(
             );
             instantiate(proving.arena, general, &actuals)
         }
+        LawProof::QuotientInduction { positions, script } => {
+            proving.quotient_induction(frame, positions, script, None)?
+        }
     };
     let mut proof = body;
     for &domain in proof_domains.iter().rev() {
