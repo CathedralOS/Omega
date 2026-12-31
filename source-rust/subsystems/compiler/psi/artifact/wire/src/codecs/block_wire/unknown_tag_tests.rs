@@ -35,6 +35,17 @@ fn module_with_one_operation() -> (TerminalModule, Vec<u8>, usize) {
 }
 
 #[test]
+fn compact_operations_cannot_publish_secret_results_as_public() {
+    let (mut module, _, _) = module_with_one_operation();
+    let OperationResult::Scalar(value) = &mut module.machines[0].blocks[0].operations[0].result
+    else {
+        panic!("expected scalar")
+    };
+    value.secrecy = semantic_vocabulary::ScalarSecrecy::Secret;
+    assert!(encode_module(&module).is_err());
+}
+
+#[test]
 fn an_operation_tag_without_a_table_row_rejects_the_module() {
     let (module, bytes, tag_offset) = module_with_one_operation();
     assert_eq!(decode_module(&bytes).unwrap(), module);

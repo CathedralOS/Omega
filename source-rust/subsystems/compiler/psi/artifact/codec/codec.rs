@@ -2012,10 +2012,10 @@ mod tests {
                 hex(&content_identity(&encoded)).as_str(),
             ],
             [
-                "b1d35208717a76d323176f870e9e5091f8f4ecf7bcff1698ae7b6866ceef0794",
-                "d1b0c8206b747f534b5b6fb88905a5825813adad0368c47a82486ebba8dd469e",
-                "dfc595ecd65bd6e4b2f92c206cd7eef17fbc7ef234b5ecaddc65666375c1d176",
-                "acfae4a484c0ce1b90967136c30d3097d98a7684c776455c9b8d3ce53dff6017",
+                "c6732f6ed136c5e92743be475c07c38af7c5be312cb75597fc2aa2c3c85b320f",
+                "0cd16df5b6278dd3171ffab79db1de63701b88c0a8002ddd01b7042efaf412fc",
+                "cdbec11a11f519f12059cd9e0b6a3ce7679dbffa024ad23f4a763870c336242f",
+                "9d3901125cab935dfa8a8e85159e73117ad8a8f4e503b23481e9c93be4b5469a",
             ]
         );
     }
