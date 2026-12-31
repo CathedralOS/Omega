@@ -20,9 +20,11 @@ pub(super) use packed_and_tbl::{
 #[cfg(test)]
 pub(super) use split_store_forward::forward_split_store32_to_load64;
 pub(super) use split_store_forward::{SplitStoreScratch, SplitStoreTarget};
+#[cfg(test)]
+pub(super) use widths_and_rotates::fold_known_widths;
 pub(super) use widths_and_rotates::{
-    eliminate_redundant_extensions, fold_known_widths, fold_width_blocks,
-    fuse_rotate_right_in_place,
+    WidthFoldScratch, eliminate_redundant_extensions, fold_known_widths_with_scratch,
+    fold_width_blocks_with_scratch, fuse_rotate_right_in_place,
 };
 
 #[cfg(test)]

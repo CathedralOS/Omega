@@ -17,9 +17,11 @@ use dominators_and_pressure::{
 };
 #[cfg(test)]
 use write_and_pointer_analysis::analyze_loop_writes;
+#[cfg(test)]
+pub(super) use write_and_pointer_analysis::build_pointer_origins;
 pub(super) use write_and_pointer_analysis::{
-    LicmPtrRoot, PtrOriginInfo, PtrOriginScratch, build_pointer_origins,
-    build_pointer_origins_into, build_pointer_origins_with_publication_into,
+    LicmPtrRoot, PtrOriginInfo, PtrOriginScratch, build_pointer_origins_into,
+    build_pointer_origins_with_publication_into,
 };
 use write_and_pointer_analysis::{
     LoopWriteScratch, LoopWriteSummary, analyze_loop_writes_with_scratch, push_unique_place,
@@ -309,13 +311,6 @@ pub(super) fn is_obligation_read_role(role: &SelectedMemoryAccessRole) -> bool {
 /// Collects all `PlaceId`s whose declared structural type is a borrowed view
 /// descriptor (`@[T]` / `@mutable [T]`, i.e., a 16-byte `(ptr, len)` header
 /// whose backing elements live in a separate buffer).
-pub(super) fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
-    let mut places = Vec::new();
-    let mut borrowed_types = Vec::new();
-    collect_borrowed_view_places_into(function, &mut places, &mut borrowed_types);
-    places
-}
-
 pub(super) fn collect_borrowed_view_places_into(
     function: &SelectedFunction,
     places: &mut Vec<PlaceId>,
@@ -553,6 +548,9 @@ pub(super) struct LicmScratch {
     hoisted_mem_insts: StampSet,
     deleted_mem_insts: StampSet,
     non_ephemeral_gprs: StampSet,
+    settled_blocks: StampSet,
+    scalar_promo: loop_scalar_promotion::ScalarPromotionScratch,
+    has_initial_hoist_tables: bool,
     num_gpr_vregs: usize,
 }
 
@@ -644,25 +642,28 @@ pub(super) fn hoist_invariants_for_machine(
         },
         doms,
     });
+    let share_initial = !hoisted && scratch.has_initial_hoist_tables;
     let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
         function,
         loop_scalar_promotion::ScalarPromotionInputs {
             allocatable_gprs: usize::from(machine.gpr_capacity()),
             environment,
             initial_block_index_by_id: &scratch.block_index_by_id,
-            initial_ptr_info: (!hoisted).then_some(&scratch.ptr_info),
-            initial_view_places: Some(scratch.view_places.as_slice()),
-            initial_gpr_vregs: (!hoisted).then_some((&scratch.gpr_vregs, scratch.num_gpr_vregs)),
-            initial_block_params_csr: Some((
+            initial_ptr_info: share_initial.then_some(&scratch.ptr_info),
+            initial_view_places: share_initial.then_some(scratch.view_places.as_slice()),
+            initial_gpr_vregs: share_initial.then_some((&scratch.gpr_vregs, scratch.num_gpr_vregs)),
+            initial_block_params_csr: share_initial.then_some((
                 scratch.block_param_offsets.as_slice(),
                 scratch.block_param_vregs.as_slice(),
             )),
+            initial_loops: Some((scratch.loops.as_slice(), scratch.members.as_slice())),
         },
         &slot_size_of,
         &is_multi_def,
         &mut initial_cfg,
         &mut scratch.pressure_scratch,
         &mut scratch.write_scratch,
+        &mut scratch.scalar_promo,
     );
     if hoisted || promoted {
         HoistOutcome::Changed
@@ -735,6 +736,7 @@ fn hoist_invariants_outcome(
 ) -> (HoistOutcome, Option<InitialHoistCfgData>) {
     scratch.speculated_definitions.clear();
     scratch.has_speculated = false;
+    scratch.has_initial_hoist_tables = false;
     let HoistInputs {
         environment,
         publication,
@@ -889,6 +891,67 @@ fn hoist_invariants_outcome(
         loops_by_header.sort_unstable();
     }
 
+    // Pre-check whether at least one discovered loop has a unique Jump preheader
+    // and contains no calls before paying for function-wide origin, pointer, and
+    // register-class table builds.
+    let has_settlements =
+        cleanup::collect_settled_blocks_into(function, &mut scratch.settled_blocks);
+    let settled_blocks = &scratch.settled_blocks;
+    let has_hoist_eligible_loop = {
+        let membership = scratch.membership.filled(num_blocks, false);
+        let mut previous = &members[0..0];
+        let mut any_eligible = false;
+        for &(count, header, start) in loops_by_header.iter() {
+            for &block in previous {
+                membership[block] = false;
+            }
+            let ordered_blocks = &members[start..start + count];
+            for &block in ordered_blocks {
+                membership[block] = true;
+            }
+            previous = ordered_blocks;
+            let mut outside_pred = None;
+            let mut outside_count = 0usize;
+            for &p in preds.neighbors(header) {
+                if !membership[p] {
+                    outside_pred = Some(p);
+                    outside_count += 1;
+                    if outside_count > 1 {
+                        break;
+                    }
+                }
+            }
+            if outside_count != 1 {
+                continue;
+            }
+            let preheader = outside_pred.expect("checked count == 1 above");
+            if succs.neighbors(preheader).len() != 1
+                || !matches!(
+                    function.blocks[preheader].terminator,
+                    SelectedTerminator::Jump { .. }
+                )
+                || (has_settlements && settled_blocks.contains(function.blocks[preheader].id.0))
+            {
+                continue;
+            }
+            let has_call = ordered_blocks.iter().any(|&b| {
+                block_instructions(&function.blocks[b]).any(|inst| is_call_like_inst(&inst.kind))
+            });
+            if !has_call {
+                any_eligible = true;
+                break;
+            }
+        }
+        any_eligible
+    };
+    if !has_hoist_eligible_loop {
+        return (
+            HoistOutcome::Unchanged,
+            Some((blocks_sorted, entry_idx, doms)),
+        );
+    }
+    scratch.has_initial_hoist_tables = true;
+
     // Track single-def virtual registers across the entire function.
     let def_counts = &mut scratch.def_counts;
     def_counts.clear();
@@ -939,7 +1002,6 @@ fn hoist_invariants_outcome(
             *def_counts.get_or_insert_with(register.0, || 0) += 1;
         }
     });
-    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let reg_class_map = &mut scratch.reg_class_map;
     reg_class_map.clear();
     reg_class_map.prepare_len(function.virtual_registers.len());

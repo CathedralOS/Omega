@@ -795,20 +795,54 @@ pub(crate) fn fold_constant_branches_with_scratch(
     let candidate_blocks = &mut scratch.candidate_blocks;
     candidate_blocks.clear();
     for (block_idx, block) in function.blocks.iter().enumerate() {
-        let mut block_has_local_mat = false;
+        local_consts.clear();
+        let mut block_has_local_const = false;
         let mut block_has_const_candidate = false;
         for inst in &block.instructions {
-            if matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }) {
-                block_has_local_mat = true;
+            if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                && inst.operands.len() == 1
+            {
+                let destination = inst.operands[0].virtual_register;
+                if let Some(constant) = integer_value_to_u64(value.into_integer_value()) {
+                    local_consts.insert(destination.0, constant);
+                    block_has_local_const = true;
+                } else if block_has_local_const {
+                    local_consts.remove(destination.0);
+                }
+                continue;
+            }
+            if matches!(inst.kind, SelectedInstructionKind::CopyI64) && inst.operands.len() == 2 {
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let source_const = if block_has_local_const {
+                    local_consts.get(source.0).copied()
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    has_global_const
+                        .then(|| global_consts.get(source.0).copied())
+                        .flatten()
+                });
+                if let Some(constant) = source_const {
+                    local_consts.insert(destination.0, constant);
+                    block_has_local_const = true;
+                } else if block_has_local_const {
+                    local_consts.remove(destination.0);
+                }
                 continue;
             }
             // Subset pre-filter over the full ISA catalog for constant-compare candidates.
             match inst.kind {
                 SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
-                    let left_const = block_has_local_mat
-                        || global_consts.contains_key(inst.operands[0].virtual_register.0);
-                    let right_const = block_has_local_mat
-                        || global_consts.contains_key(inst.operands[1].virtual_register.0);
+                    let left_const = (block_has_local_const
+                        && local_consts.contains_key(inst.operands[0].virtual_register.0))
+                        || (has_global_const
+                            && global_consts.contains_key(inst.operands[0].virtual_register.0));
+                    let right_const = (block_has_local_const
+                        && local_consts.contains_key(inst.operands[1].virtual_register.0))
+                        || (has_global_const
+                            && global_consts.contains_key(inst.operands[1].virtual_register.0));
                     if left_const && right_const {
                         block_has_const_candidate = true;
                         break;
@@ -817,8 +851,11 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 SelectedInstructionKind::CompareI64Immediate { .. }
                 | SelectedInstructionKind::CompareI64Zero
                     if inst.operands.len() == 1
-                        && (block_has_local_mat
-                            || global_consts.contains_key(inst.operands[0].virtual_register.0)) =>
+                        && ((block_has_local_const
+                            && local_consts.contains_key(inst.operands[0].virtual_register.0))
+                            || (has_global_const
+                                && global_consts
+                                    .contains_key(inst.operands[0].virtual_register.0))) =>
                 {
                     block_has_const_candidate = true;
                     break;
@@ -848,6 +885,16 @@ pub(crate) fn fold_constant_branches_with_scratch(
                 | selected_instructions::selected_instruction_family!(division)
                 | selected_instructions::selected_instruction_family!(integer_arithmetic) => {}
             }
+            if block_has_local_const {
+                for operand in &inst.operands {
+                    if matches!(
+                        operand.access,
+                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                    ) {
+                        local_consts.remove(operand.virtual_register.0);
+                    }
+                }
+            }
         }
         if !block_has_const_candidate {
             match &block.terminator {
@@ -855,15 +902,19 @@ pub(crate) fn fold_constant_branches_with_scratch(
                     if instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64
                         && instruction.operands.len() == 1 =>
                 {
-                    block_has_const_candidate = block_has_local_mat
-                        || global_consts.contains_key(instruction.operands[0].virtual_register.0);
+                    let reg = instruction.operands[0].virtual_register.0;
+                    block_has_const_candidate = (block_has_local_const
+                        && local_consts.contains_key(reg))
+                        || (has_global_const && global_consts.contains_key(reg));
                 }
                 SelectedTerminator::ConditionalBranchZero { instruction, .. }
                     if instruction.kind == SelectedInstructionKind::BranchIfZeroI64
                         && instruction.operands.len() == 1 =>
                 {
-                    block_has_const_candidate = block_has_local_mat
-                        || global_consts.contains_key(instruction.operands[0].virtual_register.0);
+                    let reg = instruction.operands[0].virtual_register.0;
+                    block_has_const_candidate = (block_has_local_const
+                        && local_consts.contains_key(reg))
+                        || (has_global_const && global_consts.contains_key(reg));
                 }
                 SelectedTerminator::EliminateEmpty { .. }
                 | SelectedTerminator::InvokeNoNormal { .. }

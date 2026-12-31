@@ -516,6 +516,7 @@ pub(super) struct PromoteScratch {
     cfg_cleanup: crate::selected_rewrites::cfg_cleanup::CfgCleanupScratch,
     boolean_branches: cleanup::BooleanBranchScratch,
     const_branch: cleanup::ConstBranchScratch,
+    width_fold: cleanup::WidthFoldScratch,
     address_fold: address_mode_fold::AddressFoldScratch,
     address_cse: address_cse::AddressCseScratch,
     multi_def: slot_analysis::MultiDefScratch,
@@ -625,21 +626,41 @@ fn scan_operations(function: &SelectedFunction, mut work: Option<&mut ScalarBloc
     mask
 }
 
-// Collect eligibility, `FunctionOptFlags`, and definition facts while the same
-// operands are hot. Terminators define registers, and their edges populate CFG flags.
+struct InitialRewriteFacts {
+    op_mask: u32,
+    flags: FunctionOptFlags,
+    next_inst_id: u32,
+    next_vreg_id: u32,
+    has_rotate_block: bool,
+    has_split_store_block: bool,
+}
+
+// Collect eligibility, `FunctionOptFlags`, incremental ID watermarks, and
+// definition facts while the same operands are hot. Terminators define
+// registers, and their edges populate CFG flags.
 fn collect_rewrite_facts(
     function: &SelectedFunction,
     scratch: &mut slot_analysis::MultiDefScratch,
     multi: &mut VregSet,
-    mut branches: Option<&mut cleanup::BooleanBranchFacts>,
+    mut branches: Option<(
+        &mut cleanup::BooleanBranchFacts,
+        &[register_model::RegisterUnitId],
+    )>,
     work: &mut ScalarBlocks,
-) -> (u32, FunctionOptFlags) {
+) -> InitialRewriteFacts {
     work.clear();
     let mut position = 0;
     let mut local = 0;
     let mut mask = 0;
     let mut flags = FunctionOptFlags::default();
     let multi_block = function.blocks.len() > 1;
+    let mut max_inst_id: Option<u32> = None;
+    let mut has_rotate_block = false;
+    let mut has_split_store_block = false;
+    let mut block_saw_shl = false;
+    let mut block_saw_shr = false;
+    let mut block_saw_split_store = false;
+    let mut block_saw_forward_load = false;
     multi.clear();
     slot_analysis::visit_definitions(
         function,
@@ -648,8 +669,10 @@ fn collect_rewrite_facts(
             multi.insert(register);
         },
         |block, index, instruction| {
-            if let Some(facts) = branches.as_deref_mut() {
-                facts.observe(block, index, instruction);
+            max_inst_id =
+                Some(max_inst_id.map_or(instruction.id.0, |prev| prev.max(instruction.id.0)));
+            if let Some((facts, flag_units)) = branches.as_mut() {
+                facts.observe(block, index, instruction, flag_units);
             }
             if index == block.instructions.len() {
                 local |= branch_mask(block);
@@ -657,19 +680,79 @@ fn collect_rewrite_facts(
                 position += 1;
                 mask |= local;
                 local = 0;
+                if block_saw_split_store && block_saw_forward_load {
+                    has_split_store_block = true;
+                }
+                block_saw_shl = false;
+                block_saw_shr = false;
+                block_saw_split_store = false;
+                block_saw_forward_load = false;
                 flags.observe_block(block, multi_block);
                 if instruction.kind.vector_metadata().is_some() {
                     flags.0 |= FunctionOptFlags::HAS_PACKED;
                 }
             } else {
                 local = observe_operation(local, index, instruction);
+                if let SelectedInstructionKind::ShiftLeftI64Immediate { shift } = instruction.kind {
+                    if (1..=63).contains(&shift) {
+                        block_saw_shl = true;
+                    }
+                } else if let SelectedInstructionKind::ShiftRightU64Immediate { shift } =
+                    instruction.kind
+                {
+                    if (1..=63).contains(&shift) {
+                        block_saw_shr = true;
+                    }
+                } else if block_saw_shl
+                    && block_saw_shr
+                    && matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::BitwiseOrI64
+                            | SelectedInstructionKind::BitwiseXorI64
+                            | SelectedInstructionKind::WrappingAddI64
+                    )
+                {
+                    has_rotate_block = true;
+                } else if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::Store { byte_size: 4, .. }
+                        | SelectedInstructionKind::Store32Frame { .. }
+                        | SelectedInstructionKind::PackedStore32 { .. }
+                        | SelectedInstructionKind::PackedStore64 { .. }
+                        | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore128Frame { .. }
+                ) {
+                    block_saw_split_store = true;
+                } else if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::Load64Frame { .. }
+                        | SelectedInstructionKind::Load32 { .. }
+                        | SelectedInstructionKind::Load32Frame { .. }
+                        | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
+                ) {
+                    block_saw_forward_load = true;
+                }
                 if instruction.kind.vector_metadata().is_some() {
                     flags.0 |= FunctionOptFlags::HAS_PACKED;
                 }
             }
         },
     );
-    (mask, flags)
+    let next_vreg_id = function
+        .virtual_registers
+        .iter()
+        .map(|register| register.id.0)
+        .max()
+        .map_or(0, |max_id| max_id + 1);
+    InitialRewriteFacts {
+        op_mask: mask,
+        flags,
+        next_inst_id: max_inst_id.map_or(0, |max_id| max_id + 1),
+        next_vreg_id,
+        has_rotate_block,
+        has_split_store_block,
+    }
 }
 
 fn branch_mask(block: &SelectedBlock) -> u32 {
@@ -1057,14 +1140,20 @@ pub(super) fn promote_function(
             selected_value_ranges.as_deref(),
         )
     });
+    let flag_units = environment
+        .constraint(keys.compare_i64)
+        .map(|row| row.implicit_defs.as_slice())
+        .unwrap_or(&[]);
     let mut branches = cleanup::BooleanBranchFacts::default();
-    let (mut op_mask, flags) = collect_rewrite_facts(
+    let initial_facts = collect_rewrite_facts(
         function,
         multi_def_scratch,
         multi_def_set,
-        Some(&mut branches),
+        Some((&mut branches, flag_units)),
         &mut scratch.scalar_blocks,
     );
+    let mut op_mask = initial_facts.op_mask;
+    let flags = initial_facts.flags;
     let multi_block = flags.contains(FunctionOptFlags::HAS_MULTI_BLOCK);
     let possible_loop = flags.contains(FunctionOptFlags::HAS_BACKEDGE);
     let conditional = flags.contains(FunctionOptFlags::HAS_COND_BRANCH);
@@ -1113,9 +1202,13 @@ pub(super) fn promote_function(
             )
         });
     let multi_def_vregs = multi_def_set;
-    slot_sizes.clear();
-    for slot in &function.local_storage_slots {
-        slot_sizes.insert(slot.id, slot.byte_size as usize);
+    if !slot_sizes.is_empty() {
+        slot_sizes.clear();
+    }
+    if !function.local_storage_slots.is_empty() {
+        for slot in &function.local_storage_slots {
+            slot_sizes.insert(slot.id, slot.byte_size as usize);
+        }
     }
     // Only local Store64 can seed the scalar walk's slot facts. Otherwise
     // analyze once after the early folds, even if those folds change IR.
@@ -1128,34 +1221,47 @@ pub(super) fn promote_function(
     };
     let multiple = |register| multi_def_vregs.contains(&register);
     let non_escaping = |slot| initial_slots.non_escaping_slots.contains(&slot);
-    let mut mutated = (repeat_cleanup || op_mask & OP_SCALAR_IMM_CANDIDATE != 0)
-        && super::scalar_immediates::promote_rows(
+    let ran_scalar_walk = repeat_cleanup || op_mask & OP_SCALAR_IMM_CANDIDATE != 0;
+    let walk_outcome = if ran_scalar_walk {
+        super::scalar_immediates::promote_rows_detailed(
             function,
             environment,
             multiple,
             non_escaping,
             scalar_imm_scratch,
-        );
-    if (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
+        )
+    } else {
+        super::scalar_immediates::ScalarWalkOutcome {
+            mutated: false,
+            touched_addr_or_mem: false,
+            has_const_branch_candidate: false,
+            has_rotate_candidate: initial_facts.has_rotate_block,
+            has_split_store_block: initial_facts.has_split_store_block,
+            boolean_branches: branches,
+        }
+    };
+    let mut mutated = walk_outcome.mutated;
+    let bool1_mutated = (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
             environment,
             |v| multi_def_vregs.contains(&v),
             boolean_branch_scratch,
-            (!mutated && !repeat_cleanup).then_some(branches),
-        )
-    {
-        mutated = true;
-    }
-    let pre_ror = (op_mask & OP_SHIFT_IMM) != 0
+            (!repeat_cleanup).then_some(walk_outcome.boolean_branches),
+        );
+    mutated |= bool1_mutated;
+    let pre_ror = (repeat_cleanup || walk_outcome.has_rotate_candidate)
+        && (op_mask & OP_SHIFT_IMM) != 0
         && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
             multi_def_vregs.contains(&v)
         });
     mutated |= pre_ror;
     let mut cfg_stable = false;
+    let mut const1_folded = false;
     if multi_block
         && conditional
         && (op_mask & OP_COND_BRANCH) != 0
+        && (repeat_cleanup || walk_outcome.has_const_branch_candidate)
         && cleanup::fold_constant_branches_with_scratch(
             function,
             environment,
@@ -1165,6 +1271,7 @@ pub(super) fn promote_function(
             &mut scratch.const_branch,
         )
     {
+        const1_folded = true;
         mutated = true;
         let copy_i64_row = environment
             .constraint(keys.copy_i64)
@@ -1236,12 +1343,16 @@ pub(super) fn promote_function(
         }
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let pre_slot_analysis =
-        if (!need_initial_slots || mutated) && !function.local_storage_slots.is_empty() {
-            scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
-        } else {
-            initial_slots
-        };
+    let pre_slot_analysis = if (!need_initial_slots
+        || walk_outcome.touched_addr_or_mem
+        || bool1_mutated
+        || const1_folded)
+        && !function.local_storage_slots.is_empty()
+    {
+        scratch.slots.analyze(function, slot_sizes, multi_def_vregs)
+    } else {
+        initial_slots
+    };
     folded_ext_load_ids.clear();
     // Straight-line scalar bodies have no loop, edge or slot consumers
     // requiring early deletion. Keep producer IDs stable until extraction.
@@ -1284,7 +1395,8 @@ pub(super) fn promote_function(
     let mut dirty_for_machine = pre_dce_changed || pre_ror;
     let mut dirty_since_renumber = pre_dce_changed || pre_ror;
     let mut multi_def_dirty = pre_dce_changed && !pre_dce.deleted_mem_or_addr;
-    let mut next_ids: Option<(u32, u32)> = None;
+    let mut next_ids: Option<(u32, u32)> =
+        (!const1_folded).then_some((initial_facts.next_inst_id, initial_facts.next_vreg_id));
     fn ensure_next_ids<'a>(
         next_ids: &'a mut Option<(u32, u32)>,
         function: &SelectedFunction,
@@ -1319,6 +1431,7 @@ pub(super) fn promote_function(
     let split_forwarded_slots = if !function.local_storage_slots.is_empty()
         && (op_mask & OP_SPLIT_STORE) != 0
         && (op_mask & OP_WIDE_LOAD) != 0
+        && (repeat_cleanup || walk_outcome.has_split_store_block || multi_block)
     {
         let (next_inst_id, next_vreg_id) = ensure_next_ids(&mut next_ids, function);
         split_store_scratch.forward_split_store32_to_load64(
@@ -1383,6 +1496,7 @@ pub(super) fn promote_function(
     // non-escaping staging slot and retarget staged interleave outputs to their
     // copy-out destination; store-to-load forwarding and dead-store elimination
     // then keep the planes in vector registers.
+    let mut packed_or_split_mutated = split_forwarded_any || has_mem_delete || newly_non_escaping;
     if is_aarch64
         && has_packed_op
         && structure_transpose::promote_structure_transposes(
@@ -1395,6 +1509,8 @@ pub(super) fn promote_function(
         )
     {
         mutated = true;
+        packed_or_split_mutated = true;
+        next_ids = None;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -1421,6 +1537,8 @@ pub(super) fn promote_function(
         })
     {
         mutated = true;
+        packed_or_split_mutated = true;
+        next_ids = None;
         machine_fresh = false;
         dirty_for_machine = true;
         dirty_since_renumber = true;
@@ -1439,9 +1557,16 @@ pub(super) fn promote_function(
         );
     }
 
+    let may_run_mid_bool =
+        repeat_cleanup || packed_or_split_mutated || pre_dce.may_expose_bool_branch || pre_ror;
+    let may_run_mid_const =
+        repeat_cleanup || packed_or_split_mutated || pre_dce.may_expose_const_branch;
+    let may_run_mid_ror =
+        repeat_cleanup || packed_or_split_mutated || pre_dce.may_expose_rotate || pre_ror;
     let mid_passes_possible = has_packed_op
-        || (dirty_for_machine
-            && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH | OP_SHIFT_IMM)) != 0);
+        || (may_run_mid_bool && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0)
+        || (may_run_mid_const && (op_mask & OP_COND_BRANCH) != 0)
+        || (may_run_mid_ror && (op_mask & OP_SHIFT_IMM) != 0);
     if multi_def_dirty && mid_passes_possible {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
@@ -1468,8 +1593,8 @@ pub(super) fn promote_function(
             publication,
             |v| multi_def_vregs.contains(&v),
         );
-    let run_mid_scalar = dirty_for_machine || split_tbl || elided_mul;
-    let mid_bool = run_mid_scalar
+    let mid_packed = split_tbl || elided_mul;
+    let mid_bool = (may_run_mid_bool || mid_packed)
         && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
         && cleanup::fold_boolean_branches_with_scratch(
             function,
@@ -1478,7 +1603,7 @@ pub(super) fn promote_function(
             boolean_branch_scratch,
             None,
         );
-    let mid_const = run_mid_scalar
+    let mid_const = (may_run_mid_const || mid_packed)
         && (op_mask & OP_COND_BRANCH) != 0
         && cleanup::fold_constant_branches_with_scratch(
             function,
@@ -1488,7 +1613,7 @@ pub(super) fn promote_function(
             true,
             &mut scratch.const_branch,
         );
-    let mid_ror = run_mid_scalar
+    let mid_ror = (may_run_mid_ror || mid_packed)
         && (op_mask & OP_SHIFT_IMM) != 0
         && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
             multi_def_vregs.contains(&v)
@@ -1668,7 +1793,7 @@ pub(super) fn promote_function(
                     boolean_branch_scratch,
                     None,
                 );
-            let inner_dce1 = dce_scratch.run(
+            let inner_dce1 = dce_scratch.run_detailed(
                 function,
                 cleanup::DceInputs {
                     slot_sizes,
@@ -1680,7 +1805,7 @@ pub(super) fn promote_function(
                 &multi_def_vregs.membership(),
                 &folded_ext_load_ids.membership(),
             );
-            let inner_bool2 = inner_dce1
+            let inner_bool2 = (repeat_cleanup || inner_dce1.may_expose_bool_branch)
                 && (op_mask & (OP_COMPARE_OR_BOOL | OP_COND_BRANCH)) != 0
                 && cleanup::fold_boolean_branches_with_scratch(
                     function,
@@ -1722,20 +1847,21 @@ pub(super) fn promote_function(
                 cfg_cleanup_scratch,
             );
             let inner_mutated = inner_bool1
-                || inner_dce1
+                || inner_dce1.changed
                 || inner_bool2
                 || inner_const2
                 || inner_dce2
                 || threaded_inner
                 || function.blocks.len() != blocks_before_merge;
             if inner_mutated {
-                (op_mask, _) = collect_rewrite_facts(
+                op_mask = collect_rewrite_facts(
                     function,
                     multi_def_scratch,
                     multi_def_vregs,
                     None,
                     &mut scratch.scalar_blocks,
-                );
+                )
+                .op_mask;
             } else if mutated {
                 op_mask = scan_function_op_mask(function);
             }
@@ -2034,13 +2160,14 @@ pub(super) fn promote_function(
 
     if !cfg_is_acyclic {
         if !multi_def_fresh {
-            (op_mask, _) = collect_rewrite_facts(
+            op_mask = collect_rewrite_facts(
                 function,
                 multi_def_scratch,
                 multi_def_vregs,
                 None,
                 &mut scratch.scalar_blocks,
-            );
+            )
+            .op_mask;
             multi_def_fresh = true;
         }
         if initial_has_probe {
@@ -2110,13 +2237,14 @@ pub(super) fn promote_function(
     // dead address producers.
     let mut op_mask_fresh = false;
     if !multi_def_fresh {
-        (op_mask, _) = collect_rewrite_facts(
+        op_mask = collect_rewrite_facts(
             function,
             multi_def_scratch,
             multi_def_vregs,
             None,
             &mut scratch.scalar_blocks,
-        );
+        )
+        .op_mask;
         op_mask_fresh = true;
     }
     let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
@@ -2216,18 +2344,19 @@ pub(super) fn promote_function(
         false
     };
     if aeg_changed {
-        (op_mask, _) = collect_rewrite_facts(
+        op_mask = collect_rewrite_facts(
             function,
             multi_def_scratch,
             multi_def_vregs,
             None,
             &mut scratch.scalar_blocks,
-        );
+        )
+        .op_mask;
     }
     let work = &scratch.scalar_blocks;
     // Test the same kernels over the complete body without block filters.
     let elided_ext_pre = (repeat_cleanup || !work.widths.as_slice().is_empty())
-        && cleanup_passes::fold_width_blocks(
+        && cleanup_passes::fold_width_blocks_with_scratch(
             function,
             environment,
             keys,
@@ -2235,6 +2364,7 @@ pub(super) fn promote_function(
             proved_value_ranges,
             fold_rotates,
             (!repeat_cleanup).then_some(work.widths.as_slice()),
+            &mut scratch.width_fold,
         );
     let mul_reduced = (repeat_cleanup || !work.products.as_slice().is_empty())
         && strength_reduce::reduce_product_blocks(
@@ -2312,13 +2442,14 @@ pub(super) fn promote_function(
     let elided_ext_post = if mul_reduced || shift_fused || range_folded || cse_address || paired_any
     {
         (op_mask & OP_WIDTH_EXT_OR_MASK) != 0
-            && cleanup_passes::fold_known_widths(
+            && cleanup_passes::fold_known_widths_with_scratch(
                 function,
                 environment,
                 keys,
                 |v| multi_def_vregs.contains(&v),
                 proved_value_ranges,
                 false,
+                &mut scratch.width_fold,
             )
     } else {
         false
@@ -2327,16 +2458,11 @@ pub(super) fn promote_function(
     if post_fold || defer_cleanup || deferred_pre_compact {
         let empty_non_escaping = FlatSet::new();
         let empty_edge_reads = FlatMap::new();
-        // A rotate can defer renumbering even when its cleanup deleted
-        // nothing. With no intervening rewrites that DCE is still current.
-        let clean_rotate = pre_ror
-            && !pre_dce_changed
-            && !has_packed_op
-            && !mid_rewrote
-            && !post_fold
-            && !multi_block
-            && function.local_storage_slots.is_empty();
-        let deleted = (repeat_cleanup || !clean_rotate)
+        // Every mutating pass prior to `post_fold` already finished with a
+        // fixed-point DCE sweep; when only `deferred_pre_compact` triggered
+        // entry here, skip the redundant DCE scan and proceed straight to compaction.
+        let need_final_dce = repeat_cleanup || post_fold || defer_cleanup;
+        let deleted = need_final_dce
             && dce_scratch.run(
                 function,
                 cleanup::DceInputs {

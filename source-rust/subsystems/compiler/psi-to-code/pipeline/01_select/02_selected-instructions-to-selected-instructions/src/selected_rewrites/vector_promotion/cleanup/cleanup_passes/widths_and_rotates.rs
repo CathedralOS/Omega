@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// Reusable per-worker scratch workspace for known-width propagation and
+/// redundant extension/mask elision.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct WidthFoldScratch {
+    non_global: StampSet,
+    global_cb: ScratchArena<Option<u8>>,
+    global_sb: ScratchArena<Option<u8>>,
+    param_cb_max: ScratchArena<u8>,
+    param_cb_all: ScratchArena<bool>,
+    param_sb_max: ScratchArena<u8>,
+    param_sb_all: ScratchArena<bool>,
+    param_seen: ScratchArena<bool>,
+    protected_foreign_ops: ScratchArena<semantic_vocabulary::OperationId>,
+    protected_foreign_inst_ids: ScratchArena<SelectedInstructionId>,
+    local_cb: StampMap<u8>,
+    local_sb: StampMap<u8>,
+}
+
 /// Eliminates redundant `SignExtendI{8,16,32}`, `ZeroExtendU{8,16,32}`,
 /// low-bit `BitwiseAndI64{Immediate,Mask}`, and zero-shift `ExtractBitsU64`
 pub(in crate::selected_rewrites::vector_promotion) fn eliminate_redundant_extensions(
@@ -29,7 +47,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
     fold_rotates: bool,
 ) -> bool {
-    fold_width_blocks(
+    let mut scratch = WidthFoldScratch::default();
+    fold_width_blocks_with_scratch(
         function,
         environment,
         keys,
@@ -37,10 +56,33 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         proved_value_ranges,
         fold_rotates,
         None,
+        &mut scratch,
     )
 }
 
-pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
+pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
+    fold_rotates: bool,
+    scratch: &mut WidthFoldScratch,
+) -> bool {
+    fold_width_blocks_with_scratch(
+        function,
+        environment,
+        keys,
+        is_multi_def,
+        proved_value_ranges,
+        fold_rotates,
+        None,
+        scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks_with_scratch(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
@@ -48,6 +90,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
     proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
     fold_rotates: bool,
     positions: Option<&[usize]>,
+    scratch: &mut WidthFoldScratch,
 ) -> bool {
     let Some(copy_row) = environment.constraint(keys.copy_i64) else {
         return false;
@@ -87,7 +130,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
         return false;
     }
 
-    let mut non_global: StampSet = StampSet::new();
+    let non_global = &mut scratch.non_global;
+    non_global.clear();
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
             || reg.entry_fixed_view.is_some()
@@ -459,8 +503,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
         .map(|register| register.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
-    let mut global_cb: Vec<Option<u8>> = vec![None; vreg_cap];
-    let mut global_sb: Vec<Option<u8>> = vec![None; vreg_cap];
+    let global_cb = scratch.global_cb.retained();
+    global_cb.clear();
+    global_cb.resize(vreg_cap, None);
+    let global_sb = scratch.global_sb.retained();
+    global_sb.clear();
+    global_sb.resize(vreg_cap, None);
     let set_min = |table: &mut Vec<Option<u8>>, id: VirtualRegisterId, bits: u8| -> bool {
         let register_index = id.0 as usize;
         if register_index >= table.len() {
@@ -476,10 +524,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
     if let Some(ranges) = proved_value_ranges {
         let mut record = |id, range: operation_evidence::value_ranges::ValueRange| {
             if let Some(bits) = range.unsigned_bit_width() {
-                set_min(&mut global_cb, id, bits);
+                set_min(global_cb, id, bits);
             }
             if let Some(bits) = range.signed_bit_width() {
-                set_min(&mut global_sb, id, bits);
+                set_min(global_sb, id, bits);
             }
         };
         for register in &function.virtual_registers {
@@ -521,8 +569,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
             && bits <= 32
         {
             let width_bits = bits as u8;
-            set_min(&mut global_cb, register.id, width_bits);
-            set_min(&mut global_sb, register.id, (width_bits + 1).min(64));
+            set_min(global_cb, register.id, width_bits);
+            set_min(global_sb, register.id, (width_bits + 1).min(64));
         }
     }
     let has_block_params = function.virtual_registers.iter().any(|register| {
@@ -531,35 +579,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
             VirtualRegisterOrigin::BlockParameter { .. }
         )
     });
-    let mut param_cb_max: Vec<u8> = if has_block_params {
-        vec![0; vreg_cap]
-    } else {
-        Vec::new()
-    };
-    let mut param_cb_all: Vec<bool> = if has_block_params {
-        vec![true; vreg_cap]
-    } else {
-        Vec::new()
-    };
-    let mut param_sb_max: Vec<u8> = if has_block_params {
-        vec![0; vreg_cap]
-    } else {
-        Vec::new()
-    };
-    let mut param_sb_all: Vec<bool> = if has_block_params {
-        vec![true; vreg_cap]
-    } else {
-        Vec::new()
-    };
-    let mut param_seen: Vec<bool> = if has_block_params {
-        vec![false; vreg_cap]
-    } else {
-        Vec::new()
-    };
-    for _ in 0..4 {
+    let param_len = if has_block_params { vreg_cap } else { 0 };
+    let param_cb_max = scratch.param_cb_max.filled(param_len, 0);
+    let param_cb_all = scratch.param_cb_all.filled(param_len, true);
+    let param_sb_max = scratch.param_sb_max.filled(param_len, 0);
+    let param_sb_all = scratch.param_sb_all.filled(param_len, true);
+    let param_seen = scratch.param_seen.filled(param_len, false);
+    let mut has_foreign_call = !function.normalized_foreign_calls.is_empty();
+    for round in 0..4 {
         let mut added = false;
         for block in &function.blocks {
             for inst in &block.instructions {
+                if round == 0
+                    && !has_foreign_call
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::NormalizedForeignCall { .. }
+                    )
+                {
+                    has_foreign_call = true;
+                }
                 if let Some((destination, cb, sb)) = derive_bits(
                     inst,
                     |register| global_cb.get(register.0 as usize).copied().flatten(),
@@ -567,20 +606,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
                 ) && !is_non_global(destination)
                 {
                     if let Some(bits) = cb {
-                        added |= set_min(&mut global_cb, destination, bits);
+                        added |= set_min(global_cb, destination, bits);
                     }
                     if let Some(bits) = sb {
-                        added |= set_min(&mut global_sb, destination, bits);
+                        added |= set_min(global_sb, destination, bits);
                     }
                 }
             }
         }
         if has_block_params {
-            param_cb_max.fill(0);
-            param_cb_all.fill(true);
-            param_sb_max.fill(0);
-            param_sb_all.fill(true);
-            param_seen.fill(false);
+            if round > 0 {
+                param_cb_max.fill(0);
+                param_cb_all.fill(true);
+                param_sb_max.fill(0);
+                param_sb_all.fill(true);
+                param_seen.fill(false);
+            }
             for block in &function.blocks {
                 for succ in terminator_successors(&block.terminator) {
                     successor_registers(succ, |role, register| {
@@ -624,10 +665,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
                     && param_seen[register_index]
                 {
                     if param_cb_all[register_index] && param_cb_max[register_index] <= 64 {
-                        added |= set_min(&mut global_cb, reg.id, param_cb_max[register_index]);
+                        added |= set_min(global_cb, reg.id, param_cb_max[register_index]);
                     }
                     if param_sb_all[register_index] && param_sb_max[register_index] <= 64 {
-                        added |= set_min(&mut global_sb, reg.id, param_sb_max[register_index]);
+                        added |= set_min(global_sb, reg.id, param_sb_max[register_index]);
                     }
                 }
             }
@@ -654,12 +695,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
                 && row.implicit_uses.is_empty()
                 && row.implicit_defs.is_empty()
         });
-    let protected_foreign_ops = collect_protected_foreign_ops(function);
-    let protected_foreign_inst_ids = collect_protected_foreign_return_transport_inst_ids(function);
+    let protected_foreign_ops = scratch.protected_foreign_ops.reset();
+    if has_foreign_call {
+        collect_protected_foreign_ops_into(function, protected_foreign_ops);
+    }
+    let protected_foreign_inst_ids = scratch.protected_foreign_inst_ids.reset();
+    if !function.normalized_foreign_calls.is_empty() {
+        collect_foreign_transport_into(function, protected_foreign_inst_ids);
+    }
 
     let mut changed = false;
-    let mut local_cb: StampMap<u8> = StampMap::new();
-    let mut local_sb: StampMap<u8> = StampMap::new();
+    let local_cb = &mut scratch.local_cb;
+    let local_sb = &mut scratch.local_sb;
     for index in super::super::block_positions(positions, function.blocks.len()) {
         let block = &mut function.blocks[index];
         local_cb.clear();
@@ -691,8 +738,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
         }
         for position in 0..block.instructions.len() {
             let inst = &block.instructions[position];
-            let is_protected_foreign = has_protected_foreign_op(inst, &protected_foreign_ops)
-                || protected_foreign_inst_ids.binary_search(&inst.id).is_ok();
+            let is_protected_foreign = has_protected_foreign_op(inst, protected_foreign_ops)
+                || (!protected_foreign_inst_ids.is_empty()
+                    && protected_foreign_inst_ids.binary_search(&inst.id).is_ok());
             // Replace only the combiner. Ordinary dead-code elimination retains
             // shared shifts and transfers provenance from unused intermediates.
             if let Some(row) = rotate_row
@@ -701,7 +749,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_width_blocks(
                 && inst.kind == SelectedInstructionKind::BitwiseOrI64
                 && let Some((source, shift)) = word_rotate(
                     &block.instructions[position - 3..=position],
-                    &global_cb,
+                    global_cb,
                     &is_non_global,
                 )
                 && row.clobbers.iter().all(|unit| inst.clobbers.contains(unit))

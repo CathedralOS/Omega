@@ -26,9 +26,9 @@
 use super::super::*;
 use super::{
     FlatBlockGraph, LicmPtrRoot, LoopPressureInputs, LoopPtrOrigins, LoopWriteScratch,
-    PressureScratch, PtrOriginInfo, SmallSet, VregStampMap, analyze_loop_writes_with_scratch,
-    build_pointer_origins, collect_borrowed_view_places, compute_dominators_if_cyclic, dominates,
-    lookup_block_pos,
+    PressureScratch, PtrOriginInfo, PtrOriginScratch, SmallSet, VregStampMap,
+    analyze_loop_writes_with_scratch, build_pointer_origins_into,
+    collect_borrowed_view_places_into, compute_dominators_if_cyclic, dominates, lookup_block_pos,
 };
 use crate::selected_rewrites::successors::terminator_successors_mut;
 use selected_instructions::scratch::{StampMap, StampSet};
@@ -276,6 +276,59 @@ fn build_cfg_graphs_into(
     }
 }
 
+#[derive(Default)]
+pub(super) struct ScalarPromotionScratch {
+    promoted_headers: ScratchArena<SelectedBlockId>,
+    promoted_field_regs: StampSet,
+    owned_succ_offsets: ScratchArena<usize>,
+    owned_succ_targets: ScratchArena<usize>,
+    owned_pred_offsets: ScratchArena<usize>,
+    owned_pred_targets: ScratchArena<usize>,
+    in_loop_mark: ScratchArena<u32>,
+    worklist: ScratchArena<usize>,
+    loop_ptr_overlay: VregStampMap<(LicmPtrRoot, u32)>,
+    loop_ptr_edges: ScratchArena<(VirtualRegisterId, VirtualRegisterId, Option<u32>)>,
+    loop_ptr_queue: ScratchArena<VirtualRegisterId>,
+    discovered_loops: ScratchArena<(usize, usize, usize)>,
+    discovered_members: ScratchArena<usize>,
+    in_loop_bits: ScratchArena<bool>,
+    settled_blocks: StampSet,
+    obligation_mem_insts: StampSet,
+    accesses_flat: ScratchArena<(SelectedInstructionId, PlaceId, SelectedMemoryAccessRole)>,
+    owned_block_index: StampMap<usize>,
+    owned_view_places: ScratchArena<PlaceId>,
+    owned_borrowed_types: ScratchArena<semantic_vocabulary::StructuralTypeId>,
+    owned_ptr_info: PtrOriginInfo,
+    owned_ptr_scratch: PtrOriginScratch,
+    owned_gpr_vregs: StampMap<usize>,
+    owned_param_block_list: ScratchArena<(VirtualRegisterId, usize)>,
+    loop_defs: StampSet,
+    invariant_header_parameters: StampMap<VirtualRegisterId>,
+    invariant_header_param_list: ScratchArena<(VirtualRegisterId, VirtualRegisterId)>,
+    outside_preds: ScratchArena<usize>,
+    call_blocks: ScratchArena<usize>,
+    disqualified_places: ScratchArena<PlaceId>,
+}
+
+#[inline]
+fn accesses_for_inst(
+    accesses: &[(SelectedInstructionId, PlaceId, SelectedMemoryAccessRole)],
+    inst_id: SelectedInstructionId,
+) -> &[(SelectedInstructionId, PlaceId, SelectedMemoryAccessRole)] {
+    if accesses.is_empty() {
+        return &[];
+    }
+    let start = accesses.partition_point(|&(id, _, _)| id < inst_id);
+    if start >= accesses.len() || accesses[start].0 != inst_id {
+        return &[];
+    }
+    let mut end = start + 1;
+    while end < accesses.len() && accesses[end].0 == inst_id {
+        end += 1;
+    }
+    &accesses[start..end]
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ScalarPromotionInputs<'a> {
     pub(super) allocatable_gprs: usize,
@@ -285,11 +338,13 @@ pub(super) struct ScalarPromotionInputs<'a> {
     pub(super) initial_view_places: Option<&'a [PlaceId]>,
     pub(super) initial_gpr_vregs: Option<(&'a StampMap<usize>, usize)>,
     pub(super) initial_block_params_csr: Option<(&'a [usize], &'a [VirtualRegisterId])>,
+    pub(super) initial_loops: Option<(&'a [(usize, usize, usize)], &'a [usize])>,
 }
 
 /// Promotes loop-carried scalar fields of non-escaping local slots and
 /// exclusively borrowed `@mutable` / owned structural parameters into scalar
 /// virtual registers across natural loops.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn promote_loop_scalar_fields(
     function: &mut SelectedFunction,
     inputs: ScalarPromotionInputs<'_>,
@@ -298,6 +353,7 @@ pub(super) fn promote_loop_scalar_fields(
     initial_cfg: &mut Option<super::InitialLoopCfg<'_>>,
     pressure_scratch: &mut PressureScratch,
     write_scratch: &mut LoopWriteScratch,
+    promo_scratch: &mut ScalarPromotionScratch,
 ) -> bool {
     let ScalarPromotionInputs {
         allocatable_gprs,
@@ -307,6 +363,7 @@ pub(super) fn promote_loop_scalar_fields(
         initial_view_places,
         initial_gpr_vregs,
         initial_block_params_csr,
+        initial_loops,
     } = inputs;
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
@@ -334,27 +391,14 @@ pub(super) fn promote_loop_scalar_fields(
     let architecture = environment.target().architecture;
 
     let mut total_changed = false;
-    let mut promoted_headers: Vec<SelectedBlockId> = Vec::new();
-    let mut promoted_field_regs = StampSet::new();
-    let mut owned_succ_offsets: Vec<usize> = Vec::new();
-    let mut owned_succ_targets: Vec<usize> = Vec::new();
-    let mut owned_pred_offsets: Vec<usize> = Vec::new();
-    let mut owned_pred_targets: Vec<usize> = Vec::new();
-    let mut in_loop_mark: Vec<u32> = Vec::new();
-    let mut worklist: Vec<usize> = Vec::new();
-    let mut loop_ptr_overlay: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
-    let mut loop_ptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, Option<u32>)> = Vec::new();
-    let mut loop_ptr_queue: Vec<VirtualRegisterId> = Vec::new();
+    promo_scratch.promoted_headers.reset();
+    promo_scratch.promoted_field_regs.clear();
 
     for pass in 0..8 {
-        let is_multi_def_cur =
-            |vreg: VirtualRegisterId| is_multi_def(vreg) || promoted_field_regs.contains(vreg.0);
         let cur_num_blocks = function.blocks.len();
         let reused = initial_cfg.take();
-        let owned_block_index: StampMap<usize>;
         let (blocks_sorted, block_index_by_id, entry_idx, succs, preds, doms) =
             if let Some(cfg) = reused {
-                owned_block_index = StampMap::new();
                 (
                     cfg.blocks_sorted,
                     initial_block_index_by_id,
@@ -365,20 +409,19 @@ pub(super) fn promote_loop_scalar_fields(
                 )
             } else {
                 let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
-                let mut idx_map: StampMap<usize> = if blocks_sorted {
-                    StampMap::new()
-                } else {
-                    StampMap::with_capacity(cur_num_blocks)
-                };
+                promo_scratch.owned_block_index.clear();
                 if !blocks_sorted {
+                    promo_scratch.owned_block_index.prepare_len(cur_num_blocks);
                     for (block_idx, block) in function.blocks.iter().enumerate() {
-                        idx_map.insert(block.id.0, block_idx);
+                        promo_scratch
+                            .owned_block_index
+                            .insert(block.id.0, block_idx);
                     }
                 }
                 let Some(entry_idx) = lookup_block_pos(
                     &function.blocks,
                     blocks_sorted,
-                    &idx_map,
+                    &promo_scratch.owned_block_index,
                     function.entry_block,
                 ) else {
                     break;
@@ -386,160 +429,212 @@ pub(super) fn promote_loop_scalar_fields(
                 build_cfg_graphs_into(
                     function,
                     blocks_sorted,
-                    &idx_map,
-                    &mut owned_succ_offsets,
-                    &mut owned_succ_targets,
-                    &mut owned_pred_offsets,
-                    &mut owned_pred_targets,
+                    &promo_scratch.owned_block_index,
+                    promo_scratch.owned_succ_offsets.retained(),
+                    promo_scratch.owned_succ_targets.retained(),
+                    promo_scratch.owned_pred_offsets.retained(),
+                    promo_scratch.owned_pred_targets.retained(),
                 );
                 let succs = FlatBlockGraph {
-                    offsets: &owned_succ_offsets,
-                    targets: &owned_succ_targets,
+                    offsets: promo_scratch.owned_succ_offsets.as_slice(),
+                    targets: promo_scratch.owned_succ_targets.as_slice(),
                 };
                 let preds = FlatBlockGraph {
-                    offsets: &owned_pred_offsets,
-                    targets: &owned_pred_targets,
+                    offsets: promo_scratch.owned_pred_offsets.as_slice(),
+                    targets: promo_scratch.owned_pred_targets.as_slice(),
                 };
                 let Some(doms) =
                     compute_dominators_if_cyclic(cur_num_blocks, entry_idx, &preds, &succs)
                 else {
                     break;
                 };
-                owned_block_index = idx_map;
                 (
                     blocks_sorted,
-                    &owned_block_index,
+                    &promo_scratch.owned_block_index,
                     entry_idx,
                     succs,
                     preds,
                     doms,
                 )
             };
-        let _ = &owned_block_index;
 
-        let mut loops_by_header: Vec<(usize, Vec<bool>, Vec<usize>)> = Vec::new();
-        in_loop_mark.clear();
-        in_loop_mark.resize(cur_num_blocks, 0u32);
-        let mut in_loop_epoch: u32 = 0;
-        for header_index in 0..cur_num_blocks {
-            if !doms.is_reachable(header_index)
-                || promoted_headers.contains(&function.blocks[header_index].id)
-            {
-                continue;
-            }
-            worklist.clear();
-            for &pred_idx in preds.neighbors(header_index) {
-                if dominates(&doms, header_index, pred_idx) {
-                    worklist.push(pred_idx);
+        let (loops_slice, members_slice): (&[(usize, usize, usize)], &[usize]) = if pass == 0
+            && let Some(shared) = initial_loops
+        {
+            shared
+        } else {
+            let discovered_loops = promo_scratch.discovered_loops.reset();
+            let discovered_members = promo_scratch.discovered_members.reset();
+            let in_loop_mark = promo_scratch.in_loop_mark.filled(cur_num_blocks, 0u32);
+            let worklist = promo_scratch.worklist.reset();
+            let mut in_loop_epoch: u32 = 0;
+            for header_index in 0..cur_num_blocks {
+                if !doms.is_reachable(header_index)
+                    || promo_scratch
+                        .promoted_headers
+                        .as_slice()
+                        .contains(&function.blocks[header_index].id)
+                {
+                    continue;
                 }
-            }
-            if worklist.is_empty() {
-                continue;
-            }
-            in_loop_epoch = in_loop_epoch.wrapping_add(1);
-            if in_loop_epoch == 0 {
-                in_loop_mark.fill(0);
-                in_loop_epoch = 1;
-            }
-            in_loop_mark[header_index] = in_loop_epoch;
-            let mut ordered = vec![header_index];
-            while let Some(node) = worklist.pop() {
-                if in_loop_mark[node] != in_loop_epoch {
-                    in_loop_mark[node] = in_loop_epoch;
-                    ordered.push(node);
-                    for &pred_idx in preds.neighbors(node) {
-                        if in_loop_mark[pred_idx] != in_loop_epoch {
-                            worklist.push(pred_idx);
+                worklist.clear();
+                for &pred_idx in preds.neighbors(header_index) {
+                    if dominates(&doms, header_index, pred_idx) {
+                        worklist.push(pred_idx);
+                    }
+                }
+                if worklist.is_empty() {
+                    continue;
+                }
+                in_loop_epoch = in_loop_epoch.wrapping_add(1);
+                if in_loop_epoch == 0 {
+                    in_loop_mark.fill(0);
+                    in_loop_epoch = 1;
+                }
+                in_loop_mark[header_index] = in_loop_epoch;
+                let start = discovered_members.len();
+                discovered_members.push(header_index);
+                while let Some(node) = worklist.pop() {
+                    if in_loop_mark[node] != in_loop_epoch {
+                        in_loop_mark[node] = in_loop_epoch;
+                        discovered_members.push(node);
+                        for &pred_idx in preds.neighbors(node) {
+                            if in_loop_mark[pred_idx] != in_loop_epoch {
+                                worklist.push(pred_idx);
+                            }
                         }
                     }
                 }
+                let ordered = &mut discovered_members[start..];
+                if !ordered.is_sorted() {
+                    ordered.sort_unstable();
+                }
+                discovered_loops.push((ordered.len(), header_index, start));
             }
-            if !ordered.is_sorted() {
-                ordered.sort_unstable();
+            if !discovered_loops.is_sorted() {
+                discovered_loops.sort_unstable();
             }
-            let mut in_loop = vec![false; cur_num_blocks];
-            for &node in &ordered {
-                in_loop[node] = true;
-            }
-            loops_by_header.push((header_index, in_loop, ordered));
-        }
-        if loops_by_header.is_empty() {
+            (
+                promo_scratch.discovered_loops.as_slice(),
+                promo_scratch.discovered_members.as_slice(),
+            )
+        };
+        if loops_slice.is_empty() {
             break;
         }
-        if !loops_by_header
-            .is_sorted_by_key(|(header_index, _, ordered)| (ordered.len(), *header_index))
-        {
-            loops_by_header
-                .sort_by_key(|(header_index, _, ordered)| (ordered.len(), *header_index));
+
+        // Promotion requires at least one scalar store (`cand.store_count > 0`) inside
+        // an eligible loop. Exit before building per-function access/pointer tables when
+        // no discovered loop contains a scalar store.
+        let any_loop_has_scalar_store = loops_slice.iter().any(|&(len, header, start)| {
+            !promo_scratch
+                .promoted_headers
+                .as_slice()
+                .contains(&function.blocks[header].id)
+                && members_slice[start..start + len].iter().any(|&block_idx| {
+                    function.blocks[block_idx]
+                        .instructions
+                        .iter()
+                        .any(|inst| scalar_store_width_and_offset(&inst.kind).is_some())
+                })
+        });
+        if !any_loop_has_scalar_store {
+            break;
         }
 
-        let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
-        let owned_view_places;
+        let has_settlements =
+            cleanup::collect_settled_blocks_into(function, &mut promo_scratch.settled_blocks);
+        let settled_blocks = &promo_scratch.settled_blocks;
         let view_places: &[PlaceId] = if pass == 0
             && let Some(shared) = initial_view_places
         {
             shared
         } else {
-            owned_view_places = collect_borrowed_view_places(function);
-            &owned_view_places
+            collect_borrowed_view_places_into(
+                function,
+                promo_scratch.owned_view_places.retained(),
+                promo_scratch.owned_borrowed_types.retained(),
+            );
+            promo_scratch.owned_view_places.as_slice()
         };
-        let owned_ptr_info;
         let ptr_info: &PtrOriginInfo = if pass == 0
             && let Some(shared) = initial_ptr_info
         {
             shared
         } else {
-            owned_ptr_info = build_pointer_origins(function, is_multi_def_cur);
-            &owned_ptr_info
+            let promoted_regs_ref = &promo_scratch.promoted_field_regs;
+            build_pointer_origins_into(
+                function,
+                |vreg: VirtualRegisterId| is_multi_def(vreg) || promoted_regs_ref.contains(vreg.0),
+                &mut promo_scratch.owned_ptr_info,
+                &mut promo_scratch.owned_ptr_scratch,
+            );
+            &promo_scratch.owned_ptr_info
         };
-        let mut obligation_mem_insts = StampSet::new();
-        let mut accesses_by_instruction: StampMap<Vec<(PlaceId, SelectedMemoryAccessRole)>> =
-            StampMap::new();
+        let obligation_mem_insts = &mut promo_scratch.obligation_mem_insts;
+        obligation_mem_insts.clear();
+        let accesses_flat = promo_scratch.accesses_flat.reset();
+        accesses_flat.reserve(function.memory_accesses.len());
         for access in &function.memory_accesses {
             if super::super::is_obligation_memory_role(&access.role) {
                 obligation_mem_insts.insert(access.instruction.0);
             }
-            accesses_by_instruction
-                .get_or_insert_with(access.instruction.0, Vec::new)
-                .push((access.place, access.role));
+            accesses_flat.push((access.instruction, access.place, access.role));
         }
+        if !accesses_flat.is_sorted_by_key(|&(id, _, _)| id) {
+            accesses_flat.sort_by_key(|&(id, _, _)| id);
+        }
+        let accesses_flat_slice = accesses_flat.as_slice();
 
-        let owned_gpr_vregs;
         let (gpr_vregs, num_gpr_vregs): (&StampMap<usize>, usize) = if pass == 0
             && let Some(shared) = initial_gpr_vregs
         {
             shared
         } else {
-            let mut map: StampMap<usize> = StampMap::new();
+            promo_scratch.owned_gpr_vregs.clear();
             let mut count = 0usize;
             for vreg in &function.virtual_registers {
-                if vreg.class == gpr64_class && !map.contains_key(vreg.id.0) {
-                    map.insert(vreg.id.0, count);
+                if vreg.class == gpr64_class
+                    && !promo_scratch.owned_gpr_vregs.contains_key(vreg.id.0)
+                {
+                    promo_scratch.owned_gpr_vregs.insert(vreg.id.0, count);
                     count += 1;
                 }
             }
-            owned_gpr_vregs = map;
-            (&owned_gpr_vregs, count)
+            (&promo_scratch.owned_gpr_vregs, count)
         };
         let block_params_csr = (pass == 0).then_some(initial_block_params_csr).flatten();
-        let owned_param_block_list: Vec<(VirtualRegisterId, usize)> = if block_params_csr.is_some()
-        {
-            Vec::new()
-        } else {
-            let mut list = Vec::new();
+        let owned_param_block_list = promo_scratch.owned_param_block_list.reset();
+        if block_params_csr.is_none() {
             for vreg in &function.virtual_registers {
                 if let VirtualRegisterOrigin::BlockParameter { block, .. } = vreg.origin
                     && let Some(block_idx) =
                         lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
                 {
-                    list.push((vreg.id, block_idx));
+                    owned_param_block_list.push((vreg.id, block_idx));
                 }
             }
-            list
-        };
+        }
+        let owned_param_block_slice = owned_param_block_list.as_slice();
         let mut promoted_one_this_pass = false;
+        let in_loop_bits = promo_scratch.in_loop_bits.filled(cur_num_blocks, false);
+        let loop_ptr_overlay = &mut promo_scratch.loop_ptr_overlay;
+        let loop_ptr_edges = promo_scratch.loop_ptr_edges.retained();
+        let loop_ptr_queue = promo_scratch.loop_ptr_queue.retained();
+        let loop_defs = &mut promo_scratch.loop_defs;
+        let invariant_header_parameters = &mut promo_scratch.invariant_header_parameters;
+        let invariant_header_param_list = promo_scratch.invariant_header_param_list.retained();
+        let outside_preds = promo_scratch.outside_preds.retained();
+        let call_blocks = promo_scratch.call_blocks.retained();
+        let disqualified_places = promo_scratch.disqualified_places.retained();
+        let promoted_headers = promo_scratch.promoted_headers.retained();
+        let promoted_field_regs = &mut promo_scratch.promoted_field_regs;
 
-        for (header, in_loop, ordered_loop_blocks) in loops_by_header {
+        for &(loop_len, header, member_start) in loops_slice {
+            if promoted_headers.contains(&function.blocks[header].id) {
+                continue;
+            }
+            let ordered_loop_blocks = &members_slice[member_start..member_start + loop_len];
             if has_settlements
                 && ordered_loop_blocks
                     .iter()
@@ -547,9 +642,23 @@ pub(super) fn promote_loop_scalar_fields(
             {
                 continue;
             }
+            let loop_has_scalar_store = ordered_loop_blocks.iter().any(|&block_idx| {
+                function.blocks[block_idx]
+                    .instructions
+                    .iter()
+                    .any(|inst| scalar_store_width_and_offset(&inst.kind).is_some())
+            });
+            if !loop_has_scalar_store {
+                continue;
+            }
+            in_loop_bits.fill(false);
+            for &node in ordered_loop_blocks {
+                in_loop_bits[node] = true;
+            }
+            let in_loop: &[bool] = in_loop_bits;
 
             // Require a unique non-loop preheader that jumps unconditionally to header.
-            let mut outside_preds: Vec<usize> = Vec::new();
+            outside_preds.clear();
             for &pred_idx in preds.neighbors(header) {
                 if !in_loop[pred_idx] && !outside_preds.contains(&pred_idx) {
                     outside_preds.push(pred_idx);
@@ -581,8 +690,8 @@ pub(super) fn promote_loop_scalar_fields(
             // or other call/barrier instructions.
             let mut body_direct_call_count = 0usize;
             let mut has_unsupported_call = false;
-            let mut call_blocks: Vec<usize> = Vec::new();
-            for &block_idx in &ordered_loop_blocks {
+            call_blocks.clear();
+            for &block_idx in ordered_loop_blocks {
                 if matches!(
                     function.blocks[block_idx].terminator,
                     SelectedTerminator::InvokeNoNormal { .. }
@@ -618,21 +727,21 @@ pub(super) fn promote_loop_scalar_fields(
             }
 
             // Collect loop-defined virtual registers and invariant header parameters.
-            let mut loop_defs = StampSet::new();
+            loop_defs.clear();
             if let Some((offsets, params)) = block_params_csr {
-                for &block_idx in &ordered_loop_blocks {
+                for &block_idx in ordered_loop_blocks {
                     for &vreg_id in &params[offsets[block_idx]..offsets[block_idx + 1]] {
                         loop_defs.insert(vreg_id.0);
                     }
                 }
             } else {
-                for &(vreg_id, block_idx) in &owned_param_block_list {
+                for &(vreg_id, block_idx) in owned_param_block_slice {
                     if in_loop[block_idx] {
                         loop_defs.insert(vreg_id.0);
                     }
                 }
             }
-            for &block_idx in &ordered_loop_blocks {
+            for &block_idx in ordered_loop_blocks {
                 for instruction in &function.blocks[block_idx].instructions {
                     for operand in &instruction.operands {
                         if matches!(
@@ -655,9 +764,8 @@ pub(super) fn promote_loop_scalar_fields(
                 }
             }
 
-            let mut invariant_header_parameters: StampMap<VirtualRegisterId> = StampMap::new();
-            let mut invariant_header_param_list: Vec<(VirtualRegisterId, VirtualRegisterId)> =
-                Vec::new();
+            invariant_header_parameters.clear();
+            invariant_header_param_list.clear();
             if let SelectedTerminator::Jump { successor, .. } =
                 &function.blocks[preheader].terminator
             {
@@ -698,7 +806,8 @@ pub(super) fn promote_loop_scalar_fields(
                         }
                         if all_backedges_preserve
                             && !loop_defs.contains(argument.0)
-                            && !is_multi_def_cur(argument)
+                            && !is_multi_def(argument)
+                            && !promoted_field_regs.contains(argument.0)
                         {
                             invariant_header_parameters.insert(parameter.0, argument);
                             invariant_header_param_list.push((parameter, argument));
@@ -718,14 +827,14 @@ pub(super) fn promote_loop_scalar_fields(
             } else {
                 loop_ptr_overlay.clear();
                 loop_ptr_queue.clear();
-                for &(param, outside) in &invariant_header_param_list {
+                for &(param, outside) in invariant_header_param_list.iter() {
                     if let Some(&origin) = ptr_info.origins.get(&outside) {
                         loop_ptr_overlay.insert(param, origin);
                         loop_ptr_queue.push(param);
                     }
                 }
                 loop_ptr_edges.clear();
-                for &block_idx in &ordered_loop_blocks {
+                for &block_idx in ordered_loop_blocks {
                     for instruction in &function.blocks[block_idx].instructions {
                         if matches!(instruction.kind, SelectedInstructionKind::CopyI64)
                             && instruction.operands.len() == 2
@@ -734,7 +843,9 @@ pub(super) fn promote_loop_scalar_fields(
                         {
                             let source = instruction.operands[0].virtual_register;
                             let destination = instruction.operands[1].virtual_register;
-                            if !is_multi_def_cur(destination) {
+                            if !is_multi_def(destination)
+                                && !promoted_field_regs.contains(destination.0)
+                            {
                                 loop_ptr_edges.push((source, destination, None));
                             }
                         } else if let SelectedInstructionKind::AddressOffset { byte_offset } =
@@ -745,7 +856,9 @@ pub(super) fn promote_loop_scalar_fields(
                         {
                             let source = instruction.operands[0].virtual_register;
                             let destination = instruction.operands[1].virtual_register;
-                            if !is_multi_def_cur(destination) {
+                            if !is_multi_def(destination)
+                                && !promoted_field_regs.contains(destination.0)
+                            {
                                 loop_ptr_edges.push((source, destination, Some(byte_offset)));
                             }
                         }
@@ -788,12 +901,12 @@ pub(super) fn promote_loop_scalar_fields(
                         }
                     }
                 }
-                LoopPtrOrigins::with_overlay(&ptr_info.origins, &loop_ptr_overlay)
+                LoopPtrOrigins::with_overlay(&ptr_info.origins, loop_ptr_overlay)
             };
 
             let write_summary = analyze_loop_writes_with_scratch(
                 function,
-                &ordered_loop_blocks,
+                ordered_loop_blocks,
                 loop_ptr_origins,
                 write_scratch,
                 true,
@@ -804,7 +917,7 @@ pub(super) fn promote_loop_scalar_fields(
 
             // Ensure all exit edges are cleanly writable.
             let mut exit_edges_ok = true;
-            for &block_idx in &ordered_loop_blocks {
+            for &block_idx in ordered_loop_blocks {
                 let is_jump = matches!(
                     function.blocks[block_idx].terminator,
                     SelectedTerminator::Jump { .. }
@@ -886,7 +999,7 @@ pub(super) fn promote_loop_scalar_fields(
             };
 
             let mut disqualified_roots: SmallSet<LicmPtrRoot> = SmallSet::new();
-            let mut disqualified_places: Vec<PlaceId> = Vec::new();
+            disqualified_places.clear();
             let mut disqualify_all_structural_params = false;
             let mut candidates: Vec<FieldCandidate> = Vec::new();
             let mut candidate_accesses: Vec<FieldAccessRef> = Vec::new();
@@ -895,8 +1008,9 @@ pub(super) fn promote_loop_scalar_fields(
                  disqualified_roots: &mut SmallSet<LicmPtrRoot>,
                  disqualified_places: &mut Vec<PlaceId>,
                  disqualify_all_structural_params: &mut bool| {
-                    if let Some(entries) = accesses_by_instruction.get(inst_id.0) {
-                        for &(place, role) in entries {
+                    let entries = accesses_for_inst(accesses_flat_slice, inst_id);
+                    if !entries.is_empty() {
+                        for &(_, place, role) in entries {
                             if !disqualified_places.contains(&place) {
                                 disqualified_places.push(place);
                             }
@@ -1010,7 +1124,7 @@ pub(super) fn promote_loop_scalar_fields(
                 }
             }
 
-            for &block_idx in &ordered_loop_blocks {
+            for &block_idx in ordered_loop_blocks {
                 for succ in terminator_successors(&function.blocks[block_idx].terminator) {
                     let target_in_loop = lookup_block_pos(
                         &function.blocks,
@@ -1037,7 +1151,7 @@ pub(super) fn promote_loop_scalar_fields(
                                     disqualify_edge_ptr(
                                         argument,
                                         &mut disqualified_roots,
-                                        &mut disqualified_places,
+                                        disqualified_places,
                                         &mut disqualify_all_structural_params,
                                     );
                                     let argument_place = binding.semantic.argument.place;
@@ -1074,7 +1188,7 @@ pub(super) fn promote_loop_scalar_fields(
                                             disqualify_edge_ptr(
                                                 reg,
                                                 &mut disqualified_roots,
-                                                &mut disqualified_places,
+                                                disqualified_places,
                                                 &mut disqualify_all_structural_params,
                                             );
                                         }
@@ -1101,7 +1215,7 @@ pub(super) fn promote_loop_scalar_fields(
                                 disqualify_edge_ptr(
                                     pointer,
                                     &mut disqualified_roots,
-                                    &mut disqualified_places,
+                                    disqualified_places,
                                     &mut disqualify_all_structural_params,
                                 );
                             }
@@ -1145,18 +1259,17 @@ pub(super) fn promote_loop_scalar_fields(
                                 }
                             }
                         }
-                        let recorded_entries = accesses_by_instruction.get(instruction.id.0);
-                        if let Some(entries) = recorded_entries {
-                            for &(place, role) in entries {
-                                if !disqualified_places.contains(&place) {
-                                    disqualified_places.push(place);
-                                }
-                                if let SelectedMemoryAccessRole::ReadLocal { slot }
-                                | SelectedMemoryAccessRole::WriteLocal { slot }
-                                | SelectedMemoryAccessRole::AddressLocal { slot } = role
-                                {
-                                    disqualified_roots.insert(LicmPtrRoot::Local(slot));
-                                }
+                        let recorded_entries =
+                            accesses_for_inst(accesses_flat_slice, instruction.id);
+                        for &(_, place, role) in recorded_entries {
+                            if !disqualified_places.contains(&place) {
+                                disqualified_places.push(place);
+                            }
+                            if let SelectedMemoryAccessRole::ReadLocal { slot }
+                            | SelectedMemoryAccessRole::WriteLocal { slot }
+                            | SelectedMemoryAccessRole::AddressLocal { slot } = role
+                            {
+                                disqualified_roots.insert(LicmPtrRoot::Local(slot));
                             }
                         }
                         let is_known_ptr = |vreg: VirtualRegisterId| {
@@ -1170,9 +1283,8 @@ pub(super) fn promote_loop_scalar_fields(
                                     && is_known_ptr(instruction.operands[0].virtual_register)
                                     && is_known_ptr(instruction.operands[1].virtual_register));
                         if ((!matched_known_root || saw_external_root)
-                            && recorded_entries.is_none())
-                            || (has_untracked_copy_endpoint
-                                && recorded_entries.is_none_or(|entries| entries.len() < 2))
+                            && recorded_entries.is_empty())
+                            || (has_untracked_copy_endpoint && recorded_entries.len() < 2)
                         {
                             disqualify_all_structural_params = true;
                         }
@@ -1187,7 +1299,7 @@ pub(super) fn promote_loop_scalar_fields(
                             record_untracked_access(
                                 instruction.id,
                                 &mut disqualified_roots,
-                                &mut disqualified_places,
+                                disqualified_places,
                                 &mut disqualify_all_structural_params,
                             );
                             continue;
@@ -1200,7 +1312,7 @@ pub(super) fn promote_loop_scalar_fields(
                             record_untracked_access(
                                 instruction.id,
                                 &mut disqualified_roots,
-                                &mut disqualified_places,
+                                disqualified_places,
                                 &mut disqualify_all_structural_params,
                             );
                             continue;
@@ -1300,17 +1412,22 @@ pub(super) fn promote_loop_scalar_fields(
                             candidate_accesses[existing.last_access as usize].next = access_id;
                             existing.last_access = access_id;
                         } else {
-                            let (access_place, access_role_is_local) = match accesses_by_instruction
-                                .get(instruction.id.0)
-                                .and_then(|entries| entries.last())
-                            {
-                                Some(&(place, SelectedMemoryAccessRole::ReadLocal { slot }))
-                                | Some(&(place, SelectedMemoryAccessRole::WriteLocal { slot })) => {
-                                    (Some(place), Some(slot))
-                                }
-                                Some(&(place, _)) => (Some(place), None),
-                                None => (None, None),
-                            };
+                            let (access_place, access_role_is_local) =
+                                match accesses_for_inst(accesses_flat_slice, instruction.id).last()
+                                {
+                                    Some(&(
+                                        _,
+                                        place,
+                                        SelectedMemoryAccessRole::ReadLocal { slot },
+                                    ))
+                                    | Some(&(
+                                        _,
+                                        place,
+                                        SelectedMemoryAccessRole::WriteLocal { slot },
+                                    )) => (Some(place), Some(slot)),
+                                    Some(&(_, place, _)) => (Some(place), None),
+                                    None => (None, None),
+                                };
                             candidates.push(FieldCandidate {
                                 key,
                                 effective_base_ptr,
@@ -1415,8 +1532,8 @@ pub(super) fn promote_loop_scalar_fields(
             let peak_gpr = pressure_scratch.compute_loop_peak_class_live(
                 function,
                 LoopPressureInputs {
-                    in_loop: &in_loop,
-                    ordered: &ordered_loop_blocks,
+                    in_loop,
+                    ordered: ordered_loop_blocks,
                     succs: &succs,
                     blocks_sorted,
                     block_index_by_id,
@@ -1553,7 +1670,7 @@ pub(super) fn promote_loop_scalar_fields(
             }
 
             // 2. Rewrite in-loop loads/stores and flush/reload around direct calls.
-            for &block_idx in &ordered_loop_blocks {
+            for &block_idx in ordered_loop_blocks {
                 let block_has_call = call_blocks.contains(&block_idx);
                 if rewrite_map[block_idx].is_empty() && !block_has_call {
                     continue;
@@ -1699,7 +1816,7 @@ pub(super) fn promote_loop_scalar_fields(
                 stores
             };
 
-            for &block_idx in &ordered_loop_blocks {
+            for &block_idx in ordered_loop_blocks {
                 match &function.blocks[block_idx].terminator {
                     SelectedTerminator::Return { .. } | SelectedTerminator::TailCall { .. } => {
                         let origin_blk = function.blocks[block_idx].source_block();

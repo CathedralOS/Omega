@@ -34,6 +34,7 @@ pub(in crate::selected_rewrites::vector_promotion) struct SplitStoreScratch {
     stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val>,
     stores64_vec: FlatMap<(LocalStorageSlotId, u32), StoredVec64>,
     edge_defs: StampSet,
+    candidate_blocks: ScratchArena<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -215,7 +216,14 @@ impl SplitStoreScratch {
         }
         let mut has_store32 = false;
         let mut has_forward_load = false;
-        for block in &function.blocks {
+        let mut has_any_jump_prescan = false;
+        let candidate_blocks = scratch.candidate_blocks.reset();
+        for (block_idx, block) in function.blocks.iter().enumerate() {
+            if matches!(block.terminator, SelectedTerminator::Jump { .. }) {
+                has_any_jump_prescan = true;
+            }
+            let mut block_has_store32 = false;
+            let mut block_has_forward_load = false;
             for inst in &block.instructions {
                 if matches!(
                     inst.kind,
@@ -226,6 +234,7 @@ impl SplitStoreScratch {
                         | SelectedInstructionKind::PackedStore128 { .. }
                         | SelectedInstructionKind::PackedStore128Frame { .. }
                 ) {
+                    block_has_store32 = true;
                     has_store32 = true;
                 } else if matches!(
                     inst.kind,
@@ -235,17 +244,21 @@ impl SplitStoreScratch {
                         | SelectedInstructionKind::Load32Frame { .. }
                         | SelectedInstructionKind::PackedLoad64ZeroExtend { .. }
                 ) {
+                    block_has_forward_load = true;
                     has_forward_load = true;
                 }
-                if has_store32 && has_forward_load {
+                if block_has_store32 && block_has_forward_load {
                     break;
                 }
             }
-            if has_store32 && has_forward_load {
-                break;
+            if block_has_store32 && block_has_forward_load {
+                candidate_blocks.push(block_idx);
             }
         }
-        if !has_store32 || !has_forward_load {
+        if !has_store32
+            || !has_forward_load
+            || (!has_any_jump_prescan && candidate_blocks.is_empty())
+        {
             return forwarded_slots;
         }
 
@@ -606,8 +619,12 @@ impl SplitStoreScratch {
                 }
             }
         }
-        let mut visit_order: Vec<usize> = Vec::with_capacity(block_count);
+        if !has_any_single_pred_jump && scratch.candidate_blocks.as_slice().is_empty() {
+            return forwarded_slots;
+        }
+        let mut visit_order: Vec<usize> = Vec::new();
         if has_any_single_pred_jump && block_count > 0 {
+            visit_order.reserve(block_count);
             let mut visited: Vec<bool> = vec![false; block_count];
             let mut queue: Vec<usize> = Vec::with_capacity(block_count);
             visited[0] = true;
@@ -632,7 +649,7 @@ impl SplitStoreScratch {
                 }
             }
         } else {
-            visit_order.extend(0..block_count);
+            visit_order.extend_from_slice(scratch.candidate_blocks.as_slice());
         }
         let mut exit_stores32: Vec<Vec<((LocalStorageSlotId, u32), SplitStore32Val)>> =
             if has_any_single_pred_jump {

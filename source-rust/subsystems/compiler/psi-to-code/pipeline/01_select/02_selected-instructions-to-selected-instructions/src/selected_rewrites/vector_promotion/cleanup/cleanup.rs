@@ -21,7 +21,7 @@ pub(crate) use super::cleanup_passes::fold_constant_branches;
 pub(super) use super::cleanup_passes::forward_split_store32_to_load64;
 pub(crate) use super::cleanup_passes::{ConstBranchScratch, fold_constant_branches_with_scratch};
 pub(super) use super::cleanup_passes::{
-    SplitStoreScratch, SplitStoreTarget, elide_x86_mul_high_round_scale_clamp,
+    SplitStoreScratch, SplitStoreTarget, WidthFoldScratch, elide_x86_mul_high_round_scale_clamp,
     eliminate_redundant_extensions, fuse_compare_zero_branches, fuse_packed_reg_ops,
     fuse_rotate_right_in_place, pair_aarch64_packed_128_frame_transfers, published_byte_literal,
     split_x86_tbl_u8x16,
@@ -265,7 +265,7 @@ pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
     ids
 }
 
-fn collect_foreign_transport_into(
+pub(super) fn collect_foreign_transport_into(
     function: &SelectedFunction,
     ids: &mut Vec<SelectedInstructionId>,
 ) {
