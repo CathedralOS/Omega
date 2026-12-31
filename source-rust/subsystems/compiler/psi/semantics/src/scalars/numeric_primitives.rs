@@ -193,8 +193,9 @@ pub fn checked_float_machine_candidate(
         return Err("canonical float operation has no unique proved checked-machine conformance");
     };
     let body = module
-        .machine(candidate.candidate)
-        .filter(|body| !body.blocks.is_empty())
+        .machine_position(candidate.candidate)
+        .filter(|&slot| module.machine_has_body(slot))
+        .map(|slot| &module.machines[slot])
         .ok_or("checked float machine candidate has no executable body")?;
     let declared = body
         .declaration

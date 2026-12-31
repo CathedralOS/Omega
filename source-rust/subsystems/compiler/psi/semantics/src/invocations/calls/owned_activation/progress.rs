@@ -101,8 +101,11 @@ fn reachable_machines(
         let body = module
             .machine(id)
             .ok_or("prepared worker references an absent machine")?;
-        for block in &body.blocks {
-            for operation in &block.operations {
+        let body_ref =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+        for block_slot in 0..body_ref.len() {
+            for op_index in 0..body_ref.block_op_count(block_slot) {
+                let operation = body_ref.op_at(block_slot, op_index);
                 if let Some(call) = operation.declared_invocation() {
                     if let TargetMachineCallable::Machine(callee) = call.callee {
                         queue.push(callee);
@@ -111,7 +114,8 @@ fn reachable_machines(
                     for_each_callable_target(module, contract, |callee| queue.push(callee))?;
                 }
             }
-            if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+            if let Terminator::InvokeNoNormal { callee, .. } = &*body_ref.terminator_at(block_slot)
+            {
                 queue.push(*callee);
             }
         }
@@ -135,8 +139,11 @@ fn infer_pause_protocol_from_bodies(
     let mut protocols = Vec::new();
     let mut park_boundaries = IdSet::<BoundaryMachineId>::new();
     for &body in bodies {
-        for block in &body.blocks {
-            for operation in &block.operations {
+        let body_ref =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+        for block_slot in 0..body_ref.len() {
+            for op_index in 0..body_ref.block_op_count(block_slot) {
+                let operation = body_ref.op_at(block_slot, op_index);
                 let Some(call) = operation.declared_invocation() else {
                     continue;
                 };
@@ -165,12 +172,9 @@ enum BlockLookup {
 }
 
 impl BlockLookup {
-    fn new(body: &TerminalMachine) -> Self {
-        let mut rows: Vec<(BlockId, usize)> = body
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(index, block)| (block.id, index))
+    fn new(body: crate::module_analyses::body_cursor::MachineBodyRef<'_>) -> Self {
+        let mut rows: Vec<(BlockId, usize)> = (0..body.len())
+            .map(|index| (body.block_id(index), index))
             .collect();
         if let Ok(table) = IdTable::from_rows_with_gaps(
             rows.iter().map(|&(id, index)| (id, Some(index))),
@@ -217,8 +221,11 @@ pub fn verify_per_step_progress(
         if body.contract.termination != Termination::Terminates {
             all_terminate = false;
         }
-        for block in &body.blocks {
-            for operation in &block.operations {
+        let body_ref =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+        for block_slot in 0..body_ref.len() {
+            for op_index in 0..body_ref.block_op_count(block_slot) {
+                let operation = body_ref.op_at(block_slot, op_index);
                 if let Some(call) = operation.declared_invocation()
                     && let TargetMachineCallable::Boundary(boundary_id) = call.callee
                 {
@@ -233,7 +240,9 @@ pub fn verify_per_step_progress(
                     }
                 }
             }
-            if let Terminator::ExternalCompletion { boundary, .. } = &block.terminator {
+            if let Terminator::ExternalCompletion { boundary, .. } =
+                &*body_ref.terminator_at(block_slot)
+            {
                 let declaration = module
                     .boundary_machine(*boundary)
                     .ok_or("worker transfers to an absent boundary machine")?;
@@ -249,8 +258,14 @@ pub fn verify_per_step_progress(
         return Ok(summary);
     }
 
-    let block_indices: Vec<BlockLookup> =
-        bodies.iter().map(|body| BlockLookup::new(body)).collect();
+    let block_indices: Vec<BlockLookup> = bodies
+        .iter()
+        .map(|body| {
+            BlockLookup::new(
+                crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body),
+            )
+        })
+        .collect();
 
     // 1. Monotone fixed point: which reachable machines may reach a normal
     //    Return terminator without crossing any owned-activation park?
@@ -366,15 +381,17 @@ fn machine_may_return_without_parking(
     let Some(entry) = block_index.get(body.entry) else {
         return Ok(false);
     };
-    let mut visited = vec![false; body.blocks.len()];
+    let body_ref =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+    let mut visited = vec![false; body_ref.len()];
     let mut stack = vec![entry];
     while let Some(current_block_index) = stack.pop() {
         if visited[current_block_index] {
             continue;
         }
         visited[current_block_index] = true;
-        let block = &body.blocks[current_block_index];
-        if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
+        let block = body_ref.block_at(current_block_index);
+        if block_stops_before_terminator(module, &block, park_boundaries, reachable, may_return)? {
             continue;
         }
         match &block.terminator {
@@ -404,12 +421,15 @@ fn has_step_cut_cfg_cycle(
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
-    let block_count = body.blocks.len();
+    let body_ref =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+    let block_count = body_ref.len();
     let mut succ_offsets = Vec::with_capacity(block_count + 1);
     let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
-    for block in &body.blocks {
+    for block_slot in 0..block_count {
+        let block = body_ref.block_at(block_slot);
         succ_offsets.push(succ_targets.len());
-        if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
+        if block_stops_before_terminator(module, &block, park_boundaries, reachable, may_return)? {
             continue;
         }
         for (_, successor) in block.terminator.successor_edge_iter() {
@@ -441,7 +461,9 @@ fn step_cut_entry_callees_into(
         return Ok(());
     };
     let start_len = out_targets.len();
-    let mut visited = vec![false; body.blocks.len()];
+    let body_ref =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+    let mut visited = vec![false; body_ref.len()];
     let mut stack = vec![entry];
     let mut seen_callees = vec![false; reachable.len()];
     let mut push_callee = |callee: MachineId| {
@@ -457,7 +479,7 @@ fn step_cut_entry_callees_into(
             continue;
         }
         visited[current_block_index] = true;
-        let block = &body.blocks[current_block_index];
+        let block = body_ref.block_at(current_block_index);
         let mut stopped = false;
         for operation in &block.operations {
             if let Some(call) = operation.declared_invocation() {
@@ -524,8 +546,11 @@ fn solve_may_return_worklist(
     let mut seen_callee = vec![false; machine_count];
     let mut touched_callees: Vec<usize> = Vec::new();
     for (caller_idx, &body) in bodies.iter().enumerate() {
-        for block in &body.blocks {
-            for operation in &block.operations {
+        let body_ref =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, body);
+        for block_slot in 0..body_ref.len() {
+            for op_index in 0..body_ref.block_op_count(block_slot) {
+                let operation = body_ref.op_at(block_slot, op_index);
                 if let Some(call) = operation.declared_invocation() {
                     if let TargetMachineCallable::Machine(callee) = call.callee
                         && let Ok(callee_idx) = reachable.binary_search(&callee)

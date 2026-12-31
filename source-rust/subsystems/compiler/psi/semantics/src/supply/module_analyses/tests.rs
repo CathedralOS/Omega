@@ -804,3 +804,100 @@ fn editing_a_callee_after_wave_eviction_invalidates_its_edges() {
     let updated = ModuleAnalyses::from_reusable(&module, reusable, &[64]).unwrap();
     assert!(updated.descriptor_closure(kind, [id(ROOT)]).is_err());
 }
+
+#[test]
+fn wave_body_slab_parity_across_module_analyses_and_w1b_passes_with_cleared_blocks() {
+    let blocks_module = module();
+    let mut slab_module = blocks_module.clone();
+    slab_module.pack_wave_bodies_and_clear_blocks();
+    assert!(slab_module.machines.iter().all(|m| m.blocks.is_empty()));
+    assert!(!slab_module.wave_bodies.is_empty());
+
+    // 1. ModuleAnalyses: tiles, callee_may_store, has_dynamic_calls, descriptor_closure,
+    //    borrowed_storage_closure, and affine plans.
+    let mut blocks_analyses = ModuleAnalyses::new(&blocks_module).expect("blocks analyses");
+    let mut slab_analyses = ModuleAnalyses::new(&slab_module).expect("slab analyses");
+    blocks_analyses.prepare_tiles(false);
+    slab_analyses.prepare_tiles(false);
+
+    assert_eq!(
+        blocks_analyses.callee_may_store(),
+        slab_analyses.callee_may_store()
+    );
+    assert_eq!(
+        blocks_analyses.has_dynamic_calls(),
+        slab_analyses.has_dynamic_calls()
+    );
+    for slot in 0..blocks_module.machines.len() {
+        assert_eq!(
+            blocks_analyses.tile_summary(slot),
+            slab_analyses.tile_summary(slot),
+            "tile summary parity at slot {slot}"
+        );
+    }
+
+    for kind in [
+        DescriptorSlotKind::BorrowedStorage,
+        DescriptorSlotKind::Views,
+        DescriptorSlotKind::References,
+    ] {
+        let blocks_rows = blocks_analyses
+            .descriptor_closure(kind, [id(ROOT)])
+            .expect("blocks descriptor closure");
+        let slab_rows = slab_analyses
+            .descriptor_closure(kind, [id(ROOT)])
+            .expect("slab descriptor closure");
+        assert_eq!(
+            blocks_rows.view().machine_ids().collect::<Vec<_>>(),
+            slab_rows.view().machine_ids().collect::<Vec<_>>(),
+            "descriptor closure IDs parity for {kind:?}"
+        );
+        for (left, right) in blocks_rows.view().iter().zip(slab_rows.view().iter()) {
+            assert_eq!(left.id, right.id);
+            assert_eq!(left.entry, right.entry);
+            assert_eq!(left.flow.len(), right.flow.len());
+            assert_eq!(left.calls.len(), right.calls.len());
+            assert_eq!(left.normal_exits, right.normal_exits);
+            assert_eq!(left.places.len(), right.places.len());
+        }
+    }
+
+    assert_eq!(
+        format!(
+            "{:?}",
+            blocks_analyses.affine(id(ROOT)).map(|a| a.plan().is_ok())
+        ),
+        format!(
+            "{:?}",
+            slab_analyses.affine(id(ROOT)).map(|a| a.plan().is_ok())
+        ),
+    );
+
+    // 2. control_graph::normal_completion_possible & required_invocation
+    assert_eq!(
+        crate::control_graph::normal_completion_possible(&blocks_module, id(ROOT)),
+        crate::control_graph::normal_completion_possible(&slab_module, id(ROOT)),
+    );
+    assert_eq!(
+        crate::control_graph::normal_return_possible_through_direct_calls(&blocks_module, id(ROOT)),
+        crate::control_graph::normal_return_possible_through_direct_calls(&slab_module, id(ROOT)),
+    );
+
+    // 3. invocations::validate_empty_erased_invocation_inputs
+    assert_eq!(
+        crate::validate_empty_erased_invocation_inputs(&blocks_module, id(ROOT)),
+        crate::validate_empty_erased_invocation_inputs(&slab_module, id(ROOT)),
+    );
+
+    // 4. synchronization::component_tokens
+    assert_eq!(
+        crate::synchronization::component_tokens(&blocks_module, id(ROOT)),
+        crate::synchronization::component_tokens(&slab_module, id(ROOT)),
+    );
+
+    // 5. activation_storage::validate_module
+    assert_eq!(
+        crate::activation_storage::validate_module(&blocks_module),
+        crate::activation_storage::validate_module(&slab_module),
+    );
+}

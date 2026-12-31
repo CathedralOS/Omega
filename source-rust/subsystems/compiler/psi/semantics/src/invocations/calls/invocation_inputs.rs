@@ -10,8 +10,9 @@ pub fn validate_empty_erased_invocation_inputs(
     let mut targets = module
         .machines
         .iter()
-        .filter(|machine| machine.id == target);
-    let machine = targets
+        .enumerate()
+        .filter(|(_, machine)| machine.id == target);
+    let (machine_slot, machine) = targets
         .next()
         .ok_or("empty erased invocation target is absent")?;
     if targets.next().is_some() {
@@ -33,17 +34,18 @@ pub fn validate_empty_erased_invocation_inputs(
     {
         return Err("empty erased actual lane cannot supply declared proof formals");
     }
-    let mut entries = machine
-        .blocks
-        .iter()
-        .filter(|block| block.id == machine.entry);
-    let entry = entries
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_module(module, machine_slot);
+    let mut entries = (0..body.len()).filter(|&slot| body.block_id(slot) == machine.entry);
+    let entry_slot = entries
         .next()
         .ok_or("empty erased invocation has no exact entry block")?;
     if entries.next().is_some() {
         return Err("empty erased invocation entry block is ambiguous");
     }
-    if !entry.erased_scalar_formals.is_empty() || !entry.erased_proof_formals.is_empty() {
+    if !body.block_erased_scalar_formals(entry_slot).is_empty()
+        || !body.block_erased_proof_formals(entry_slot).is_empty()
+    {
         return Err("empty erased actual lane cannot supply entry proof formals");
     }
     Ok(())

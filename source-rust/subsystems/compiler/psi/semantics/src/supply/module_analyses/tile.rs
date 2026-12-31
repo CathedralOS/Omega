@@ -342,16 +342,17 @@ impl ModuleSummaryTable {
                     unresolved = true;
                 }
             };
-            let summary = scratch.scan(
-                machine,
-                ScanTypes {
-                    types,
-                    table: self,
-                    defaults,
-                    stable: &stable,
-                },
-                &mut record,
-            );
+            let scan_types = ScanTypes {
+                types,
+                table: self,
+                defaults,
+                stable: &stable,
+            };
+            let summary = if let Some((slab, span)) = module.machine_body(slot) {
+                scratch.scan_slab_with_inputs(machine, slab, span, scan_types, &mut record)
+            } else {
+                scratch.scan(machine, scan_types, &mut record)
+            };
             let (summary, callees) =
                 Self::finalize_scanned_summary(summary, callee_claims, unresolved, callees);
             (slot, summary, callees)

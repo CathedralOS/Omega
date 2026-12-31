@@ -993,9 +993,12 @@ fn opens_parameter(
     if depth > 16 {
         return Err("partition disposal exceeds its call depth");
     }
-    let Some(entry) = machine.block(&machine.entry) else {
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
+    let Some(entry_slot) = body.block_slot(machine.entry) else {
         return Err("partition disposal names a missing block");
     };
+    let entry = body.block_at(entry_slot);
     let whole = |subject: &StructuralArgument| {
         subject.place == place
             && subject.path.is_empty()

@@ -3,7 +3,7 @@
 use super::super::*;
 use super::{
     Analysis, CoreOperation, Occupancy, OriginArena, OriginHandle, SYNC_LINEAR_POOL, State,
-    SyncLinearArena, TaskBoundary, carries_token, kind, location, owner, root,
+    SyncLinearArena, TaskBoundary, carries_token, kind, location_body, owner, root,
     start_outcome_task_path, task_boundary, task_worker,
 };
 use semantic_vocabulary::{CrashCause, Termination};
@@ -61,7 +61,12 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             };
             summary.sites.push(Snapshot {
                 machine: machine.id,
-                operation: location(machine),
+                operation: location_body(
+                    crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                        self.module,
+                        machine,
+                    ),
+                ),
                 action,
                 live: Vec::new(),
                 spawned: false,
@@ -80,12 +85,16 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             actual_keys,
             ..
         } = &mut *arena;
-        let block_count = machine.blocks.len();
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+            self.module,
+            machine,
+        );
+        let block_count = body.len();
         if entries.len() < block_count {
             entries.resize_with(block_count, State::default);
         }
         entry_seen.clear_and_resize(block_count);
-        let entry = machine.block_slot(machine.entry).expect("checked entry");
+        let entry = body.block_slot(machine.entry).expect("checked entry");
         let initial = &mut entries[entry];
         initial.clear();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
@@ -100,21 +109,21 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             summary.sites.push(initial.snapshot(
                 pool,
                 machine.id,
-                location(machine),
+                location_body(body),
                 Action::Local,
             ));
         }
         entry_seen.mark(entry as u32);
         let dominators = (machine.termination == Termination::NoGuarantee
             && machine.ranked_scc.is_none())
-        .then(|| crate::control_graph::dominators(machine));
+        .then(|| crate::control_graph::dominators_body(machine, body));
         pending.push(entry);
         while let Some(slot) = pending.pop() {
-            let block = &machine.blocks[slot];
+            let block = body.block_at(slot);
             debug_assert!(entry_seen.is_marked(slot as u32));
             work_state.copy_from(&entries[slot]);
             let state = &mut *work_state;
-            let mut at = location(machine);
+            let mut at = location_body(body);
             for operation in &block.operations {
                 at = operation.id;
                 let result = operation.result.as_structural();
@@ -843,15 +852,14 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             {
                 cleanup(pool, actual_keys, &mut summary, cleanup_actions);
             }
-            for edge in crate::control_graph::forwarded_bindings(block) {
+            for edge in crate::control_graph::forwarded_bindings(&block) {
                 let target = edge.target;
                 let arguments = edge.structural_arguments;
                 cleanup(pool, actual_keys, &mut summary, edge.cleanup_actions);
-                let next = machine.block_slot(target).expect("checked successor");
+                let next = body.block_slot(target).expect("checked successor");
                 outgoing_state.copy_from(state);
-                for (argument, parameter) in arguments
-                    .iter()
-                    .zip(&machine.blocks[next].structural_parameters)
+                for (argument, parameter) in
+                    arguments.iter().zip(body.block_structural_parameters(next))
                 {
                     let resource = self.project(
                         pool,
@@ -1233,20 +1241,13 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             } else if !active[index] {
                 active[index] = true;
                 pending.push((identity, true));
-                pending.extend(
-                    machine
-                        .module_invocations()
-                        .map(|call| (call.inputs.callee, false)),
+                let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+                    self.module,
+                    index,
                 );
-                pending.extend(
-                    machine
-                        .operations()
-                        .filter_map(|operation| self.callbacks(machine, operation))
-                        .flatten()
-                        .map(|callee| (callee, false)),
-                );
-                for call in machine.boundary_invocations() {
-                    if let Some(boundary) = self.module.boundary_machine(call.boundary)
+                body.visit_module_invocation_callees(|callee| pending.push((callee, false)));
+                let record_boundary = |boundary_id, pending: &mut Vec<(MachineId, bool)>| {
+                    if let Some(boundary) = self.module.boundary_machine(boundary_id)
                         && matches!(
                             task_boundary(self.module, boundary),
                             Some(TaskBoundary::Start | TaskBoundary::TryStart)
@@ -1256,8 +1257,41 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
                         pending.push((worker, false));
                     }
                     // Failed resolution is reported at the exact site in call().
-                    if let Ok(bodies) = self.callees(call.boundary) {
+                    if let Ok(bodies) = self.callees(boundary_id) {
                         pending.extend(bodies.into_iter().map(|callee| (callee, false)));
+                    }
+                };
+                for block_slot in 0..body.len() {
+                    for op_index in 0..body.block_op_count(block_slot) {
+                        if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                            && !matches!(
+                                row.op_tag(),
+                                Some(
+                                    terminal_psi::machines::body_slab::OpTag::CallMachine
+                                        | terminal_psi::machines::body_slab::OpTag::BoundaryCall
+                                )
+                            )
+                        {
+                            continue;
+                        }
+                        let operation = body.op_at(block_slot, op_index);
+                        if let Some(callees) = self.callbacks(machine, &operation) {
+                            pending.extend(callees.into_iter().map(|callee| (callee, false)));
+                        }
+                        if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind {
+                            record_boundary(*boundary, &mut pending);
+                        }
+                    }
+                    if let Some((_, term_row)) = body.slab_term_row(block_slot)
+                        && term_row.term_tag()
+                            != Some(terminal_psi::machines::body_slab::TermTag::ExternalCompletion)
+                    {
+                        continue;
+                    }
+                    if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                        &*body.terminator_at(block_slot)
+                    {
+                        record_boundary(*boundary, &mut pending);
                     }
                 }
             }

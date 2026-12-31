@@ -98,8 +98,15 @@ pub(crate) fn validate_operation(
                         return Err("quotient representative input escapes its selected call");
                     }
                 }
-                for block in &public.blocks {
-                    if terminator_uses_place(&block.terminator, adaptation.result) {
+                let public_body =
+                    crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                        module, public,
+                    );
+                for block_slot in 0..public_body.len() {
+                    if terminator_uses_place(
+                        &public_body.terminator_at(block_slot),
+                        adaptation.result,
+                    ) {
                         return Err("quotient representative input escapes through control flow");
                     }
                 }
@@ -133,9 +140,11 @@ pub(crate) fn validate_operation(
     {
         return Err("quotient result type identity drifted");
     }
+    let public_body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, public);
     let mut returns = 0;
-    for block in &public.blocks {
-        match &block.terminator {
+    for block_slot in 0..public_body.len() {
+        match &*public_body.terminator_at(block_slot) {
             terminal_psi::Terminator::ReturnStructural {
                 source,
                 returned_claims,

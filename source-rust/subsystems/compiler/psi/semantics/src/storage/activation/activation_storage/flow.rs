@@ -666,16 +666,30 @@ fn may_suspend(
 
 impl<'module> ModuleActivation<'module> {
     fn new(module: &'module TerminalModule) -> Result<Self, &'static str> {
-        let mut claim_types = module
-            .machines
-            .iter()
-            .flat_map(|machine| &machine.blocks)
-            .flat_map(|block| &block.operations)
-            .filter(|operation| matches!(operation.kind, O::EstablishActivationClaim { .. }))
-            .map(|operation| {
-                super::activation_claim_shape(module, operation).map(|shape| shape.claim_type)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut claim_types = Vec::new();
+        for (machine_slot, _) in module.machines.iter().enumerate() {
+            let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+                module,
+                machine_slot,
+            );
+            for block_slot in 0..body.len() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                        && row.op_tag()
+                            != Some(
+                                terminal_psi::machines::body_slab::OpTag::EstablishActivationClaim,
+                            )
+                    {
+                        continue;
+                    }
+                    let operation = body.op_at(block_slot, op_index);
+                    if matches!(operation.kind, O::EstablishActivationClaim { .. }) {
+                        claim_types
+                            .push(super::activation_claim_shape(module, &operation)?.claim_type);
+                    }
+                }
+            }
+        }
         sort_dedup_if_needed(&mut claim_types);
         let mut known: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
         sort_dedup_if_needed(&mut known);
@@ -698,7 +712,7 @@ impl<'module> ModuleActivation<'module> {
         let mut caller_next: Vec<usize> = Vec::new();
         let mut worklist: Vec<usize> = Vec::new();
         let mut machine_callees: Vec<usize> = Vec::new();
-        for machine in &module.machines {
+        for (machine_slot, machine) in module.machines.iter().enumerate() {
             let caller_slot =
                 known_slot(machine.id).expect("module machine id is present in known");
             if is_suspending[caller_slot] {
@@ -706,8 +720,13 @@ impl<'module> ModuleActivation<'module> {
             }
             machine_callees.clear();
             let mut directly_suspending = false;
-            'scan_machine: for block in &machine.blocks {
-                for operation in &block.operations {
+            let body = crate::module_analyses::body_cursor::MachineBodyRef::from_module(
+                module,
+                machine_slot,
+            );
+            'scan_machine: for block_slot in 0..body.len() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    let operation = body.op_at(block_slot, op_index);
                     if operation.suspension_crossing.is_some()
                         || matches!(operation.kind, O::BoundaryCall { .. })
                     {
@@ -724,7 +743,8 @@ impl<'module> ModuleActivation<'module> {
                         }
                     }
                 }
-                for (_, actions) in block.terminator.cleanup_rosters() {
+                let terminator = body.terminator_at(block_slot);
+                for (_, actions) in terminator.cleanup_rosters() {
                     for action in actions {
                         if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) =
                             action
@@ -796,8 +816,21 @@ impl<'module> ModuleActivation<'module> {
         machine: &TerminalMachine,
         record_lifetimes: bool,
     ) -> Result<(u64, MachineActivationFlow), &'static str> {
-        let mut crossings: Vec<_> = machine
-            .blocks
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+            self.module,
+            machine,
+        );
+        let materialized: Option<Vec<terminal_psi::Block>> = match body {
+            crate::module_analyses::body_cursor::MachineBodyRef::Blocks(_) => None,
+            crate::module_analyses::body_cursor::MachineBodyRef::Slab { slab, span } => {
+                Some(slab.materialize_blocks(span))
+            }
+        };
+        let blocks: &[terminal_psi::Block] = match &materialized {
+            Some(blocks) => blocks.as_slice(),
+            None => machine.blocks.as_slice(),
+        };
+        let mut crossings: Vec<_> = blocks
             .iter()
             .flat_map(|block| &block.operations)
             .filter(|operation| may_suspend(operation, &self.known, &self.suspending))
@@ -809,7 +842,7 @@ impl<'module> ModuleActivation<'module> {
             &machine.structural_parameters,
             &machine.block_entry_claims,
             machine.entry,
-            &machine.blocks,
+            blocks,
             &self.claim_types,
             &|operation| {
                 sorted_index_by_u64_id(&crossings, operation.get(), |id| id.get()).is_some()

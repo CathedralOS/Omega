@@ -292,11 +292,21 @@ impl LoanGraph {
         machine: &TerminalMachine,
         rows: &DescriptorRowSource<'_, '_>,
     ) -> Self {
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
         let mut byte_literals = Vec::new();
-        for block in &machine.blocks {
-            for operation in &block.operations {
+        for block_slot in 0..body.len() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                    && row.op_tag()
+                        != Some(
+                            terminal_psi::machines::body_slab::OpTag::EstablishByteSequenceLiteral,
+                        )
+                {
+                    continue;
+                }
                 if let OperationKind::EstablishByteSequenceLiteral { destination, .. } =
-                    operation.kind
+                    body.op_at(block_slot, op_index).kind
                 {
                     byte_literals.push(destination);
                 }
@@ -407,14 +417,22 @@ impl LoanGraph {
         //    transport an existing formation or incoming birth).
         if let (Some(steps), Some(predecessors)) = (flow, predecessors.as_ref()) {
             let mut candidate_calls = Vec::new();
-            for block in &machine.blocks {
-                for (index, operation) in block.operations.iter().enumerate() {
-                    let at = (block.id, index as u32);
+            for block_slot in 0..body.len() {
+                let block_id = body.block_id(block_slot);
+                let op_count = body.block_op_count(block_slot);
+                for index in 0..op_count {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, index)
+                        && row.result_kind != 2
+                    {
+                        continue;
+                    }
+                    let operation = body.op_at(block_slot, index);
+                    let at = (block_id, index as u32);
                     let Some(result) = operation.result.as_structural() else {
                         continue;
                     };
                     if let Some((source, formed_access)) =
-                        formation_source_and_access(types, operation, result.structural_type)
+                        formation_source_and_access(types, &operation, result.structural_type)
                     {
                         let loc = DescriptorLocation::whole(result.place);
                         let lifetime = descriptor_location_lifetime_indexed(
@@ -438,17 +456,22 @@ impl LoanGraph {
                     let is_call = operation.declared_invocation().is_some()
                         || operation.kind.callable_invocation().is_some();
                     if is_call && contains_borrows(types, result.structural_type) {
-                        candidate_calls.push((at, operation, result));
+                        let owned_result = result.clone();
+                        candidate_calls.push((at, operation, owned_result));
                     }
                 }
 
                 // 3. Edge-formed borrows into borrowed block parameters.
-                let edge_at = (block.id, block.operations.len() as u32);
-                for (_, target_id, args) in block.terminator.successor_edge_transfers() {
-                    let Some(target_block) = machine.block(&target_id) else {
+                let edge_at = (block_id, op_count as u32);
+                let terminator = body.terminator_at(block_slot);
+                for (_, target_id, args) in terminator.successor_edge_transfers() {
+                    let Some(target_slot) = body.block_slot(target_id) else {
                         continue;
                     };
-                    for (arg, param) in args.iter().zip(&target_block.structural_parameters) {
+                    for (arg, param) in args
+                        .iter()
+                        .zip(body.block_structural_parameters(target_slot))
+                    {
                         if param.access == StructuralAccess::Owned {
                             continue;
                         }
@@ -493,7 +516,7 @@ impl LoanGraph {
                     crate::reference_call_lifetimes_indexed(
                         module,
                         machine,
-                        operation,
+                        &operation,
                         analysis,
                         crate::CallLifetimeIndex {
                             predecessors,

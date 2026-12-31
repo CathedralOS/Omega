@@ -58,10 +58,13 @@ pub(crate) fn validate(rows: &DescriptorRowSource<'_, '_>) -> Result<(), &'stati
         Vec::new()
     };
     let mut bodies = Vec::with_capacity(module.machines.len());
-    for machine in &module.machines {
+    for (machine_slot, machine) in module.machines.iter().enumerate() {
         let observes = observing_callers.contains(machine.id);
         let mut calls = Vec::new();
-        for block in machine.blocks.iter().filter(|_| checks_calls) {
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_module(module, machine_slot);
+        for block_slot in (0..body.len()).filter(|_| checks_calls) {
+            let block = body.block_at(block_slot);
             for (index, operation) in block.operations.iter().enumerate() {
                 let (target, role, arguments, structural_arguments, selected_evidence) =
                     if let Some(parts) = terminal_psi::direct_call_parts(&operation.kind) {

@@ -102,31 +102,37 @@ fn summarize_direct_paths(
             continue;
         }
         let machine = machines[index];
+        let body =
+            crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
         let is_required = Some(index) == required;
-        if is_required || machine.blocks.is_empty() {
+        if is_required || body.is_empty() {
             summaries[index] = BeforeInvocation {
                 enters: is_required,
                 returns: !is_required,
             };
             continue;
         }
-        validate_control_graph(machine).map_err(|error| CompletionGraphError::InvalidControl {
-            machine: machine.id,
-            error,
+        super::validate_control_graph_body(machine, body).map_err(|error| {
+            CompletionGraphError::InvalidControl {
+                machine: machine.id,
+                error,
+            }
         })?;
-        let mut blocks: Vec<_> = machine.blocks.iter().collect();
-        if blocks.len() > 1 && !blocks.is_sorted_by_key(|block| block.id) {
-            blocks.sort_unstable_by_key(|block| block.id);
+        let mut blocks: Vec<(BlockId, usize)> = (0..body.len())
+            .map(|slot| (body.block_id(slot), slot))
+            .collect();
+        if blocks.len() > 1 && !blocks.is_sorted_by_key(|&(id, _)| id) {
+            blocks.sort_unstable_by_key(|&(id, _)| id);
         }
         let block_position = |id: BlockId| {
             blocks
-                .binary_search_by_key(&id, |block| block.id)
+                .binary_search_by_key(&id, |&(block_id, _)| block_id)
                 .expect("the control graph was validated") as u32
         };
         let block_start = arena.blocks.len() as u32;
         let entry = block_position(machine.entry);
         arena.blocks.reserve(blocks.len());
-        for block in &blocks {
+        for &(_, block_slot) in &blocks {
             let call_start = arena.calls.len() as u32;
             let mut record_call = |callee| -> Result<(), CompletionGraphError> {
                 let callee = position(callee)?;
@@ -139,16 +145,28 @@ fn summarize_direct_paths(
                 }
                 Ok(())
             };
-            for callee in block
-                .operations
-                .iter()
-                .filter_map(|operation| operation.kind.direct_callee())
-            {
-                record_call(callee)?;
+            for op_index in 0..body.block_op_count(block_slot) {
+                if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                    && !matches!(
+                        row.op_tag(),
+                        Some(
+                            terminal_psi::machines::body_slab::OpTag::Call
+                                | terminal_psi::machines::body_slab::OpTag::CallUnit
+                                | terminal_psi::machines::body_slab::OpTag::CallStructuralScalar
+                                | terminal_psi::machines::body_slab::OpTag::CallStructural
+                                | terminal_psi::machines::body_slab::OpTag::CallStructuralWithScalarArguments
+                        )
+                    )
+                {
+                    continue;
+                }
+                if let Some(callee) = body.op_at(block_slot, op_index).kind.direct_callee() {
+                    record_call(callee)?;
+                }
             }
             let succ_start = arena.successors.len() as u32;
             let mut returns = false;
-            match completion_disposition(&block.terminator) {
+            match completion_disposition(&body.terminator_at(block_slot)) {
                 NormalCompletionDisposition::Return => returns = true,
                 NormalCompletionDisposition::Stop => {}
                 NormalCompletionDisposition::Invoke(callee) => record_call(callee)?,

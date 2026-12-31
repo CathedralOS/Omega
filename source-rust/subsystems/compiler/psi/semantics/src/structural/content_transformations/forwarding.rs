@@ -234,16 +234,19 @@ fn forwarded_projection(
             "content equation needs a proof for operations outside unchanged structural forwarding",
         );
     }
+    let body =
+        crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(module, machine);
     let mut returned = false;
-    for block in &machine.blocks {
-        if block.terminator.cleanup_rosters().any(|(_, actions)| {
+    for block_slot in 0..body.len() {
+        let terminator = body.terminator_at(block_slot);
+        if terminator.cleanup_rosters().any(|(_, actions)| {
             actions
                 .iter()
                 .any(|action| action.invoked_machine().is_some())
         }) {
             return Err("content forwarding cannot cross an unexamined cleanup call");
         }
-        match &block.terminator {
+        match &*terminator {
             Terminator::ReturnStructural {
                 returned_claims, ..
             } => {

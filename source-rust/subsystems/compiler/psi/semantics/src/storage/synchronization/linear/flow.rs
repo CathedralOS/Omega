@@ -14,7 +14,7 @@ mod body;
 mod classification;
 use classification::{
     CoreOperation, TaskBoundary, carries_token, core_operation, is_task_type, kind, kind_rank,
-    location, owner, root, start_outcome_task_path, task_boundary, task_worker, token_kinds,
+    location_body, owner, root, start_outcome_task_path, task_boundary, task_worker, token_kinds,
     type_position,
 };
 
@@ -1027,12 +1027,30 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
         operation: &terminal_psi::Operation,
     ) -> Option<MachineId> {
         let call = operation.kind.callable_invocation()?;
-        let selection = machine.operations().find(|candidate| {
-            candidate
-                .result
-                .as_scalar()
-                .is_some_and(|value| value.id == call.callee)
-        })?;
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+            self.module,
+            machine,
+        );
+        let mut selection = None;
+        'find_sel: for block_slot in 0..body.len() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                    && row.result_kind != 1
+                {
+                    continue;
+                }
+                let candidate = body.op_at(block_slot, op_index);
+                if candidate
+                    .result
+                    .as_scalar()
+                    .is_some_and(|value| value.id == call.callee)
+                {
+                    selection = Some(candidate);
+                    break 'find_sel;
+                }
+            }
+        }
+        let selection = selection?;
         let OperationKind::SelectMachine { descriptor } = selection.kind else {
             return None;
         };
@@ -1236,16 +1254,20 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             pending,
             ..
         } = &mut *arena;
-        visited_token_free.clear_and_resize(machine.blocks.len());
-        let entry = machine.block_slot(machine.entry).expect("checked entry");
+        let body = crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+            self.module,
+            machine,
+        );
+        visited_token_free.clear_and_resize(body.len());
+        let entry = body.block_slot(machine.entry).expect("checked entry");
         visited_token_free.mark(entry as u32);
         let dominators = (machine.termination == Termination::NoGuarantee
             && machine.ranked_scc.is_none())
-        .then(|| crate::control_graph::dominators(machine));
+        .then(|| crate::control_graph::dominators_body(machine, body));
         pending.push(entry);
         while let Some(slot) = pending.pop() {
-            let block = &machine.blocks[slot];
-            let mut at = location(machine);
+            let block = body.block_at(slot);
+            let mut at = location_body(body);
             for operation in &block.operations {
                 at = operation.id;
                 if let Some(call) = operation.declared_invocation() {
@@ -1340,10 +1362,10 @@ impl<F: Fn(BoundaryMachineId) -> Option<TokenCall>> Analysis<'_, F> {
             {
                 cleanup(&mut summary, cleanup_actions);
             }
-            for edge in crate::control_graph::forwarded_bindings(block) {
+            for edge in crate::control_graph::forwarded_bindings(&block) {
                 let target = edge.target;
                 cleanup(&mut summary, edge.cleanup_actions);
-                let next = machine.block_slot(target).expect("checked successor");
+                let next = body.block_slot(target).expect("checked successor");
                 if dominators
                     .as_ref()
                     .is_some_and(|tree| tree.dominates(target, block.id))
@@ -1544,7 +1566,11 @@ pub(super) fn collect(
         if let Some(machine) = module.machines.first() {
             result.sites.push(Snapshot {
                 machine: machine.id,
-                operation: location(machine),
+                operation: location_body(
+                    crate::module_analyses::body_cursor::MachineBodyRef::from_machine_in(
+                        module, machine,
+                    ),
+                ),
                 action: Action::Unknown,
                 live: Vec::new(),
                 spawned: false,

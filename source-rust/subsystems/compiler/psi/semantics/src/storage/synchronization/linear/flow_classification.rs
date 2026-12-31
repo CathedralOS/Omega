@@ -23,11 +23,15 @@ pub(super) fn type_position(
         .ok()
 }
 
-pub(super) fn location(machine: &TerminalMachine) -> OperationId {
-    machine.operations().next().map_or_else(
-        || OperationId::new(1).expect("nonzero"),
-        |operation| operation.id,
-    )
+pub(super) fn location_body(
+    body: crate::module_analyses::body_cursor::MachineBodyRef<'_>,
+) -> OperationId {
+    for block_slot in 0..body.len() {
+        if body.block_op_count(block_slot) > 0 {
+            return body.op_id_at(block_slot, 0);
+        }
+    }
+    OperationId::new(1).expect("nonzero")
 }
 
 pub(super) fn owner(module: &TerminalModule, identity: StructuralTypeId) -> Option<&str> {

@@ -52,6 +52,7 @@ use crate::descriptors::descriptor_results::{
 };
 use crate::synchronous_calls::SynchronousCallGraph;
 
+pub(crate) mod body_cursor;
 mod tile;
 pub use tile::{MachineSummary, MachineTileScratch, ModuleSummaryTable};
 mod boundary_index;
@@ -71,23 +72,28 @@ pub(crate) fn machine_has_borrowed_storage(
     type_index: &StructuralTypeIndex<'_>,
     machine: &TerminalMachine,
 ) -> bool {
+    machine_has_borrowed_storage_body(
+        type_index,
+        machine,
+        body_cursor::MachineBodyRef::from_blocks(&machine.blocks),
+    )
+}
+
+pub(crate) fn machine_has_borrowed_storage_body(
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    body: body_cursor::MachineBodyRef<'_>,
+) -> bool {
     machine
         .structural_parameters
         .iter()
-        .map(|parameter| parameter.structural_type)
-        .chain(machine.blocks.iter().flat_map(|block| {
-            block
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.structural_type)
-        }))
-        .chain(machine.operations().filter_map(|operation| {
-            operation
-                .result
-                .as_structural()
-                .map(|result| result.structural_type)
-        }))
-        .any(|ty| type_index.has_borrowed_storage(ty))
+        .any(|parameter| type_index.has_borrowed_storage(parameter.structural_type))
+        || body.any_body_structural_type(|ty| type_index.has_borrowed_storage(ty))
+}
+
+#[cfg(test)]
+fn body_calls_dynamically(body: &TerminalMachine) -> bool {
+    body.callable_invocations().next().is_some()
 }
 
 fn kind_index(kind: DescriptorSlotKind) -> usize {
@@ -97,10 +103,6 @@ fn kind_index(kind: DescriptorSlotKind) -> usize {
         DescriptorSlotKind::BorrowedStorage => 2,
         DescriptorSlotKind::AccessOrigins => 3,
     }
-}
-
-fn body_calls_dynamically(body: &TerminalMachine) -> bool {
-    body.callable_invocations().next().is_some()
 }
 
 /// The effects read by a descriptor row. Frame inference and invalidation
@@ -181,29 +183,49 @@ fn needs_write_frame_override(
         let ProviderFrameCheck::Compare(operation_id, write_effect) = check else {
             return true;
         };
+        let body = body_cursor::MachineBodyRef::from_machine_in(analyses.module(), machine);
         let has_receipts = *checked_non_opaque_receipts.get_or_insert_with(|| {
-            machine.operations().any(|operation| {
-                matches!(
-                    &operation.kind,
-                    terminal_psi::OperationKind::BoundaryCall {
-                        completion_receipts,
-                        ..
-                    } if !completion_receipts.is_empty()
-                )
-            })
+            for block_slot in 0..body.len() {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                        && row.op_tag()
+                            != Some(terminal_psi::machines::body_slab::OpTag::BoundaryCall)
+                    {
+                        continue;
+                    }
+                    let operation = body.op_at(block_slot, op_index);
+                    if matches!(
+                        &operation.kind,
+                        terminal_psi::OperationKind::BoundaryCall {
+                            completion_receipts,
+                            ..
+                        } if !completion_receipts.is_empty()
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            false
         });
         if !has_receipts {
             continue;
         }
-        if let Some(operation) = machine
-            .operations()
-            .find(|operation| operation.id == operation_id)
+        let mut matched_op = None;
+        'find_op: for block_slot in 0..body.len() {
+            for op_index in 0..body.block_op_count(block_slot) {
+                if body.op_id_at(block_slot, op_index) == operation_id {
+                    matched_op = Some(body.op_at(block_slot, op_index));
+                    break 'find_op;
+                }
+            }
+        }
+        if let Some(operation) = matched_op
             && crate::descriptor_results::boundary_calls::boundary_call_write_effect_for_row_indexed(
                 analyses.module(),
                 analyses.types(),
                 analyses.unsafe_write_services(),
                 machine,
-                operation,
+                &operation,
                 false,
                 |place| machine.structural_place_type(place),
             ) != write_effect
@@ -828,22 +850,23 @@ impl DescriptorRowFamily {
                     return None;
                 }
                 let mut machine_changed = false;
-                for block in &machine.blocks {
-                    let position = (block.id, u32::try_from(block.operations.len()).ok()?);
+                let body = body_cursor::MachineBodyRef::from_module(module, slot);
+                for block_slot in 0..body.len() {
+                    let block_id = body.block_id(block_slot);
+                    let op_count = body.block_op_count(block_slot);
+                    let position = (block_id, u32::try_from(op_count).ok()?);
                     let step = row.flow.get_mut(&position)?;
-                    if block.terminator.successor_edge_iter().count() != step.successors.len() {
+                    let terminator = body.terminator_at(block_slot);
+                    if terminator.successor_edge_iter().count() != step.successors.len() {
                         return None;
                     }
-                    for ((identity, target), edge) in block
-                        .terminator
-                        .successor_edge_iter()
-                        .zip(&mut step.successors)
+                    for ((identity, target), edge) in
+                        terminator.successor_edge_iter().zip(&mut step.successors)
                     {
                         if edge.edge != Some(identity) || edge.target != (target, 0) {
                             return None;
                         }
-                        let (_, cleanup) = block
-                            .terminator
+                        let (_, cleanup) = terminator
                             .cleanup_rosters()
                             .find(|(at, _)| *at == identity)?;
                         new_defs.clear();
@@ -960,14 +983,15 @@ impl WaveSlotEvictor {
                     }
                 } else {
                     seen_callees.clear();
-                    for call in module.machines[slot].module_invocations() {
-                        if let Some(callee_slot) = module.machine_position(call.inputs.callee)
-                            && callee_slot < machine_count
-                            && callee_slot != slot
-                        {
-                            seen_callees.push(callee_slot);
-                        }
-                    }
+                    body_cursor::MachineBodyRef::from_module(module, slot)
+                        .visit_module_invocation_callees(|callee| {
+                            if let Some(callee_slot) = module.machine_position(callee)
+                                && callee_slot < machine_count
+                                && callee_slot != slot
+                            {
+                                seen_callees.push(callee_slot);
+                            }
+                        });
                     if seen_callees.len() > 1 {
                         seen_callees.sort_unstable();
                         seen_callees.dedup();
@@ -1026,13 +1050,14 @@ impl WaveSlotEvictor {
                 }
             } else {
                 seen_callees.clear();
-                for call in module.machines[slot].module_invocations() {
-                    if let Some(callee_slot) = module.machine_position(call.inputs.callee)
-                        && callee_slot != slot
-                    {
-                        seen_callees.push(callee_slot);
-                    }
-                }
+                body_cursor::MachineBodyRef::from_module(module, slot)
+                    .visit_module_invocation_callees(|callee| {
+                        if let Some(callee_slot) = module.machine_position(callee)
+                            && callee_slot != slot
+                        {
+                            seen_callees.push(callee_slot);
+                        }
+                    });
                 if seen_callees.len() > 1 {
                     seen_callees.sort_unstable();
                     seen_callees.dedup();
@@ -2083,6 +2108,7 @@ pub(crate) fn resolve_unsafe_write_services(
 
 fn machine_needs_ingress_scalar_premises(
     machine: &TerminalMachine,
+    body: body_cursor::MachineBodyRef<'_>,
     type_index: &StructuralTypeIndex<'_>,
     domain_index: &StructuralDomainIndex<'_>,
     observes_evidence: bool,
@@ -2108,21 +2134,30 @@ fn machine_needs_ingress_scalar_premises(
     {
         return true;
     }
-    for block in &machine.blocks {
-        if block
-            .parameters
+    for block_slot in 0..body.len() {
+        if body
+            .block_parameters(block_slot)
             .iter()
             .any(|parameter| matches!(parameter.scalar_type, ScalarType::Callable(_)))
         {
             return true;
         }
-        if matches!(block.terminator, Terminator::Conditional { .. }) {
+        let is_conditional = if let Some((_, term_row)) = body.slab_term_row(block_slot) {
+            term_row.term_tag() == Some(terminal_psi::machines::body_slab::TermTag::Conditional)
+        } else {
+            matches!(
+                &*body.terminator_at(block_slot),
+                Terminator::Conditional { .. }
+            )
+        };
+        if is_conditional {
             has_conditional = true;
             if has_bool_param_and_structural_result {
                 return true;
             }
         }
-        for operation in &block.operations {
+        for op_index in 0..body.block_op_count(block_slot) {
+            let operation = body.op_at(block_slot, op_index);
             if operation
                 .result
                 .scalar_ref()
@@ -2149,14 +2184,13 @@ fn machine_needs_ingress_scalar_premises(
                             && !machine.structural_parameter(source.place).is_some_and(
                                 |parameter| parameter.access != StructuralAccess::Owned,
                             )
-                            && !machine.blocks.iter().any(|candidate_block| {
-                                candidate_block
-                                    .structural_parameters
-                                    .iter()
-                                    .any(|parameter| {
+                            && !(0..body.len()).any(|candidate_slot| {
+                                body.block_structural_parameters(candidate_slot).iter().any(
+                                    |parameter| {
                                         parameter.place == source.place
                                             && parameter.access != StructuralAccess::Owned
-                                    })
+                                    },
+                                )
                             })
                             && machine
                                 .structural_place_type(source.place)
@@ -2474,9 +2508,7 @@ impl<'m> ModuleAnalyses<'m> {
         let machine_slots = MachineSlots::new(module)?;
         Ok(Self {
             nominal_calls: &[],
-            tracks_native_addresses: crate::storage::native_borrows::tracks_native_addresses(
-                module,
-            ),
+            tracks_native_addresses: body_cursor::module_tracks_native_addresses(module),
             module,
             machine_slots,
             qualification_changes: OnceLock::new(),
@@ -2486,7 +2518,15 @@ impl<'m> ModuleAnalyses<'m> {
             clause_operations: OnceLock::new(),
             rows: Default::default(),
             descriptor_summaries: OnceLock::new(),
-            fences: crate::plain_affine::CallFences::new(module),
+            fences: if module.wave_bodies.slabs().len() == 1 {
+                crate::plain_affine::CallFences::new_slab(
+                    module,
+                    &module.wave_bodies.slabs()[0],
+                    module.wave_bodies.spans(),
+                )
+            } else {
+                crate::plain_affine::CallFences::new(module)
+            },
             type_permissions: crate::plain_affine::TypePermissions::new(),
             claim_catalogue: OnceLock::new(),
             callable_values: OnceLock::new(),
@@ -2532,9 +2572,11 @@ impl<'m> ModuleAnalyses<'m> {
                 module
                     .machines
                     .par_iter()
-                    .map(|machine| {
+                    .enumerate()
+                    .map(|(slot, machine)| {
                         machine_needs_ingress_scalar_premises(
                             machine,
+                            body_cursor::MachineBodyRef::from_module(module, slot),
                             type_index,
                             &domain_index,
                             observing_callers.contains(machine.id),
@@ -2547,9 +2589,11 @@ impl<'m> ModuleAnalyses<'m> {
                 module
                     .machines
                     .iter()
-                    .map(|machine| {
+                    .enumerate()
+                    .map(|(slot, machine)| {
                         machine_needs_ingress_scalar_premises(
                             machine,
+                            body_cursor::MachineBodyRef::from_module(module, slot),
                             type_index,
                             &domain_index,
                             observing_callers.contains(machine.id),
@@ -3428,8 +3472,9 @@ impl<'m> ModuleAnalyses<'m> {
             self.module
                 .machines
                 .iter()
-                .map(|machine| {
-                    !machine.blocks.is_empty()
+                .enumerate()
+                .map(|(slot, machine)| {
+                    self.module.machine_has_body(slot)
                         && crate::references::reference_completion::callee_may_store_references_indexed(
                             type_index, machine,
                         )
@@ -3531,6 +3576,15 @@ impl<'m> ModuleAnalyses<'m> {
         &self,
         machine: MachineId,
     ) -> Result<crate::plain_affine::MachineAffine<'_>, crate::plain_affine::Error> {
+        if self.module.wave_bodies.slabs().len() == 1 && self.machine_slots.slot(machine).is_some()
+        {
+            return crate::plain_affine::MachineAffine::from_analyses_slab(
+                self,
+                machine,
+                &self.module.wave_bodies.slabs()[0],
+                self.module.wave_bodies.spans(),
+            );
+        }
         crate::plain_affine::MachineAffine::from_analyses(self, machine)
     }
 
@@ -3891,7 +3945,7 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
         }
-        for machine in &self.module.machines {
+        for (machine_slot, machine) in self.module.machines.iter().enumerate() {
             if let Some(application) = machine.closed_reach_application.as_ref() {
                 use terminal_psi::ClosedReachParameter;
                 for parameter in application.parameters() {
@@ -3914,23 +3968,39 @@ impl<'m> ModuleAnalyses<'m> {
                     }
                 }
             }
-            for block in &machine.blocks {
-                // Terminal calls and cleanup rosters invoke static callees.
-                // Returns and transfers can forward an existing value only.
-                match &block.terminator {
-                    Terminator::EliminateEmpty { .. }
-                    | Terminator::InvokeNoNormal { .. }
-                    | Terminator::ExternalCompletion { .. }
-                    | Terminator::Jump { .. }
-                    | Terminator::Conditional { .. }
-                    | Terminator::StructuralCase { .. }
-                    | Terminator::Return { .. }
-                    | Terminator::ReturnUnit { .. }
-                    | Terminator::ReturnStructural { .. }
-                    | Terminator::Crash { .. }
-                    | Terminator::PrivilegeExit { .. } => {}
+            let body = body_cursor::MachineBodyRef::from_module(self.module, machine_slot);
+            for block_slot in 0..body.len() {
+                if body.slab_term_row(block_slot).is_none() {
+                    // Terminal calls and cleanup rosters invoke static callees.
+                    // Returns and transfers can forward an existing value only.
+                    match &*body.terminator_at(block_slot) {
+                        Terminator::EliminateEmpty { .. }
+                        | Terminator::InvokeNoNormal { .. }
+                        | Terminator::ExternalCompletion { .. }
+                        | Terminator::Jump { .. }
+                        | Terminator::Conditional { .. }
+                        | Terminator::StructuralCase { .. }
+                        | Terminator::Return { .. }
+                        | Terminator::ReturnUnit { .. }
+                        | Terminator::ReturnStructural { .. }
+                        | Terminator::Crash { .. }
+                        | Terminator::PrivilegeExit { .. } => {}
+                    }
                 }
-                for operation in &block.operations {
+                for op_index in 0..body.block_op_count(block_slot) {
+                    if let Some((_, row)) = body.slab_op_row(block_slot, op_index)
+                        && !matches!(
+                            row.op_tag(),
+                            Some(
+                                terminal_psi::machines::body_slab::OpTag::MachineAddress
+                                    | terminal_psi::machines::body_slab::OpTag::SelectMachine
+                                    | terminal_psi::machines::body_slab::OpTag::CallMachine
+                            )
+                        )
+                    {
+                        continue;
+                    }
+                    let operation = body.op_at(block_slot, op_index);
                     match &operation.kind {
                         OperationKind::MachineAddress { machine } => mark(*machine)?,
                         OperationKind::SelectMachine { descriptor } => {
@@ -4138,9 +4208,13 @@ impl<'m> ModuleAnalyses<'m> {
                     .as_ref()
                     .ok()?
                     .callees
-            } else if !machine.blocks.is_empty()
-                && (machine_has_borrowed_storage(self.types(), machine)
-                    || machine.module_invocations().next().is_some())
+            } else if self.module.machine_has_body(caller_slot)
+                && (machine_has_borrowed_storage_body(
+                    self.types(),
+                    machine,
+                    body_cursor::MachineBodyRef::from_module(self.module, caller_slot),
+                ) || body_cursor::MachineBodyRef::from_module(self.module, caller_slot)
+                    .has_module_invocation())
             {
                 return None;
             } else {
@@ -4343,14 +4417,31 @@ impl<'m> ModuleAnalyses<'m> {
     /// `machine_slots` is supplied: `FlowAdapter` only reads `machines` for
     /// `block.terminator.module_invocation()` targets, so bodies without
     /// non-normal invocations allocate nothing.
-    fn terminal_invocation_callees(&self, machine: &TerminalMachine) -> Vec<&'m TerminalMachine> {
+    fn terminal_invocation_callees(&self, slot: usize) -> Vec<&'m TerminalMachine> {
         let mut callees = Vec::new();
-        for block in &machine.blocks {
-            if let Some(inputs) = block.terminator.module_invocation()
-                && inputs.required_contract.is_none()
-                && let Some(callee_slot) = self.machine_slots.slot(inputs.callee)
-            {
-                callees.push(&self.module.machines[callee_slot]);
+        let body = body_cursor::MachineBodyRef::from_module(self.module, slot);
+        for block_slot in 0..body.len() {
+            if let Some((slab, term_row)) = body.slab_term_row(block_slot) {
+                if term_row.term_tag()
+                    != Some(terminal_psi::machines::body_slab::TermTag::InvokeNoNormal)
+                {
+                    continue;
+                }
+                let terminator = term_row.decode_terminator(slab);
+                if let Some(inputs) = terminator.module_invocation()
+                    && inputs.required_contract.is_none()
+                    && let Some(callee_slot) = self.machine_slots.slot(inputs.callee)
+                {
+                    callees.push(&self.module.machines[callee_slot]);
+                }
+            } else {
+                let terminator = body.terminator_at(block_slot);
+                if let Some(inputs) = terminator.module_invocation()
+                    && inputs.required_contract.is_none()
+                    && let Some(callee_slot) = self.machine_slots.slot(inputs.callee)
+                {
+                    callees.push(&self.module.machines[callee_slot]);
+                }
             }
         }
         if callees.len() > 1 {
@@ -4362,6 +4453,51 @@ impl<'m> ModuleAnalyses<'m> {
         callees
     }
 
+    fn adapt_slot(
+        &self,
+        slot: usize,
+        purpose: terminal_flow::RowPurpose,
+        selected_calls: &[BoundaryCall],
+        generic_calls: GenericCallInputs<'_>,
+    ) -> RowResult {
+        let machine = &self.module.machines[slot];
+        let terminal_callees = self.terminal_invocation_callees(slot);
+        if let Some((slab, span)) = self.module.machine_body(slot) {
+            terminal_flow::adapt_slab_with_callee_spans(
+                self.tracks_native_addresses,
+                self.module,
+                &terminal_callees,
+                machine,
+                slab,
+                span,
+                self.module.wave_bodies.spans(),
+                purpose,
+                selected_calls,
+                self.tile_summary(slot),
+                generic_calls,
+                &self.zeroed_cases,
+                Some(&self.machine_slots),
+                Some(self.unsafe_write_services()),
+                Some(self.boundary_providers()),
+            )
+        } else {
+            terminal_flow::adapt(
+                self.tracks_native_addresses,
+                self.module,
+                &terminal_callees,
+                machine,
+                purpose,
+                selected_calls,
+                self.tile_summary(slot),
+                generic_calls,
+                &self.zeroed_cases,
+                Some(&self.machine_slots),
+                Some(self.unsafe_write_services()),
+                Some(self.boundary_providers()),
+            )
+        }
+    }
+
     fn shared_row<'f>(
         &self,
         kind: DescriptorSlotKind,
@@ -4370,21 +4506,11 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> &'f SharedRowResult {
         family.by_slot[slot].get_or_init(|| {
             let row = if family.write_frames_only {
-                let machine = &self.module.machines[slot];
-                let terminal_callees = self.terminal_invocation_callees(machine);
-                terminal_flow::adapt(
-                    self.tracks_native_addresses,
-                    self.module,
-                    &terminal_callees,
-                    machine,
+                self.adapt_slot(
+                    slot,
                     terminal_flow::RowPurpose::WriteFrame,
                     &[],
-                    self.tile_summary(slot),
                     GenericCallInputs::default(),
-                    &self.zeroed_cases,
-                    Some(&self.machine_slots),
-                    Some(self.unsafe_write_services()),
-                    Some(self.boundary_providers()),
                 )
             } else {
                 self.adapt(kind, slot, &[], GenericCallInputs::default(), None)
@@ -4460,21 +4586,11 @@ impl<'m> ModuleAnalyses<'m> {
         slot: usize,
     ) -> &'c RowResult {
         cache.rows[slot].get_or_init(|| {
-            let machine = &self.module.machines[slot];
-            let terminal_callees = self.terminal_invocation_callees(machine);
-            let machine = match terminal_flow::adapt(
-                self.tracks_native_addresses,
-                self.module,
-                &terminal_callees,
-                machine,
+            let machine = match self.adapt_slot(
+                slot,
                 terminal_flow::RowPurpose::WriteFrame,
                 &[],
-                self.tile_summary(slot),
                 Default::default(),
-                &self.zeroed_cases,
-                Some(&self.machine_slots),
-                Some(self.unsafe_write_services()),
-                Some(self.boundary_providers()),
             ) {
                 Ok(machine) => machine,
                 Err(error) => {
@@ -4774,9 +4890,12 @@ impl<'m> ModuleAnalyses<'m> {
                 .machines
                 .iter()
                 .enumerate()
-                .filter(|(slot, body)| {
+                .filter(|(slot, _)| {
                     self.tiles.get(*slot).map_or_else(
-                        || body_calls_dynamically(body),
+                        || {
+                            body_cursor::MachineBodyRef::from_module(self.module, *slot)
+                                .has_dynamic_call()
+                        },
                         |row| row.has_dynamic_call(),
                     )
                 })
@@ -4807,22 +4926,7 @@ impl<'m> ModuleAnalyses<'m> {
         } else {
             terminal_flow::RowPurpose::Analysis(kind)
         };
-        let machine = &self.module.machines[slot];
-        let terminal_callees = self.terminal_invocation_callees(machine);
-        terminal_flow::adapt(
-            self.tracks_native_addresses,
-            self.module,
-            &terminal_callees,
-            machine,
-            purpose,
-            selected_calls,
-            self.tile_summary(slot),
-            generic_calls,
-            &self.zeroed_cases,
-            Some(&self.machine_slots),
-            Some(self.unsafe_write_services()),
-            Some(self.boundary_providers()),
-        )
+        self.adapt_slot(slot, purpose, selected_calls, generic_calls)
     }
 
     /// Visits each declared machine the roots reach once, in call order.
