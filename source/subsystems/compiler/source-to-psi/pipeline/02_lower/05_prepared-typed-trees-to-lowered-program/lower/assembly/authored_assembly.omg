@@ -361,7 +361,7 @@ public machine needs_proof(
             list.start.generation != generation || index < 2 || index > tables.statements.assembly.instructions.length +| 1 -> true,
             _ -> {
                 let item: |syntax|::Instruction = |syntax|::asm_instructions_get(@tables.statements.assembly, index - 2);
-                let entry: |catalog|::AsmCatalogEntry = |instructions|::lookup(tables, generation, item);
+                let entry: |catalog|::AsmCatalogEntry = item.form;
                 let shape: u8 = entry.contract.shape;
                 match entry.entry_kind == |catalog|::ASM_CATALOG_CONTRACT && (shape == |catalog|::ASM_SHAPE_REGISTER_MOVE || shape == |catalog|::ASM_SHAPE_MEMORY_TRANSFER
                         || shape == |catalog|::ASM_SHAPE_ARITHMETIC || shape == |catalog|::ASM_SHAPE_FLAGS_RESTORE || shape == |catalog|::ASM_SHAPE_FLAGS_SNAPSHOT

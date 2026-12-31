@@ -519,6 +519,7 @@ machine instructions(
                         false -> Result::Invalid { issue: Issue::Separator, site: rest },
                         true -> {
                             item.source_span = location(stream, cursor, rest);
+                            item.form = |assembly|::identify(source, item);
                             |assembly|::asm_instructions_set(@mutable table.statements.assembly, slot, item);
                             table.statements.assembly.used.instructions = (slot + 1) as u32;
                             instructions(source, stream, skip_semicolon(stream, rest), generation, table, stack, block, remaining - 1)

@@ -22,7 +22,6 @@ use lookup/declaration_lookup.omg as declarations;
 use prelude/installed_aliases.omg;
 use lookup/spelled_integers.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
-use {compiler_foundation}/language-core/machine/inline_assembly.omg as inline_asm;
 use {compiler_foundation}/language-core/machine/scratch_registers.omg as scratch_regs;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -2868,18 +2867,7 @@ machine drain_worklist(
                     match inst.operands {
                         |assembly|::AssemblyOperands::Transition { .. } -> {},
                         |assembly|::AssemblyOperands::Expressions { handles } -> {
-                            let mspan: |relocation|::SyntaxSpan = inst.mnemonic.source_span.span;
-                            let walk_operands: bool8 = match inst.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && inst.mnemonic.source_gen == generation
-                                    && (mspan.start as u64) <= (mspan.end as u64) && (mspan.end as u64) <= source.length {
-                                false -> false,
-                                true -> {
-                                    let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(@source[(mspan.start as u64)..(mspan.end as u64)]);
-                                    let shape: u8 = catalog.contract.shape;
-                                    catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && shape != |inline_asm|::ASM_SHAPE_JUMP_STATE && shape != |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG
-                                        && shape != |inline_asm|::ASM_SHAPE_MEMORY_FENCE
-                                }
-                            };
-                            match walk_operands {
+                            match |assembly|::walks_expressions(inst, generation) {
                                 true -> enqueue_operands(source, tables, handles, 0u32, generation, scope_symbol, stack, resolved),
                                 false -> {}
                             };

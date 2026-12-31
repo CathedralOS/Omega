@@ -3102,6 +3102,21 @@ machine lookup_core_or_refusal(
 
 // --- asm_catalog_entry ------------------------------------------------------
 
+public machine conditional_form(
+    word: @[u8],
+    suffix: @[u8]
+) -> AsmCatalogEntry
+    reaches none
+{
+    let entry: AsmCatalogEntry = match {
+        !bytes_equal(word, "b") -> AsmCatalogEntry { .. },
+        bytes_equal(suffix, "eq") -> asm_catalog_entry("b.eq"),
+        bytes_equal(suffix, "ne") -> asm_catalog_entry("b.ne"),
+        _ -> AsmCatalogEntry { .. }
+    };
+    entry
+}
+
 public machine asm_catalog_entry(
     mnemonic: @[u8]
 ) -> AsmCatalogEntry

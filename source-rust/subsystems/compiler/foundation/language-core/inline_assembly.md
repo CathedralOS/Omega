@@ -10,19 +10,38 @@ For [new instruction forms](../../../../../wiki/spec/language/assembly.md#adding
 
 | Family | What the producer owns | What still needs separate evidence |
 | --- | --- | --- |
-| Arithmetic on 32-bit registers | `Arithmetic32` binds an operation and operand layout. In-place updates read the old destination. Separate destinations read both sources first. Flags-only comparisons write neither source. | A wider spelling needs physical-register identity and a write policy. A carry consumer needs a defined input flag on every incoming edge. |
+| Word arithmetic | The form binds operation and operand layout. The register view names a physical parent, read width and write policy. | A flag consumer requires a producer on every incoming path. A verbatim body requires exact encoding evidence. |
 | Packed operations | Typed places describe inputs, outputs, lanes and immediate constraints. Reuse a packed operation only when the entire result and all effects agree. | `ClmulStepU64x2` XORs two products. A single selected product needs distinct semantics. Test feature requirements and exact encodings independently of scalar GPR support. |
 | Machine effects | The contract describes authority, clobbers and ordering. A processor event preserves observable effects through Psi. | Check the environment model and native implementation for each profile. Catalog recognition of a cache or serialization operation alone proves neither. |
 
 In Omega, check both `lower/assembly/instructions.omg` (the checked graph) and `lower/authored_assembly_lower.omg` (direct emission). In Rust see `side_table_lowering/platform/authored_assembly.rs`. All three should consume the same roles. Keep a separate destination even when its register aliases a source. The semantic operation alone cannot prove verbatim encoding or secret timing.
 
+## How to read coverage
+
+The unit test `catalog_exposure_counts_distinguish_aliases_and_refused_forms` resolves a fixture of ordinary spellings and the complete register and packed tables. Its unit is a distinct source contract, before operand widths or target options. Each contract is counted once. `movq` and `sysretq` add spellings to existing contracts. The fixture covers 463 spellings and 461 contracts.
+
+| Exposure | Distinct contracts | Required evidence |
+| --- | ---: | --- |
+| Generated only | 2 | `lidt` and `eret` require a compiler-owned derivation. |
+| Explicit refusal | 5 | `serialize` and `isb` need instruction-stream events. `invd`, `wbinvd` and `wbnoinvd` need cache effects and an execution environment. |
+| Semantic data and control | 21 | Check typed inputs, outputs, exits and live flags. Arithmetic and products have no exact instruction encoding in published Psi. |
+| Typed packed operations | 377 | Check each operation's lane, immediate, feature and target contracts. A portable operation does not certify an ISA mnemonic. |
+| Tested verbatim identity | 1 | `nop` survives verbatim emission and may disappear in a semantic body. |
+| Other target operations | 55 | Fences, hints, ports, processor state and privileged exits each need their own authority and execution checks. |
+
+Use `cargo test --release -p omega --test checked_assembly_machine` for executable coverage. The tests run register aliases and word operations through source, saved Psi and native compilation. Separate fixtures exercise a supplied port and register environment, deny unrelated service authority and check the verbatim NOP in the native image. The wire tests reject two simultaneous versions of one physical parent. These are independent samples within each class. The table does not count the unmodeled mnemonic refusal lists or claim every contract runs on every target.
+
+Omega records the vocabulary entry when reading the instruction tokens. Name resolution, typing and preparation use `walks_expressions` so branch labels and fence options never become ordinary operands. Both lowering routes use that same entry. A recognized entry still needs a valid execution route. The graph handles word products and incoming flags. Direct embedded assembly refuses those operations until it can enforce their dependencies. In the Rust compiler one resolved contract per expression instruction drives register allocation and lowering.
+
 ## Catalog families
 
 | Catalog family | Current structured operands and distinctions |
 | --- | --- |
-| x86 `sub`, `jz`, `jnz` | Modeled u32 GPR subtraction produces immutable arithmetic/ZF versions. Local `jz` and `jnz` edges consume opposite polarities of the latest ZF version, keep both successor requirements, and carry no clobbers or permissions. |
-| AArch64 `adds`, `subs` | Three operands: writable W-register destination, W-register left input, and matching W-register or encodable immediate right input. Modular u32 addition or subtraction writes the destination and sets the zero condition for `b.eq`/`b.ne`, clobbering NZCV and the destination's X-register view. The destination need not be initialized, but inputs must be. Other flags and wide/stack/link/zero aliases are excluded. |
-| x86 / AArch64 `cmp` | Modeled u32 scratch-register comparison preserves both operands and creates a private subtraction result and zero-flag version. x86 branches with `jz`/`jnz` and AArch64 with `b.eq`/`b.ne`, using opposite polarities on the same checked version. AArch64 allows W0â€“W28 only; SP/FP/LR, zero, and wide aliases are rejected. |
+| x86 `add`, `sub`, `test`, `jz`, `jnz` | A 32-bit write clears the high half of the physical register. A narrow read projects the low word. Local branches consume the current zero flag. |
+| AArch64 `adds`, `subs`, `adcs` | W and X views share one parent. The two sources precede the destination write. ADCS takes a register and consumes C. Subtraction sets C on no borrow. |
+| x86 and AArch64 `cmp` | Comparison preserves both operands. AArch64 accepts W0–W28 and X0–X28. Reserved and partial registers stay refused. |
+| x86 `adcx`, `adox` | ADX is required. Both compute unsigned carry. ADCX reads and writes CF only. ADOX reads and writes OF only. The other chain and ZF survive. |
+| x86 `mulx` and AArch64 `umulh` | MULX requires BMI2. The first destination gets the high word, the second the low word. The implicit factor is EDX or RDX. UMULH writes only the high half of a 64-bit product. Capture both inputs before publishing either output. Both forms preserve flags. |
 | `jmp`, `hlt` | State-target jump or halt with no local post-state. |
 | `mov` / `movq` | Structured move from a readable value to a writable Omega place. Lowers to a checked assignment, inheriting its origin, permission, and exact-type checks. Bracketed `[address]` operands stay rejected as unmodeled memory access; authorized memory uses a typed view index. |
 | AArch64 `ldr` / `str` | Unordered memory transfers on a typed Omega place: `ldr <dest>, <place>` means `<dest> = <place>` and `str <value>, <place>` means `<place> = <value>`, keeping the origin, permission, and type rules a raw address lacks. Width-suffixed (`ldrb`/`strh`/...), offset/unscaled, acquire/release, and multi-register forms have different contracts and stay rejected. |

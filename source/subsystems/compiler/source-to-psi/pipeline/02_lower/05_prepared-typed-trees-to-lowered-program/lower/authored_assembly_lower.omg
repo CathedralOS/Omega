@@ -11,7 +11,6 @@
 // every operand count, carrier type, mutability, label, adjacency, and target
 // constraint fails closed on mismatch.
 use {system}/virtual_memory/virtual_memory.omg;
-use {syntax_trees_text}/storage/string_pool.omg as strings;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/assembly.omg;
@@ -232,8 +231,7 @@ public machine assembly_source_operand_mask(
         false -> INVALID_SOURCE_MASK,
         true -> {
             let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
-            let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
-            let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+            let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
             match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
                 true -> INVALID_SOURCE_MASK,
                 false -> {
@@ -490,9 +488,7 @@ public machine allocate_implicit_registers(
                     |assembly|::AssemblyOperands::Expressions { handles } -> {
                         match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
                             true -> {
-                                let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
-                                let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
-                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                                let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
                                 match catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT {
                                     true -> {
                                         let shape: u8 = catalog.contract.shape;
@@ -606,9 +602,7 @@ public machine graph_needs_cfg_blocks(
                         match instruction.mnemonic.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && instruction.mnemonic.source_gen == generation {
                             false -> false,
                             true -> {
-                                let span: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
-                                let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
-                                let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                                let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
                                 catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && (catalog.contract.shape == |inline_asm|::ASM_SHAPE_JUMP_STATE
                                     || catalog.contract.shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG || catalog.contract.shape == |inline_asm|::ASM_SHAPE_CHECKED_RETURN)
                             }
@@ -1216,8 +1210,7 @@ public machine emit_asm_instruction(
                         },
                         false -> {
                             let mspan: |relocation|::SyntaxSpan = instruction.mnemonic.source_span.span;
-                            let mnemonic_name: @[u8] = |strings|::spelling(@tables.spellings, mspan.start as u64, mspan.end as u64);
-                            let catalog: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic_name);
+                            let catalog: |inline_asm|::AsmCatalogEntry = instruction.form;
                             match catalog.entry_kind != |inline_asm|::ASM_CATALOG_CONTRACT {
                                 true -> {
                                     |lowered_program|::record_refusal(
