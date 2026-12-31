@@ -4430,7 +4430,7 @@ public machine test_expected_type_must_form_before_conversion()
     // Both applications reduce to Two. The second passes a type as
     // the argument of a function whose domain is Two.
     terms[3].c1 = 0;
-    require_true(check_closed(@mutable terms[..], 4, 1, 3) == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 4, 1, 3) == |typing_and_conversion|::TYPE_ERR_ARG_MISMATCH);
     // A lambda must not skip the same formation premise just because
     // the expected type reduces to a function type with a matching domain.
     terms[4] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_PI, c0: 0, c1: 0, .. };
@@ -4439,7 +4439,7 @@ public machine test_expected_type_must_form_before_conversion()
     terms[7] = |terms_and_whnf|::TermNode { tag: |terms_and_whnf|::TERM_LAMBDA, c0: 0, c1: 1, .. };
     require_true(check_closed(@mutable terms[..], 8, 7, 6) == |typing_and_conversion|::TYPE_OK);
     terms[6].c1 = 0;
-    require_true(check_closed(@mutable terms[..], 8, 7, 6) == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH);
+    require_true(check_closed(@mutable terms[..], 8, 7, 6) == |typing_and_conversion|::TYPE_ERR_ARG_MISMATCH);
 }
 
 public machine test_neutral_case_converts_each_branch()
@@ -4706,4 +4706,307 @@ public machine test_plain_and_indexed_data_strict_scratch_twins()
             }
         };
     }
+}
+
+public machine test_argument_type_mismatch_preserves_application_dependent_types_and_binders()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    // Build a dependent telescope matching `move(x: Two, y: Two, px: P(x)) -> P(y)`
+    // inside enclosing binders `[P: Two -> Type<0>, x: Two, y: Two, py: P(y)]`:
+    //   decl 0 (`P`): Two -> Type<0>
+    //   decl 1 (`move`): Pi(x: Two). Pi(y: Two). Pi(px: P(x)). P(y)
+    // Calling `move(x, y, py)` must report `TYPE_ERR_ARG_MISMATCH` with:
+    //   - `failed_application` = outermost `Apply(Apply(Apply(move, x), y), py)`
+    //   - `failed_expected` = `P(x)` (substituted dependent domain)
+    //   - `failed_actual` = `P(y)` (actual argument type)
+    //   - `failed_context_depth` = 3 (enclosing binders `[Two, Two, P(y)]`)
+    // Also verify middle-argument mismatch (`move(x, P, py)` fails at `Apply(Apply(move, x), P)`)
+    // and valid call (`move(x, y, px)` succeeds with `TYPE_OK`).
+    mutable terms: [|terms_and_whnf|::TermNode; 128];
+    mutable levels: [|levels|::LevelNode; 16];
+    mutable term_len: u32 = 0u32;
+    mutable level_len: u32 = 0u32;
+
+    let level_zero: u32 = push_level_constant(@mutable levels[..], @mutable level_len, 0u32);
+    let type_zero: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_SORT,
+            payload: |levels|::SORT_TYPE as u32,
+            c0: level_zero,
+            ..
+        }
+    );
+    let two_term: u32 = push_term_atom(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_TWO);
+    let pred_type: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_PI,
+            c0: two_term,
+            c1: type_zero,
+            ..
+        }
+    );
+    let pred_const: u32 = push_term_indexed(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_CONSTANT, 0u32);
+    let var_zero: u32 = push_term_indexed(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_VARIABLE, 0u32);
+    let var_one: u32 = push_term_indexed(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_VARIABLE, 1u32);
+    let var_two: u32 = push_term_indexed(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_VARIABLE, 2u32);
+
+    // Under `Pi(x: Two). Pi(y: Two). Pi(px: P(x)). P(y)`:
+    //   at `px` domain (2 binders `[x, y]`): `x` is var 1 -> `P(var 1)`
+    //   at codomain (3 binders `[x, y, px]`): `y` is var 1 -> `P(var 1)`
+    let pred_of_var_one: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: pred_const,
+            c1: var_one,
+            ..
+        }
+    );
+    let move_inner_pi: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_PI,
+            c0: pred_of_var_one,
+            c1: pred_of_var_one,
+            ..
+        }
+    );
+    let move_mid_pi: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_PI,
+            c0: two_term,
+            c1: move_inner_pi,
+            ..
+        }
+    );
+    let move_type: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_PI,
+            c0: two_term,
+            c1: move_mid_pi,
+            ..
+        }
+    );
+    let move_const: u32 = push_term_indexed(@mutable terms[..], @mutable term_len, |terms_and_whnf|::TERM_CONSTANT, 1u32);
+
+    // Context `[x: Two, y: Two, py: P(y)]`:
+    //   binding 0: Two (`x` = var 2)
+    //   binding 1: Two (`y` = var 1)
+    //   binding 2: P(var 0) (`py` = var 0; at depth 2, `y` is var 0)
+    let pred_of_var_zero: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: pred_const,
+            c1: var_zero,
+            ..
+        }
+    );
+    let app_move_x: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: move_const,
+            c1: var_two,
+            ..
+        }
+    );
+    let app_move_x_y: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: app_move_x,
+            c1: var_one,
+            ..
+        }
+    );
+    let bad_last_arg: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: app_move_x_y,
+            c1: var_zero,
+            ..
+        }
+    );
+    let bad_middle_app: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: app_move_x,
+            c1: pred_const,
+            ..
+        }
+    );
+    let bad_middle_outer: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: bad_middle_app,
+            c1: var_zero,
+            ..
+        }
+    );
+    // Expected substituted types at depth 3 (`x` = var 2, `y` = var 1): `P(var 2)` and `P(var 1)`.
+    let expected_px: u32 = push_term_node(
+        @mutable terms[..],
+        @mutable term_len,
+        |terms_and_whnf|::TermNode {
+            tag: |terms_and_whnf|::TERM_APPLY,
+            c0: pred_const,
+            c1: var_two,
+            ..
+        }
+    );
+
+    let declarations: [|terms_and_whnf|::SignatureEntry; 2] = [
+        |terms_and_whnf|::SignatureEntry { level_arity: 0u32, ty: pred_type, .. },
+        |terms_and_whnf|::SignatureEntry { level_arity: 0u32, ty: move_type, .. }
+    ];
+    let bad_context: [u32; 3] = [two_term, two_term, pred_of_var_zero];
+    let good_context: [u32; 3] = [two_term, two_term, pred_of_var_one];
+
+    mutable intern_slots: [|syntax|::Slot; 256];
+    mutable active_context: [u32; 16];
+    mutable type_slots: [|inferred_types|::Slot; 32];
+    mutable frames: [|typing_and_conversion|::JudgmentFrame; 64];
+    mutable applications: [|delta_congruence|::Application; 32];
+    mutable visits: [|structural_equality|::PairVisit; 64];
+    mutable remap_slots: [|remap_memo|::RemapSlot; 64];
+    mutable remap_frames: [|terms_and_whnf|::RemapFrame; 64];
+    mutable reduction_args: [u32; 32];
+    mutable level_visits: [|levels|::LevelVisit; 32];
+    mutable normal_params: [|levels|::NormalParameter; 16];
+
+    // 1. Third argument fails: `move(x, y, py)` expects `P(x)` but found `P(y)` under 3 binders.
+    let last_fail: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
+        @|terms_and_whnf|::NO_SUMMARIES[..],
+        @mutable intern_slots[..],
+        @mutable terms[..],
+        term_len,
+        @mutable levels[..],
+        level_len,
+        @declarations[..],
+        @bad_context[..],
+        0u32,
+        |typing_and_conversion|::Judgment::Infer { term: bad_last_arg },
+        |terms_and_whnf|::Budget { remaining_steps: 4096u32 },
+        @mutable active_context[..],
+        @mutable type_slots[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        @mutable reduction_args[..],
+        256u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    require_true(last_fail.status == |typing_and_conversion|::TYPE_ERR_ARG_MISMATCH);
+    require_true(last_fail.has_argument_mismatch);
+    require_true(last_fail.failed_application == bad_last_arg);
+    require_true(last_fail.failed_context_depth == 3u32);
+    require_true(active_context[0u64] == two_term && active_context[1u64] == two_term && active_context[2u64] == pred_of_var_zero);
+    let visits_budget: u64 = |structural_equality|::visit_budget(visits.length);
+    require_true(|structural_equality|::structurally_equal(
+        @terms[..],
+        last_fail.next_term_len,
+        @levels[..],
+        last_fail.next_level_len,
+        last_fail.failed_expected,
+        expected_px,
+        |structural_equality|::Comparison::CheckedDag,
+        @mutable visits[..],
+        visits_budget,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ));
+    require_true(|structural_equality|::structurally_equal(
+        @terms[..],
+        last_fail.next_term_len,
+        @levels[..],
+        last_fail.next_level_len,
+        last_fail.failed_actual,
+        pred_of_var_one,
+        |structural_equality|::Comparison::CheckedDag,
+        @mutable visits[..],
+        visits_budget,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    ));
+
+    // 2. Middle argument fails: `move(x, P, py)` pins the inner `Apply(Apply(move, x), P)` handle.
+    let middle_fail: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
+        @|terms_and_whnf|::NO_SUMMARIES[..],
+        @mutable intern_slots[..],
+        @mutable terms[..],
+        term_len,
+        @mutable levels[..],
+        level_len,
+        @declarations[..],
+        @bad_context[..],
+        0u32,
+        |typing_and_conversion|::Judgment::Infer { term: bad_middle_outer },
+        |terms_and_whnf|::Budget { remaining_steps: 4096u32 },
+        @mutable active_context[..],
+        @mutable type_slots[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        @mutable reduction_args[..],
+        256u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    require_true(middle_fail.status == |typing_and_conversion|::TYPE_ERR_ARG_MISMATCH);
+    require_true(middle_fail.has_argument_mismatch);
+    require_true(middle_fail.failed_application == bad_middle_app);
+    require_true(middle_fail.failed_expected == two_term);
+
+    // 3. Positive twin: `move(x, y, px)` with `px: P(x)` checks cleanly.
+    let accepted: |typing_and_conversion|::JudgmentResult = |typing_and_conversion|::drive_judgment(
+        @|terms_and_whnf|::NO_SUMMARIES[..],
+        @mutable intern_slots[..],
+        @mutable terms[..],
+        term_len,
+        @mutable levels[..],
+        level_len,
+        @declarations[..],
+        @good_context[..],
+        0u32,
+        |typing_and_conversion|::Judgment::Infer { term: bad_last_arg },
+        |terms_and_whnf|::Budget { remaining_steps: 4096u32 },
+        @mutable active_context[..],
+        @mutable type_slots[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        @mutable reduction_args[..],
+        256u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    require_true(accepted.status == |typing_and_conversion|::TYPE_OK && !accepted.has_argument_mismatch);
 }

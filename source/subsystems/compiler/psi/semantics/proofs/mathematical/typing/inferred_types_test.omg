@@ -92,7 +92,7 @@ public machine test_repeated_endpoint_reuses_its_type_only_within_one_drive()
             assert_check(exact.status == |typing_and_conversion|::TYPE_OK);
             terms[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
             let wrong: |typing_and_conversion|::JudgmentResult = infer(@mutable terms[..], @mutable slots[..]);
-            assert_check(wrong.status == |typing_and_conversion|::TYPE_ERR_TYPE_MISMATCH);
+            assert_check(wrong.status == |typing_and_conversion|::TYPE_ERR_ARG_MISMATCH && wrong.has_argument_mismatch && wrong.failed_application == 4u32);
         }
     };
 }

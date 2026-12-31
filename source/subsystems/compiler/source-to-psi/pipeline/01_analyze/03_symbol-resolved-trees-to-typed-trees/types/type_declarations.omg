@@ -3970,14 +3970,40 @@ machine bind_const_parameters(
                                         slot as u32,
                                         |resolved_syntax_side_table|::KIND_GENERIC_PARAM
                                     );
-                                    // Only a mathematical definition abstracts over levels here.
-                                    let level: u32 = match lookup_symbol_kind(resolved, owner) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION {
+                                    // Mathematical definitions can abstract over universe levels (`u: Level`),
+                                    // carrier types (`I: Type<u>`), and generic propositions (`Claim: Strict<u>`).
+                                    // Preserve `TY_KIND_GENERIC_PARAM` on carrier/proposition binders so top-level
+                                    // parameter/result positions (`seed: I`) and applied generic arguments (`Items<I>`)
+                                    // share the exact same rigid type identity.
+                                    let is_math_owner: bool8 = lookup_symbol_kind(resolved, owner) == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION;
+                                    let level: u32 = match is_math_owner {
                                         true -> |predicates|::level_sort(tables, resolved, type_reference, typed),
                                         false -> |typed_syntax_side_table|::TYPE_NONE
                                     };
-                                    let value_type: u32 = match level == |typed_syntax_side_table|::TYPE_NONE {
-                                        true -> lower_type_reference(tables, resolved, type_reference, typed),
-                                        false -> level
+                                    let is_sort_carrier_binder: bool8 = is_math_owner && level == |typed_syntax_side_table|::TYPE_NONE && (|predicates|::type_sort_at_level_reference(
+                                        tables,
+                                        resolved,
+                                        owner,
+                                        type_reference,
+                                        typed
+                                    ) != |typed_syntax_side_table|::TYPE_NONE || |predicates|::strict_sort_at_level_reference(
+                                        tables,
+                                        resolved,
+                                        owner,
+                                        type_reference,
+                                        typed
+                                    ) != |typed_syntax_side_table|::TYPE_NONE);
+                                    let value_type: u32 = match {
+                                        level != |typed_syntax_side_table|::TYPE_NONE -> level,
+                                        is_sort_carrier_binder && binder != 0 ->
+                                            |typed_syntax_side_table|::intern_type(
+                                                @mutable typed.pool,
+                                                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                                                binder,
+                                                0,
+                                                0
+                                            ),
+                                        _ -> lower_type_reference(tables, resolved, type_reference, typed)
                                     };
                                     match binder != 0 && value_type != 0 {
                                         true -> set_sym_type(typed, binder, value_type),
@@ -5011,7 +5037,7 @@ public machine type_mathematical_definition(
         handle: |relocation|::PageHandle,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     ) -> u32 {
-        let strict: u32 = |predicates|::strict_sort(tables, resolved, handle, typed);
+        let strict: u32 = |predicates|::strict_sort_at_level(tables, resolved, owner, handle, typed);
         let outcome: u32 = match strict == |typed_syntax_side_table|::TYPE_NONE {
             true -> |predicates|::type_sort_at_level(tables, resolved, owner, handle, typed),
             false -> strict
@@ -5167,10 +5193,14 @@ public machine type_mathematical_definition(
                             (parameter - 1) as u32,
                             |resolved_syntax_side_table|::KIND_GENERIC_PARAM
                         );
+                        let formal_type: u32 = get_sym_type(typed, formal);
+                        let actual_type: u32 = get_sym_type(typed, actual);
+                        let matching_value_index: bool8 = |typed_syntax_side_table|::is_int_type(@typed.pool, formal_type) && formal_type == actual_type;
+                        let matching_type_carrier: bool8 = |typed_syntax_side_table|::type_kind(@typed.pool, formal_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
+                            && |typed_syntax_side_table|::type_kind(@typed.pool, actual_type) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM;
                         match {
                             formal == 0 || !binder_of(resolved, actual, owner) -> false,
-                            !|typed_syntax_side_table|::is_int_type(@typed.pool, get_sym_type(typed, formal)) || get_sym_type(typed, formal) != get_sym_type(typed, actual) ->
-                                false,
+                            !matching_value_index && !matching_type_carrier -> false,
                             _ -> indexed_data(tables, resolved, typed, owner, data_symbol, arguments, remaining - 1)
                         }
                     }
@@ -5188,9 +5218,43 @@ public machine type_mathematical_definition(
         span: |relocation|::SyntaxSpan,
         typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
     ) -> u32 {
-        let row: u64 = handle.arena_index as u64;
-        let outcome: u32 = match {
-            row == 0 || row > tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> {
+        mutable param_stack: [u32; 64];
+        mutable frame_bases: [u64; 16];
+        mutable frame_codomains: [|relocation|::PageHandle; 16];
+        mutable frame_waiting: [bool8; 16];
+        drive_annotation_step(
+            tables,
+            resolved,
+            owner,
+            handle,
+            false,
+            |typed_syntax_side_table|::TYPE_NONE,
+            span,
+            @mutable param_stack[..],
+            0u64,
+            @mutable frame_bases[..],
+            @mutable frame_codomains[..],
+            @mutable frame_waiting[..],
+            0u64,
+            128u32,
+            typed
+        )
+    }
+
+    machine ordinary_annotation(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        reference: |relocation|::PageHandle,
+        span: |relocation|::SyntaxSpan,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u32 {
+        let slot: u64 = match reference.arena_index == 0 {
+            true -> tables.type_references.nodes.length,
+            false -> (reference.arena_index - 1) as u64
+        };
+        let type_id: u32 = match {
+            slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length -> {
                 |typed_syntax_side_table|::record_refusal(
                     typed,
                     |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
@@ -5201,15 +5265,120 @@ public machine type_mathematical_definition(
                 );
                 |typed_syntax_side_table|::TYPE_NONE
             },
-            _ -> {
-                let type_id: u32 = match |math|::math_types_get(@tables.mathematics, row - 1) {
-                    |math|::TypeNode::Ordinary { reference } -> {
-                        let slot: u64 = match reference.arena_index == 0 {
-                            true -> tables.type_references.nodes.length,
-                            false -> (reference.arena_index - 1) as u64
+            _ ->
+                match |types|::tref_nodes_get(@tables.type_references, slot) {
+                    |types|::TypeReferenceNode::Named { .. } -> {
+                        let raw_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
+                        let raw_slot: u64 = raw_symbol as u64;
+                        let raw_kind: u8 = lookup_symbol_kind(resolved, raw_symbol);
+                        let alias_unapplied: bool8 = raw_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && (raw_slot == 0u64 || raw_slot > resolved.type_parameters.length
+                            || raw_slot > resolved.data_lifetime_count.length || |resolved_syntax_side_table|::type_parameters_get(resolved, raw_slot - 1u64).count != 0u32
+                            || |resolved_syntax_side_table|::data_lifetime_count_get(resolved, raw_slot - 1u64) != 0u32);
+                        let target_symbol: u32 = match alias_unapplied {
+                            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+                            false -> |resolved_syntax_side_table|::named_declaration(resolved, raw_symbol)
                         };
-                        match {
-                            slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length -> {
+                        let target_slot: u64 = target_symbol as u64;
+                        let kind: u8 = lookup_symbol_kind(resolved, target_symbol);
+                        let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && target_slot > 0 && target_slot <= resolved.data_lifetime_count.length
+                            && target_slot <= resolved.type_parameters.length && |resolved_syntax_side_table|::data_lifetime_count_get(
+                            resolved,
+                            target_slot - 1
+                        ) == 0 && |resolved_syntax_side_table|::type_parameters_get(resolved, target_slot - 1).count == 0;
+                        match kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || plain_data || (kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
+                                && |typed_syntax_side_table|::type_kind(@typed.pool, get_sym_type(typed, target_symbol)) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) {
+                            true -> lower_type_reference(tables, resolved, reference, typed),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        }
+                    },
+                    |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+                        match lifetime_arguments.count == 0 && indexed_data(
+                                tables,
+                                resolved,
+                                typed,
+                                owner,
+                                |resolved_syntax_side_table|::type_syms_get(resolved, slot),
+                                arguments,
+                                arguments.count
+                            ) {
+                            true -> lower_type_reference(tables, resolved, reference, typed),
+                            false -> |typed_syntax_side_table|::TYPE_NONE
+                        },
+                    _ -> |typed_syntax_side_table|::TYPE_NONE
+                }
+        };
+        let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
+        let outcome: u32 = match |typed_syntax_side_table|::is_boolean_type(@typed.pool, type_id) || kind == |typed_syntax_side_table|::TY_KIND_INT
+                || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+                || kind == |typed_syntax_side_table|::TY_KIND_MACHINE {
+            true -> type_id,
+            false -> {
+                unsupported(typed, span);
+                |typed_syntax_side_table|::TYPE_NONE
+            }
+        };
+        outcome
+    }
+
+    machine append_arrow_params(
+        params: @[u32],
+        param_index: u64,
+        param_end: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires param_index <= param_end && param_end <= params.length
+        terminates by param_end - param_index
+    {
+        match param_index < param_end && |typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                append_type_argument(params[param_index], typed);
+                append_arrow_params(params, param_index + 1u64, param_end, typed)
+            },
+            false -> {}
+        };
+    }
+
+    machine drive_annotation_step(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        owner: u32,
+        current: |relocation|::PageHandle,
+        has_result: bool8,
+        result_type: u32,
+        span: |relocation|::SyntaxSpan,
+        param_stack: @mutable [u32],
+        param_top: u64,
+        frame_bases: @mutable [u64],
+        frame_codomains: @mutable [|relocation|::PageHandle],
+        frame_waiting: @mutable [bool8],
+        frame_top: u64,
+        fuel: u32,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    ) -> u32
+        requires param_top <= param_stack.length && frame_top <= frame_bases.length && frame_top <= frame_codomains.length && frame_top <= frame_waiting.length
+        terminates by fuel
+    {
+        mutable next_current: |relocation|::PageHandle = current;
+        mutable next_has_result: bool8 = has_result;
+        mutable next_result_type: u32 = result_type;
+        mutable next_param_top: u64 = param_top;
+        mutable next_frame_top: u64 = frame_top;
+        mutable finished: bool8 = false;
+        match fuel == 0u32 || !|typed_syntax_side_table|::is_ok(typed) {
+            true -> {
+                match |typed_syntax_side_table|::is_ok(typed) {
+                    true -> unsupported(typed, span),
+                    false -> {}
+                };
+                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                finished = true;
+            },
+            false ->
+                match has_result {
+                    false -> {
+                        let row: u64 = current.arena_index as u64;
+                        match row == 0 || row > tables.mathematics.types.length || current.arena_index > tables.mathematics.used.types {
+                            true -> {
                                 |typed_syntax_side_table|::record_refusal(
                                     typed,
                                     |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE,
@@ -5218,67 +5387,152 @@ public machine type_mathematical_definition(
                                     0,
                                     0
                                 );
-                                |typed_syntax_side_table|::TYPE_NONE
+                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                finished = true;
                             },
-                            _ ->
-                                match |types|::tref_nodes_get(@tables.type_references, slot) {
-                                    |types|::TypeReferenceNode::Named { .. } -> {
-                                        let raw_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, slot);
-                                        let raw_slot: u64 = raw_symbol as u64;
-                                        let raw_kind: u8 = lookup_symbol_kind(resolved, raw_symbol);
-                                        let alias_unapplied: bool8 = raw_kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS && (raw_slot == 0u64
-                                            || raw_slot > resolved.type_parameters.length || raw_slot > resolved.data_lifetime_count.length || |resolved_syntax_side_table|::type_parameters_get(
-                                            resolved,
-                                            raw_slot - 1u64
-                                        ).count != 0u32 || |resolved_syntax_side_table|::data_lifetime_count_get(resolved, raw_slot - 1u64) != 0u32);
-                                        let target_symbol: u32 = match alias_unapplied {
-                                            true -> |resolved_syntax_side_table|::SYMBOL_NONE,
-                                            false -> |resolved_syntax_side_table|::named_declaration(resolved, raw_symbol)
+                            false ->
+                                match |math|::math_types_get(@tables.mathematics, row - 1) {
+                                    |math|::TypeNode::Ordinary { reference } -> {
+                                        let lowered: u32 = ordinary_annotation(tables, resolved, owner, reference, span, typed);
+                                        match lowered != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::is_ok(typed) {
+                                            false -> {
+                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                finished = true;
+                                            },
+                                            true -> {
+                                                next_has_result = true;
+                                                next_result_type = lowered;
+                                            }
                                         };
-                                        let target_slot: u64 = target_symbol as u64;
-                                        let kind: u8 = lookup_symbol_kind(resolved, target_symbol);
-                                        let plain_data: bool8 = kind == |resolved_syntax_side_table|::KIND_DATA && target_slot > 0 && target_slot <= resolved.data_lifetime_count.length
-                                            && target_slot <= resolved.type_parameters.length && |resolved_syntax_side_table|::data_lifetime_count_get(
-                                            resolved,
-                                            target_slot - 1
-                                        ) == 0 && |resolved_syntax_side_table|::type_parameters_get(resolved, target_slot - 1).count == 0;
-                                        match kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || plain_data || (kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM
-                                                && |typed_syntax_side_table|::type_kind(@typed.pool, get_sym_type(typed, target_symbol)) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) {
-                                            true -> lower_type_reference(tables, resolved, reference, typed),
-                                            false -> |typed_syntax_side_table|::TYPE_NONE
-                                        }
                                     },
-                                    |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
-                                        match lifetime_arguments.count == 0 && indexed_data(
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                owner,
-                                                |resolved_syntax_side_table|::type_syms_get(resolved, slot),
-                                                arguments,
-                                                arguments.count
-                                            ) {
-                                            true -> lower_type_reference(tables, resolved, reference, typed),
-                                            false -> |typed_syntax_side_table|::TYPE_NONE
+                                    |math|::TypeNode::Arrow { domain, codomain,.. } ->
+                                        match frame_top < frame_bases.length && frame_top < frame_codomains.length && frame_top < frame_waiting.length {
+                                            false -> {
+                                                unsupported(typed, span);
+                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                finished = true;
+                                            },
+                                            true -> {
+                                                frame_bases[frame_top] = param_top;
+                                                frame_codomains[frame_top] = codomain;
+                                                frame_waiting[frame_top] = false;
+                                                next_current = domain;
+                                                next_has_result = false;
+                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                next_frame_top = frame_top + 1u64;
+                                            }
                                         },
-                                    _ -> |typed_syntax_side_table|::TYPE_NONE
+                                    |math|::TypeNode::Application { .. } -> {
+                                        unsupported(typed, span);
+                                        next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                        finished = true;
+                                    }
                                 }
-                        }
+                        };
                     },
-                    _ -> |typed_syntax_side_table|::TYPE_NONE
-                };
-                let kind: u8 = |typed_syntax_side_table|::type_kind(@typed.pool, type_id);
-                match |typed_syntax_side_table|::is_boolean_type(@typed.pool, type_id) || kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_DATA
-                        || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE {
-                    true -> type_id,
-                    false -> {
-                        unsupported(typed, span);
-                        |typed_syntax_side_table|::TYPE_NONE
-                    }
+                    true ->
+                        match frame_top == 0u64 {
+                            true -> {
+                                finished = true;
+                            },
+                            false -> {
+                                let top_index: u64 = frame_top - 1u64;
+                                match frame_waiting[top_index] {
+                                    false ->
+                                        match param_top < param_stack.length {
+                                            false -> {
+                                                unsupported(typed, span);
+                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                finished = true;
+                                            },
+                                            true -> {
+                                                param_stack[param_top] = result_type;
+                                                next_param_top = param_top + 1u64;
+                                                let codomain_handle: |relocation|::PageHandle = frame_codomains[top_index];
+                                                let codomain_row: u64 = codomain_handle.arena_index as u64;
+                                                match codomain_row > 0u64 && codomain_row <= tables.mathematics.types.length && codomain_handle.arena_index <= tables.mathematics.used.types {
+                                                    true ->
+                                                        match |math|::math_types_get(@tables.mathematics, codomain_row - 1u64) {
+                                                            |math|::TypeNode::Arrow { domain as next_domain, codomain as next_codomain,.. } -> {
+                                                                frame_codomains[top_index] = next_codomain;
+                                                                next_current = next_domain;
+                                                                next_has_result = false;
+                                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                            },
+                                                            _ -> {
+                                                                frame_waiting[top_index] = true;
+                                                                next_current = codomain_handle;
+                                                                next_has_result = false;
+                                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                            }
+                                                        },
+                                                    false -> {
+                                                        frame_waiting[top_index] = true;
+                                                        next_current = codomain_handle;
+                                                        next_has_result = false;
+                                                        next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                    }
+                                                };
+                                            }
+                                        },
+                                    true -> {
+                                        let base: u64 = frame_bases[top_index];
+                                        match base < param_top && param_top <= param_stack.length && (param_top - base) <= 4294967295u64 {
+                                            false -> {
+                                                unsupported(typed, span);
+                                                next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                finished = true;
+                                            },
+                                            true -> {
+                                                let args_start: u32 = typed.pool.args_count;
+                                                append_arrow_params(@param_stack[..], base, param_top, typed);
+                                                match |typed_syntax_side_table|::is_ok(typed) {
+                                                    false -> {
+                                                        next_result_type = |typed_syntax_side_table|::TYPE_NONE;
+                                                        finished = true;
+                                                    },
+                                                    true -> {
+                                                        next_has_result = true;
+                                                        next_result_type = |typed_syntax_side_table|::finish_signature(
+                                                            @mutable typed.pool,
+                                                            args_start,
+                                                            (param_top - base) as u32,
+                                                            result_type
+                                                        );
+                                                        next_param_top = base;
+                                                        next_frame_top = top_index;
+                                                    }
+                                                };
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        }
                 }
-            }
         };
-        outcome
+        transition finished || fuel == 0u32 || next_param_top > param_stack.length || next_frame_top > frame_bases.length || next_frame_top > frame_codomains.length
+                || next_frame_top > frame_waiting.length {
+            true -> next_result_type,
+            false ->
+                drive_annotation_step(
+                    tables,
+                    resolved,
+                    owner,
+                    next_current,
+                    next_has_result,
+                    next_result_type,
+                    span,
+                    param_stack,
+                    next_param_top,
+                    frame_bases,
+                    frame_codomains,
+                    frame_waiting,
+                    next_frame_top,
+                    fuel - 1u32,
+                    typed
+                )
+        }
     }
 
     machine parameters(

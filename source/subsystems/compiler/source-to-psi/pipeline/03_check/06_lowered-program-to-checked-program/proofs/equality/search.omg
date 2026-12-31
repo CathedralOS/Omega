@@ -4209,29 +4209,48 @@ machine run_licensed_attempt_body(
     ensures result.next_node_count <= nodes.length
 {
     let outcome: LicensedAttemptOutcome = match had_budget_exhaustion {
-        true -> {
-            let completed_result: |declarations|::EqualitySearchResult = complete_equality(
-                nodes,
-                node_count,
-                carrier,
-                left_term,
-                right_term,
-                citations,
-                citation_count,
-                licenses,
-                license_count,
-                allowance,
-                workspace
-            );
-            LicensedAttemptOutcome {
-                proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
-                result: completed_result,
-                next_node_count: completed_result.next_node_count,
-                next_remaining_steps: remaining_steps,
-                next_had_budget: true,
-                next_exhausted_limit: exhausted_limit
-            }
-        },
+        true ->
+            match citation_count == 0u64 {
+                true ->
+                    LicensedAttemptOutcome {
+                        proved: false,
+                        result: |declarations|::EqualitySearchResult {
+                            status: |declarations|::SEARCH_STATUS_BUDGET,
+                            budget_limit: exhausted_limit,
+                            remaining_steps: remaining_steps,
+                            proof_steps_used: 0u64,
+                            next_node_count: node_count,
+                            met_term: |abstraction|::NO_TERM
+                        },
+                        next_node_count: node_count,
+                        next_remaining_steps: remaining_steps,
+                        next_had_budget: true,
+                        next_exhausted_limit: exhausted_limit
+                    },
+                false -> {
+                    let completed_result: |declarations|::EqualitySearchResult = complete_equality(
+                        nodes,
+                        node_count,
+                        carrier,
+                        left_term,
+                        right_term,
+                        citations,
+                        citation_count,
+                        licenses,
+                        license_count,
+                        allowance,
+                        workspace
+                    );
+                    LicensedAttemptOutcome {
+                        proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
+                        result: completed_result,
+                        next_node_count: completed_result.next_node_count,
+                        next_remaining_steps: remaining_steps,
+                        next_had_budget: true,
+                        next_exhausted_limit: exhausted_limit
+                    }
+                }
+            },
         false -> {
             let searched: |declarations|::EqualitySearchResult = search_equality(
                 nodes,
@@ -4256,16 +4275,25 @@ machine run_licensed_attempt_body(
                         next_had_budget: false,
                         next_exhausted_limit: |declarations|::no_budget_limit()
                     },
-                false ->
-                    match searched.status == |declarations|::SEARCH_STATUS_NO_PROOF {
+                false -> {
+                    let search_exhausted: bool8 = searched.status == |declarations|::SEARCH_STATUS_BUDGET;
+                    let search_limit: |declarations|::BudgetLimitInfo = match search_exhausted {
+                        true -> searched.budget_limit,
+                        false -> |declarations|::no_budget_limit()
+                    };
+                    // The search prunes expanding rules `x -> f(x)` (needed for peak
+                    // rewrites `a <- M -> b`), so fall through to ground completion
+                    // on `SEARCH_STATUS_NO_PROOF` as well as budget exhaustion whenever
+                    // rewrite rules exist.
+                    match citation_count == 0u64 {
                         true ->
                             LicensedAttemptOutcome {
                                 proved: false,
                                 result: searched,
                                 next_node_count: searched.next_node_count,
                                 next_remaining_steps: searched.remaining_steps,
-                                next_had_budget: false,
-                                next_exhausted_limit: |declarations|::no_budget_limit()
+                                next_had_budget: search_exhausted,
+                                next_exhausted_limit: search_limit
                             },
                         false -> {
                             let completed_result: |declarations|::EqualitySearchResult = complete_equality(
@@ -4281,16 +4309,26 @@ machine run_licensed_attempt_body(
                                 allowance,
                                 workspace
                             );
+                            let completion_exhausted: bool8 = completed_result.status == |declarations|::SEARCH_STATUS_BUDGET;
+                            let next_limit: |declarations|::BudgetLimitInfo = match search_exhausted {
+                                true -> search_limit,
+                                false ->
+                                    match completion_exhausted {
+                                        true -> completed_result.budget_limit,
+                                        false -> |declarations|::no_budget_limit()
+                                    }
+                            };
                             LicensedAttemptOutcome {
                                 proved: completed_result.status == |declarations|::SEARCH_STATUS_PROVED,
                                 result: completed_result,
                                 next_node_count: completed_result.next_node_count,
                                 next_remaining_steps: searched.remaining_steps,
-                                next_had_budget: true,
-                                next_exhausted_limit: searched.budget_limit
+                                next_had_budget: search_exhausted || completion_exhausted,
+                                next_exhausted_limit: next_limit
                             }
                         }
                     }
+                }
             }
         }
     };
@@ -4511,7 +4549,7 @@ public machine prove_equality_licensed_slice(
                 search_steps,
                 workspace
             );
-            match direct.status == |declarations|::SEARCH_STATUS_BUDGET {
+            match (direct.status == |declarations|::SEARCH_STATUS_BUDGET || direct.status == |declarations|::SEARCH_STATUS_NO_PROOF) && citation_count > 0u64 {
                 true -> {
                     let completed_result: |declarations|::EqualitySearchResult = complete_equality(
                         nodes,
@@ -4528,7 +4566,11 @@ public machine prove_equality_licensed_slice(
                     );
                     match completed_result.status == |declarations|::SEARCH_STATUS_PROVED {
                         true -> completed_result,
-                        false -> direct
+                        false ->
+                            match completed_result.status == |declarations|::SEARCH_STATUS_BUDGET && direct.status == |declarations|::SEARCH_STATUS_NO_PROOF {
+                                true -> completed_result,
+                                false -> direct
+                            }
                     }
                 },
                 false -> direct

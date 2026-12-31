@@ -2527,3 +2527,182 @@ public machine test_occurs_after_growing_the_term_arena()
     assert_true(!|search|::occurs_proper_subterm(@nodes[..], nodes.length, 2u64, root, @mutable terms));
     release_term_scratch(move terms);
 }
+
+public machine test_licensed_equality_peak_rewrite_falls_through_to_completion()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    // Peak rewrite `e1 <- op(e1, e2) -> e2` (monoid identity uniqueness):
+    // both expanding directions `e1 -> op(e1, e2)` and `e2 -> op(e1, e2)` are
+    // pruned by `occurs_proper_subterm` during bidirectional search, so
+    // `search_equality` alone returns `SEARCH_STATUS_NO_PROOF` and
+    // `prove_equality_licensed_slice` must fall through to ground completion.
+    mutable nodes: [|abstraction|::TermNode; 64];
+    mutable workspace: |declarations|::EqualityScratch = create_equality_scratch(nodes.length);
+    nodes[0u64] = make_constant_node(10u64); // op
+    nodes[1u64] = make_constant_node(11u64); // e1
+    nodes[2u64] = make_constant_node(12u64); // e2
+    let peak_term: u64 = write_binary_apply(@mutable nodes[..], 3u64, 0u64, 1u64, 2u64); // op(e1, e2) at index 4
+    let rules: [|declarations|::EqualityRule; 2] = [
+        make_equality_rule(0u64, peak_term, 2u64, 1u64),
+        make_equality_rule(0u64, peak_term, 1u64, 2u64)
+    ];
+    mutable empty_licenses: [|declarations|::OperationLicense; 1];
+    mutable empty_distributions: [|rearrangement|::DistributionLaw; 1];
+    let unused_distribution: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 999u64, inner_op: 998u64, from_left: true, product_first: true }];
+    mutable scratch: LicensedEqualityScratch;
+
+    // 1. Direct `search_equality` alone returns NO_PROOF on the peak rewrite.
+    let direct_only: |declarations|::EqualitySearchResult = |search|::search_equality(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        2u64,
+        @empty_licenses[..],
+        0u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable workspace
+    );
+    assert_true(direct_only.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+
+    // 2. Positive (distribution_count == 0): licensed proof falls through to completion.
+    let proved_without_dist: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        2u64,
+        @empty_licenses[..],
+        0u64,
+        @empty_distributions[..],
+        0u64,
+        64u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(proved_without_dist.status == |declarations|::SEARCH_STATUS_PROVED);
+
+    // 3. Positive (distribution_count == 1): attempt loop falls through to completion.
+    let proved_with_dist: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        2u64,
+        @empty_licenses[..],
+        0u64,
+        @unused_distribution[..],
+        1u64,
+        64u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(proved_with_dist.status == |declarations|::SEARCH_STATUS_PROVED);
+
+    // 4. Negative twin: missing the second identity rule still returns NO_PROOF (not BUDGET).
+    let unproved_without_dist: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        1u64,
+        @empty_licenses[..],
+        0u64,
+        @empty_distributions[..],
+        0u64,
+        64u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(unproved_without_dist.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+
+    let unproved_with_dist: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        1u64,
+        @empty_licenses[..],
+        0u64,
+        @unused_distribution[..],
+        1u64,
+        64u64,
+        |declarations|::DEFAULT_EQUALITY_SEARCH_STEPS,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(unproved_with_dist.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+
+    // 5. Negative twin: zero rules returns NO_PROOF without entering completion,
+    // and exhausted step budget with rewrite rules preserves SEARCH_STATUS_BUDGET.
+    let empty_rules_result: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        0u64,
+        @empty_licenses[..],
+        0u64,
+        @unused_distribution[..],
+        1u64,
+        64u64,
+        0u64,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(empty_rules_result.status == |declarations|::SEARCH_STATUS_NO_PROOF);
+
+    let budget_with_rules: |declarations|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        5u64,
+        0u64,
+        1u64,
+        2u64,
+        @rules[..],
+        2u64,
+        @empty_licenses[..],
+        0u64,
+        @unused_distribution[..],
+        1u64,
+        64u64,
+        0u64,
+        @mutable scratch.offsets[..],
+        @mutable scratch.entries[..],
+        @mutable scratch.one_way_scratch[..],
+        @mutable scratch.directions_scratch[..],
+        @mutable workspace
+    );
+    assert_true(budget_with_rules.status == |declarations|::SEARCH_STATUS_BUDGET);
+    release_equality_scratch(move workspace);
+}

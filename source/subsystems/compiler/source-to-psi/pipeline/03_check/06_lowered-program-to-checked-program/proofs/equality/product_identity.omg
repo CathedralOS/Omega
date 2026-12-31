@@ -328,15 +328,8 @@ machine prove_product_field_step(
                         next_proof_steps: proof_steps_total
                     },
                 true -> {
-                    let field: |declarations|::ProductFieldSpec = fields[field_start + field_offset];
-                    let left_field: |abstraction|::ArenaWriteResult = |declarations|::project_tuple_component(
-                        nodes,
-                        node_count,
-                        frame.left_term,
-                        frame.field_offset,
-                        record.field_count
-                    );
-                    match left_field.ok {
+                    let field_index: u64 = field_start +| field_offset;
+                    match field_index < fields.length {
                         false ->
                             ProductStackStepOutcome {
                                 done: true,
@@ -346,84 +339,104 @@ machine prove_product_field_step(
                                 next_proof_steps: proof_steps_total
                             },
                         true -> {
-                            let right_field: |abstraction|::ArenaWriteResult = |declarations|::project_tuple_component(
+                            let field: |declarations|::ProductFieldSpec = fields[field_index];
+                            let left_field: |abstraction|::ArenaWriteResult = |declarations|::project_tuple_component(
                                 nodes,
-                                left_field.next_len,
-                                frame.right_term,
+                                node_count,
+                                frame.left_term,
                                 frame.field_offset,
                                 record.field_count
                             );
-                            match right_field.ok {
+                            match left_field.ok {
                                 false ->
                                     ProductStackStepOutcome {
                                         done: true,
-                                        result: no_proof_identity_result(search_steps, proof_steps_total, left_field.next_len, 0u64),
+                                        result: no_proof_identity_result(search_steps, proof_steps_total, node_count, 0u64),
                                         next_node_count: 0u64,
                                         next_stack_count: 0u64,
                                         next_proof_steps: proof_steps_total
                                     },
                                 true -> {
-                                    let direct: |declarations|::EqualitySearchResult = |search|::search_equality(
+                                    let right_field: |abstraction|::ArenaWriteResult = |declarations|::project_tuple_component(
                                         nodes,
-                                        right_field.next_len,
-                                        0u64,
-                                        left_field.handle,
-                                        right_field.handle,
-                                        citations,
-                                        citation_count,
-                                        licenses,
-                                        license_count,
-                                        search_steps,
-                                        workspace
+                                        left_field.next_len,
+                                        frame.right_term,
+                                        frame.field_offset,
+                                        record.field_count
                                     );
-                                    match {
-                                        direct.status == |declarations|::SEARCH_STATUS_PROVED -> {
-                                            let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
-                                            let next_proof_steps: u64 = match proof_steps_total < (|declarations|::NO_INDEX / 4u64) {
-                                                true -> proof_steps_total + 1u64,
-                                                false -> proof_steps_total
-                                            };
-                                            ProductStackStepOutcome {
-                                                done: false,
-                                                result: no_proof_identity_result(search_steps, proof_steps_total, 0u64, 0u64),
-                                                next_node_count: direct.next_node_count,
-                                                next_stack_count: next_stack_count,
-                                                next_proof_steps: next_proof_steps
-                                            }
-                                        },
-                                        direct.status == |declarations|::SEARCH_STATUS_BUDGET || direct.status == |declarations|::SEARCH_STATUS_KERNEL_ERROR ->
+                                    match right_field.ok {
+                                        false ->
                                             ProductStackStepOutcome {
                                                 done: true,
-                                                result: search_error_identity_result(direct, proof_steps_total),
+                                                result: no_proof_identity_result(search_steps, proof_steps_total, left_field.next_len, 0u64),
                                                 next_node_count: 0u64,
                                                 next_stack_count: 0u64,
                                                 next_proof_steps: proof_steps_total
                                             },
-                                        _ ->
-                                            prove_product_field_fallback(
+                                        true -> {
+                                            let direct: |declarations|::EqualitySearchResult = |search|::search_equality(
                                                 nodes,
-                                                direct.next_node_count,
-                                                boolean_carrier,
-                                                citations,
-                                                citation_count,
-                                                records,
-                                                record_count,
-                                                sums,
-                                                sum_count,
-                                                sum_cases,
-                                                total_sum_case_count,
-                                                stack,
-                                                stack_count,
-                                                top_index,
-                                                field,
+                                                right_field.next_len,
+                                                0u64,
                                                 left_field.handle,
                                                 right_field.handle,
-                                                direct.remaining_steps,
-                                                unproved_field_path_out,
+                                                citations,
+                                                citation_count,
+                                                licenses,
+                                                license_count,
                                                 search_steps,
-                                                proof_steps_total,
                                                 workspace
-                                            )
+                                            );
+                                            match {
+                                                direct.status == |declarations|::SEARCH_STATUS_PROVED -> {
+                                                    let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
+                                                    let next_proof_steps: u64 = match proof_steps_total < (|declarations|::NO_INDEX / 4u64) {
+                                                        true -> proof_steps_total + 1u64,
+                                                        false -> proof_steps_total
+                                                    };
+                                                    ProductStackStepOutcome {
+                                                        done: false,
+                                                        result: no_proof_identity_result(search_steps, proof_steps_total, 0u64, 0u64),
+                                                        next_node_count: direct.next_node_count,
+                                                        next_stack_count: next_stack_count,
+                                                        next_proof_steps: next_proof_steps
+                                                    }
+                                                },
+                                                direct.status == |declarations|::SEARCH_STATUS_BUDGET || direct.status == |declarations|::SEARCH_STATUS_KERNEL_ERROR ->
+                                                    ProductStackStepOutcome {
+                                                        done: true,
+                                                        result: search_error_identity_result(direct, proof_steps_total),
+                                                        next_node_count: 0u64,
+                                                        next_stack_count: 0u64,
+                                                        next_proof_steps: proof_steps_total
+                                                    },
+                                                _ ->
+                                                    prove_product_field_fallback(
+                                                        nodes,
+                                                        direct.next_node_count,
+                                                        boolean_carrier,
+                                                        citations,
+                                                        citation_count,
+                                                        records,
+                                                        record_count,
+                                                        sums,
+                                                        sum_count,
+                                                        sum_cases,
+                                                        total_sum_case_count,
+                                                        stack,
+                                                        stack_count,
+                                                        top_index,
+                                                        field,
+                                                        left_field.handle,
+                                                        right_field.handle,
+                                                        direct.remaining_steps,
+                                                        unproved_field_path_out,
+                                                        search_steps,
+                                                        proof_steps_total,
+                                                        workspace
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
