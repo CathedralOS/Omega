@@ -1,4 +1,4 @@
-﻿// Inline assembly contract verification bridge (`discharge/assembly_checks.omg`).
+// Inline assembly contract verification bridge (`discharge/assembly_checks.omg`).
 //
 // Adapts `stage06_assembly::verify` (`discharge/assembly/`) onto the unified
 // Stage 06 symbolic coordinator with ZERO dependency on legacy
@@ -63,7 +63,10 @@ public machine assembly_check_scratch_create(
                 },
                 |buffer|::CreateOutcome::<u32>::Ok { buffer as known_taken } ->
                     AssemblyCheckScratchCreateOutcome::Ok {
-                        scratch: AssemblyCheckScratch { assembly_exit: move assembly_exit, known_taken: move known_taken }
+                        scratch: AssemblyCheckScratch {
+                            assembly_exit: move assembly_exit,
+                            known_taken: move known_taken
+                        }
                     }
             }
     };
@@ -87,6 +90,47 @@ public machine assembly_check_scratch_clear(
 {
     |buffer|::clear::<|scalar|::Value>(@mutable scratch.assembly_exit);
     |buffer|::clear::<u32>(@mutable scratch.known_taken);
+}
+
+public machine assembly_exit_param_value(
+    scratch: @AssemblyCheckScratch,
+    param_one_based: u32
+) -> |scalar|::Value
+    reaches none
+{
+    let slot: u64 = |places|::local_slot(param_one_based);
+    let exit_slice: @[|scalar|::Value] = |buffer|::as_slice::<|scalar|::Value>(@scratch.assembly_exit);
+    transition param_one_based != 0u32 && slot < exit_slice.length {
+        true -> exit_slice[slot],
+        false -> |scalar|::Value { .. }
+    }
+}
+
+public machine assembly_exit_param_referent_type(
+    program: @|ir|::LoweredProgram,
+    routine: |ir|::LoweredMachine,
+    param_one_based: u32
+) -> u32
+    reaches none
+{
+    let position: u64 = (routine.param_start as u64) +| (param_one_based as u64);
+    let outcome: u32 = match param_one_based == 0u32 || param_one_based > routine.param_count || position == 0u64 || position > program.locals.length
+            || position >(program.local_count as u64) {
+        true -> 0u32,
+        false -> {
+            let formal: |ir|::LoweredLocal = |ir|::locals_at(program, position - 1u64);
+            let carrier: u32 = formal.type_id;
+            let kind: u8 = |types|::type_kind(@program.types.pool, carrier);
+            let access: u32 = |types|::type_data_b(@program.types.pool, carrier);
+            let referent: u32 = |types|::type_data_a(@program.types.pool, carrier);
+            match formal.is_param && kind == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_MUTABLE || access == |types|::REF_ACCESS_WRITE_ONLY)
+                    && |places|::scalar_type(referent) {
+                true -> referent,
+                false -> 0u32
+            }
+        }
+    };
+    outcome
 }
 
 machine assume_bits(
@@ -114,11 +158,11 @@ machine assume_bits(
     result
 }
 
-
 machine tighten_scalar_from_prop(
     arena: @|sa|::SymbolicPropArena,
     prop_id: u32,
     param_val_id: u32,
+    param_place_id: u32,
     carrier: u32,
     cur: |scalar|::Value
 ) -> |scalar|::Value
@@ -129,10 +173,9 @@ machine tighten_scalar_from_prop(
         true -> cur,
         false ->
             match {
-                lk.node.kind == |sa|::PROP_NODE_CONJUNCTION ->
-                    walk_conj_l1(arena, lk.node, param_val_id, carrier, cur, 0u32),
+                lk.node.kind == |sa|::PROP_NODE_CONJUNCTION -> walk_conj_l1(arena, lk.node, param_val_id, param_place_id, carrier, cur, 0u32),
                 lk.node.kind == |sa|::PROP_NODE_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_THAN ->
-                    tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, carrier, cur),
+                    tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
                 _ -> cur
             }
     };
@@ -142,6 +185,7 @@ machine tighten_scalar_from_prop(
         arena: @|sa|::SymbolicPropArena,
         prop_id: u32,
         param_val_id: u32,
+        param_place_id: u32,
         carrier: u32,
         cur: |scalar|::Value
     ) -> |scalar|::Value
@@ -149,7 +193,7 @@ machine tighten_scalar_from_prop(
     {
         let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
         let res: |scalar|::Value = match lk.found && (lk.node.kind == |sa|::PROP_NODE_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || lk.node.kind == |sa|::PROP_NODE_LESS_THAN) {
-            true -> tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, carrier, cur),
+            true -> tighten_from_rel(arena, lk.node.kind, lk.node.a, lk.node.b, param_val_id, param_place_id, carrier, cur),
             false -> cur
         };
         res
@@ -159,6 +203,7 @@ machine tighten_scalar_from_prop(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
         param_val_id: u32,
+        param_place_id: u32,
         carrier: u32,
         cur: |scalar|::Value,
         cursor: u32
@@ -172,10 +217,10 @@ machine tighten_scalar_from_prop(
             false -> {
                 let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
                 let next_v: |scalar|::Value = match m.found {
-                    true -> tighten_leaf_prop(arena, m.handle, param_val_id, carrier, cur),
+                    true -> tighten_leaf_prop(arena, m.handle, param_val_id, param_place_id, carrier, cur),
                     false -> cur
                 };
-                walk_conj_l2(arena, node, param_val_id, carrier, next_v, cursor + 1u32)
+                walk_conj_l2(arena, node, param_val_id, param_place_id, carrier, next_v, cursor + 1u32)
             }
         };
         res
@@ -185,6 +230,7 @@ machine tighten_scalar_from_prop(
         arena: @|sa|::SymbolicPropArena,
         node: |sa|::PropositionNode,
         param_val_id: u32,
+        param_place_id: u32,
         carrier: u32,
         cur: |scalar|::Value,
         cursor: u32
@@ -203,15 +249,14 @@ machine tighten_scalar_from_prop(
                         let sub: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, m.handle);
                         match {
                             !sub.found -> cur,
-                            sub.node.kind == |sa|::PROP_NODE_CONJUNCTION ->
-                                walk_conj_l2(arena, sub.node, param_val_id, carrier, cur, 0u32),
+                            sub.node.kind == |sa|::PROP_NODE_CONJUNCTION -> walk_conj_l2(arena, sub.node, param_val_id, param_place_id, carrier, cur, 0u32),
                             sub.node.kind == |sa|::PROP_NODE_EQUAL || sub.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || sub.node.kind == |sa|::PROP_NODE_LESS_THAN ->
-                                tighten_from_rel(arena, sub.node.kind, sub.node.a, sub.node.b, param_val_id, carrier, cur),
+                                tighten_from_rel(arena, sub.node.kind, sub.node.a, sub.node.b, param_val_id, param_place_id, carrier, cur),
                             _ -> cur
                         }
                     }
                 };
-                walk_conj_l1(arena, node, param_val_id, carrier, next_v, cursor + 1u32)
+                walk_conj_l1(arena, node, param_val_id, param_place_id, carrier, next_v, cursor + 1u32)
             }
         };
         res
@@ -244,12 +289,41 @@ machine tighten_scalar_from_prop(
     machine is_param_term(
         arena: @|sa|::SymbolicPropArena,
         term_id: u32,
-        param_val_id: u32
+        param_val_id: u32,
+        param_place_id: u32
     ) -> bool8
         reaches none
     {
         let sk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
-        sk.found && sk.node.kind == |st|::SCALAR_KIND_VALUE && sk.node.a == param_val_id
+        sk.found && ((sk.node.kind == |st|::SCALAR_KIND_VALUE && sk.node.a == param_val_id) || (param_place_id != 0u32 && sk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ
+            && sk.node.a == param_place_id && sk.node.b == 0u32))
+    }
+
+    machine tighten_from_bitmask_eq(
+        arena: @|sa|::SymbolicPropArena,
+        masked_term: u32,
+        expected_term: u32,
+        param_val_id: u32,
+        param_place_id: u32,
+        cur: |scalar|::Value
+    ) -> |scalar|::Value
+        reaches none
+    {
+        let m_sk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, masked_term);
+        let res: |scalar|::Value = match m_sk.found && m_sk.node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND && is_unsigned_lit(arena, expected_term) {
+            false -> cur,
+            true -> {
+                let expected: u64 = read_unsigned_lit(arena, expected_term);
+                match {
+                    is_param_term(arena, m_sk.node.a, param_val_id, param_place_id) && is_unsigned_lit(arena, m_sk.node.b) ->
+                        |scalar|::with_bits(cur, read_unsigned_lit(arena, m_sk.node.b), expected),
+                    is_param_term(arena, m_sk.node.b, param_val_id, param_place_id) && is_unsigned_lit(arena, m_sk.node.a) ->
+                        |scalar|::with_bits(cur, read_unsigned_lit(arena, m_sk.node.a), expected),
+                    _ -> cur
+                }
+            }
+        };
+        res
     }
 
     machine apply_interval(
@@ -287,13 +361,14 @@ machine tighten_scalar_from_prop(
         lhs: u32,
         rhs: u32,
         param_val_id: u32,
+        param_place_id: u32,
         carrier: u32,
         cur: |scalar|::Value
     ) -> |scalar|::Value
         reaches none
     {
-        let l_param: bool8 = is_param_term(arena, lhs, param_val_id);
-        let r_param: bool8 = is_param_term(arena, rhs, param_val_id);
+        let l_param: bool8 = is_param_term(arena, lhs, param_val_id, param_place_id);
+        let r_param: bool8 = is_param_term(arena, rhs, param_val_id, param_place_id);
         let l_lit: bool8 = is_unsigned_lit(arena, lhs);
         let r_lit: bool8 = is_unsigned_lit(arena, rhs);
         let res: |scalar|::Value = match {
@@ -315,6 +390,10 @@ machine tighten_scalar_from_prop(
                     _ -> cur
                 }
             },
+            kind == |sa|::PROP_NODE_EQUAL -> {
+                let after_l: |scalar|::Value = tighten_from_bitmask_eq(arena, lhs, rhs, param_val_id, param_place_id, cur);
+                tighten_from_bitmask_eq(arena, rhs, lhs, param_val_id, param_place_id, after_l)
+            },
             _ -> cur
         };
         res
@@ -327,6 +406,7 @@ machine assume_symbolic_param_bounds(
     k_start: u64,
     k_len: u64,
     param_val_id: u32,
+    param_place_id: u32,
     carrier: u32,
     cur: |scalar|::Value,
     cursor: u64
@@ -340,10 +420,10 @@ machine assume_symbolic_param_bounds(
         false -> {
             let row: |lp_val|::KnowledgeRow = rows[k_start + cursor];
             let next_v: |scalar|::Value = match row.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY {
-                true -> tighten_scalar_from_prop(arena, row.proposition, param_val_id, carrier, cur),
+                true -> tighten_scalar_from_prop(arena, row.proposition, param_val_id, param_place_id, carrier, cur),
                 false -> cur
             };
-            assume_symbolic_param_bounds(arena, rows, k_start, k_len, param_val_id, carrier, next_v, cursor + 1u64)
+            assume_symbolic_param_bounds(arena, rows, k_start, k_len, param_val_id, param_place_id, carrier, next_v, cursor + 1u64)
         }
     };
     outcome
@@ -356,6 +436,7 @@ machine initial_param_value(
     owner: u64,
     local: u32,
     param_val_id: u32,
+    param_place_id: u32,
     carrier: u32
 ) -> |scalar|::Value
     reaches none
@@ -366,7 +447,7 @@ machine initial_param_value(
     let k_start: u64 = wave_span.knowledge_start as u64;
     let k_len: u64 = wave_span.knowledge_len as u64;
     let res: |scalar|::Value = match k_start <= k_rows.length && k_len <= k_rows.length - k_start && param_val_id != 0u32 {
-        true -> assume_symbolic_param_bounds(work_arena, k_rows, k_start, k_len, param_val_id, carrier, with_bits, 0u64),
+        true -> assume_symbolic_param_bounds(work_arena, k_rows, k_start, k_len, param_val_id, param_place_id, carrier, with_bits, 0u64),
         false -> with_bits
     };
     res
@@ -390,11 +471,11 @@ machine bind(
     let slot: u64 = |places|::local_slot(remaining);
     let ok: bool8 = match {
         remaining == 0u32 -> true,
-        remaining > routine.param_count || slot >= state.length || position == 0u64 || position > program.locals.length || position > (program.local_count as u64)
-            || position > 4294967295u64 -> false,
+        remaining > routine.param_count || slot >= state.length || position == 0u64 || position > program.locals.length || position >(program.local_count as u64) || position > 4294967295u64 ->
+            false,
         _ -> {
             let formal: |ir|::LoweredLocal = |ir|::locals_at(program, position - 1u64);
-            match input == 0u64 || input > program.insts.length || input > (program.inst_count as u64) || !formal.is_param {
+            match input == 0u64 || input > program.insts.length || input >(program.inst_count as u64) || !formal.is_param {
                 true -> false,
                 false -> {
                     let instruction: |ir|::LoweredInst = |ir|::insts_at(program, input - 1u64);
@@ -403,9 +484,10 @@ machine bind(
                     let referent: u32 = |types|::type_data_a(@program.types.pool, carrier);
                     let param_val_id: u32 = wave_span.value_start +| remaining;
                     mutable value: |scalar|::Value = match {
-                        |places|::scalar_type(carrier) -> initial_param_value(program, work_arena, wave_span, owner, position as u32, param_val_id, carrier),
+                        |places|::scalar_type(carrier) ->
+                            initial_param_value(program, work_arena, wave_span, owner, position as u32, param_val_id, 0u32, carrier),
                         kind == |types|::TY_KIND_REFERENCE && |places|::scalar_type(referent) && |types|::type_data_b(@program.types.pool, carrier) != |types|::REF_ACCESS_WRITE_ONLY ->
-                            initial_param_value(program, work_arena, wave_span, owner, position as u32, param_val_id, referent),
+                            initial_param_value(program, work_arena, wave_span, owner, position as u32, param_val_id, remaining, referent),
                         _ -> |scalar|::Value { .. }
                     };
                     match value.carrier != 0u32 {
@@ -439,14 +521,15 @@ machine edges(
     let index: u64 = (entry as u64) +| (remaining as u64);
     let matches: bool8 = match {
         remaining == 0u32 -> true,
-        graph > 4294967295u32 - remaining || index == 0u64 || index > program.blocks.length || index > (program.block_count as u64) -> false,
+        graph > 4294967295u32 - remaining || index == 0u64 || index > program.blocks.length || index >(program.block_count as u64) -> false,
         _ -> {
             let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index - 1u64);
             let valid: bool8 = match |plan|::read(@program.types.assembly, graph + remaining) {
                 |plan|::Row::Block { exit,.. } ->
                     match exit {
                         |plan|::Exit::Missing -> false,
-                        |plan|::Exit::Return -> block.terminator_kind == |ir|::TERM_RETURN && block.term_val_a == 0u32 && routine.return_type == |types|::TYPE_UNIT,
+                        |plan|::Exit::Return ->
+                            block.terminator_kind == |ir|::TERM_RETURN && block.term_val_a == 0u32 && routine.return_type == |types|::TYPE_UNIT,
                         |plan|::Exit::ReturnRegister { local,.. } -> {
                             let value: u64 = block.term_val_a as u64;
                             let slot: u64 = (routine.local_start as u64) +| (local as u64);
@@ -465,8 +548,7 @@ machine edges(
                                 true -> adjacent,
                                 false -> taken
                             };
-                            block.terminator_kind == |ir|::TERM_BRANCH && taken != 0u32 && adjacent != 0u32 && block.term_val_a != 0u32
-                                && (block.term_target_true as u64) == (entry as u64) +| (yes as u64)
+                            block.terminator_kind == |ir|::TERM_BRANCH && taken != 0u32 && adjacent != 0u32 && block.term_val_a != 0u32 && (block.term_target_true as u64) == (entry as u64) +| (yes as u64)
                                 && (block.term_target_false as u64) == (entry as u64) +| (no as u64)
                         }
                     },
@@ -551,10 +633,10 @@ machine publish_return_blocks(
                             let value_id: u32 = blk.term_val_a;
                             let failed: u8 = match {
                                 routine.return_type == |types|::TYPE_UNIT && value_id == 0u32 -> |checks|::CHECK_REFUSAL_NONE,
-                                routine.return_type != |types|::TYPE_U32 || target == |catalog|::ASM_TARGET_ANY || slot >= state.length || value_id == 0u32
-                                    || value_id > program.inst_count || (value_id as u64) > program.insts.length -> |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
-                                |ir|::insts_at(program, (value_id - 1u32) as u64).op != |ir|::OP_LOAD_LOCAL
-                                    || |ir|::insts_at(program, (value_id - 1u32) as u64).type_id != routine.return_type -> |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+                                routine.return_type != |types|::TYPE_U32 || target == |catalog|::ASM_TARGET_ANY || slot >= state.length || value_id == 0u32 || value_id > program.inst_count || (value_id as u64) > program.insts.length ->
+                                    |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+                                |ir|::insts_at(program, (value_id - 1u32) as u64).op != |ir|::OP_LOAD_LOCAL || |ir|::insts_at(program, (value_id - 1u32) as u64).type_id != routine.return_type ->
+                                    |checks|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
                                 state[slot].carrier != |types|::TYPE_U32 -> |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
                                 _ -> |checks|::CHECK_REFUSAL_NONE
                             };
@@ -642,14 +724,13 @@ public machine check_and_publish_assembly_machine(
         false -> {
             let position: u64 = routine.entry_block as u64;
             let failure: u8 = match |plan|::read(@program.types.assembly, graph) {
-                |plan|::Row::Graph { inputs, blocks as count,.. } if machine_id != 0u32 && position == (routine.block_start as u64) +| 1u64 && position > 0u64
-                    && position <= program.blocks.length && (routine.block_count as u64) == (count as u64) +| 1u64 && inputs == routine.param_count -> {
+                |plan|::Row::Graph { inputs, blocks as count,.. } if machine_id != 0u32 && position == (routine.block_start as u64) +| 1u64 && position > 0u64 && position <= program.blocks.length && (routine.block_count as u64) == (count as u64) +| 1u64 && inputs == routine.param_count -> {
                     let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, position - 1u64);
                     match {
-                        entry.inst_count < inputs || entry.terminator_kind != |ir|::TERM_JUMP || (entry.term_target_true as u64) != position +| 1u64
-                            || !edges(program, routine, graph, routine.entry_block, count) -> |checks|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
-                        !|buffer|::resize_zeroed_in_place::<|scalar|::Value>(@mutable scratch.assembly_exit, |assembly|::state_size(routine))
-                            || !|buffer|::resize_zeroed_in_place::<u32>(@mutable scratch.known_taken, (count as u64) +| 1u64) -> |checks|::CHECK_REFUSAL_CAPACITY,
+                        entry.inst_count < inputs || entry.terminator_kind != |ir|::TERM_JUMP || (entry.term_target_true as u64) != position +| 1u64 || !edges(program, routine, graph, routine.entry_block, count) ->
+                            |checks|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                        !|buffer|::resize_zeroed_in_place::<|scalar|::Value>(@mutable scratch.assembly_exit, |assembly|::state_size(routine)) || !|buffer|::resize_zeroed_in_place::<u32>(@mutable scratch.known_taken, (count as u64) +| 1u64) ->
+                            |checks|::CHECK_REFUSAL_CAPACITY,
                         _ -> {
                             let state: @mutable [|scalar|::Value] = |buffer|::as_mut_slice::<|scalar|::Value>(@mutable scratch.assembly_exit);
                             match bind(program, work_arena, wave_span, machine_slot, routine, entry.inst_start, state, inputs) {
@@ -698,4 +779,3 @@ public machine check_and_publish_assembly_machine(
     };
     outcome
 }
-
