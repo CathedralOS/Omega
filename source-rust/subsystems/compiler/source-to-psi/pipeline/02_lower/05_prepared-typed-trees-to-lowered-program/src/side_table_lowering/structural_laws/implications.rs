@@ -521,7 +521,12 @@ impl<'syntax> Reader<'_, 'syntax> {
                 FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
             });
         }
-        if let Some(intrinsic) = self.context.resolved.intrinsic(symbol.raw()) {
+        if let Some(intrinsic) = self.context.resolved.intrinsic(symbol.raw())
+            && matches!(
+                intrinsic,
+                IntrinsicDeclaration::Strict | IntrinsicDeclaration::TypeWitness
+            )
+        {
             let [argument] = arguments else {
                 return None;
             };
@@ -583,55 +588,56 @@ impl<'syntax> Reader<'_, 'syntax> {
         let symbol = context
             .resolved
             .type_symbol(context.dense_index, reference)?;
-        match context.resolved.intrinsic(symbol.raw()) {
-            Some(intrinsic) => {
-                let sort = self.sort(reference, intrinsic)?;
-                Some(self.signature.arena.insert(Term::Sort(sort)))
+        if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
+            && matches!(
+                intrinsic,
+                IntrinsicDeclaration::Strict | IntrinsicDeclaration::TypeWitness
+            )
+        {
+            let sort = self.sort(reference, intrinsic)?;
+            return Some(self.signature.arena.insert(Term::Sort(sort)));
+        }
+        match syntax.type_references.type_reference(reference) {
+            TypeReferenceNode::Named(identifier) => {
+                if identifier.as_str(syntax) == "bool" {
+                    return Some(self.signature.arena.insert(Term::Two));
+                }
+                self.named_type_or_variable(binders, symbol)
             }
-            None => match syntax.type_references.type_reference(reference) {
-                TypeReferenceNode::Named(identifier) => {
-                    if identifier.as_str(syntax) == "bool" {
-                        return Some(self.signature.arena.insert(Term::Two));
-                    }
-                    self.named_type_or_variable(binders, symbol)
+            TypeReferenceNode::Generic {
+                arguments,
+                lifetime_arguments,
+                ..
+            } if lifetime_arguments.is_empty() => {
+                let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+                if self
+                    .definitions
+                    .binary_search_by_key(&symbol, |row| row.0)
+                    .is_ok()
+                {
+                    return self.instantiate_type_references(binders, symbol, arg_handles);
                 }
-                TypeReferenceNode::Generic {
-                    arguments,
-                    lifetime_arguments,
-                    ..
-                } if lifetime_arguments.is_empty() => {
-                    let arg_handles = syntax.type_references.type_reference_handles(*arguments);
-                    if self
-                        .definitions
-                        .binary_search_by_key(&symbol, |row| row.0)
-                        .is_ok()
-                    {
-                        return self.instantiate_type_references(binders, symbol, arg_handles);
-                    }
-                    let mut lowered_args = Vec::with_capacity(arg_handles.len());
-                    for &arg_ref in arg_handles {
-                        lowered_args.push(self.reference_ty(binders, arg_ref)?);
-                    }
-                    self.named_data_type(binders, symbol, &lowered_args)
+                let mut lowered_args = Vec::with_capacity(arg_handles.len());
+                for &arg_ref in arg_handles {
+                    lowered_args.push(self.reference_ty(binders, arg_ref)?);
                 }
-                TypeReferenceNode::StaticSelection(selection) => {
-                    if let Some(application) = &selection.application {
-                        if !application.lifetime_arguments.is_empty()
-                            || application.member.is_valid()
-                        {
-                            return None;
-                        }
-                        return self.apply_static_type(
-                            binders,
-                            &selection.path,
-                            symbol,
-                            &application.arguments,
-                        );
+                self.named_data_type(binders, symbol, &lowered_args)
+            }
+            TypeReferenceNode::StaticSelection(selection) => {
+                if let Some(application) = &selection.application {
+                    if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                        return None;
                     }
-                    self.named_type_or_variable(binders, symbol)
+                    return self.apply_static_type(
+                        binders,
+                        &selection.path,
+                        symbol,
+                        &application.arguments,
+                    );
                 }
-                _ => None,
-            },
+                self.named_type_or_variable(binders, symbol)
+            }
+            _ => None,
         }
     }
 

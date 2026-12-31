@@ -729,3 +729,48 @@ public let classify<Carrier: |proof|::Type<0>>(
         "{report}"
     );
 }
+
+#[test]
+fn core_math_nat_dependent_induction_checks_and_refuses_mismatches() {
+    const SOURCE_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public let nat_induction<Carrier: |proof|::Type<0>>(
+    bound_at: |nat|::Nat -> Carrier,
+    Property: |nat|::Nat -> Carrier -> |proof|::Strict<0>,
+    base_case: Property(|nat|::Nat::Zero, bound_at(|nat|::Nat::Zero)),
+    step_case:
+        (prev: |nat|::Nat) ->
+        Property(prev, bound_at(prev)) ->
+        Property(|nat|::Nat::Succ { prev: prev }, bound_at(|nat|::Nat::Succ { prev: prev })),
+    steps: |nat|::Nat
+): Property(steps, bound_at(steps)) =
+    match steps {
+        |nat|::Nat::Zero -> base_case,
+        |nat|::Nat::Succ { prev } ->
+            step_case(
+                prev,
+                nat_induction::<Carrier>(bound_at, Property, base_case, step_case, prev)
+            )
+    };
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE_PASS, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative twin: pass `|nat|::Nat::Zero` instead of `prev` to `step_case`.
+    let source_fail = SOURCE_PASS.replacen(
+        "step_case(\n                prev,",
+        "step_case(\n                |nat|::Nat::Zero,",
+        1,
+    );
+    let (output, report) = invoke(&source_fail, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical declaration `nat_induction` is not well formed")
+            && report.contains("ArgumentTypeMismatch"),
+        "{report}"
+    );
+}

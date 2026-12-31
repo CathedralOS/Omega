@@ -2437,3 +2437,132 @@ public machine test_lower_catalog_projections_round_trip_and_twins()
     };
     assert_true(ok);
 }
+
+public machine test_math_definition_registered_plain_data_domain_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> false,
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_init);
+                    false
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } ->
+                    match |lowered_program|::lowered_program_create() {
+                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                            |trees|::syntax_tree_tables_release(move tables_init);
+                            false
+                        },
+                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move resolved_init;
+                            mutable program: |lowered_program|::LoweredProgram = move program_init;
+                            |resolved_side|::init_side_table(@mutable resolved);
+                            |lowered_program|::init_lowered_program(@mutable program);
+                            tables.text.count = 1u64;
+                            tables.text.sources[0u64].generation = 1u32;
+                            let ok_result: bool8 = run_registered_plain_data_domain_twins(@mutable tables, @mutable resolved, @mutable program);
+                            |lowered_program|::lowered_program_release(move program);
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            ok_result
+                        }
+                    }
+            }
+    };
+    assert_true(ok);
+
+    machine run_registered_plain_data_domain_twins(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @mutable |resolved_side|::ResolvedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let nat_sym: u32 = 810u32;
+        let sort_sym: u32 = 811u32;
+        let def_nat_sym: u32 = 812u32;
+        let def_sort_sym: u32 = 813u32;
+        let nat_data: |syntax_decl|::DataDefinition = |syntax_decl|::DataDefinition { .. };
+        let r_nat: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_data_declaration(
+            @$tables,
+            @$resolved,
+            nat_data,
+            nat_sym,
+            0u32,
+            @mutable program.symbolic_catalog
+        );
+        let type_ok: bool8 = |resolved_side|::ensure_type_sym_len(resolved, 2u64);
+        let outcome: bool8 = match r_nat.ok && type_ok {
+            false -> false,
+            true -> {
+                |resolved_side|::type_syms_set(resolved, 0u64, nat_sym);
+                |resolved_side|::type_syms_set(resolved, 1u64, sort_sym);
+                let nat_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(
+                    @program.symbolic_catalog.math_signature,
+                    nat_sym
+                );
+                let nat_def: |syntax_math|::Definition = |syntax_math|::Definition {
+                    result: make_expr_handle(1u32),
+                    body: |syntax_math|::Body::Assumption,
+                    ..
+                };
+                let sort_def: |syntax_math|::Definition = |syntax_math|::Definition {
+                    result: make_expr_handle(2u32),
+                    body: |syntax_math|::Body::Assumption,
+                    ..
+                };
+                let r_def_nat: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_definition(
+                    @$tables,
+                    @$resolved,
+                    nat_def,
+                    def_nat_sym,
+                    false,
+                    @mutable program.symbolic_catalog
+                );
+                let r_def_sort: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_definition(
+                    @$tables,
+                    @$resolved,
+                    sort_def,
+                    def_sort_sym,
+                    false,
+                    @mutable program.symbolic_catalog
+                );
+                let def_nat_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(
+                    @program.symbolic_catalog.math_signature,
+                    def_nat_sym
+                );
+                let def_sort_lookup: |sym_tables|::MathEntryLookup = |sym_tables|::math_signature_find_entry_by_symbol(
+                    @program.symbolic_catalog.math_signature,
+                    def_sort_sym
+                );
+                let decls: @[|sym_tables|::MathDeclarationRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MathDeclarationRow>(@program.symbolic_catalog.math_signature.declarations);
+                let terms: @[|sym_tables|::MathSigTermRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MathSigTermRow>(@program.symbolic_catalog.math_signature.term_nodes);
+                let nat_decl_idx: u64 = def_nat_lookup.entry_index as u64;
+                let sort_decl_idx: u64 = def_sort_lookup.entry_index as u64;
+                let checked: bool8 = match r_def_nat.ok && r_def_sort.ok && nat_lookup.found && def_nat_lookup.found && def_sort_lookup.found
+                        && nat_decl_idx < decls.length && sort_decl_idx < decls.length {
+                    false -> false,
+                    true -> {
+                        let nat_term_idx: u64 = decls[nat_decl_idx].term_handle as u64;
+                        let sort_term_idx: u64 = decls[sort_decl_idx].term_handle as u64;
+                        let terms_ok: bool8 = match nat_term_idx < terms.length && sort_term_idx < terms.length {
+                            false -> false,
+                            true ->
+                                terms[nat_term_idx].kind == |sym_tables|::MATH_SIG_TERM_CONST && terms[nat_term_idx].first == nat_lookup.entry_index
+                                    && terms[sort_term_idx].kind == |sym_tables|::MATH_SIG_TERM_SORT_TYPE
+                        };
+                        terms_ok
+                    }
+                };
+                checked
+            }
+        };
+        outcome
+    }
+}
