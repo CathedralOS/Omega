@@ -16,9 +16,11 @@
 //   acceptance so Stage 06 resident RSS stays flat across 279 waves.
 // - ZERO `MAX_*`/`CANONICAL_MAX_*`/`TIER_*`, ZERO fixed scratch arrays, ZERO `Unsafe`.
 
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {stage06_control_flow_check}/graph.omg as cf_graph;
@@ -2193,11 +2195,23 @@ machine scan_machine_op_bounds(
     terminates by block_count - slot
 {
     let outcome: OpSpanBounds = match slot == block_count {
-        true -> OpSpanBounds { ok: true, has_ops: has_ops, min_start: min_start, max_end: max_end, total_ops: total_ops },
+        true -> OpSpanBounds {
+                ok: true,
+                has_ops: has_ops,
+                min_start: min_start,
+                max_end: max_end,
+                total_ops: total_ops
+            },
         false -> {
             let global_block_idx: u64 = block_start +| slot;
             match global_block_idx >= blocks.length {
-                true -> OpSpanBounds { ok: false, has_ops: false, min_start: 0u64, max_end: 0u64, total_ops: 0u64 },
+                true -> OpSpanBounds {
+                        ok: false,
+                        has_ops: false,
+                        min_start: 0u64,
+                        max_end: 0u64,
+                        total_ops: 0u64
+                    },
                 false -> {
                     let blk: |lp_ir|::LoweredBlock = blocks[global_block_idx];
                     let cnt: u64 = blk.inst_count as u64;
@@ -2258,7 +2272,11 @@ machine populate_graph_dom_ops(
                         true -> PopulateOpsResult { ok: false, op_base: 0u64, total_ops: 0u64 },
                         false -> {
                             let placed_ok: bool8 = walk_blocks(graph, blocks, insts, block_start, block_count, bounds.min_start, 0u64);
-                            PopulateOpsResult { ok: placed_ok, op_base: bounds.min_start, total_ops: bounds.total_ops }
+                            PopulateOpsResult {
+                                ok: placed_ok,
+                                op_base: bounds.min_start,
+                                total_ops: bounds.total_ops
+                            }
                         }
                     }
                 }
@@ -2284,8 +2302,7 @@ machine populate_graph_dom_ops(
             false -> {
                 let global_inst_idx: u64 = inst_start +| pos;
                 let op_pos_u32: u32 = u64_to_u32_clamped(pos +| 1u64);
-                let set_ok: bool8 = global_inst_idx >= op_base
-                    && |kis|::symbolic_graph_dom_set_op(graph, global_inst_idx - op_base, block_slot, op_pos_u32);
+                let set_ok: bool8 = global_inst_idx >= op_base && |kis|::symbolic_graph_dom_set_op(graph, global_inst_idx - op_base, block_slot, op_pos_u32);
                 match !set_ok {
                     true -> false,
                     false -> {
@@ -2498,10 +2515,17 @@ machine load_dom_row_index_from_wave_span(
 }
 
 // Collects distinct join target blocks that carry `OBL_ARRIVAL_INVARIANT` obligations
-// into `scratch.invariant_blocks` (global 1-based for `minted`) and populates `scratch.join_plan`
-// (local 1-based `block_id`s matching `dom_row_index` and `idom_u32`).
+// into `scratch.invariant_blocks` (global 1-based for `minted`), enrolls non-loop
+// multi-predecessor merge blocks (in RPO order, without polluting `invariant_blocks`),
+// and wires real `OP_BLOCK_PARAM` arrival `ParamSubstitutionRow`s into `scratch.join_plan`.
 machine populate_join_plan_from_wave(
     graph: @|kis|::SymbolicGraphDom,
+    blocks: @[|lp_ir|::LoweredBlock],
+    insts: @[|lp_ir|::LoweredInst],
+    rpo_order: @[u64],
+    ordered_count: u64,
+    pred_offsets: @[u64],
+    entry_slot: u64,
     tables: @|sym_tables|::WaveCheckTables,
     wave_span: |sym_tables|::MachineWaveSpan,
     block_start: u64,
@@ -2521,43 +2545,247 @@ machine populate_join_plan_from_wave(
     let val_start: u64 = wave_span.value_start as u64;
     let val_len: u64 = wave_span.value_len as u64;
     let outcome: bool8 = match obl_start > obl_rows.length || obl_len > obl_rows.length - obl_start || edge_start > edge_rows.length || edge_len > edge_rows.length - edge_start
-            || val_start > val_rows.length || val_len > val_rows.length - val_start {
+            || val_start > val_rows.length || val_len > val_rows.length - val_start || ordered_count > rpo_order.length {
         true -> false,
         false ->
             match |dynamic_buffer|::allocate::<u32>(0u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_init } -> {
-                    mutable allowed_buf: |dynamic_buffer|::DynamicBuffer<u32> = move vals_init;
-                    let ok: bool8 = scan_arrivals(
-                        graph,
-                        val_rows,
-                        val_start,
-                        val_len,
-                        obl_rows,
-                        edge_rows,
-                        obl_start,
-                        obl_len,
-                        edge_start,
-                        edge_len,
-                        block_start,
-                        block_count,
-                        0u64,
-                        @mutable allowed_buf,
-                        invariant_blocks_out,
-                        plan
-                    );
-                    |dynamic_buffer|::release::<u32>(move allowed_buf);
-                    ok
-                }
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as vals_init } ->
+                    match |dynamic_buffer|::allocate::<|joins|::ParamSubstitutionRow>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move vals_init);
+                            false
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as subst_init } ->
+                            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<|joins|::ParamSubstitutionRow>(move subst_init);
+                                    |dynamic_buffer|::release::<u32>(move vals_init);
+                                    false
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as enrolled_init } -> {
+                                    mutable allowed_buf: |dynamic_buffer|::DynamicBuffer<u32> = move vals_init;
+                                    mutable subst_buf: |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow> = move subst_init;
+                                    mutable enrolled_buf: |dynamic_buffer|::DynamicBuffer<u32> = move enrolled_init;
+                                    let pass1_ok: bool8 = scan_arrivals(
+                                        graph,
+                                        blocks,
+                                        insts,
+                                        @tables.body_props,
+                                        val_rows,
+                                        val_start,
+                                        val_len,
+                                        obl_rows,
+                                        edge_rows,
+                                        obl_start,
+                                        obl_len,
+                                        edge_start,
+                                        edge_len,
+                                        block_start,
+                                        block_count,
+                                        0u64,
+                                        @mutable allowed_buf,
+                                        @mutable subst_buf,
+                                        @mutable enrolled_buf,
+                                        invariant_blocks_out,
+                                        plan
+                                    );
+                                    let pass2_ok: bool8 = pass1_ok && scan_non_loop_merges(
+                                        graph,
+                                        blocks,
+                                        insts,
+                                        rpo_order,
+                                        ordered_count,
+                                        pred_offsets,
+                                        entry_slot,
+                                        @tables.body_props,
+                                        val_rows,
+                                        val_start,
+                                        val_len,
+                                        edge_rows,
+                                        edge_start,
+                                        edge_len,
+                                        block_start,
+                                        block_count,
+                                        0u64,
+                                        @mutable allowed_buf,
+                                        @mutable subst_buf,
+                                        @mutable enrolled_buf,
+                                        plan
+                                    );
+                                    |dynamic_buffer|::release::<u32>(move enrolled_buf);
+                                    |dynamic_buffer|::release::<|joins|::ParamSubstitutionRow>(move subst_buf);
+                                    |dynamic_buffer|::release::<u32>(move allowed_buf);
+                                    pass2_ok
+                                }
+                            }
+                    }
             }
     };
     outcome
 
-    machine fill_allowed_values_for_join(
-        graph: @|kis|::SymbolicGraphDom,
+    machine find_val_id_for_inst(
         val_rows: @[|lp_val|::ValueRow],
         val_start: u64,
         val_len: u64,
+        insts: @[|lp_ir|::LoweredInst],
+        inst_id: u64,
+        cursor: u64
+    ) -> u32
+        requires val_start <= val_rows.length && val_len <= val_rows.length - val_start && cursor <= val_len
+        reaches none
+        terminates by val_len - cursor
+    {
+        let outcome: u32 = match cursor >= val_len || inst_id == 0u64 {
+            true -> 0u32,
+            false -> {
+                let row: |lp_val|::ValueRow = val_rows[val_start + cursor];
+                let hit_op: bool8 = row.origin.kind == |lp_val|::ORIGIN_OPERATION && row.origin.primary_id == inst_id;
+                let hit_param: bool8 = !hit_op && row.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && (inst_id - 1u64) < insts.length && insts[inst_id - 1u64].op == |lp_ir|::OP_PARAM
+                    && row.origin.primary_id == (insts[inst_id - 1u64].arg_a as u64);
+                match hit_op || hit_param {
+                    true -> u64_to_u32_clamped(val_start + cursor +| 1u64),
+                    false -> find_val_id_for_inst(val_rows, val_start, val_len, insts, inst_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_block_param_val_id(
+        val_rows: @[|lp_val|::ValueRow],
+        val_start: u64,
+        val_len: u64,
+        global_target_block: u64,
+        param_inst_id: u64,
+        cursor: u64
+    ) -> u32
+        requires val_start <= val_rows.length && val_len <= val_rows.length - val_start && cursor <= val_len
+        reaches none
+        terminates by val_len - cursor
+    {
+        let outcome: u32 = match cursor >= val_len {
+            true -> 0u32,
+            false -> {
+                let row: |lp_val|::ValueRow = val_rows[val_start + cursor];
+                let hit: bool8 = (row.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER && row.origin.primary_id == global_target_block && row.origin.secondary_id == 0u64)
+                    || (row.origin.kind == |lp_val|::ORIGIN_OPERATION && row.origin.primary_id == param_inst_id);
+                match hit {
+                    true -> u64_to_u32_clamped(val_start + cursor +| 1u64),
+                    false -> find_block_param_val_id(val_rows, val_start, val_len, global_target_block, param_inst_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine find_first_block_param_inst(
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        inst_count: u64,
+        offset: u64
+    ) -> u64
+        requires inst_start <= insts.length && inst_count <= insts.length - inst_start && offset <= inst_count
+        reaches none
+        terminates by inst_count - offset
+    {
+        let outcome: u64 = match offset >= inst_count {
+            true -> 0u64,
+            false ->
+                match insts[inst_start + offset].op == |lp_ir|::OP_BLOCK_PARAM {
+                    true -> inst_start + offset +| 1u64,
+                    false -> find_first_block_param_inst(insts, inst_start, inst_count, offset + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine find_scalar_term_for_value(
+        arena: @|sa|::SymbolicPropArena,
+        value_id: u32,
+        cursor: u64,
+        total: u64
+    ) -> u32
+        requires cursor <= total
+        reaches none
+        terminates by total - cursor
+    {
+        let outcome: u32 = match cursor >= total || value_id == 0u32 {
+            true -> |sa|::SYMBOLIC_NONE,
+            false -> {
+                let term_id: u32 = u64_to_u32_clamped(cursor +| 1u64);
+                let sl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                match sl.found && sl.node.kind == |st|::SCALAR_KIND_VALUE && sl.node.a == value_id {
+                    true -> term_id,
+                    false -> find_scalar_term_for_value(arena, value_id, cursor + 1u64, total)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine build_edge_param_substs(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        arena: @|sa|::SymbolicPropArena,
+        val_rows: @[|lp_val|::ValueRow],
+        val_start: u64,
+        val_len: u64,
+        edge_row: |lp_edges|::EdgeRow,
+        out_substs: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>
+    ) -> bool8
+        requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<|joins|::ParamSubstitutionRow>(out_substs);
+        let src_blk_id: u64 = edge_row.source_block as u64;
+        let dst_blk_id: u64 = edge_row.destination.block_id;
+        let valid_blks: bool8 = edge_row.destination.kind == |lp_edges|::DEST_BLOCK && edge_row.source_site != 0u32 && src_blk_id > 0u64 && (src_blk_id - 1u64) < blocks.length
+            && dst_blk_id > 0u64 && (dst_blk_id - 1u64) < blocks.length;
+        let outcome: bool8 = match !valid_blks {
+            true -> true,
+            false -> {
+                let src_blk: |lp_ir|::LoweredBlock = blocks[src_blk_id - 1u64];
+                let dst_blk: |lp_ir|::LoweredBlock = blocks[dst_blk_id - 1u64];
+                let dst_start: u64 = dst_blk.inst_start as u64;
+                let dst_count: u64 = dst_blk.inst_count as u64;
+                match src_blk.terminator_kind != |lp_ir|::TERM_JUMP || dst_start > insts.length || dst_count > insts.length - dst_start {
+                    true -> true,
+                    false -> {
+                        let param_inst_id: u64 = find_first_block_param_inst(insts, dst_start, dst_count, 0u64);
+                        match param_inst_id == 0u64 {
+                            true -> true,
+                            false -> {
+                                let formal_val_id: u32 = find_block_param_val_id(val_rows, val_start, val_len, dst_blk_id, param_inst_id, 0u64);
+                                let actual_val_id: u32 = find_val_id_for_inst(val_rows, val_start, val_len, insts, edge_row.source_site as u64, 0u64);
+                                let actual_term_id: u32 = find_scalar_term_for_value(arena, actual_val_id, 0u64, |sa|::symbolic_arena_scalar_len(arena));
+                                match formal_val_id == 0u32 || actual_term_id == |sa|::SYMBOLIC_NONE || formal_val_id == actual_val_id {
+                                    true -> true,
+                                    false ->
+                                        |dynamic_buffer|::push_in_place::<|joins|::ParamSubstitutionRow>(
+                                            out_substs,
+                                            |joins|::ParamSubstitutionRow {
+                                                formal_value_id: formal_val_id,
+                                                actual_term_id: actual_term_id
+                                            }
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine fill_allowed_values_for_join(
+        graph: @|kis|::SymbolicGraphDom,
+        insts: @[|lp_ir|::LoweredInst],
+        val_rows: @[|lp_val|::ValueRow],
+        val_start: u64,
+        val_len: u64,
+        block_start: u64,
         target_slot: u64,
         is_cyclic: bool8,
         cursor: u64,
@@ -2573,26 +2801,39 @@ machine populate_join_plan_from_wave(
                 let global_val_id: u32 = u64_to_u32_clamped(val_start + cursor +| 1u64);
                 let vrow: |lp_val|::ValueRow = val_rows[val_start + cursor];
                 let doms: @[|kis|::SymbolicDomInterval] = |dynamic_buffer|::as_slice::<|kis|::SymbolicDomInterval>(@graph.doms);
-                let include_val: bool8 = match !is_cyclic {
-                    true -> true,
-                    false ->
-                        match {
-                            vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER || vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_RESULT -> true,
-                            vrow.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER -> true,
-                            vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && target_slot < doms.length -> {
-                                let op_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(
-                                    graph,
-                                    |lp_obl|::ProgramPoint {
-                                        kind: |lp_obl|::PT_AFTER_OPERATION,
-                                        primary_id: vrow.origin.primary_id,
-                                        action_ordinal: 0u32
+                let global_target_block: u64 = block_start +| target_slot +| 1u64;
+                let include_val: bool8 = match {
+                    vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER || vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_RESULT -> true,
+                    vrow.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER ->
+                        match vrow.origin.primary_id == global_target_block || vrow.origin.primary_id == 0u64 {
+                            true -> true,
+                            false ->
+                                match target_slot < doms.length && vrow.origin.primary_id > block_start && (vrow.origin.primary_id - 1u64 - block_start) < doms.length {
+                                    false -> is_cyclic,
+                                    true -> {
+                                        let bp_slot: u64 = vrow.origin.primary_id - 1u64 - block_start;
+                                        let bp_dom: |kis|::SymbolicDomInterval = doms[bp_slot];
+                                        let t_dom: |kis|::SymbolicDomInterval = doms[target_slot];
+                                        |kis|::dom_interval_dominates(bp_dom.traversal_start, bp_dom.traversal_end, t_dom.traversal_start, t_dom.traversal_end)
                                     }
-                                );
-                                let t_dom: |kis|::SymbolicDomInterval = doms[target_slot];
-                                op_loc.found && |kis|::dom_interval_dominates(op_loc.dom_start, op_loc.dom_end, t_dom.traversal_start, t_dom.traversal_end)
-                            },
-                            _ -> false
-                        }
+                                }
+                        },
+                    vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && target_slot < doms.length -> {
+                        let op_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(
+                            graph,
+                            |lp_obl|::ProgramPoint {
+                                kind: |lp_obl|::PT_AFTER_OPERATION,
+                                primary_id: vrow.origin.primary_id,
+                                action_ordinal: 0u32
+                            }
+                        );
+                        let t_dom: |kis|::SymbolicDomInterval = doms[target_slot];
+                        let same_block: bool8 = op_loc.found && op_loc.dom_start == t_dom.traversal_start && op_loc.dom_end == t_dom.traversal_end;
+                        let is_block_param_op: bool8 = vrow.origin.primary_id > 0u64 && (vrow.origin.primary_id - 1u64) < insts.length && insts[vrow.origin.primary_id - 1u64].op == |lp_ir|::OP_BLOCK_PARAM;
+                        op_loc.found && |kis|::dom_interval_dominates(op_loc.dom_start, op_loc.dom_end, t_dom.traversal_start, t_dom.traversal_end)
+                            && (!same_block || is_block_param_op)
+                    },
+                    _ -> false
                 };
                 let pushed: bool8 = match include_val {
                     false -> true,
@@ -2600,7 +2841,8 @@ machine populate_join_plan_from_wave(
                 };
                 match !pushed {
                     true -> false,
-                    false -> fill_allowed_values_for_join(graph, val_rows, val_start, val_len, target_slot, is_cyclic, cursor + 1u64, out_vals)
+                    false ->
+                        fill_allowed_values_for_join(graph, insts, val_rows, val_start, val_len, block_start, target_slot, is_cyclic, cursor + 1u64, out_vals)
                 }
             }
         };
@@ -2629,6 +2871,9 @@ machine populate_join_plan_from_wave(
 
     machine scan_arrivals(
         graph: @|kis|::SymbolicGraphDom,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        arena: @|sa|::SymbolicPropArena,
         val_rows: @[|lp_val|::ValueRow],
         val_start: u64,
         val_len: u64,
@@ -2642,6 +2887,8 @@ machine populate_join_plan_from_wave(
         block_count: u64,
         cursor: u64,
         allowed_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        subst_buf: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>,
+        enrolled_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         invariant_blocks_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         plan: @mutable |joins|::JoinPlan
     ) -> bool8
@@ -2659,6 +2906,9 @@ machine populate_join_plan_from_wave(
                     true ->
                         scan_arrivals(
                             graph,
+                            blocks,
+                            insts,
+                            arena,
                             val_rows,
                             val_start,
                             val_len,
@@ -2672,6 +2922,8 @@ machine populate_join_plan_from_wave(
                             block_count,
                             cursor + 1u64,
                             allowed_buf,
+                            subst_buf,
+                            enrolled_buf,
                             invariant_blocks_out,
                             plan
                         ),
@@ -2691,7 +2943,7 @@ machine populate_join_plan_from_wave(
                                         let local_target_block: u32 = u64_to_u32_clamped(raw_dst - block_start);
                                         let local_source_block: u32 = u64_to_u32_clamped(raw_src - block_start);
                                         let block_added: bool8 = match contains_u32(
-                                                |dynamic_buffer|::as_slice::<u32>(invariant_blocks_out),
+                                                |dynamic_buffer|::as_slice::<u32>(@$invariant_blocks_out),
                                                 global_target_block,
                                                 0u64
                                             ) {
@@ -2708,40 +2960,56 @@ machine populate_join_plan_from_wave(
                                                 |dynamic_buffer|::clear::<u32>(allowed_buf);
                                                 let filled: bool8 = fill_allowed_values_for_join(
                                                     graph,
+                                                    insts,
                                                     val_rows,
                                                     val_start,
                                                     val_len,
+                                                    block_start,
                                                     target_slot,
                                                     is_cyclic_blk,
                                                     0u64,
                                                     allowed_buf
                                                 );
-                                                match filled && |dynamic_buffer|::push_in_place::<u32>(invariant_blocks_out, global_target_block) {
+                                                match filled && |dynamic_buffer|::push_in_place::<u32>(invariant_blocks_out, global_target_block)
+                                                        && |dynamic_buffer|::push_in_place::<u32>(enrolled_buf, global_target_block) {
                                                     false -> false,
-                                                    true -> |joins|::join_plan_add_block(
-                                                        plan,
-                                                        local_target_block,
-                                                        is_authored,
-                                                        authored_prop,
-                                                        |dynamic_buffer|::as_slice::<u32>(@$allowed_buf)
-                                                    )
+                                                    true ->
+                                                        |joins|::join_plan_add_block(
+                                                            plan,
+                                                            local_target_block,
+                                                            is_authored,
+                                                            authored_prop,
+                                                            |dynamic_buffer|::as_slice::<u32>(@$allowed_buf)
+                                                        )
                                                 }
                                             }
                                         };
-                                        let empty_substs: [|joins|::ParamSubstitutionRow; 0] = [];
+                                        let subst_ok: bool8 = block_added && build_edge_param_substs(
+                                            blocks,
+                                            insts,
+                                            arena,
+                                            val_rows,
+                                            val_start,
+                                            val_len,
+                                            edge_row,
+                                            subst_buf
+                                        );
                                         let obl_id_u32: u32 = u64_to_u32_clamped(cursor +| 1u64);
-                                        match block_added && |joins|::join_plan_add_arrival(
+                                        match subst_ok && |joins|::join_plan_add_arrival(
                                                 plan,
                                                 u64_to_u32_clamped(global_edge_id),
                                                 local_source_block,
                                                 local_target_block,
                                                 obl_id_u32,
-                                                @empty_substs[..]
+                                                |dynamic_buffer|::as_slice::<|joins|::ParamSubstitutionRow>(@$subst_buf)
                                             ) {
                                             false -> false,
                                             true ->
                                                 scan_arrivals(
                                                     graph,
+                                                    blocks,
+                                                    insts,
+                                                    arena,
                                                     val_rows,
                                                     val_start,
                                                     val_len,
@@ -2755,6 +3023,8 @@ machine populate_join_plan_from_wave(
                                                     block_count,
                                                     cursor + 1u64,
                                                     allowed_buf,
+                                                    subst_buf,
+                                                    enrolled_buf,
                                                     invariant_blocks_out,
                                                     plan
                                                 )
@@ -2764,6 +3034,209 @@ machine populate_join_plan_from_wave(
                             }
                         }
                     }
+                }
+            }
+        };
+        ok
+    }
+
+    machine add_merge_incoming_edges(
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        arena: @|sa|::SymbolicPropArena,
+        val_rows: @[|lp_val|::ValueRow],
+        val_start: u64,
+        val_len: u64,
+        edge_rows: @[|lp_edges|::EdgeRow],
+        edge_start: u64,
+        edge_len: u64,
+        block_start: u64,
+        block_count: u64,
+        global_target_block: u64,
+        local_target_block: u32,
+        cursor: u64,
+        subst_buf: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>,
+        plan: @mutable |joins|::JoinPlan
+    ) -> bool8
+        requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
+        requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start && cursor <= edge_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by edge_len - cursor
+    {
+        let ok: bool8 = match cursor >= edge_len {
+            true -> true,
+            false -> {
+                let edge_row: |lp_edges|::EdgeRow = edge_rows[edge_start + cursor];
+                let raw_src: u64 = edge_row.source_block as u64;
+                let matches_dst: bool8 = edge_row.destination.kind == |lp_edges|::DEST_BLOCK && edge_row.destination.block_id == global_target_block
+                    && raw_src > block_start && (raw_src - block_start) <= block_count;
+                let step_ok: bool8 = match !matches_dst {
+                    true -> true,
+                    false -> {
+                        let global_edge_id: u32 = u64_to_u32_clamped(edge_start + cursor +| 1u64);
+                        let local_source_block: u32 = u64_to_u32_clamped(raw_src - block_start);
+                        let subst_ok: bool8 = build_edge_param_substs(blocks, insts, arena, val_rows, val_start, val_len, edge_row, subst_buf);
+                        match subst_ok {
+                            false -> false,
+                            true ->
+                                |joins|::join_plan_add_arrival(
+                                    plan,
+                                    global_edge_id,
+                                    local_source_block,
+                                    local_target_block,
+                                    0u32,
+                                    |dynamic_buffer|::as_slice::<|joins|::ParamSubstitutionRow>(@$subst_buf)
+                                )
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false ->
+                        add_merge_incoming_edges(
+                            blocks,
+                            insts,
+                            arena,
+                            val_rows,
+                            val_start,
+                            val_len,
+                            edge_rows,
+                            edge_start,
+                            edge_len,
+                            block_start,
+                            block_count,
+                            global_target_block,
+                            local_target_block,
+                            cursor + 1u64,
+                            subst_buf,
+                            plan
+                        )
+                }
+            }
+        };
+        ok
+    }
+
+    machine scan_non_loop_merges(
+        graph: @|kis|::SymbolicGraphDom,
+        blocks: @[|lp_ir|::LoweredBlock],
+        insts: @[|lp_ir|::LoweredInst],
+        rpo_order: @[u64],
+        ordered_count: u64,
+        pred_offsets: @[u64],
+        entry_slot: u64,
+        arena: @|sa|::SymbolicPropArena,
+        val_rows: @[|lp_val|::ValueRow],
+        val_start: u64,
+        val_len: u64,
+        edge_rows: @[|lp_edges|::EdgeRow],
+        edge_start: u64,
+        edge_len: u64,
+        block_start: u64,
+        block_count: u64,
+        rpo_cursor: u64,
+        allowed_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        subst_buf: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>,
+        enrolled_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        plan: @mutable |joins|::JoinPlan
+    ) -> bool8
+        requires ordered_count <= rpo_order.length && rpo_cursor <= ordered_count
+        requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
+        requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start
+        reaches |virtual_memory|::OsPageMemory
+        terminates by ordered_count - rpo_cursor
+    {
+        let ok: bool8 = match rpo_cursor >= ordered_count {
+            true -> true,
+            false -> {
+                let target_slot: u64 = rpo_order[rpo_cursor];
+                let has_multi_preds: bool8 = target_slot != entry_slot && target_slot < block_count && target_slot < pred_offsets.length && (pred_offsets.length - target_slot) > 1u64
+                    && pred_offsets[target_slot + 1u64] >= pred_offsets[target_slot] && (pred_offsets[target_slot + 1u64] - pred_offsets[target_slot]) >= 2u64;
+                let global_target_u64: u64 = block_start +| target_slot +| 1u64;
+                let global_target_block: u32 = u64_to_u32_clamped(global_target_u64);
+                let already_enrolled: bool8 = contains_u32(|dynamic_buffer|::as_slice::<u32>(@$enrolled_buf), global_target_block, 0u64);
+                let step_ok: bool8 = match !has_multi_preds || already_enrolled {
+                    true -> true,
+                    false -> {
+                        let local_target_block: u32 = u64_to_u32_clamped(target_slot +| 1u64);
+                        |dynamic_buffer|::clear::<u32>(allowed_buf);
+                        let filled: bool8 = fill_allowed_values_for_join(
+                            graph,
+                            insts,
+                            val_rows,
+                            val_start,
+                            val_len,
+                            block_start,
+                            target_slot,
+                            false,
+                            0u64,
+                            allowed_buf
+                        );
+                        let enrolled_ok: bool8 = match filled {
+                            false -> false,
+                            true -> |dynamic_buffer|::push_in_place::<u32>(enrolled_buf, global_target_block)
+                        };
+                        let blk_ok: bool8 = match enrolled_ok {
+                            false -> false,
+                            true ->
+                                |joins|::join_plan_add_block(
+                                    plan,
+                                    local_target_block,
+                                    false,
+                                    |sa|::SYMBOLIC_NONE,
+                                    |dynamic_buffer|::as_slice::<u32>(@$allowed_buf)
+                                )
+                        };
+                        match blk_ok {
+                            false -> false,
+                            true ->
+                                add_merge_incoming_edges(
+                                    blocks,
+                                    insts,
+                                    arena,
+                                    val_rows,
+                                    val_start,
+                                    val_len,
+                                    edge_rows,
+                                    edge_start,
+                                    edge_len,
+                                    block_start,
+                                    block_count,
+                                    global_target_u64,
+                                    local_target_block,
+                                    0u64,
+                                    subst_buf,
+                                    plan
+                                )
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false ->
+                        scan_non_loop_merges(
+                            graph,
+                            blocks,
+                            insts,
+                            rpo_order,
+                            ordered_count,
+                            pred_offsets,
+                            entry_slot,
+                            arena,
+                            val_rows,
+                            val_start,
+                            val_len,
+                            edge_rows,
+                            edge_start,
+                            edge_len,
+                            block_start,
+                            block_count,
+                            rpo_cursor + 1u64,
+                            allowed_buf,
+                            subst_buf,
+                            enrolled_buf,
+                            plan
+                        )
                 }
             }
         };
@@ -3156,6 +3629,12 @@ public machine prepare_machine_structure(
                             false -> {
                                 let join_ok: bool8 = populate_join_plan_from_wave(
                                     @scratch.graph_dom,
+                                    blocks,
+                                    insts,
+                                    |dynamic_buffer|::as_slice::<u64>(@scratch.rpo_order),
+                                    ordered_count,
+                                    |dynamic_buffer|::as_slice::<u64>(@scratch.pred_offsets),
+                                    entry_slot,
                                     @program.wave_tables,
                                     wave_span,
                                     block_start,
