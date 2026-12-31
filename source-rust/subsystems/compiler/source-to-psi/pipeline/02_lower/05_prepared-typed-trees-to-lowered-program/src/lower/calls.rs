@@ -87,17 +87,54 @@ pub(crate) fn publish_write_frames(
         }
     }) {
         Some(mut analyses) => {
+            let has_wave_bodies = !module.wave_bodies.is_empty();
+            let machine_has_body = |machine: &terminal_psi::TerminalMachine| -> bool {
+                if has_wave_bodies {
+                    usize::try_from(machine.id.get() - 1)
+                        .ok()
+                        .is_some_and(|slot| module.machine_has_body(slot))
+                } else {
+                    !machine.blocks.is_empty()
+                }
+            };
             let inferred = if has_finished {
                 inferred_published_write_frames_for_in(&mut analyses, selected, &|machine| {
                     let slot = (machine.id.get() - 1) as usize;
-                    !machine.blocks.is_empty() && !finished_slots[slot]
+                    machine_has_body(machine) && !finished_slots[slot]
                 })
             } else {
-                inferred_published_write_frames_for_in(&mut analyses, selected, &|machine| {
-                    !machine.blocks.is_empty()
-                })
+                inferred_published_write_frames_for_in(&mut analyses, selected, &machine_has_body)
             };
             (inferred, Some(analyses.into_reusable()))
+        }
+        None if !module.wave_bodies.is_empty() => {
+            match terminal_semantics::ModuleAnalyses::new(module) {
+                Ok(mut analyses) => {
+                    let machine_has_body = |machine: &terminal_psi::TerminalMachine| -> bool {
+                        usize::try_from(machine.id.get() - 1)
+                            .ok()
+                            .is_some_and(|slot| module.machine_has_body(slot))
+                    };
+                    let inferred = if has_finished {
+                        inferred_published_write_frames_for_in(
+                            &mut analyses,
+                            selected,
+                            &|machine| {
+                                let slot = (machine.id.get() - 1) as usize;
+                                machine_has_body(machine) && !finished_slots[slot]
+                            },
+                        )
+                    } else {
+                        inferred_published_write_frames_for_in(
+                            &mut analyses,
+                            selected,
+                            &machine_has_body,
+                        )
+                    };
+                    (inferred, None)
+                }
+                Err(_) => (inferred_published_write_frames(module, selected), None),
+            }
         }
         None => (inferred_published_write_frames(module, selected), None),
     };
@@ -124,27 +161,58 @@ pub(crate) fn publish_write_frames(
         {
             continue;
         }
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                if operation.static_reach_binding.is_some()
-                    && let Some(inputs) = operation.module_invocation()
+        if let Some((slab, span)) = module.machine_body(slot) {
+            for block in slab.blocks(span) {
+                for row in slab.block_ops(block) {
+                    if row.header(slab).static_reach_binding.is_some() {
+                        let operation = row.decode_operation(slab);
+                        if let Some(inputs) = operation.module_invocation() {
+                            let callee = inputs.callee;
+                            static_edges.push((callee, machine.id));
+                            if frames.get(callee).is_some_and(Option::is_none) {
+                                opaque.push(callee);
+                            }
+                        }
+                    }
+                }
+                let term = slab.terminator(block);
+                if term.term_tag()
+                    == Some(terminal_psi::machines::body_slab::TermTag::InvokeNoNormal)
+                    && let terminal_psi::Terminator::InvokeNoNormal {
+                        static_reach_binding: Some(_),
+                        callee,
+                        ..
+                    } = term.decode_terminator(slab)
                 {
-                    let callee = inputs.callee;
                     static_edges.push((callee, machine.id));
                     if frames.get(callee).is_some_and(Option::is_none) {
                         opaque.push(callee);
                     }
                 }
             }
-            if let terminal_psi::Terminator::InvokeNoNormal {
-                static_reach_binding: Some(_),
-                callee,
-                ..
-            } = &block.terminator
-            {
-                static_edges.push((*callee, machine.id));
-                if frames.get(*callee).is_some_and(Option::is_none) {
-                    opaque.push(*callee);
+        } else {
+            for block in &machine.blocks {
+                for operation in &block.operations {
+                    if operation.static_reach_binding.is_some()
+                        && let Some(inputs) = operation.module_invocation()
+                    {
+                        let callee = inputs.callee;
+                        static_edges.push((callee, machine.id));
+                        if frames.get(callee).is_some_and(Option::is_none) {
+                            opaque.push(callee);
+                        }
+                    }
+                }
+                if let terminal_psi::Terminator::InvokeNoNormal {
+                    static_reach_binding: Some(_),
+                    callee,
+                    ..
+                } = &block.terminator
+                {
+                    static_edges.push((*callee, machine.id));
+                    if frames.get(*callee).is_some_and(Option::is_none) {
+                        opaque.push(*callee);
+                    }
                 }
             }
         }

@@ -75,6 +75,9 @@ mod sum_disposal;
 mod unserved;
 
 pub use elaboration::prelude_storage::FinishedPreludeStorageLedger;
+pub use elaboration::wave_bodies::{
+    pack_module_wave_bodies, pack_module_wave_bodies_and_clear_blocks, sync_wave_body_slots,
+};
 pub use side_table_lowering::{
     BuildPreludeDeclarations, BuildPreludeLoweringReuse, SideTableCallSite,
     SideTableEntryContractInput, SideTableEntryScope, SideTableLoweredConformanceMember,

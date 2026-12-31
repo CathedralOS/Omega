@@ -21,6 +21,7 @@
 pub(crate) mod prelude_storage;
 mod program;
 pub(crate) mod storage;
+pub(crate) mod wave_bodies;
 
 pub(crate) use program::{
     FinishSideTableStorageOptions, SideTableProgramOptions, TailStorageCapture,

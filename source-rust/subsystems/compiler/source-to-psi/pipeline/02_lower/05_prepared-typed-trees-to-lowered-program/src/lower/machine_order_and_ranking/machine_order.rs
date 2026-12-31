@@ -657,7 +657,11 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                                 .len()
                                 .saturating_mul(4)
                                 .saturating_add(machine.structural_places.len().saturating_mul(2))
-                                .saturating_add(machine.blocks.len());
+                                .saturating_add(
+                                    crate::elaboration::wave_bodies::machine_block_count(
+                                        module, wave[pos],
+                                    ),
+                                );
                             (weight, pos)
                         })
                         .collect();
