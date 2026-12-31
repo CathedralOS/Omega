@@ -431,6 +431,80 @@ impl Definitions {
             .then_some((index as u32, cases))
         })
     }
+    /// The non-mutual plain data declaration whose induction principle is `entry`.
+    pub(super) fn plain_induction(&self, entry: u32) -> Option<(u32, &PlainData)> {
+        self.1.iter().find_map(|(data, shape)| {
+            (!shape.is_mutual() && shape.induction_entry(*data) == entry).then_some((*data, shape))
+        })
+    }
+}
+
+/// One ι-reduction step of a non-mutual plain-data induction principle applied
+/// to a constructed subject (`case` with `fields`), followed by full
+/// normalization of the resulting branch expression.
+#[allow(clippy::too_many_arguments)]
+fn step_plain_induction(
+    arena: &mut TermArena,
+    context: &Context,
+    definitions: &Definitions,
+    shape: &PlainData,
+    recursor: TermHandle,
+    branch: TermHandle,
+    case: usize,
+    fields: &[TermHandle],
+    extra: &[TermHandle],
+    conversion: &mut Budget,
+) -> Result<TermHandle, SearchError> {
+    let mut applied = arena.apply_arguments(branch, fields);
+    // The branch takes the recursion at each field that holds the data
+    // itself, after all of the case's fields: at a field holding a
+    // function to the data, the recursion at every child, `λx. rec (f x)`.
+    let recursive: Vec<(TermHandle, proof_admission::PlainField)> = fields
+        .iter()
+        .zip(shape.fields(case))
+        .filter(|(_, kind)| kind.is_recursive())
+        .map(|(&field, &kind)| (field, kind))
+        .collect();
+    for &(field, kind) in &recursive {
+        let at_field = match kind {
+            proof_admission::PlainField::Function { argument, .. } => {
+                let function = shift(arena, field, 0, 1);
+                let bound = arena.insert(Term::Variable(0));
+                let child = arena.insert(Term::Apply {
+                    function,
+                    argument: bound,
+                });
+                let recursor = shift(arena, recursor, 0, 1);
+                let body = arena.insert(Term::Apply {
+                    function: recursor,
+                    argument: child,
+                });
+                arena.insert(Term::Lambda {
+                    domain: argument,
+                    body,
+                })
+            }
+            proof_admission::PlainField::Recursive
+            | proof_admission::PlainField::Member(_)
+            | proof_admission::PlainField::Payload(_) => arena.insert(Term::Apply {
+                function: recursor,
+                argument: field,
+            }),
+        };
+        applied = arena.insert(Term::Apply {
+            function: applied,
+            argument: at_field,
+        });
+    }
+    let applied = arena.apply_arguments(applied, extra);
+    let stepped = proof_admission::weak_head_normalize_retaining(
+        arena,
+        context.signature(),
+        applied,
+        conversion,
+        &|_| true,
+    )?;
+    normal(arena, context, definitions, stepped, conversion)
 }
 
 /// The term after every computation the kernel can carry out, with each
@@ -518,6 +592,35 @@ pub(crate) fn normal(
         None => (function, arguments),
     };
     if let Term::Constant { declaration, .. } = arena.get(function)
+        && let Some((data, shape)) = definitions.plain_induction(declaration)
+        && arguments.len() >= shape.cases() + 2
+    {
+        let count = shape.cases();
+        let subject = normal(
+            arena,
+            context,
+            definitions,
+            arguments[count + 1],
+            conversion,
+        )?;
+        if let Some((case, fields)) = definitions.constructed(arena, data, subject) {
+            let shape = shape.clone();
+            let recursor = arena.apply_arguments(function, &arguments[..=count]);
+            return step_plain_induction(
+                arena,
+                context,
+                definitions,
+                &shape,
+                recursor,
+                arguments[1 + case],
+                case,
+                &fields,
+                &arguments[count + 2..],
+                conversion,
+            );
+        }
+    }
+    if let Term::Constant { declaration, .. } = arena.get(function)
         && let Definition::Recursion { cases, induction } = definitions.get(declaration)
         && arguments.len() >= cases.arity as usize
     {
@@ -528,6 +631,9 @@ pub(crate) fn normal(
         let subject = cases.subject as usize;
         let Some((case, fields)) = definitions.constructed(arena, cases.data, operands[subject])
         else {
+            return Ok(arena.apply_arguments(function, &operands));
+        };
+        let Some(shape) = definitions.data_shape(cases.data).cloned() else {
             return Ok(arena.apply_arguments(function, &operands));
         };
         let recursor = arena.insert(Term::Constant {
@@ -544,60 +650,19 @@ pub(crate) fn normal(
                 argument: branch,
             });
         }
-        let mut applied = arena.apply_arguments(cases.branches[case], &fields);
-        // The branch takes the recursion at each field that holds the data
-        // itself, after all of the case's fields: at a field holding a
-        // function to the data, the recursion at every child, `λx. rec (f x)`.
-        let Some(shape) = definitions.data_shape(cases.data) else {
-            return Ok(arena.apply_arguments(function, &operands));
-        };
-        let recursive: Vec<(TermHandle, proof_admission::PlainField)> = fields
-            .iter()
-            .zip(shape.fields(case))
-            .filter(|(_, kind)| kind.is_recursive())
-            .map(|(&field, &kind)| (field, kind))
-            .collect();
-        for &(field, kind) in &recursive {
-            let at_field = match kind {
-                proof_admission::PlainField::Function { argument, .. } => {
-                    let function = shift(arena, field, 0, 1);
-                    let bound = arena.insert(Term::Variable(0));
-                    let child = arena.insert(Term::Apply {
-                        function,
-                        argument: bound,
-                    });
-                    let recursor = shift(arena, recursor, 0, 1);
-                    let body = arena.insert(Term::Apply {
-                        function: recursor,
-                        argument: child,
-                    });
-                    arena.insert(Term::Lambda {
-                        domain: argument,
-                        body,
-                    })
-                }
-                proof_admission::PlainField::Recursive
-                | proof_admission::PlainField::Member(_)
-                | proof_admission::PlainField::Payload(_) => arena.insert(Term::Apply {
-                    function: recursor,
-                    argument: field,
-                }),
-            };
-            applied = arena.insert(Term::Apply {
-                function: applied,
-                argument: at_field,
-            });
-        }
         operands.remove(subject);
-        let applied = arena.apply_arguments(applied, &operands);
-        let stepped = proof_admission::weak_head_normalize_retaining(
+        return step_plain_induction(
             arena,
-            signature,
-            applied,
+            context,
+            definitions,
+            &shape,
+            recursor,
+            cases.branches[case],
+            case,
+            &fields,
+            &operands,
             conversion,
-            &|_| true,
-        )?;
-        return normal(arena, context, definitions, stepped, conversion);
+        );
     }
     if !arguments.is_empty() {
         let function = match arena.get(function) {
