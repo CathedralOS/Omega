@@ -605,6 +605,11 @@ fn write_operation_fields(
     match result {
         ResultFields::Unit => Ok(()),
         ResultFields::Scalar(value) => {
+            if value.secrecy.is_secret() {
+                return Err(CodecError::MalformedStructuralFoundation(
+                    "classified secret scalar wire serialization is not yet supported",
+                ));
+            }
             columns.widths.put(writer, Family::Value, value.id.get());
             crate::scalar_wire::encode_scalar_type(writer, value.scalar_type)?;
             columns
@@ -687,6 +692,7 @@ fn read_operation_fields(
                     .widths
                     .read(reader, &mut columns.observed, Family::Qualification)?,
             ),
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         }),
         2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(
             reader,
