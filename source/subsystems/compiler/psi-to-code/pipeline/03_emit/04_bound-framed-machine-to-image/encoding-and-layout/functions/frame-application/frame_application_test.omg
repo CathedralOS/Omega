@@ -398,61 +398,27 @@ public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_sta
     |test_support|::assert_true(valid_sites_result.ok && valid_sites_result.fixed_activation_count == 1u64);
 }
 
-public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
+public machine test_block_offset_soa_dense_and_sorted_lookup()
     satisfies FrameApplicationTests::run
     crashes? Trap
 {
     // 1. Dense 0..N hits O(1) direct index probe.
     let dense_ids: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let dense_offsets: [u64; 4] = [0u64, 16u64, 48u64, 96u64];
-    |test_support|::assert_true(|frame_application|::block_ids_strictly_sorted(@dense_ids[..]));
-    let dense_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 2u32, true);
+    let dense_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 2u32);
     |test_support|::assert_true(dense_hit.found && dense_hit.offset == 48u64);
-    let dense_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 9u32, true);
+    let dense_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@dense_ids[..], @dense_offsets[..], 9u32);
     |test_support|::assert_true(!dense_miss.found);
 
     // 2. Sparse strictly sorted hits O(log B) binary search.
     let sparse_ids: [u32; 5] = [2u32, 7u32, 15u32, 30u32, 64u32];
     let sparse_offsets: [u64; 5] = [8u64, 24u64, 56u64, 120u64, 240u64];
-    |test_support|::assert_true(|frame_application|::block_ids_strictly_sorted(@sparse_ids[..]));
-    let sparse_first_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
-        @sparse_ids[..],
-        @sparse_offsets[..],
-        2u32,
-        true
-    );
+    let sparse_first_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offsets[..], 2u32);
     |test_support|::assert_true(sparse_first_hit.found && sparse_first_hit.offset == 8u64);
-    let sparse_middle_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
-        @sparse_ids[..],
-        @sparse_offsets[..],
-        30u32,
-        true
-    );
+    let sparse_middle_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offsets[..], 30u32);
     |test_support|::assert_true(sparse_middle_hit.found && sparse_middle_hit.offset == 120u64);
-    let sparse_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offsets[..], 16u32, true);
+    let sparse_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(@sparse_ids[..], @sparse_offsets[..], 16u32);
     |test_support|::assert_true(!sparse_miss.found);
-
-    // 3. Unsorted & duplicate non-strictly-sorted fall back to linear scan.
-    let unsorted_ids: [u32; 4] = [30u32, 5u32, 20u32, 10u32];
-    let unsorted_offsets: [u64; 4] = [300u64, 50u64, 200u64, 100u64];
-    |test_support|::assert_true(!|frame_application|::block_ids_strictly_sorted(@unsorted_ids[..]));
-    let unsorted_hit: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
-        @unsorted_ids[..],
-        @unsorted_offsets[..],
-        20u32,
-        false
-    );
-    |test_support|::assert_true(unsorted_hit.found && unsorted_hit.offset == 200u64);
-    let unsorted_miss: |frame_application|::BlockOffsetLookup = |frame_application|::lookup_block_offset_soa(
-        @unsorted_ids[..],
-        @unsorted_offsets[..],
-        99u32,
-        false
-    );
-    |test_support|::assert_true(!unsorted_miss.found);
-
-    let duplicate_ids: [u32; 3] = [1u32, 5u32, 5u32];
-    |test_support|::assert_true(!|frame_application|::block_ids_strictly_sorted(@duplicate_ids[..]));
 }
 
 public machine test_frame_application_heapsorts_80()

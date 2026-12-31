@@ -195,34 +195,16 @@ public machine test_unique_installed_machine_soa()
 {
     // Dense 1-based prefix hits direct probe; sparse tail uses binary search; duplicate at probe rejects.
     let dense: [u64; 4] = [1u64, 2u64, 3u64, 10u64];
-    let sorted: bool8 = |installed_stack|::installed_machines_sorted(@dense[..]);
-    assert_true(sorted);
-    let second_machine_lookup_result: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 1u64, sorted);
-    let machine_lookup_result_3: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 3u64, sorted);
-    let machine_lookup_result_10: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 10u64, sorted);
-    let r_miss: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 7u64, sorted);
+    let second_machine_lookup_result: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 1u64);
+    let machine_lookup_result_3: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 3u64);
+    let machine_lookup_result_10: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 10u64);
+    let r_miss: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense[..], 7u64);
     assert_true(second_machine_lookup_result.status == |installed_stack|::MACHINE_LOOKUP_UNIQUE && second_machine_lookup_result.index == 0u64);
     assert_true(machine_lookup_result_3.status == |installed_stack|::MACHINE_LOOKUP_UNIQUE && machine_lookup_result_3.index == 2u64);
     assert_true(machine_lookup_result_10.status == |installed_stack|::MACHINE_LOOKUP_UNIQUE && machine_lookup_result_10.index == 3u64);
     assert_true(r_miss.status == |installed_stack|::MACHINE_LOOKUP_MISSING);
 
     let dense_dup: [u64; 4] = [1u64, 2u64, 2u64, 4u64];
-    assert_true(|installed_stack|::installed_machines_sorted(@dense_dup[..]));
-    let r_dup: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense_dup[..], 2u64, true);
+    let r_dup: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@dense_dup[..], 2u64);
     assert_true(r_dup.status == |installed_stack|::MACHINE_LOOKUP_DUPLICATE);
-
-    // Unsorted table falls back to linear scan with exact duplicate rejection.
-    let unsorted: [u64; 4] = [10u64, 2u64, 1u64, 2u64];
-    let unsorted_flag: bool8 = |installed_stack|::installed_machines_sorted(@unsorted[..]);
-    assert_true(!unsorted_flag);
-    let machine_lookup_result_10_2: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(
-        @unsorted[..],
-        10u64,
-        unsorted_flag
-    );
-    let u_dup: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@unsorted[..], 2u64, unsorted_flag);
-    let u_miss: |installed_stack|::MachineLookupResult = |installed_stack|::find_unique_installed_machine_soa(@unsorted[..], 9u64, unsorted_flag);
-    assert_true(machine_lookup_result_10_2.status == |installed_stack|::MACHINE_LOOKUP_UNIQUE && machine_lookup_result_10_2.index == 0u64);
-    assert_true(u_dup.status == |installed_stack|::MACHINE_LOOKUP_DUPLICATE);
-    assert_true(u_miss.status == |installed_stack|::MACHINE_LOOKUP_MISSING);
 }

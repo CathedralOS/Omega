@@ -300,35 +300,15 @@ public machine test_site_row_lookup_soa()
     // Sorted (kind, id) table with Operation(10), Operation(20), Operation(20) [dup], Edge(3), Edge(9).
     let s_kinds: [u8; 5] = [0u8, 0u8, 0u8, 1u8, 1u8];
     let s_ids: [u64; 5] = [10u64, 20u64, 20u64, 3u64, 9u64];
-    let sorted: bool8 = |structural_validation|::site_keys_sorted(@s_kinds[..], @s_ids[..]);
-    assert_true(sorted);
 
-    let r_op10: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 10u64, sorted);
-    let r_op20_dup: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 20u64, sorted);
-    let r_edge3: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 3u64, sorted);
-    let r_edge9: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 9u64, sorted);
-    let r_miss: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 15u64, sorted);
+    let r_op10: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 10u64);
+    let r_op20_dup: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 20u64);
+    let r_edge3: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 3u64);
+    let r_edge9: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 1u8, 9u64);
+    let r_miss: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 15u64);
     assert_true(r_op10.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_op10.index == 0u64);
     assert_true(r_op20_dup.status == |structural_validation|::SITE_LOOKUP_DUPLICATE);
     assert_true(r_edge3.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_edge3.index == 3u64);
     assert_true(r_edge9.status == |structural_validation|::SITE_LOOKUP_UNIQUE && r_edge9.index == 4u64);
     assert_true(r_miss.status == |structural_validation|::SITE_LOOKUP_MISSING);
-
-    // Unsorted table falls back to linear scan with exact duplicate rejection.
-    let u_kinds: [u8; 4] = [1u8, 0u8, 1u8, 0u8];
-    let u_ids: [u64; 4] = [3u64, 20u64, 3u64, 10u64];
-    let unsorted: bool8 = |structural_validation|::site_keys_sorted(@u_kinds[..], @u_ids[..]);
-    assert_true(!unsorted);
-    let u_op10: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 0u8, 10u64, unsorted);
-    let u_edge3_dup: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(
-        @u_kinds[..],
-        @u_ids[..],
-        1u8,
-        3u64,
-        unsorted
-    );
-    let u_miss: |structural_validation|::SiteLookupResult = |structural_validation|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 1u8, 99u64, unsorted);
-    assert_true(u_op10.status == |structural_validation|::SITE_LOOKUP_UNIQUE && u_op10.index == 3u64);
-    assert_true(u_edge3_dup.status == |structural_validation|::SITE_LOOKUP_DUPLICATE);
-    assert_true(u_miss.status == |structural_validation|::SITE_LOOKUP_MISSING);
 }

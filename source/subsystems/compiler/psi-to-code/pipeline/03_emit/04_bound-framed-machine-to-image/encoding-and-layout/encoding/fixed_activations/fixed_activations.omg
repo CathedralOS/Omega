@@ -247,45 +247,6 @@ public machine validate_worker_call_offset(
     outcome
 }
 
-// Dense SoA lexicographic `(machine, text_offset)` sortedness check mirroring
-// `body_object::fixed_activations::FixedCallLookup::build`.
-public machine fixed_calls_sorted(
-    machines: @[u64],
-    text_offsets: @[u64]
-) -> bool8
-    requires machines.length == text_offsets.length
-{
-    transition machines.length <= 1u64 {
-        true -> true,
-        false -> scan_sorted(machines, text_offsets, 1u64)
-    }
-
-    machine scan_sorted(
-        ms: @[u64],
-        offs: @[u64],
-        index: u64
-    ) -> bool8
-        requires ms.length == offs.length && index >= 1u64 && index <= ms.length
-        terminates by ms.length - index
-    {
-        let outcome: bool8 = match index < ms.length {
-            false -> true,
-            true -> {
-                let pm: u64 = ms[index - 1u64];
-                let cm: u64 = ms[index];
-                let po: u64 = offs[index - 1u64];
-                let co: u64 = offs[index];
-                let ordered: bool8 = pm < cm || (pm == cm && po <= co);
-                match ordered {
-                    false -> false,
-                    true -> scan_sorted(ms, offs, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-}
-
 public const FIXED_CALL_FOUND: u8 = 0u8;
 public const FIXED_CALL_ABSENT: u8 = 1u8;
 public const FIXED_CALL_DUPLICATE: u8 = 2u8;
@@ -295,40 +256,34 @@ public data FixedCallLookupResult [copy] {
     index: u64;
 }
 
-// Dense SoA unique lookup over parallel `@[u64]` `(machine, text_offset)` columns.
-// Uses O(log C) lower-bound binary search when `is_sorted` and linear scan fallback
-// when unsorted.
+// Dense SoA unique lookup over parallel `@[u64]` `(machine, text_offset)` columns
+// in canonical lexicographic order. Resolves in O(log C) via lower-bound binary
+// search and rejects duplicates with `FIXED_CALL_DUPLICATE`.
 public machine find_unique_fixed_call_index(
     machines: @[u64],
     text_offsets: @[u64],
     target_machine: u64,
-    target_offset: u64,
-    is_sorted: bool8
+    target_offset: u64
 ) -> FixedCallLookupResult
     requires machines.length == text_offsets.length
     ensures result.index <= machines.length
 {
-    let outcome: FixedCallLookupResult = match is_sorted {
-        true -> {
-            let position: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
-            match position < machines.length {
+    let position: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
+    let outcome: FixedCallLookupResult = match position < machines.length {
+        false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
+        true ->
+            match machines[position] == target_machine && text_offsets[position] == target_offset {
                 false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
                 true ->
-                    match machines[position] == target_machine && text_offsets[position] == target_offset {
-                        false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: machines.length },
+                    match position + 1u64 < machines.length {
+                        false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position },
                         true ->
-                            match position + 1u64 < machines.length {
-                                false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position },
-                                true ->
-                                    match machines[position + 1u64] == target_machine && text_offsets[position + 1u64] == target_offset {
-                                        true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: machines.length },
-                                        false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position }
-                                    }
+                            match machines[position + 1u64] == target_machine && text_offsets[position + 1u64] == target_offset {
+                                true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: machines.length },
+                                false -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: position }
                             }
                     }
             }
-        },
-        false -> scan_unique_linear(machines, text_offsets, target_machine, target_offset, 0u64, false, machines.length)
     };
     outcome
 
@@ -362,38 +317,6 @@ public machine find_unique_fixed_call_index(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_unique_linear(
-        ms: @[u64],
-        offs: @[u64],
-        tm: u64,
-        to: u64,
-        entry_index: u64,
-        has_match: bool8,
-        found_index: u64
-    ) -> FixedCallLookupResult
-        requires ms.length == offs.length && entry_index <= ms.length && found_index <= ms.length
-        ensures result.index <= ms.length
-        terminates by ms.length - entry_index
-    {
-        let outcome: FixedCallLookupResult = match entry_index < ms.length {
-            false ->
-                match has_match {
-                    true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_index },
-                    false -> FixedCallLookupResult { status: FIXED_CALL_ABSENT, index: ms.length }
-                },
-            true ->
-                match ms[entry_index] == tm && offs[entry_index] == to {
-                    false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, has_match, found_index),
-                    true ->
-                        match has_match {
-                            true -> FixedCallLookupResult { status: FIXED_CALL_DUPLICATE, index: ms.length },
-                            false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, true, entry_index)
-                        }
-                }
         };
         outcome
     }

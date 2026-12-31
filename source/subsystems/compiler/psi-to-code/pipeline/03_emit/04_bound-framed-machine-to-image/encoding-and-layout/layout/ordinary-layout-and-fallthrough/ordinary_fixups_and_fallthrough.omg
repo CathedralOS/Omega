@@ -561,8 +561,8 @@ public machine classify_ordinary_block_ids(
 }
 
 // Mirrors `ordinary::BlockPositionLookup::get` over a dense SoA `@[u32]` block-ID column:
-// O(1) direct index when dense, O(log B) binary search when strictly sorted, and linear
-// scan fallback when unsorted. Returns `block_ids.length` when absent.
+// O(1) direct index when dense, O(log B) binary search when strictly sorted, and fails
+// closed (`block_ids.length`) on unsorted/duplicate or unknown order tags.
 public machine find_ordinary_block_position(
     block_ids: @[u32],
     target_block: u32,
@@ -570,29 +570,26 @@ public machine find_ordinary_block_position(
 ) -> u64
     ensures result <= block_ids.length
 {
-    let outcome: u64 = match order_kind == BLOCK_ORDER_DENSE {
-        true -> {
+    let outcome: u64 = match {
+        order_kind == BLOCK_ORDER_DENSE -> {
             let direct: u64 = target_block as u64;
-            match direct < block_ids.length {
+            match direct < block_ids.length && block_ids[direct] == target_block {
                 true -> direct,
                 false -> block_ids.length
             }
         },
-        false ->
-            match order_kind == BLOCK_ORDER_STRICTLY_SORTED {
-                true -> {
-                    let position: u64 = lower_bound_block(block_ids, target_block, 0u64, block_ids.length);
-                    match position < block_ids.length {
-                        true ->
-                            match block_ids[position] == target_block {
-                                true -> position,
-                                false -> block_ids.length
-                            },
+        order_kind == BLOCK_ORDER_STRICTLY_SORTED -> {
+            let position: u64 = lower_bound_block(block_ids, target_block, 0u64, block_ids.length);
+            match position < block_ids.length {
+                true ->
+                    match block_ids[position] == target_block {
+                        true -> position,
                         false -> block_ids.length
-                    }
-                },
-                false -> scan_block_linear(block_ids, target_block, 0u64)
+                    },
+                false -> block_ids.length
             }
+        },
+        _ -> block_ids.length
     };
     outcome
 
@@ -621,26 +618,6 @@ public machine find_ordinary_block_position(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_block_linear(
-        ids: @[u32],
-        target: u32,
-        index: u64
-    ) -> u64
-        requires index <= ids.length
-        ensures result <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: u64 = match index < ids.length {
-            false -> ids.length,
-            true ->
-                match ids[index] == target {
-                    true -> index,
-                    false -> scan_block_linear(ids, target, index + 1u64)
-                }
         };
         outcome
     }

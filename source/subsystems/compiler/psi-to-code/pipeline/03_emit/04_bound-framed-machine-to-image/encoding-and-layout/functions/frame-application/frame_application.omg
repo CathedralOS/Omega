@@ -1696,46 +1696,13 @@ public data BlockOffsetLookup [copy] {
     offset: u64;
 }
 
-// Dense SoA strict monotonicity check over `@[u32]` block IDs, mirroring
-// `relative_branches::validate_rows` (`blocks_strictly_sorted`).
-public machine block_ids_strictly_sorted(
-    block_ids: @[u32]
-) -> bool8 {
-    transition block_ids.length <= 1u64 {
-        true -> true,
-        false -> scan_strict(block_ids, 1u64)
-    }
-
-    machine scan_strict(
-        ids: @[u32],
-        index: u64
-    ) -> bool8
-        requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: bool8 = match index < ids.length {
-            false -> true,
-            true -> {
-                let previous: u32 = ids[index - 1u64];
-                let curr: u32 = ids[index];
-                match previous < curr {
-                    false -> false,
-                    true -> scan_strict(ids, index + 1u64)
-                }
-            }
-        };
-        outcome
-    }
-}
-
-// Mirrors `relative_branches::lookup_block_offset` over parallel dense SoA
-// `@[u32]` / `@[u64]` columns: O(1) dense index probe -> O(log B) binary search
-// when strictly sorted -> linear fallback when unsorted.
+// Mirrors `relative_branches::lookup_block_offset` over canonically strictly-sorted
+// parallel dense SoA `@[u32]` / `@[u64]` columns: O(1) dense index probe ->
+// O(log B) lower-bound binary search.
 public machine lookup_block_offset_soa(
     block_ids: @[u32],
     offsets: @[u64],
-    target_block: u32,
-    is_sorted: bool8
+    target_block: u32
 ) -> BlockOffsetLookup
     requires block_ids.length == offsets.length
 {
@@ -1744,33 +1711,27 @@ public machine lookup_block_offset_soa(
         true ->
             match block_ids[direct] == target_block {
                 true -> BlockOffsetLookup { found: true, offset: offsets[direct] },
-                false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
+                false -> lookup_sorted(block_ids, offsets, target_block)
             },
-        false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
+        false -> lookup_sorted(block_ids, offsets, target_block)
     };
     outcome
 
-    machine lookup_fallback(
+    machine lookup_sorted(
         ids: @[u32],
         offs: @[u64],
-        target: u32,
-        sorted: bool8
+        target: u32
     ) -> BlockOffsetLookup
         requires ids.length == offs.length
     {
-        let outcome: BlockOffsetLookup = match sorted {
-            true -> {
-                let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
-                match position < ids.length {
-                    true ->
-                        match ids[position] == target {
-                            true -> BlockOffsetLookup { found: true, offset: offs[position] },
-                            false -> BlockOffsetLookup { found: false, offset: 0u64 }
-                        },
+        let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+        let outcome: BlockOffsetLookup = match position < ids.length {
+            true ->
+                match ids[position] == target {
+                    true -> BlockOffsetLookup { found: true, offset: offs[position] },
                     false -> BlockOffsetLookup { found: false, offset: 0u64 }
-                }
-            },
-            false -> scan_linear_u32(ids, offs, target, 0u64)
+                },
+            false -> BlockOffsetLookup { found: false, offset: 0u64 }
         };
         outcome
     }
@@ -1800,26 +1761,6 @@ public machine lookup_block_offset_soa(
                     }
                 }
             }
-        };
-        outcome
-    }
-
-    machine scan_linear_u32(
-        ids: @[u32],
-        offs: @[u64],
-        target: u32,
-        index: u64
-    ) -> BlockOffsetLookup
-        requires ids.length == offs.length && index <= ids.length
-        terminates by ids.length - index
-    {
-        let outcome: BlockOffsetLookup = match index < ids.length {
-            false -> BlockOffsetLookup { found: false, offset: 0u64 },
-            true ->
-                match ids[index] == target {
-                    true -> BlockOffsetLookup { found: true, offset: offs[index] },
-                    false -> scan_linear_u32(ids, offs, target, index + 1u64)
-                }
         };
         outcome
     }

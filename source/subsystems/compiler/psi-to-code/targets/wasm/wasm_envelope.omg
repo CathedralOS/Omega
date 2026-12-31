@@ -5,6 +5,7 @@ use {backend_wasm_lower_ops}/lower_ops.omg as wasm_ops;
 use wasm.omg as wasm_ep;
 use binary/leb128.omg;
 use binary/validator_binary.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use components/cabi_realloc.omg as cabi;
 use components/component_model.omg;
 use components/component_validator.omg;
@@ -256,6 +257,7 @@ public machine verify_wasm_direct_modules_readiness(
     section_id: u8
 ) -> bool8
     requires align_input <= 18446744073709486079u64
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable enc_buffer: [u8; 8];
     let enc_result: |leb128|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buffer[..], 0u64, value_to_encode);

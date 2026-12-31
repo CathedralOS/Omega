@@ -337,44 +337,23 @@ public machine test_unique_scope_lookup_soa()
 {
     let s_machines: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 7u64];
     let s_ops: [u64; 5] = [10u64, 20u64, 20u64, 5u64, 9u64];
-    let sorted: bool8 = |private_entry_origin|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
-    assert_true(sorted);
 
     let second_scope_lookup_result: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
         @s_machines[..],
         @s_ops[..],
         1u64,
-        10u64,
-        sorted
+        10u64
     );
-    let r_dup: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 2u64, 20u64, sorted);
+    let r_dup: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 2u64, 20u64);
     let scope_lookup_result_4: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
         @s_machines[..],
         @s_ops[..],
         4u64,
-        5u64,
-        sorted
+        5u64
     );
-    let r_miss: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 6u64, sorted);
+    let r_miss: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 6u64);
     assert_true(second_scope_lookup_result.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && second_scope_lookup_result.index == 0u64);
     assert_true(r_dup.status == |private_entry_origin|::SCOPE_LOOKUP_DUPLICATE);
     assert_true(scope_lookup_result_4.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && scope_lookup_result_4.index == 3u64);
     assert_true(r_miss.status == |private_entry_origin|::SCOPE_LOOKUP_MISSING);
-
-    let u_machines: [u64; 4] = [4u64, 1u64, 4u64, 2u64];
-    let u_ops: [u64; 4] = [5u64, 10u64, 5u64, 20u64];
-    let unsorted: bool8 = |private_entry_origin|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
-    assert_true(!unsorted);
-    let scope_lookup_result_2: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
-        @u_machines[..],
-        @u_ops[..],
-        2u64,
-        20u64,
-        unsorted
-    );
-    let u_dup: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 4u64, 5u64, unsorted);
-    let u_miss: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 9u64, 9u64, unsorted);
-    assert_true(scope_lookup_result_2.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && scope_lookup_result_2.index == 3u64);
-    assert_true(u_dup.status == |private_entry_origin|::SCOPE_LOOKUP_DUPLICATE);
-    assert_true(u_miss.status == |private_entry_origin|::SCOPE_LOOKUP_MISSING);
 }
