@@ -6,10 +6,65 @@ use syntax_trees::expression::{
 };
 use syntax_trees::item::{DataMember, DataProperties, TypeParameterKind};
 
+pub(super) enum FamilyShape {
+    Plain(PlainData),
+    Generic(GenericPlainData),
+}
+
+impl FamilyShape {
+    fn parameters(&self) -> u32 {
+        match self {
+            Self::Plain(_) => 0,
+            Self::Generic(shape) => shape.parameters(),
+        }
+    }
+
+    fn cases(&self) -> usize {
+        match self {
+            Self::Plain(shape) => shape.cases(),
+            Self::Generic(shape) => shape.cases(),
+        }
+    }
+
+    fn field_count(&self, case: usize) -> Option<usize> {
+        match self {
+            Self::Plain(shape) => (case < shape.cases()).then(|| shape.fields(case).len()),
+            Self::Generic(shape) => shape.fields(case).map(<[GenericPlainField]>::len),
+        }
+    }
+
+    fn recursive_fields(&self, case: usize) -> Vec<usize> {
+        match self {
+            Self::Plain(shape) => {
+                if case >= shape.cases() {
+                    return Vec::new();
+                }
+                shape
+                    .fields(case)
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(field_index, kind)| {
+                        matches!(kind, PlainField::Recursive).then_some(field_index)
+                    })
+                    .collect()
+            }
+            Self::Generic(shape) => shape
+                .fields(case)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(field_index, kind)| {
+                    (*kind == GenericPlainField::Recursive).then_some(field_index)
+                })
+                .collect(),
+        }
+    }
+}
+
 pub(super) struct GenericFamily<'syntax> {
     pub(super) symbol: SymbolId,
     pub(super) first: u32,
-    pub(super) shape: GenericPlainData,
+    pub(super) shape: FamilyShape,
     pub(super) case_fields: Vec<Vec<&'syntax str>>,
 }
 
@@ -19,6 +74,159 @@ struct AppliedSum {
     first: u32,
     arguments: Vec<TermHandle>,
     levels: Vec<Level>,
+}
+
+fn remap_free_vars(
+    arena: &mut mathematical_kernel::TermArena,
+    root: TermHandle,
+    depth: u32,
+    map_free: &impl Fn(u32) -> u32,
+) -> TermHandle {
+    match arena.get(root) {
+        Term::Dummy
+        | Term::Sort(_)
+        | Term::Two
+        | Term::TwoZero
+        | Term::TwoOne
+        | Term::Empty
+        | Term::Constant { .. } => root,
+        Term::Variable(index) => {
+            if index < depth {
+                root
+            } else {
+                arena.insert(Term::Variable(depth + map_free(index - depth)))
+            }
+        }
+        Term::Pi { domain, codomain } => {
+            let domain = remap_free_vars(arena, domain, depth, map_free);
+            let codomain = remap_free_vars(arena, codomain, depth + 1, map_free);
+            arena.insert(Term::Pi { domain, codomain })
+        }
+        Term::Sigma { domain, codomain } => {
+            let domain = remap_free_vars(arena, domain, depth, map_free);
+            let codomain = remap_free_vars(arena, codomain, depth + 1, map_free);
+            arena.insert(Term::Sigma { domain, codomain })
+        }
+        Term::Lambda { domain, body } => {
+            let domain = remap_free_vars(arena, domain, depth, map_free);
+            let body = remap_free_vars(arena, body, depth + 1, map_free);
+            arena.insert(Term::Lambda { domain, body })
+        }
+        Term::Apply { function, argument } => {
+            let function = remap_free_vars(arena, function, depth, map_free);
+            let argument = remap_free_vars(arena, argument, depth, map_free);
+            arena.insert(Term::Apply { function, argument })
+        }
+        Term::Pair { first, second } => {
+            let first = remap_free_vars(arena, first, depth, map_free);
+            let second = remap_free_vars(arena, second, depth, map_free);
+            arena.insert(Term::Pair { first, second })
+        }
+        Term::Fst { pair } => {
+            let pair = remap_free_vars(arena, pair, depth, map_free);
+            arena.insert(Term::Fst { pair })
+        }
+        Term::Snd { pair } => {
+            let pair = remap_free_vars(arena, pair, depth, map_free);
+            arena.insert(Term::Snd { pair })
+        }
+        Term::CaseTwo {
+            motive,
+            zero_branch,
+            one_branch,
+            scrutinee,
+        } => {
+            let motive = remap_free_vars(arena, motive, depth, map_free);
+            let zero_branch = remap_free_vars(arena, zero_branch, depth, map_free);
+            let one_branch = remap_free_vars(arena, one_branch, depth, map_free);
+            let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
+            arena.insert(Term::CaseTwo {
+                motive,
+                zero_branch,
+                one_branch,
+                scrutinee,
+            })
+        }
+        Term::Id { ty, left, right } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            let left = remap_free_vars(arena, left, depth, map_free);
+            let right = remap_free_vars(arena, right, depth, map_free);
+            arena.insert(Term::Id { ty, left, right })
+        }
+        Term::Refl { ty, value } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            let value = remap_free_vars(arena, value, depth, map_free);
+            arena.insert(Term::Refl { ty, value })
+        }
+        Term::IdElim {
+            motive,
+            base,
+            endpoint,
+            proof,
+        } => {
+            let motive = remap_free_vars(arena, motive, depth, map_free);
+            let base = remap_free_vars(arena, base, depth, map_free);
+            let endpoint = remap_free_vars(arena, endpoint, depth, map_free);
+            let proof = remap_free_vars(arena, proof, depth, map_free);
+            arena.insert(Term::IdElim {
+                motive,
+                base,
+                endpoint,
+                proof,
+            })
+        }
+        Term::EmptyElim { ty, scrutinee } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
+            arena.insert(Term::EmptyElim { ty, scrutinee })
+        }
+        Term::Squash { ty } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            arena.insert(Term::Squash { ty })
+        }
+        Term::Box { ty } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            arena.insert(Term::Box { ty })
+        }
+        Term::SquashIntro { ty, value } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            let value = remap_free_vars(arena, value, depth, map_free);
+            arena.insert(Term::SquashIntro { ty, value })
+        }
+        Term::BoxIntro { ty, value } => {
+            let ty = remap_free_vars(arena, ty, depth, map_free);
+            let value = remap_free_vars(arena, value, depth, map_free);
+            arena.insert(Term::BoxIntro { ty, value })
+        }
+        Term::SquashElim {
+            proposition,
+            function,
+            scrutinee,
+        } => {
+            let proposition = remap_free_vars(arena, proposition, depth, map_free);
+            let function = remap_free_vars(arena, function, depth, map_free);
+            let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
+            arena.insert(Term::SquashElim {
+                proposition,
+                function,
+                scrutinee,
+            })
+        }
+        Term::BoxElim {
+            motive,
+            body,
+            scrutinee,
+        } => {
+            let motive = remap_free_vars(arena, motive, depth, map_free);
+            let body = remap_free_vars(arena, body, depth, map_free);
+            let scrutinee = remap_free_vars(arena, scrutinee, depth, map_free);
+            arena.insert(Term::BoxElim {
+                motive,
+                body,
+                scrutinee,
+            })
+        }
+    }
 }
 
 fn term_mentions_var(
@@ -153,14 +361,109 @@ impl<'syntax> Reader<'_, 'syntax> {
             return None;
         }
         let type_parameters = syntax.items.type_parameters(data.type_parameters);
-        if type_parameters.is_empty()
-            || !type_parameters.iter().all(|param| {
-                matches!(param.kind, TypeParameterKind::Type)
-                    && param.bounds == DataProperties::default()
-            })
-        {
+        if !type_parameters.iter().all(|param| {
+            matches!(param.kind, TypeParameterKind::Type)
+                && param.bounds == DataProperties::default()
+        }) {
             return None;
         }
+
+        if type_parameters.is_empty() {
+            let mut case_names = Vec::new();
+            let mut case_fields = Vec::new();
+            let mut case_kinds = Vec::new();
+            for member in syntax.items.data_members(data.members) {
+                let DataMember::Variant(variant) = member else {
+                    return None;
+                };
+                if !variant.requires_facts.is_empty() {
+                    return None;
+                }
+                let payload = syntax.items.data_payload_fields(variant.payload);
+                let mut field_names = Vec::with_capacity(payload.len());
+                let mut field_kinds = Vec::with_capacity(payload.len());
+                for field in payload {
+                    let is_recursive = matches!(
+                        syntax.type_references.type_reference(field.type_reference),
+                        TypeReferenceNode::Named(_)
+                    ) && context
+                        .resolved
+                        .type_symbol(context.dense_index, field.type_reference)
+                        == Some(symbol);
+                    let kind = if is_recursive {
+                        PlainField::Recursive
+                    } else {
+                        PlainField::Payload(self.reference_ty(&[], field.type_reference)?)
+                    };
+                    field_names.push(field.name.as_str(syntax));
+                    field_kinds.push(kind);
+                }
+                case_names.push(variant.name.as_str(syntax));
+                case_fields.push(field_names);
+                case_kinds.push(field_kinds);
+            }
+            let shape = PlainData::new(case_kinds)?;
+            let decl_handle = SymbolHandle::from_parts(symbol.raw(), 1);
+            let (first, shape) = if let Some((pos, existing_shape)) = self
+                .signature
+                .entries
+                .iter()
+                .enumerate()
+                .find_map(|(pos, entry)| match &entry.kind {
+                    SignatureEntryKind::Data {
+                        declaration, shape, ..
+                    } if *declaration == decl_handle => Some((pos, shape.clone())),
+                    _ => None,
+                }) {
+                (u32::try_from(pos).ok()?, existing_shape)
+            } else {
+                let first = u32::try_from(self.signature.declarations.len()).ok()?;
+                let declarations = shape.declarations(&mut self.signature.arena, first);
+                let data_name = data.name.as_str(syntax);
+                for declaration in declarations {
+                    let position = self.signature.declarations.len() as u32;
+                    let (kind, label) = if position == first {
+                        (
+                            SignatureEntryKind::Data {
+                                declaration: decl_handle,
+                                shape: shape.clone(),
+                                type_identity: Box::from(data_name),
+                            },
+                            Box::from(data_name),
+                        )
+                    } else if let Some(case) = (0..case_names.len())
+                        .find(|&case| shape.constructor_entry(first, case) == position)
+                    {
+                        (
+                            SignatureEntryKind::Constructor {
+                                data: first,
+                                case: case as u32,
+                            },
+                            format!("{data_name}::{}", case_names[case]).into_boxed_str(),
+                        )
+                    } else {
+                        (
+                            SignatureEntryKind::Encoding { data: first },
+                            format!("{data_name} induction").into_boxed_str(),
+                        )
+                    };
+                    self.signature
+                        .entries
+                        .push(SignatureEntry { kind, name: label });
+                    self.signature.declarations.push(declaration);
+                }
+                (first, shape)
+            };
+            let index = self.generics.len();
+            self.generics.push(GenericFamily {
+                symbol,
+                first,
+                shape: FamilyShape::Plain(shape),
+                case_fields,
+            });
+            return Some(index);
+        }
+
         let param_symbols: Vec<Option<SymbolId>> = type_parameters
             .iter()
             .map(|param| context.resolved.parameter_symbol(param.name.source_span()))
@@ -266,7 +569,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         self.generics.push(GenericFamily {
             symbol,
             first,
-            shape,
+            shape: FamilyShape::Generic(shape),
             case_fields,
         });
         Some(index)
@@ -282,20 +585,22 @@ impl<'syntax> Reader<'_, 'syntax> {
         if self.generics[family_index].shape.parameters() as usize != arguments.len() {
             return None;
         }
-        let kernel_context = self.kernel_context(binders)?;
         let mut levels = Vec::with_capacity(arguments.len());
-        for &arg_ty in arguments {
-            let Sort::Type(level) = mathematical_kernel::infer_sort(
-                &mut self.signature.arena,
-                &kernel_context,
-                arg_ty,
-                &mut Default::default(),
-            )
-            .ok()?
-            else {
-                return None;
-            };
-            levels.push(level);
+        if !arguments.is_empty() {
+            let kernel_context = self.kernel_context(binders)?;
+            for &arg_ty in arguments {
+                let Sort::Type(level) = mathematical_kernel::infer_sort(
+                    &mut self.signature.arena,
+                    &kernel_context,
+                    arg_ty,
+                    &mut Default::default(),
+                )
+                .ok()?
+                else {
+                    return None;
+                };
+                levels.push(level);
+            }
         }
         let first = self.generics[family_index].first;
         let former = self.signature.arena.insert(Term::Constant {
@@ -336,23 +641,65 @@ impl<'syntax> Reader<'_, 'syntax> {
         })
     }
 
+    fn plain_sum(&mut self, owner: SymbolId) -> Option<(TermHandle, AppliedSum)> {
+        let family = self.generic_family(owner)?;
+        if self.generics[family].shape.parameters() != 0 {
+            return None;
+        }
+        let first = self.generics[family].first;
+        let ty = self.signature.arena.insert(Term::Constant {
+            declaration: first,
+            levels: Vec::new(),
+        });
+        Some((
+            ty,
+            AppliedSum {
+                family,
+                symbol: owner,
+                first,
+                arguments: Vec::new(),
+                levels: Vec::new(),
+            },
+        ))
+    }
+
     fn payload_types(
         &self,
         sum: &AppliedSum,
         subject_ty: TermHandle,
         case: usize,
     ) -> Option<Vec<TermHandle>> {
-        let fields = self.generics[sum.family].shape.fields(case)?;
-        Some(
-            fields
-                .iter()
-                .map(|kind| match *kind {
-                    GenericPlainField::Recursive => subject_ty,
-                    GenericPlainField::Parameter(at) => sum.arguments[at as usize],
-                    GenericPlainField::Closed(ty) => ty,
-                })
-                .collect(),
-        )
+        match &self.generics[sum.family].shape {
+            FamilyShape::Plain(shape) => {
+                if case >= shape.cases() {
+                    return None;
+                }
+                Some(
+                    shape
+                        .fields(case)
+                        .iter()
+                        .map(|kind| match *kind {
+                            PlainField::Recursive => subject_ty,
+                            PlainField::Payload(ty) => ty,
+                            PlainField::Member(_) | PlainField::Function { .. } => subject_ty,
+                        })
+                        .collect(),
+                )
+            }
+            FamilyShape::Generic(shape) => {
+                let fields = shape.fields(case)?;
+                Some(
+                    fields
+                        .iter()
+                        .map(|kind| match *kind {
+                            GenericPlainField::Recursive => subject_ty,
+                            GenericPlainField::Parameter(at) => sum.arguments[at as usize],
+                            GenericPlainField::Closed(ty) => ty,
+                        })
+                        .collect(),
+                )
+            }
+        }
     }
 
     pub(super) fn named_unit_constructor(
@@ -361,14 +708,17 @@ impl<'syntax> Reader<'_, 'syntax> {
         owner: SymbolId,
         case: usize,
     ) -> Checked<TermHandle> {
-        let ty = expected.ok_or_else(|| {
-            Unserved::Expression("constructor needs its expected mathematical type")
-                .at_machine(self.entry)
-        })?;
-        let sum = self.applied_sum(ty).ok_or_else(|| {
-            Unserved::Expression("sum needs its declared generic inductive family")
-                .at_machine(self.entry)
-        })?;
+        let sum = if let Some(ty) = expected {
+            self.applied_sum(ty).ok_or_else(|| {
+                Unserved::Expression("sum needs its declared generic inductive family")
+                    .at_machine(self.entry)
+            })?
+        } else {
+            self.plain_sum(owner).map(|(_, sum)| sum).ok_or_else(|| {
+                Unserved::Expression("constructor needs its expected mathematical type")
+                    .at_machine(self.entry)
+            })?
+        };
         if owner != sum.symbol {
             return Err(
                 Unserved::Expression("case belongs to a different inductive family")
@@ -377,8 +727,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         let field_count = self.generics[sum.family]
             .shape
-            .fields(case)
-            .map(<[GenericPlainField]>::len)
+            .field_count(case)
             .ok_or_else(|| {
                 Unserved::Expression("sum has no such constructor").at_machine(self.entry)
             })?;
@@ -405,14 +754,6 @@ impl<'syntax> Reader<'_, 'syntax> {
         literal: &TableStructLiteral,
         expected: Option<TermHandle>,
     ) -> Checked<TermHandle> {
-        let ty = expected.ok_or_else(|| {
-            Unserved::Expression("constructor needs its expected mathematical type")
-                .at_machine(self.entry)
-        })?;
-        let sum = self.applied_sum(ty).ok_or_else(|| {
-            Unserved::Expression("sum needs its declared generic inductive family")
-                .at_machine(self.entry)
-        })?;
         let symbol = self
             .context
             .resolved
@@ -423,6 +764,18 @@ impl<'syntax> Reader<'_, 'syntax> {
         let (owner, ordinal) = self.context.resolved.variant_owner(symbol).ok_or_else(|| {
             Unserved::Expression("a sum value needs a case").at_machine(self.entry)
         })?;
+        let (ty, sum) = if let Some(ty) = expected {
+            let sum = self.applied_sum(ty).ok_or_else(|| {
+                Unserved::Expression("sum needs its declared generic inductive family")
+                    .at_machine(self.entry)
+            })?;
+            (ty, sum)
+        } else {
+            self.plain_sum(owner).ok_or_else(|| {
+                Unserved::Expression("constructor needs its expected mathematical type")
+                    .at_machine(self.entry)
+            })?
+        };
         if owner != sum.symbol || literal.zero_omitted_fields || literal.application_type.is_valid()
         {
             return Err(Unserved::Expression(
@@ -532,21 +885,80 @@ impl<'syntax> Reader<'_, 'syntax> {
         strict: bool,
         motive_result: TermHandle,
         recursive_definition: Option<SymbolId>,
-        dependent: bool,
+        dependent_subject_pos: Option<usize>,
+        reverted_positions: &[usize],
     ) -> Checked<(TermHandle, bool)> {
         let syntax = self.context.syntax;
         let expressions = &syntax.expressions;
         let case_count = self.generics[sum.family].shape.cases();
-        let motive_body = if dependent {
-            shift(&mut self.signature.arena, motive_result, 1, 1)
-        } else {
-            shift(&mut self.signature.arena, motive_result, 0, 1)
-        };
-        let result_body = if dependent {
-            shift(&mut self.signature.arena, result, 1, 1)
-        } else {
-            shift(&mut self.signature.arena, result, 0, 1)
-        };
+        let dependent = dependent_subject_pos.is_some();
+        let (unboxed_motive_body, motive_body, motive_sort, motive_strict) =
+            if let Some(subject_pos) = dependent_subject_pos {
+                let n = binders.len();
+                let r = reverted_positions.len();
+                let mut generalized = remap_free_vars(&mut self.signature.arena, result, 0, &|v| {
+                    let orig_pos = n - 1 - v as usize;
+                    if orig_pos == subject_pos {
+                        r as u32
+                    } else if let Some(j) = reverted_positions.iter().position(|&p| p == orig_pos) {
+                        (r - 1 - j) as u32
+                    } else {
+                        (n - 1 - orig_pos + 1 + r) as u32
+                    }
+                });
+                for (m, &pos) in reverted_positions.iter().enumerate().rev() {
+                    let domain =
+                        remap_free_vars(&mut self.signature.arena, binders[pos].ty, 0, &|v| {
+                            let orig_pos = pos - 1 - v as usize;
+                            if orig_pos == subject_pos {
+                                m as u32
+                            } else if let Some(j) =
+                                reverted_positions[..m].iter().position(|&p| p == orig_pos)
+                            {
+                                (m - 1 - j) as u32
+                            } else {
+                                (n - 1 - orig_pos + 1 + m) as u32
+                            }
+                        });
+                    generalized = self.signature.arena.insert(Term::Pi {
+                        domain,
+                        codomain: generalized,
+                    });
+                }
+                let (motive_sort, motive_strict) = if reverted_positions.is_empty() {
+                    (result_sort.clone(), strict)
+                } else {
+                    let mut extended = self.kernel_context(binders).ok_or_else(|| {
+                        Unserved::Expression("mathematical match context").at_machine(self.entry)
+                    })?;
+                    extended = extended.extend(subject_ty);
+                    let inferred = mathematical_kernel::infer_sort(
+                        &mut self.signature.arena,
+                        &extended,
+                        generalized,
+                        &mut Default::default(),
+                    )
+                    .map_err(|_| {
+                        Unserved::Expression("mathematical match needs a well-formed result type")
+                            .at_machine(self.entry)
+                    })?;
+                    let is_strict = matches!(inferred, Sort::Strict(_));
+                    (inferred, is_strict)
+                };
+                let body = if motive_strict {
+                    self.signature.arena.insert(Term::Box { ty: generalized })
+                } else {
+                    generalized
+                };
+                (generalized, body, motive_sort, motive_strict)
+            } else {
+                (
+                    shift(&mut self.signature.arena, result, 0, 1),
+                    shift(&mut self.signature.arena, motive_result, 0, 1),
+                    result_sort,
+                    strict,
+                )
+            };
         let mut branches = vec![None; case_count];
         let mut any_arm_mentions_scrutinee = false;
         for arm in expressions.match_arms(matched.arms) {
@@ -701,16 +1113,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 });
                 self.bind_name(shifted_domain, pattern_name);
             }
-            let recursive_fields: Vec<usize> = self.generics[sum.family]
-                .shape
-                .fields(case)
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter_map(|(field_index, kind)| {
-                    (*kind == GenericPlainField::Recursive).then_some(field_index)
-                })
-                .collect();
+            let recursive_fields = self.generics[sum.family].shape.recursive_fields(case);
             for field_index in recursive_fields {
                 let kind = match (recursive_definition, self.signature.arena.get(subject)) {
                     (Some(definition), Term::Variable(subject_debruijn)) => {
@@ -719,7 +1122,8 @@ impl<'syntax> Reader<'_, 'syntax> {
                             subject: binders.len() - 1 - subject_debruijn as usize,
                             field: binders.len() + field_index,
                             parameters: binders.len(),
-                            strict,
+                            strict: motive_strict,
+                            reverted: reverted_positions.to_vec(),
                         }
                     }
                     _ => BinderKind::Parameter,
@@ -756,14 +1160,19 @@ impl<'syntax> Reader<'_, 'syntax> {
                 });
                 self.bind_name(ih_ty, None);
             }
-            let added = &under_case[binders.len()..];
-            let added_count = u32::try_from(added.len()).map_err(|_| {
+            let fields_and_ih_len = under_case.len() - binders.len();
+            let fields_and_ih_count = u32::try_from(fields_and_ih_len).map_err(|_| {
                 Unserved::Expression("mathematical match binder count").at_machine(self.entry)
             })?;
-            let arm_type = if dependent {
+            let (spec_pi_type, arm_type) = if dependent {
                 let mut ctor_args = Vec::with_capacity(sum.arguments.len() + declared_fields.len());
                 for &arg in &sum.arguments {
-                    ctor_args.push(shift(&mut self.signature.arena, arg, 0, added_count));
+                    ctor_args.push(shift(
+                        &mut self.signature.arena,
+                        arg,
+                        0,
+                        fields_and_ih_count,
+                    ));
                 }
                 for field_index in 0..declared_fields.len() {
                     let field_index_u32 = u32::try_from(field_index).map_err(|_| {
@@ -773,7 +1182,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                     ctor_args.push(
                         self.signature
                             .arena
-                            .insert(Term::Variable(added_count - 1 - field_index_u32)),
+                            .insert(Term::Variable(fields_and_ih_count - 1 - field_index_u32)),
                     );
                 }
                 let ctor_head = self.signature.arena.insert(Term::Constant {
@@ -781,28 +1190,68 @@ impl<'syntax> Reader<'_, 'syntax> {
                     levels: sum.levels.clone(),
                 });
                 let ctor_term = self.signature.arena.apply_arguments(ctor_head, &ctor_args);
-                let shifted_result = shift(&mut self.signature.arena, result_body, 1, added_count);
-                mathematical_kernel::substitute(
+                let shifted_unboxed = shift(
                     &mut self.signature.arena,
-                    shifted_result,
+                    unboxed_motive_body,
+                    1,
+                    fields_and_ih_count,
+                );
+                let spec_pi = mathematical_kernel::substitute(
+                    &mut self.signature.arena,
+                    shifted_unboxed,
                     ctor_term,
-                )
+                );
+                let mut cursor = spec_pi;
+                for &orig_pos in reverted_positions {
+                    let Term::Pi { domain, codomain } = self.signature.arena.get(cursor) else {
+                        self.scope = saved_scope;
+                        return Err(Unserved::Expression(
+                            "mathematical match reverted binder mismatch",
+                        )
+                        .at_machine(self.entry));
+                    };
+                    let orig = &binders[orig_pos];
+                    under_case.push(Binder {
+                        symbol: orig.symbol,
+                        pattern_name: orig.pattern_name,
+                        ty: domain,
+                        kind: BinderKind::Parameter,
+                    });
+                    self.bind_name(domain, orig.pattern_name);
+                    cursor = codomain;
+                }
+                (spec_pi, cursor)
             } else {
-                shift(&mut self.signature.arena, result, 0, added_count)
+                let shifted = shift(&mut self.signature.arena, result, 0, fields_and_ih_count);
+                (shifted, shifted)
             };
             let body_result = self.term(&under_case, arm.value, Some(arm_type), None);
             self.scope = saved_scope;
             let mut body = body_result?;
-            if dependent && term_mentions_var(&self.signature.arena, body, added_count) {
-                any_arm_mentions_scrutinee = true;
+            if let Some(subject_pos) = dependent_subject_pos {
+                let scrutinee_idx =
+                    u32::try_from(under_case.len() - 1 - subject_pos).map_err(|_| {
+                        Unserved::Expression("mathematical match binder count")
+                            .at_machine(self.entry)
+                    })?;
+                if term_mentions_var(&self.signature.arena, body, scrutinee_idx) {
+                    any_arm_mentions_scrutinee = true;
+                }
             }
-            if strict {
+            let reverted_start = binders.len() + fields_and_ih_len;
+            for binder in under_case[reverted_start..].iter().rev() {
+                body = self.signature.arena.insert(Term::Lambda {
+                    domain: binder.ty,
+                    body,
+                });
+            }
+            if motive_strict {
                 body = self.signature.arena.insert(Term::BoxIntro {
-                    ty: arm_type,
+                    ty: spec_pi_type,
                     value: body,
                 });
             }
-            for binder in added.iter().rev() {
+            for binder in under_case[binders.len()..reverted_start].iter().rev() {
                 body = self.signature.arena.insert(Term::Lambda {
                     domain: binder.ty,
                     body,
@@ -824,17 +1273,42 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         arguments.push(subject);
         let mut eliminator_levels = sum.levels.clone();
-        eliminator_levels.push(result_sort.level());
+        eliminator_levels.push(motive_sort.level());
         let eliminator = self.signature.arena.insert(Term::Constant {
             declaration: sum.first + 1 + case_count as u32,
             levels: eliminator_levels,
         });
         let application = self.signature.arena.apply_arguments(eliminator, &arguments);
-        let lowered = if strict {
-            self.open_strict_result(result, motive_result, application)
+        let mut lowered = if motive_strict {
+            let unboxed_at_subject = if dependent {
+                mathematical_kernel::substitute(
+                    &mut self.signature.arena,
+                    unboxed_motive_body,
+                    subject,
+                )
+            } else {
+                result
+            };
+            let boxed_at_subject = self.signature.arena.insert(Term::Box {
+                ty: unboxed_at_subject,
+            });
+            self.open_strict_result(unboxed_at_subject, boxed_at_subject, application)
         } else {
             application
         };
+        if !reverted_positions.is_empty() {
+            let mut reverted_args = Vec::with_capacity(reverted_positions.len());
+            for &orig_pos in reverted_positions {
+                let db = u32::try_from(binders.len() - 1 - orig_pos).map_err(|_| {
+                    Unserved::Expression("mathematical match binder count").at_machine(self.entry)
+                })?;
+                reverted_args.push(self.signature.arena.insert(Term::Variable(db)));
+            }
+            lowered = self
+                .signature
+                .arena
+                .apply_arguments(lowered, &reverted_args);
+        }
         Ok((lowered, any_arm_mentions_scrutinee))
     }
 
@@ -919,10 +1393,34 @@ impl<'syntax> Reader<'_, 'syntax> {
             Term::Variable(index) => Some(index),
             _ => None,
         };
+        let subject_pos = subject_var.map(|index| binders.len() - 1 - index as usize);
+        let mut reverted_positions = Vec::new();
+        if let Some(pos) = subject_pos {
+            for (candidate, binder) in binders.iter().enumerate().skip(pos + 1) {
+                let candidate_ty = binder.ty;
+                let depends_on_subject = term_mentions_var(
+                    &self.signature.arena,
+                    candidate_ty,
+                    (candidate - 1 - pos) as u32,
+                );
+                let depends_on_reverted = reverted_positions.iter().any(|&prev| {
+                    term_mentions_var(
+                        &self.signature.arena,
+                        candidate_ty,
+                        (candidate - 1 - prev) as u32,
+                    )
+                });
+                if depends_on_subject || depends_on_reverted {
+                    reverted_positions.push(candidate);
+                }
+            }
+        }
         let result_depends_on_subject = subject_var
             .is_some_and(|index| term_mentions_var(&self.signature.arena, result, index));
 
-        if subject_var == Some(0) && result_depends_on_subject {
+        if let Some(pos) = subject_pos
+            && (result_depends_on_subject || !reverted_positions.is_empty())
+        {
             let sites_start = self.signature.argument_sources.sites.len();
             let binders_start = self.signature.argument_sources.binders.len();
             let (dependent_term, any_arm_mentions_scrutinee) = self.build_match_application(
@@ -937,9 +1435,11 @@ impl<'syntax> Reader<'_, 'syntax> {
                 strict,
                 motive_result,
                 recursive_definition,
-                true,
+                Some(pos),
+                &reverted_positions,
             )?;
-            if any_arm_mentions_scrutinee
+            if reverted_positions.is_empty()
+                && any_arm_mentions_scrutinee
                 && let Some(checked_context) = self.checked_kernel_context(binders)
                 && mathematical_kernel::check_type(
                     &mut self.signature.arena,
@@ -970,7 +1470,8 @@ impl<'syntax> Reader<'_, 'syntax> {
                     strict,
                     motive_result,
                     recursive_definition,
-                    false,
+                    None,
+                    &[],
                 )?;
                 if mathematical_kernel::check_type(
                     &mut self.signature.arena,
@@ -1012,25 +1513,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             strict,
             motive_result,
             recursive_definition,
-            false,
+            None,
+            &[],
         )?;
-        if result_depends_on_subject
-            && subject_var.is_some_and(|index| index > 0)
-            && let Some(checked_context) = self.checked_kernel_context(binders)
-            && mathematical_kernel::check_type(
-                &mut self.signature.arena,
-                &checked_context,
-                constant_term,
-                result,
-                &mut Default::default(),
-            )
-            .is_err()
-        {
-            return Err(Unserved::Expression(
-                "mathematical match result depends on a non-final parameter",
-            )
-            .at_machine(self.entry));
-        }
         Ok(constant_term)
     }
 
@@ -1072,6 +1557,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 field,
                 parameters,
                 strict,
+                ref reverted,
             } = binder.kind
             else {
                 continue;
@@ -1079,6 +1565,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             if definition == self.current_definition
                 && arguments.len() == parameters
                 && arguments.iter().enumerate().all(|(i, argument)| {
+                    if reverted.contains(&i) {
+                        return true;
+                    }
                     let expected_pos = if i == subject { field } else { i };
                     matches!(
                         self.signature.arena.get(*argument),
@@ -1093,7 +1582,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                             Unserved::Expression("recursive mathematical call distance")
                                 .at_machine(self.entry)
                         })?));
-                if strict {
+                let mut result_term = if strict {
                     let boxed = shift(
                         &mut self.signature.arena,
                         binder.ty,
@@ -1109,9 +1598,19 @@ impl<'syntax> Reader<'_, 'syntax> {
                         )
                         .at_machine(self.entry));
                     };
-                    return Ok(self.open_strict_result(ty, boxed, value));
+                    self.open_strict_result(ty, boxed, value)
+                } else {
+                    value
+                };
+                if !reverted.is_empty() {
+                    let extra_args: Vec<TermHandle> =
+                        reverted.iter().map(|&pos| arguments[pos]).collect();
+                    result_term = self
+                        .signature
+                        .arena
+                        .apply_arguments(result_term, &extra_args);
                 }
-                return Ok(value);
+                return Ok(result_term);
             }
         }
         Err(Unserved::Expression(
