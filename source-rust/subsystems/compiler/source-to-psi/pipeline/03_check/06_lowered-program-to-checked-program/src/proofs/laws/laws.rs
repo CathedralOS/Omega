@@ -88,12 +88,33 @@ fn judge_laws(
         laws,
         licenses,
         integers,
+        quotients,
         families,
         // Each generic check form's tables are checked with its module.
         identities: _,
     } = signature;
+    if let Some(scheme) = quotients
+        && !scheme.verify(&mut arena, &declarations)
+    {
+        return Err((
+            vec![UnprovedLaw {
+                statement_row: None,
+                machine: std::sync::Arc::from("quotient"),
+                site: None,
+                cause: UnprovedCause::KernelRefused,
+                statement: std::sync::Arc::from(
+                    "the quotient scheme handles do not match the mathematical signature",
+                ),
+                detail: std::sync::Arc::from(
+                    "allocated quotient theory handles point to an unrelated or malformed declaration range",
+                ),
+            }],
+            Vec::new(),
+        ));
+    }
     let extras = Extras {
         integers,
+        quotients,
         families: &families,
     };
     let steps = DEFAULT_CONVERSION_STEPS.saturating_mul(declarations.len() as u32 + 1);
@@ -198,6 +219,7 @@ fn judge_laws(
                 &entries,
                 &laws,
                 &licenses,
+                extras.quotients,
                 policy,
                 law,
             ),
@@ -260,5 +282,35 @@ fn judge_laws(
         })
     } else {
         Err((unproved, judged))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proof_admission::{Declaration as CoreDeclaration, Level, QuotientScheme, Sort, Term};
+
+    #[test]
+    fn judge_with_policy_fails_closed_when_quotient_scheme_points_to_unrelated_declarations() {
+        let mut signature = MathematicalSignature::default();
+        let type0 = signature
+            .arena
+            .insert(Term::Sort(Sort::Type(Level::Constant(0))));
+        signature
+            .declarations
+            .push(CoreDeclaration::assumption(0, type0));
+        signature.quotients = QuotientScheme::at(0);
+
+        let judged = judge_with_policy(signature, crate::ProofWorkPolicy::default());
+        let unproved = judged
+            .verdict
+            .expect_err("malformed quotient scheme handles must be refused before checking laws");
+        assert_eq!(unproved.len(), 1);
+        assert_eq!(unproved[0].cause, UnprovedCause::KernelRefused);
+        assert!(
+            unproved[0].statement.contains("quotient scheme handles"),
+            "unexpected diagnostic: {}",
+            unproved[0].statement
+        );
     }
 }

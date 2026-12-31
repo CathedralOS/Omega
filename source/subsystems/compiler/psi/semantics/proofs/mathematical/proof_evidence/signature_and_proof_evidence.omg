@@ -17,32 +17,11 @@ use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
 use {psi_mathematical_term_arena}/core/levels.omg;
 use proof_evidence/signature_prefixes.omg as prefixes;
 use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use term/quotient_and_levels/quotient_family_laws.omg as quotient_laws;
 use typing/typing_and_conversion.omg;
 
 public const PROOF_EVIDENCE_OK: u8 = 0u8;
 public const PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE: u8 = |blocks|::INVALID_BLOCK;
-
-// Canonical set-quotient scheme declaration indices (mirrors `quotient/quotient.rs`).
-public const QUOTIENT_IS_SET: u32 = 0u32;
-public const QUOTIENT: u32 = 1u32;
-public const QUOTIENT_PROJECT: u32 = 2u32;
-public const QUOTIENT_SET: u32 = 3u32;
-public const QUOTIENT_SOUND: u32 = 4u32;
-public const QUOTIENT_EFFECTIVE: u32 = 5u32;
-public const QUOTIENT_TRANSPORT: u32 = 6u32;
-public const QUOTIENT_ELIM: u32 = 7u32;
-public const QUOTIENT_BETA: u32 = 8u32;
-public const QUOTIENT_ID_TRANS: u32 = 9u32;
-public const QUOTIENT_TRANSPORT_CONST: u32 = 10u32;
-public const QUOTIENT_LIFT: u32 = 11u32;
-public const QUOTIENT_ID_SYM: u32 = 12u32;
-public const QUOTIENT_ID_CANCEL: u32 = 13u32;
-public const QUOTIENT_PROP_IS_SET: u32 = 14u32;
-public const QUOTIENT_BOX_PROP: u32 = 15u32;
-public const QUOTIENT_IND_PROP: u32 = 16u32;
-public const QUOTIENT_COVERAGE: u32 = 17u32;
-public const QUOTIENT_UNIQUE: u32 = 18u32;
-public const QUOTIENT_LIFT_BETA: u32 = 19u32;
 
 public data SignatureCheckResult [copy] {
     // Only terms retained by checked computation rules survive admission.
@@ -68,6 +47,7 @@ public data PrefixTrimResult [copy] {
 }
 
 public data QuotientFamily [copy] {
+    scheme: |quotient_laws|::QuotientScheme;
     carrier: u32;
     relation: u32;
 }
@@ -998,51 +978,62 @@ public machine quotient_family_law(
     declaration: u32,
     args: @[u32]
 ) -> |term_reduction|::TermOpResult {
-    let count: |term_reduction|::TermOpResult = |term_reduction|::term_push(
-        terms,
-        term_len,
-        |term_reduction|::TermNode {
-            tag: |term_reduction|::TERM_CONSTANT,
-            payload: declaration,
-            c0: 0u32,
-            c1: 0u32,
-            c2: 0u32,
-            c3: 0u32
-        }
-    );
-    let outcome: |term_reduction|::TermOpResult = match count.status != |term_reduction|::KERNEL_OK {
-        true -> count,
-        false -> {
-            let second_arg: |term_reduction|::TermOpResult = |term_reduction|::term_push(
+    let outcome: |term_reduction|::TermOpResult = match |quotient_laws|::quotient_scheme_contains(family.scheme, declaration) {
+        false ->
+            |term_reduction|::TermOpResult {
+                status: |term_reduction|::KERNEL_ERR_UNKNOWN_DECL,
+                handle: 0u32,
+                next_len: term_len,
+                budget: |term_reduction|::budget_default()
+            },
+        true -> {
+            let count: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                 terms,
-                count.next_len,
+                term_len,
                 |term_reduction|::TermNode {
-                    tag: |term_reduction|::TERM_APPLY,
-                    payload: 0u32,
-                    c0: count.handle,
-                    c1: family.carrier,
+                    tag: |term_reduction|::TERM_CONSTANT,
+                    payload: declaration,
+                    c0: 0u32,
+                    c1: 0u32,
                     c2: 0u32,
                     c3: 0u32
                 }
             );
-            match second_arg.status != |term_reduction|::KERNEL_OK {
-                true -> second_arg,
+            match count.status != |term_reduction|::KERNEL_OK {
+                true -> count,
                 false -> {
-                    let a2: |term_reduction|::TermOpResult = |term_reduction|::term_push(
+                    let second_arg: |term_reduction|::TermOpResult = |term_reduction|::term_push(
                         terms,
-                        second_arg.next_len,
+                        count.next_len,
                         |term_reduction|::TermNode {
                             tag: |term_reduction|::TERM_APPLY,
                             payload: 0u32,
-                            c0: second_arg.handle,
-                            c1: family.relation,
+                            c0: count.handle,
+                            c1: family.carrier,
                             c2: 0u32,
                             c3: 0u32
                         }
                     );
-                    match a2.status != |term_reduction|::KERNEL_OK {
-                        true -> a2,
-                        false -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
+                    match second_arg.status != |term_reduction|::KERNEL_OK {
+                        true -> second_arg,
+                        false -> {
+                            let a2: |term_reduction|::TermOpResult = |term_reduction|::term_push(
+                                terms,
+                                second_arg.next_len,
+                                |term_reduction|::TermNode {
+                                    tag: |term_reduction|::TERM_APPLY,
+                                    payload: 0u32,
+                                    c0: second_arg.handle,
+                                    c1: family.relation,
+                                    c2: 0u32,
+                                    c3: 0u32
+                                }
+                            );
+                            match a2.status != |term_reduction|::KERNEL_OK {
+                                true -> a2,
+                                false -> apply_rest(terms, a2.next_len, a2.handle, args, 0u64)
+                            }
+                        }
                     }
                 }
             }
@@ -1109,5 +1100,5 @@ public machine quotient_effective(
         right,
         proof
     ];
-    quotient_family_law(terms, term_len, family, QUOTIENT_EFFECTIVE, @args[..])
+    quotient_family_law(terms, term_len, family, family.scheme.effective, @args[..])
 }

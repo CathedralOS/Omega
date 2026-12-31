@@ -26,8 +26,8 @@ mod substitution_worklists;
 mod type_checking;
 
 use crate::{
-    Budget, DEFAULT_CONVERSION_STEPS, Declaration, EquivalenceProofs, Level, QUOTIENT_IS_SET,
-    QuotientFamily, Signature, Sort, Term, TermArena, TermHandle, check_signature, quotient_scheme,
+    Budget, DEFAULT_CONVERSION_STEPS, Declaration, EquivalenceProofs, Level, QuotientFamily,
+    QuotientScheme, Signature, Sort, Term, TermArena, TermHandle, check_signature,
 };
 
 /// Rejection controls for what the kernel metatheory does not claim
@@ -248,6 +248,7 @@ pub(crate) fn polymorphic_identity_declaration(arena: &mut TermArena) -> Declara
 
 fn two_quotient_over(
     arena: &mut TermArena,
+    scheme: QuotientScheme,
     body: impl FnOnce(&mut TermArena) -> TermHandle,
 ) -> QuotientFamily {
     let carrier = two(arena);
@@ -259,14 +260,15 @@ fn two_quotient_over(
         lambda(arena, domain, inner)
     };
     QuotientFamily {
+        scheme,
         levels: [Level::Constant(0), Level::Constant(0)],
         carrier,
         relation,
     }
 }
 
-fn two_quotient(arena: &mut TermArena) -> QuotientFamily {
-    two_quotient_over(arena, |arena| two_identity(arena, 1, 0))
+fn two_quotient(arena: &mut TermArena, scheme: QuotientScheme) -> QuotientFamily {
+    two_quotient_over(arena, scheme, |arena| two_identity(arena, 1, 0))
 }
 
 /// The four hypothesis types `effective` requires of `family`'s relation,
@@ -330,13 +332,15 @@ fn equivalence_proofs(arena: &mut TermArena, transitive_index: u32) -> Equivalen
     }
 }
 
-fn quotient_signature(arena: &mut TermArena) -> Signature {
+fn quotient_signature(arena: &mut TermArena) -> (QuotientScheme, Signature) {
     let mut budget = default_budget();
-    let declarations = quotient_scheme(arena);
-    check_signature(arena, &declarations, &mut budget).unwrap()
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(arena, &mut declarations).unwrap();
+    let signature = check_signature(arena, &declarations, &mut budget).unwrap();
+    (scheme, signature)
 }
 
-fn is_set_zero(arena: &mut TermArena, type_term: TermHandle) -> TermHandle {
-    let is_set = constant(arena, QUOTIENT_IS_SET, vec![Level::Constant(0)]);
+fn is_set_zero(arena: &mut TermArena, scheme: QuotientScheme, type_term: TermHandle) -> TermHandle {
+    let is_set = constant(arena, scheme.is_set, vec![Level::Constant(0)]);
     apply(arena, is_set, type_term)
 }

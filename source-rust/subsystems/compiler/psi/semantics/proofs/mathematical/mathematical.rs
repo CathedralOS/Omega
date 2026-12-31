@@ -75,11 +75,7 @@ pub use proof_evidence_strict::{
     strict_proof_evidence_context,
 };
 pub use quotient::{
-    EquivalenceProofs, QUOTIENT, QUOTIENT_BETA, QUOTIENT_BOX_PROP, QUOTIENT_COVERAGE,
-    QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_CANCEL, QUOTIENT_ID_SYM, QUOTIENT_ID_TRANS,
-    QUOTIENT_IND_PROP, QUOTIENT_IS_SET, QUOTIENT_LIFT, QUOTIENT_LIFT_BETA, QUOTIENT_PROJECT,
-    QUOTIENT_PROP_IS_SET, QUOTIENT_SET, QUOTIENT_SOUND, QUOTIENT_TRANSPORT,
-    QUOTIENT_TRANSPORT_CONST, QUOTIENT_UNIQUE, QuotientFamily, quotient_scheme,
+    EquivalenceProofs, QuotientFamily, QuotientScheme, quotient_scheme, quotient_scheme_at,
 };
 pub use signature::{
     Declaration, DeclarationKind, Signature, SignatureCheckError, assumption_closure,

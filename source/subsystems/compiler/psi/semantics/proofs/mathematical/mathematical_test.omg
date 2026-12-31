@@ -1836,8 +1836,14 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     );
     require_true(trim_res.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && trim_res.required_prefix == 1u64);
 
-    // 4. QuotientFamily & EquivalenceProofs spine construction (`effective` applies 9 args: A, R, prop, refl, sym, trans, l, r, p).
-    let qfam: |signature_and_proof_evidence|::QuotientFamily = |signature_and_proof_evidence|::QuotientFamily { carrier: two_handle, relation: pi_two_two };
+    // 4. QuotientFamily & EquivalenceProofs spine construction at a relocated scheme base (e.g. 14 after integers).
+    let qscheme_out: |quotient_family_laws|::QuotientSchemeOutcome = |quotient_family_laws|::quotient_scheme_at(14u32);
+    require_true(qscheme_out.valid);
+    let qfam: |signature_and_proof_evidence|::QuotientFamily = |signature_and_proof_evidence|::QuotientFamily {
+        scheme: qscheme_out.scheme,
+        carrier: two_handle,
+        relation: pi_two_two
+    };
     let qlaws: |signature_and_proof_evidence|::EquivalenceProofs = |signature_and_proof_evidence|::EquivalenceProofs {
         propositional: const_zero,
         reflexive: const_one,
@@ -1856,6 +1862,16 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     require_true(eff_app.status == |terms_and_whnf|::KERNEL_OK);
     let eff_node: |terms_and_whnf|::TermNode = node_at(@terms[..], eff_app.handle);
     require_true(eff_node.tag == |terms_and_whnf|::TERM_APPLY && eff_node.c1 == var_zero);
+    // Negative twin: unrelated declaration slot (slot 5 belongs to prior theory, not base 14..33) fails closed.
+    let empty_qargs: [u32; 0] = [];
+    let bad_qapp: |terms_and_whnf|::TermOpResult = |signature_and_proof_evidence|::quotient_family_law(
+        @mutable terms[..],
+        eff_app.next_len,
+        qfam,
+        5u32,
+        @empty_qargs[..]
+    );
+    require_true(bad_qapp.status == |terms_and_whnf|::KERNEL_ERR_UNKNOWN_DECL);
 
     machine verify_evidence(
         summary_storage: @mutable [|terms_and_whnf|::TermSummary],

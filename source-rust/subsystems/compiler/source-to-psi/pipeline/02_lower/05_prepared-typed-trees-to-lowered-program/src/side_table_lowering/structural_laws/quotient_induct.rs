@@ -10,10 +10,6 @@
 // discharging the specialized goal with `Cited::evidence` and `Proving::lift_points`.
 
 use super::*;
-use mathematical_kernel::{
-    QUOTIENT_ELIM, QUOTIENT_ID_SYM, QUOTIENT_ID_TRANS, QUOTIENT_LIFT, QUOTIENT_LIFT_BETA,
-    QUOTIENT_PROP_IS_SET, QUOTIENT_SET, QUOTIENT_TRANSPORT,
-};
 use syntax_trees::item::{ConformanceMember, MathematicalDefinitionBody, MathematicalTypeNode};
 use syntax_trees::types::TypeReferenceNode;
 
@@ -402,12 +398,12 @@ impl TypeInfo {
 
     fn set_proof(&self, signature: &mut MathematicalSignature) -> Option<TermHandle> {
         match self {
-            Self::Quotient(info) => {
-                Some(
-                    info.family
-                        .law(&mut signature.arena, QUOTIENT_SET, Vec::new(), &[]),
-                )
-            }
+            Self::Quotient(info) => Some(info.family.law(
+                &mut signature.arena,
+                info.family.scheme.set,
+                Vec::new(),
+                &[],
+            )),
             Self::PlainData { decl, shape, .. } => shape.is_set(&mut signature.arena, *decl),
             Self::Integer { decl } => proof_admission::SourceIntegerTheory::set_proof(
                 &mut signature.arena,
@@ -481,16 +477,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             .insert(Term::Sort(Sort::Strict(Level::Constant(0))))
     }
 
-    fn ensure_quotient_scheme(&mut self) {
-        if self.signature.declarations.is_empty() {
-            for declaration in quotient_scheme(&mut self.signature.arena) {
-                self.signature.entries.push(SignatureEntry {
-                    kind: SignatureEntryKind::Scheme,
-                    name: Box::from(""),
-                });
-                self.signature.declarations.push(declaration);
-            }
-        }
+    fn ensure_quotient_scheme(&mut self) -> Option<proof_admission::QuotientScheme> {
+        self.signature.ensure_quotient_scheme()
     }
 
     fn ensure_integer_carrier(&mut self) -> Option<u32> {
@@ -588,12 +576,16 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                 let carrier_decl = *carrier;
                 let relation_decl = *relation;
                 let reflexive_decl = *reflexive_decl;
+                let Some(scheme) = self.ensure_quotient_scheme() else {
+                    return Ok(None);
+                };
                 let carrier_ty = self.const_term(carrier_decl);
                 let relation_ty = self.const_term(relation_decl);
                 let info = QuotientInfo {
                     decl,
                     reflexive_decl,
                     family: QuotientFamily {
+                        scheme,
                         levels: [Level::Constant(0), Level::Constant(0)],
                         carrier: carrier_ty,
                         relation: relation_ty,
@@ -813,12 +805,16 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             let carrier_decl = *carrier;
             let relation_decl = *relation;
             let reflexive_decl = *reflexive_decl;
+            let Some(scheme) = self.ensure_quotient_scheme() else {
+                return Ok(None);
+            };
             let carrier_ty = self.const_term(carrier_decl);
             let relation_ty = self.const_term(relation_decl);
             let info = QuotientInfo {
                 decl: pos as u32,
                 reflexive_decl,
                 family: QuotientFamily {
+                    scheme,
                     levels: [Level::Constant(0), Level::Constant(0)],
                     carrier: carrier_ty,
                     relation: relation_ty,
@@ -827,7 +823,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             self.quotients.push((quotient_sym, info.clone()));
             return Ok(Some(info));
         }
-        self.ensure_quotient_scheme();
+        let Some(scheme) = self.ensure_quotient_scheme() else {
+            return Ok(None);
+        };
         let syntax = self.context.syntax;
         let Some(item_h) = self.context.item_for_symbol(quotient_sym) else {
             return Ok(None);
@@ -1095,6 +1093,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         );
 
         let family = QuotientFamily {
+            scheme,
             levels: [Level::Constant(0), Level::Constant(0)],
             carrier: carrier_ty,
             relation: relation_ty,
@@ -1728,7 +1727,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             let z_subject = self.var_term(l_total - 1 - cur_z_slot);
             let mut lvl_body = q_infos[d].family.law(
                 &mut self.signature.arena,
-                QUOTIENT_LIFT,
+                q_infos[d].family.scheme.lift,
                 vec![Level::Constant(0)],
                 &[ret_ty, ret_set_proof, fn_on_rep, resp_fn, z_subject],
             );
@@ -1957,14 +1956,14 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             body: motive_body,
         });
 
-        // Sets: `λ(z: Q_j). QUOTIENT_PROP_IS_SET (Id Ret (lvl_l z) (lvl_r z)) (ret_set_proof (lvl_l z) (lvl_r z))`.
+        // Sets: `λ(z: Q_j). scheme.prop_is_set (Id Ret (lvl_l z) (lvl_r z)) (ret_set_proof (lvl_l z) (lvl_r z))`.
         let is_mere_m = self
             .signature
             .arena
             .apply_arguments(ret_set_proof, &[m_left, m_right]);
         let sets_body = qj.family.identity_law(
             &mut self.signature.arena,
-            QUOTIENT_PROP_IS_SET,
+            qj.family.scheme.prop_is_set,
             Level::Constant(0),
             &[motive_body, is_mere_m],
         );
@@ -2068,31 +2067,31 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         );
         let beta_l = qj.family.law(
             &mut self.signature.arena,
-            QUOTIENT_LIFT_BETA,
+            qj.family.scheme.lift_beta,
             vec![Level::Constant(0)],
             &[ret_ty, ret_set_proof, f_left, r_left, s_var],
         );
         let beta_r = qj.family.law(
             &mut self.signature.arena,
-            QUOTIENT_LIFT_BETA,
+            qj.family.scheme.lift_beta,
             vec![Level::Constant(0)],
             &[ret_ty, ret_set_proof, f_right, r_right, s_var],
         );
         let sym_r = qj.family.identity_law(
             &mut self.signature.arena,
-            QUOTIENT_ID_SYM,
+            qj.family.scheme.id_sym,
             Level::Constant(0),
             &[ret_ty, lvl_r_proj_s, next_r_s, beta_r],
         );
         let mid_to_r = qj.family.identity_law(
             &mut self.signature.arena,
-            QUOTIENT_ID_TRANS,
+            qj.family.scheme.id_trans,
             Level::Constant(0),
             &[ret_ty, next_l_s, next_r_s, lvl_r_proj_s, inner, sym_r],
         );
         let on_rep_body = qj.family.identity_law(
             &mut self.signature.arena,
-            QUOTIENT_ID_TRANS,
+            qj.family.scheme.id_trans,
             Level::Constant(0),
             &[
                 ret_ty,
@@ -2152,7 +2151,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let d_v = self.signature.arena.apply_arguments(on_rep_3, &[v_var]);
         let transported = qj.family.law(
             &mut self.signature.arena,
-            QUOTIENT_TRANSPORT,
+            qj.family.scheme.transport,
             vec![Level::Constant(0)],
             &[motive_3, u_var, v_var, rv_var, d_u],
         );
@@ -2182,7 +2181,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let subject = self.var_term(depth - 1 - z_slot);
         qj.family.law(
             &mut self.signature.arena,
-            QUOTIENT_ELIM,
+            qj.family.scheme.elim,
             vec![Level::Constant(0)],
             &[motive, sets, on_rep, coherence, subject],
         )

@@ -321,6 +321,7 @@ pub(super) fn ensure_quotient_declaration(
                 }
             })
     {
+        let scheme = signature.ensure_quotient_scheme()?;
         let relation_term = signature.arena.insert(Term::Constant {
             declaration: relation_decl,
             levels: Vec::new(),
@@ -328,6 +329,7 @@ pub(super) fn ensure_quotient_declaration(
         return Some((
             decl_idx,
             QuotientFamily {
+                scheme,
                 levels: [Level::Constant(0), Level::Constant(0)],
                 carrier: carrier_ty,
                 relation: relation_term,
@@ -611,11 +613,13 @@ pub(super) fn ensure_quotient_declaration(
     let symmetric = find_stmt(signature, "symmetric")?;
     let transitive = find_stmt(signature, "transitive")?;
 
+    let scheme = signature.ensure_quotient_scheme()?;
     let relation_term = signature.arena.insert(Term::Constant {
         declaration: relation_decl,
         levels: Vec::new(),
     });
     let family = QuotientFamily {
+        scheme,
         levels: [Level::Constant(0), Level::Constant(0)],
         carrier: carrier_ty,
         relation: relation_term,

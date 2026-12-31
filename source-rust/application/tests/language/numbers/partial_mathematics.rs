@@ -1,7 +1,8 @@
 // Tests partial mathematical definitions, proof-body sequence retention, and
 // pointwise strict-goal citations under `--check --verify`.
 
-use super::program::invoke;
+use super::program::{invoke, project};
+use platform_custody::temporary_directory::TemporaryDirectory;
 
 const SAMPLE: &str = include_str!("../../fixtures/partial_mathematics/pass/sample/main.omg");
 
@@ -2454,7 +2455,13 @@ public machine main() {
     )
     .unwrap();
 
-    let emit_and_check_last_decl_assumptions = |name: &str, body: &str| -> (Vec<u32>, usize) {
+    let emit_and_check_last_decl_assumptions = |name: &str,
+                                                body: &str|
+     -> (
+        Option<mathematical_kernel::QuotientScheme>,
+        Vec<u32>,
+        usize,
+    ) {
         let source = format!("{SHARED_PREAMBLE}{body}{ENVELOPE_TAIL}");
         let psi_path = scratch.path().join(format!("{name}.psi"));
         let psi_arg = psi_path.to_str().unwrap();
@@ -2512,6 +2519,10 @@ public machine main() {
             &mut budget,
         )
         .expect("saved mathematical signature re-checks cleanly in kernel");
+        let scheme = mathematical_kernel::QuotientScheme::locate(
+            &mut decoded.arena,
+            signature.declarations(),
+        );
         let last_def_index = signature
             .declarations()
             .iter()
@@ -2521,12 +2532,12 @@ public machine main() {
             .expect("saved signature contains the target proof definition");
         let assumptions =
             mathematical_kernel::assumption_closure(&decoded.arena, &signature, &[last_def_index]);
-        (assumptions, runtime_machine_count)
+        (scheme, assumptions, runtime_machine_count)
     };
 
     // 1. An independent representative-level proof in a quotient-declaring module has
     //    EMPTY assumption closure (accepted by a zero-quotient-assumption receiver policy).
-    let (rep_assumptions, rep_machines) = emit_and_check_last_decl_assumptions(
+    let (_rep_scheme, rep_assumptions, rep_machines) = emit_and_check_last_decl_assumptions(
         "rep_only",
         r#"
 public let rep_tag_refl(rep: Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep.tag) =
@@ -2539,7 +2550,7 @@ public let rep_tag_refl(rep: Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep
     );
 
     // 2. `Quotient::sound` depends on quotient formation + projection + soundness, NOT effectiveness.
-    let (sound_assumptions, sound_machines) = emit_and_check_last_decl_assumptions(
+    let (sound_scheme, sound_assumptions, sound_machines) = emit_and_check_last_decl_assumptions(
         "sound_only",
         r#"
 public let use_sound(left: Pair, right: Pair, rel: same_tag(left, right)):
@@ -2547,23 +2558,24 @@ public let use_sound(left: Pair, right: Pair, rel: same_tag(left, right)):
     Quotient::sound::<Tagged>(left, right, rel);
 "#,
     );
-    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT));
-    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT_PROJECT));
-    assert!(sound_assumptions.contains(&mathematical_kernel::QUOTIENT_SOUND));
+    let sound_scheme = sound_scheme.expect("sound artifact declares the quotient scheme");
+    assert!(sound_assumptions.contains(&sound_scheme.quotient));
+    assert!(sound_assumptions.contains(&sound_scheme.project));
+    assert!(sound_assumptions.contains(&sound_scheme.sound));
     assert!(
-        !sound_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
+        !sound_assumptions.contains(&sound_scheme.effective),
         "sound must not pull in effectiveness: {sound_assumptions:?}"
     );
-    assert!(!sound_assumptions.contains(&mathematical_kernel::QUOTIENT_ELIM));
-    assert!(!sound_assumptions.contains(&mathematical_kernel::QUOTIENT_BETA));
+    assert!(!sound_assumptions.contains(&sound_scheme.elim));
+    assert!(!sound_assumptions.contains(&sound_scheme.beta));
     assert_eq!(
         sound_machines, rep_machines,
         "proof-only sound emits no runtime code"
     );
 
-    // 3. `Quotient::effective` pulls in `QUOTIENT_EFFECTIVE` (so a receiver policy forbidding
+    // 3. `Quotient::effective` pulls in `scheme.effective` (so a receiver policy forbidding
     //    effectiveness refuses it while accepting `use_sound`).
-    let (eff_assumptions, eff_machines) = emit_and_check_last_decl_assumptions(
+    let (eff_scheme, eff_assumptions, eff_machines) = emit_and_check_last_decl_assumptions(
         "effective_only",
         r#"
 public let use_effective(
@@ -2574,18 +2586,19 @@ public let use_effective(
     Quotient::effective::<Tagged>(left, right, same);
 "#,
     );
+    let eff_scheme = eff_scheme.expect("effective artifact declares the quotient scheme");
     assert!(
-        eff_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
-        "effective must record QUOTIENT_EFFECTIVE in its assumption closure: {eff_assumptions:?}"
+        eff_assumptions.contains(&eff_scheme.effective),
+        "effective must record quotient effectivity in its assumption closure: {eff_assumptions:?}"
     );
     assert_eq!(
         eff_machines, rep_machines,
         "proof-only effective emits no runtime code"
     );
 
-    // 4. `Quotient::eliminate` records `QUOTIENT_ELIM` (not `QUOTIENT_EFFECTIVE` or `QUOTIENT_BETA`),
-    //    and `Quotient::beta` additionally records `QUOTIENT_BETA` (still not `QUOTIENT_EFFECTIVE`).
-    let (elim_assumptions, elim_machines) = emit_and_check_last_decl_assumptions(
+    // 4. `Quotient::eliminate` records `scheme.elim` (not `effective` or `beta`),
+    //    and `Quotient::beta` additionally records `scheme.beta` (still not `effective`).
+    let (elim_scheme, elim_assumptions, elim_machines) = emit_and_check_last_decl_assumptions(
         "elim_and_beta",
         r#"
 let id_motive(target: Tagged): |proof|::Type<0> = Tagged;
@@ -2655,9 +2668,10 @@ public let roundtrip_beta(rep: Pair):
     Quotient::beta::<Tagged>(rep, id_motive, id_sets, id_on_rep, id_coherence);
 "#,
     );
-    assert!(elim_assumptions.contains(&mathematical_kernel::QUOTIENT_ELIM));
-    assert!(elim_assumptions.contains(&mathematical_kernel::QUOTIENT_BETA));
-    assert!(!elim_assumptions.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE));
+    let elim_scheme = elim_scheme.expect("elim/beta artifact declares the quotient scheme");
+    assert!(elim_assumptions.contains(&elim_scheme.elim));
+    assert!(elim_assumptions.contains(&elim_scheme.beta));
+    assert!(!elim_assumptions.contains(&elim_scheme.effective));
     assert_eq!(
         elim_machines, rep_machines,
         "proof-only elim/beta emit no runtime code"
@@ -3029,16 +3043,19 @@ public machine main() {{
         &mut budget,
     )
     .expect("saved-Psi Real signature must re-verify");
+    let scheme =
+        mathematical_kernel::QuotientScheme::locate(&mut decoded.arena, checked_sig.declarations())
+            .expect("saved-Psi Real signature must contain quotient scheme");
     let last_decl = (checked_sig.declarations().len() - 1) as u32;
     let real_closure =
         mathematical_kernel::assumption_closure(&decoded.arena, &checked_sig, &[last_decl]);
     assert!(
-        real_closure.contains(&mathematical_kernel::QUOTIENT),
-        "Real carrier closure must include QUOTIENT: {real_closure:?}"
+        real_closure.contains(&scheme.quotient),
+        "Real carrier closure must include scheme.quotient: {real_closure:?}"
     );
     assert!(
-        !real_closure.contains(&mathematical_kernel::QUOTIENT_EFFECTIVE),
-        "Real carrier closure must not depend on QUOTIENT_EFFECTIVE: {real_closure:?}"
+        !real_closure.contains(&scheme.effective),
+        "Real carrier closure must not depend on scheme.effective: {real_closure:?}"
     );
 
     // 2. Negative twins on `Real`: swapped theorem and dropped citation.
@@ -4358,5 +4375,352 @@ public machine main() -> |nat|::Nat
         exec_out.status.code(),
         Some(1),
         "executable use of mathematical definition must remain rejected:\n{exec_report}"
+    );
+}
+
+#[test]
+fn mixed_theories_compose_across_declaration_and_import_permutations() {
+    let dir = TemporaryDirectory::create("mixed-theories-compose", false).unwrap();
+
+    let family_source = |bound: u64| {
+        format!(
+            r#"public data BoundedList<Length: u64, Total: u64>
+    requires ((self in BoundedList::Nil) && (Length == 0 && Total == 0)) || ((self in BoundedList::Cons) && (self.head <= 10 && embed(self.previous) + 1 == embed(Length)
+              && embed(self.previous_total) + embed(self.head) == embed(Total)))
+{{
+    case Nil;
+    case Cons(previous: u64, previous_total: u64, head: u64,
+              tail [erased]: BoundedList<previous, previous_total>);
+}}
+
+machine bounded_list_law<Length: u64, Total: u64>(evidence [erased]: BoundedList<Length, Total>)
+terminates by Length
+ensures embed(Total) <= {bound} * embed(Length)
+{{
+    transition evidence {{
+        BoundedList::Nil {{ .. }} -> done(),
+        BoundedList::Cons {{ previous, previous_total, head, tail, .. }} -> step(previous, previous_total, head, tail)
+    }}
+    machine done() requires Length == 0 && Total == 0 {{}}
+    machine step(previous: u64, previous_total: u64, head: u64, tail [erased]: BoundedList<previous, previous_total>)
+    requires head <= 10 && embed(previous) + 1 == embed(Length)
+             && embed(previous_total) + embed(head) == embed(Total)
+    {{
+        bounded_list_law::<previous, previous_total>(tail);
+    }}
+}}
+
+machine bounded<Length: u64, Total: u64>(
+    evidence [erased]: BoundedList<Length, Total>
+) -> u64
+    requires Length <= 8
+{{
+    bounded_list_law::<Length, Total>(evidence);
+    80u64 - Total
+}}
+
+public machine room() -> u64 {{
+    let nil [erased]: BoundedList<0, 0> = BoundedList::Nil;
+    let one [erased]: BoundedList<1, 7> = BoundedList::Cons {{
+        previous: 0,
+        previous_total: 0,
+        head: 7,
+        tail: nil,
+    }};
+    bounded::<1, 7>(one)
+}}
+"#
+        )
+    };
+
+    const PAIR_AND_QUOTIENT_A: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data Pair {
+    tag: |nat|::Nat;
+    aux: |nat|::Nat;
+}
+
+public let same_tag(left: Pair, right: Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.tag, right.tag)>>;
+
+public SameTag satisfies |relation|::MereEquivalence<Pair, same_tag> {
+    machine reflexive(value: Pair) {}
+    machine symmetric(left: Pair, right: Pair) {}
+    machine transitive(left: Pair, middle: Pair, right: Pair) {}
+    machine proofs_agree(left: Pair, right: Pair) {}
+}
+
+public data Tagged = Pair % same_tag
+    requires same_tag satisfies |relation|::MereEquivalence<Pair, same_tag> as SameTag;
+
+public let tagged_sound(left: Pair, right: Pair, rel: same_tag(left, right)):
+    |proof|::Identity::<Tagged>(left as Tagged, right as Tagged) =
+    Quotient::sound::<Tagged>(left, right, rel);
+
+public let tagged_effective(
+    left: Pair,
+    right: Pair,
+    same: |proof|::Identity::<Tagged>(left as Tagged, right as Tagged)
+): same_tag(left, right) =
+    Quotient::effective::<Tagged>(left, right, same);
+"#;
+
+    const QUOTIENT_B: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+use {omega}/language/core/math/nat.omg as nat;
+use quotient_a.omg as qa;
+
+public let same_aux(left: |qa|::Pair, right: |qa|::Pair): |proof|::Type<0> =
+    |proof|::Box::<|proof|::Squash::<|proof|::Identity::<|nat|::Nat>(left.aux, right.aux)>>;
+
+public SameAux satisfies |relation|::MereEquivalence<|qa|::Pair, same_aux> {
+    machine reflexive(value: |qa|::Pair) {}
+    machine symmetric(left: |qa|::Pair, right: |qa|::Pair) {}
+    machine transitive(left: |qa|::Pair, middle: |qa|::Pair, right: |qa|::Pair) {}
+    machine proofs_agree(left: |qa|::Pair, right: |qa|::Pair) {}
+}
+
+public data MirrorTagged = |qa|::Pair % same_aux
+    requires same_aux satisfies |relation|::MereEquivalence<|qa|::Pair, same_aux> as SameAux;
+
+public let mirror_sound(left: |qa|::Pair, right: |qa|::Pair, rel: same_aux(left, right)):
+    |proof|::Identity::<MirrorTagged>(left as MirrorTagged, right as MirrorTagged) =
+    Quotient::sound::<MirrorTagged>(left, right, rel);
+
+public let mirror_effective(
+    left: |qa|::Pair,
+    right: |qa|::Pair,
+    same: |proof|::Identity::<MirrorTagged>(left as MirrorTagged, right as MirrorTagged)
+): same_aux(left, right) =
+    Quotient::effective::<MirrorTagged>(left, right, same);
+"#;
+
+    const ENVELOPE_AND_MAIN: &str = r#"
+public data Envelope {
+    case Zero;
+    case Succ(pred: Envelope);
+}
+
+public machine envelope_refl(value: Envelope)
+    ensures |proof|::Identity::<Envelope>(value, value)
+{}
+
+public machine main() {
+    let _room: u64 = |fam|::room();
+}
+"#;
+
+    let run_permutation = |label: &str, imports: &str, body: &str, bound: u64| {
+        let sub = dir.path().join(label);
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("family_mod.omg"), family_source(bound)).unwrap();
+        std::fs::write(sub.join("quotient_a.omg"), PAIR_AND_QUOTIENT_A).unwrap();
+        std::fs::write(sub.join("quotient_b.omg"), QUOTIENT_B).unwrap();
+        let main_src = format!(
+            "use {{omega}}/language/core/proof/foundation.omg as proof;\n\
+             use {{omega}}/language/core/math/nat.omg as nat;\n\
+             {imports}\n\
+             {body}\n\
+             {ENVELOPE_AND_MAIN}"
+        );
+        std::fs::write(sub.join("main.omg"), main_src).unwrap();
+        let artifact = sub.join("out.psi");
+        let artifact_str = artifact.to_str().unwrap();
+        let (output, report) =
+            project::run_combined(&sub, &["--emit-psi", artifact_str, "main.omg"]);
+        (output, report, artifact)
+    };
+
+    let common_body = r#"
+public let rep_independent(rep: |qa|::Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep.tag) =
+    |proof|::reflexivity::<|nat|::Nat>(rep.tag);
+
+public let use_both_sound(
+    left: |qa|::Pair,
+    right: |qa|::Pair,
+    rel_a: |qa|::same_tag(left, right),
+    rel_b: |qb|::same_aux(left, right)
+): |proof|::Identity::<|qb|::MirrorTagged>(left as |qb|::MirrorTagged, right as |qb|::MirrorTagged) =
+    |qb|::mirror_sound(left, right, rel_b);
+
+public let use_effective_a(
+    left: |qa|::Pair,
+    right: |qa|::Pair,
+    same: |proof|::Identity::<|qa|::Tagged>(left as |qa|::Tagged, right as |qa|::Tagged)
+): |qa|::same_tag(left, right) =
+    |qa|::tagged_effective(left, right, same);
+"#;
+
+    let reversed_body = r#"
+public let use_effective_a(
+    left: |qa|::Pair,
+    right: |qa|::Pair,
+    same: |proof|::Identity::<|qa|::Tagged>(left as |qa|::Tagged, right as |qa|::Tagged)
+): |qa|::same_tag(left, right) =
+    |qa|::tagged_effective(left, right, same);
+
+public let use_both_sound(
+    left: |qa|::Pair,
+    right: |qa|::Pair,
+    rel_a: |qa|::same_tag(left, right),
+    rel_b: |qb|::same_aux(left, right)
+): |proof|::Identity::<|qb|::MirrorTagged>(left as |qb|::MirrorTagged, right as |qb|::MirrorTagged) =
+    |qb|::mirror_sound(left, right, rel_b);
+
+public let rep_independent(rep: |qa|::Pair): |proof|::Identity::<|nat|::Nat>(rep.tag, rep.tag) =
+    |proof|::reflexivity::<|nat|::Nat>(rep.tag);
+"#;
+
+    let permutations = [
+        (
+            "perm_family_first",
+            "use family_mod.omg as fam;\nuse quotient_a.omg as qa;\nuse quotient_b.omg as qb;",
+            common_body,
+        ),
+        (
+            "perm_quotients_first",
+            "use quotient_b.omg as qb;\nuse quotient_a.omg as qa;\nuse family_mod.omg as fam;",
+            common_body,
+        ),
+        (
+            "perm_interleaved_reversed",
+            "use quotient_a.omg as qa;\nuse family_mod.omg as fam;\nuse quotient_b.omg as qb;",
+            reversed_body,
+        ),
+    ];
+
+    // Normalized assumption roles relative to `scheme.is_set` so we compare
+    // exact semantic assumption sets across every permutation.
+    let mut baseline_roles: Option<(Vec<u32>, Vec<u32>, Vec<u32>)> = None;
+
+    for (label, imports, body) in permutations {
+        let (output, report, artifact) = run_permutation(label, imports, body, 10);
+        assert_eq!(output.status.code(), Some(0), "{label}: {report}");
+
+        let bytes = std::fs::read(&artifact).expect("saved psi artifact");
+        let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+            .expect("saved psi decodes");
+        let module = saved.semantic_module();
+        let carrier = module
+            .types
+            .mathematical_carriers
+            .iter()
+            .find(|carrier| {
+                module
+                    .identities
+                    .text(carrier.type_identity)
+                    .is_some_and(|text| text.contains("Envelope"))
+            })
+            .expect("envelope mathematical carrier retained");
+        let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key)
+            .expect("saved mathematical evidence decodes");
+        let mut budget = mathematical_kernel::Budget::new(
+            mathematical_kernel::DEFAULT_CONVERSION_STEPS
+                .saturating_mul(decoded.proof_evidence.signature.len() as u32 + 1),
+        );
+        let signature = mathematical_kernel::check_signature(
+            &mut decoded.arena,
+            &decoded.proof_evidence.signature,
+            &mut budget,
+        )
+        .expect("mixed-theory signature re-checks cleanly in kernel");
+
+        let scheme = mathematical_kernel::QuotientScheme::locate(
+            &mut decoded.arena,
+            signature.declarations(),
+        )
+        .expect("relocated quotient scheme located in mixed-theory signature");
+        assert!(
+            scheme.is_set > 0,
+            "{label}: integer theory / indexed family preceded quotient scheme, so quotient scheme must be relocated past slot 0 (got base {})",
+            scheme.is_set
+        );
+
+        // Classify every non-scheme definition by its normalized assumption roles.
+        let mut found_independent = false;
+        let mut found_sound_roles: Option<Vec<u32>> = None;
+        let mut found_effective_roles: Option<Vec<u32>> = None;
+        for (index, decl) in signature.declarations().iter().enumerate() {
+            let slot = index as u32;
+            if scheme.contains(slot) || decl.body.is_none() {
+                continue;
+            }
+            let closure =
+                mathematical_kernel::assumption_closure(&decoded.arena, &signature, &[slot]);
+            let quotient_roles: Vec<u32> = closure
+                .iter()
+                .filter(|&&assumption| scheme.contains(assumption))
+                .map(|&assumption| assumption - scheme.is_set)
+                .collect();
+            if closure.is_empty() {
+                found_independent = true;
+            } else if quotient_roles == vec![1, 2, 4] {
+                found_sound_roles = Some(quotient_roles);
+            } else if quotient_roles == vec![1, 2, 5] {
+                found_effective_roles = Some(quotient_roles);
+            }
+        }
+        assert!(
+            found_independent,
+            "{label}: independent representative theorem must have an empty assumption closure (usable when quotient assumptions are disallowed)"
+        );
+        let sound_roles = found_sound_roles
+            .unwrap_or_else(|| panic!("{label}: expected sound theorem with roles [1, 2, 4]"));
+        let effective_roles = found_effective_roles
+            .unwrap_or_else(|| panic!("{label}: expected effective theorem with roles [1, 2, 5]"));
+
+        // Receiver policy check: disallowing quotient assumptions accepts the
+        // independent representative theorem (empty closure) while rejecting
+        // both sound and effective quotient laws; disallowing `effective`
+        // accepts `sound` while rejecting `effective`.
+        let no_quotient_policy: [u32; 0] = [];
+        let no_effective_policy = [scheme.quotient, scheme.project, scheme.sound];
+        let sound_slots: Vec<u32> = sound_roles.iter().map(|r| scheme.is_set + r).collect();
+        let eff_slots: Vec<u32> = effective_roles.iter().map(|r| scheme.is_set + r).collect();
+        assert!(!sound_slots.iter().all(|s| no_quotient_policy.contains(s)));
+        assert!(!eff_slots.iter().all(|s| no_quotient_policy.contains(s)));
+        assert!(sound_slots.iter().all(|s| no_effective_policy.contains(s)));
+        assert!(!eff_slots.iter().all(|s| no_effective_policy.contains(s)));
+
+        let roles_tuple = (Vec::new(), sound_roles, effective_roles);
+        match &baseline_roles {
+            None => baseline_roles = Some(roles_tuple),
+            Some(expected) => assert_eq!(
+                &roles_tuple, expected,
+                "{label}: permuted declaration/import order must produce identical assumption sets"
+            ),
+        }
+    }
+
+    // Negative control 1: indexed integer law is NOT skipped in the mixed-theory compilation
+    // (tightening bound from 10 to 9 must fail).
+    let (output, report, _) = run_permutation(
+        "neg_false_integer_law",
+        "use family_mod.omg as fam;\nuse quotient_a.omg as qa;\nuse quotient_b.omg as qb;",
+        common_body,
+        9,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_false_integer_law must fail closed: {report}"
+    );
+
+    // Negative control 2: mismatched universe level application on a quotient in the mixed module fails.
+    let (output, report, _) = run_permutation(
+        "neg_mismatched_levels",
+        "use {omega}/language/core/proof/quotient.omg as quotient;\nuse family_mod.omg as fam;\nuse quotient_a.omg as qa;\nuse quotient_b.omg as qb;",
+        r#"
+public let bad_level_app(x: |quotient|::SetQuotient<0, |qa|::Pair, |qa|::same_tag>):
+    |quotient|::SetQuotient<0, |qa|::Pair, |qa|::same_tag> = x;
+"#,
+        10,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "neg_mismatched_levels must fail closed: {report}"
     );
 }

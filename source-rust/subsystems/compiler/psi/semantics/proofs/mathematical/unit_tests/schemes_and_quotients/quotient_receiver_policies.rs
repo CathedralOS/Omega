@@ -6,15 +6,13 @@ use crate::unit_tests::{
     squash_intro, two, two_identity, two_one, two_quotient, two_quotient_over, two_zero, variable,
 };
 use crate::{
-    Context, CoreError, Level, MathematicalProofEvidence, QUOTIENT, QUOTIENT_BETA,
-    QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_SYM, QUOTIENT_PROJECT, QUOTIENT_SET,
-    QUOTIENT_SOUND, QuotientFamily, Signature, TermArena, assumption_closure, check_type,
-    infer_type, proof_evidence_assumption_closure, quotient_scheme,
-    verify_mathematical_proof_evidence,
+    Context, CoreError, Level, MathematicalProofEvidence, QuotientFamily, QuotientScheme,
+    Signature, TermArena, assumption_closure, check_type, infer_type,
+    proof_evidence_assumption_closure, verify_mathematical_proof_evidence,
 };
 
-fn squashed_two_quotient(arena: &mut TermArena) -> QuotientFamily {
-    two_quotient_over(arena, |arena| {
+fn squashed_two_quotient(arena: &mut TermArena, scheme: QuotientScheme) -> QuotientFamily {
+    two_quotient_over(arena, scheme, |arena| {
         let identity = two_identity(arena, 1, 0);
         let squashed = squash(arena, identity);
         boxed(arena, squashed)
@@ -25,8 +23,8 @@ fn squashed_two_quotient(arena: &mut TermArena) -> QuotientFamily {
 fn a_squashed_relation_yields_only_squashed_evidence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = squashed_two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = squashed_two_quotient(&mut arena, scheme);
 
     let identity_ab = two_identity(&mut arena, 1, 0);
     let squashed_evidence = {
@@ -45,7 +43,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
     let [propositional, reflexive, symmetric, transitive] =
         equivalence_hypotheses(&mut arena, &family);
     let context = Context::empty()
-        .with_signature(signature)
+        .with_signature(signature.clone())
         .extend(propositional)
         .extend(reflexive)
         .extend(symmetric)
@@ -202,7 +200,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
             boxed(&mut arena, body)
         };
         MathematicalProofEvidence {
-            signature: quotient_scheme(&mut arena),
+            signature: signature.declarations().to_vec(),
             level_arity: 0,
             context: vec![
                 propositional,
@@ -219,7 +217,7 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
     };
     verify_mathematical_proof_evidence(&mut arena, &proof_evidence, &mut budget).unwrap();
     let closure = proof_evidence_assumption_closure(&arena, &proof_evidence);
-    let mut expected_closure = vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
+    let mut expected_closure = vec![scheme.quotient, scheme.project, scheme.effective];
     expected_closure.sort_unstable();
     assert_eq!(
         closure, expected_closure,
@@ -236,7 +234,9 @@ fn a_squashed_relation_yields_only_squashed_evidence() {
 fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient_over(&mut arena, |arena| {
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
+    let family = two_quotient_over(&mut arena, scheme, |arena| {
         let carrier = two(arena);
         let zero = two_zero(arena);
         let one = two_one(arena);
@@ -260,7 +260,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
         let p = self_identity(&mut arena, 0);
         let effective = constant(
             &mut arena,
-            QUOTIENT_EFFECTIVE,
+            scheme.effective,
             vec![Level::Constant(0), Level::Constant(0)],
         );
         let unchecked = [family.carrier, family.relation, x, x, p]
@@ -269,7 +269,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
                 apply(&mut arena, function, argument)
             });
         MathematicalProofEvidence {
-            signature: quotient_scheme(&mut arena),
+            signature: declarations.clone(),
             level_arity: 0,
             context: vec![two(&mut arena)],
             term: unchecked,
@@ -290,7 +290,7 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
         let x = variable(&mut arena, 0);
         let p = self_identity(&mut arena, 0);
         MathematicalProofEvidence {
-            signature: quotient_scheme(&mut arena),
+            signature: declarations,
             level_arity: 0,
             context: vec![
                 propositional,
@@ -310,8 +310,9 @@ fn effectivity_requires_the_relation_to_be_a_propositional_equivalence() {
 fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let declarations = quotient_scheme(&mut arena);
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
+    let family = two_quotient(&mut arena, scheme);
     let signature = Signature::from_declarations(declarations.clone());
 
     let element = family.quotient(&mut arena);
@@ -347,7 +348,7 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
         let p = variable(&mut arena, 0);
         family.identity_law(
             &mut arena,
-            QUOTIENT_ID_SYM,
+            scheme.id_sym,
             Level::Constant(0),
             &[ty, a, b, p],
         )
@@ -375,7 +376,7 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
 
     let quotient_closure = proof_evidence_assumption_closure(&arena, &quotient_proof_evidence);
     let mut expected_quotient_closure =
-        vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_SOUND, QUOTIENT_ELIM];
+        vec![scheme.quotient, scheme.project, scheme.sound, scheme.elim];
     expected_quotient_closure.sort_unstable();
     assert_eq!(quotient_closure, expected_quotient_closure);
     let representative_closure =
@@ -386,15 +387,7 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     );
 
     let quotient_refusing: [u32; 0] = [];
-    let quotient_admitting: [u32; 7] = [
-        QUOTIENT,
-        QUOTIENT_PROJECT,
-        QUOTIENT_SET,
-        QUOTIENT_SOUND,
-        QUOTIENT_EFFECTIVE,
-        QUOTIENT_ELIM,
-        QUOTIENT_BETA,
-    ];
+    let quotient_admitting = scheme.assumptions();
     assert!(
         representative_closure
             .iter()
@@ -416,11 +409,11 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
             .all(|id| quotient_admitting.contains(id))
     );
 
-    let effectivity_closure = assumption_closure(&arena, &signature, &[QUOTIENT_EFFECTIVE]);
-    let mut expected_effectivity_closure = vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
+    let effectivity_closure = assumption_closure(&arena, &signature, &[scheme.effective]);
+    let mut expected_effectivity_closure = vec![scheme.quotient, scheme.project, scheme.effective];
     expected_effectivity_closure.sort_unstable();
     assert_eq!(effectivity_closure, expected_effectivity_closure);
-    let elim_refusing: [u32; 3] = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
+    let elim_refusing: [u32; 3] = [scheme.quotient, scheme.project, scheme.effective];
     assert!(
         effectivity_closure
             .iter()

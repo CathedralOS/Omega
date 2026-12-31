@@ -4,18 +4,14 @@ use crate::unit_tests::{
     apply, boxed, default_budget, id, is_set_zero, lambda, pi, quotient_signature, refl, squash,
     squash_intro, two, two_identity, two_quotient, variable,
 };
-use crate::{
-    Context, CoreError, Level, QUOTIENT_BOX_PROP, QUOTIENT_ID_CANCEL, QUOTIENT_ID_SYM,
-    QUOTIENT_ID_TRANS, QUOTIENT_IND_PROP, QUOTIENT_PROP_IS_SET, QUOTIENT_UNIQUE, TermArena,
-    check_type, convertible, infer_type,
-};
+use crate::{Context, CoreError, Level, TermArena, check_type, convertible, infer_type};
 
 #[test]
 fn quotient_identity_lemmas_check_at_two() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let identity_ab = two_identity(&mut arena, 1, 0);
@@ -29,8 +25,7 @@ fn quotient_identity_lemmas_check_at_two() {
     let a = variable(&mut arena, 2);
     let b = variable(&mut arena, 1);
     let p = variable(&mut arena, 0);
-    let symmetrized =
-        family.identity_law(&mut arena, QUOTIENT_ID_SYM, zero.clone(), &[ty, a, b, p]);
+    let symmetrized = family.identity_law(&mut arena, scheme.id_sym, zero.clone(), &[ty, a, b, p]);
     let expected = two_identity(&mut arena, 1, 2);
     check_type(&mut arena, &context, symmetrized, expected, &mut budget).unwrap();
 
@@ -39,7 +34,7 @@ fn quotient_identity_lemmas_check_at_two() {
         let a = variable(&mut arena, 2);
         let b = variable(&mut arena, 1);
         let p = variable(&mut arena, 0);
-        family.identity_law(&mut arena, QUOTIENT_ID_SYM, zero.clone(), &[ty, a, b, p])
+        family.identity_law(&mut arena, scheme.id_sym, zero.clone(), &[ty, a, b, p])
     };
     let trans_sym_p = {
         let ty = two(&mut arena);
@@ -49,7 +44,7 @@ fn quotient_identity_lemmas_check_at_two() {
         let p = variable(&mut arena, 0);
         family.identity_law(
             &mut arena,
-            QUOTIENT_ID_TRANS,
+            scheme.id_trans,
             zero.clone(),
             &[ty, b, a, b2, sym_p, p],
         )
@@ -58,8 +53,7 @@ fn quotient_identity_lemmas_check_at_two() {
     let a = variable(&mut arena, 2);
     let b = variable(&mut arena, 1);
     let p = variable(&mut arena, 0);
-    let cancelled =
-        family.identity_law(&mut arena, QUOTIENT_ID_CANCEL, zero.clone(), &[ty, a, b, p]);
+    let cancelled = family.identity_law(&mut arena, scheme.id_cancel, zero.clone(), &[ty, a, b, p]);
     let expected = {
         let id_bb = two_identity(&mut arena, 1, 1);
         let ty = two(&mut arena);
@@ -74,8 +68,8 @@ fn quotient_identity_lemmas_check_at_two() {
 fn quotient_prop_is_set_and_box_prop_close_propositions() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let is_prop_two = {
@@ -105,7 +99,7 @@ fn quotient_prop_is_set_and_box_prop_close_propositions() {
     let q = variable(&mut arena, 0);
     let set_witness = family.identity_law(
         &mut arena,
-        QUOTIENT_PROP_IS_SET,
+        scheme.prop_is_set,
         zero.clone(),
         &[type_term, f],
     );
@@ -126,8 +120,8 @@ fn quotient_prop_is_set_and_box_prop_close_propositions() {
 fn quotient_box_prop_makes_boxed_strict_types_propositional() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let box_squash_two = {
@@ -151,7 +145,7 @@ fn quotient_box_prop_makes_boxed_strict_types_propositional() {
     let y = variable(&mut arena, 0);
     let prop = family.identity_law(
         &mut arena,
-        QUOTIENT_BOX_PROP,
+        scheme.box_prop,
         zero.clone(),
         &[strict_type, x, y],
     );
@@ -184,8 +178,8 @@ fn quotient_box_prop_makes_boxed_strict_types_propositional() {
 fn quotient_ind_prop_reaches_strict_targets_through_boxing() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let strict_motive = {
@@ -207,7 +201,7 @@ fn quotient_ind_prop_reaches_strict_targets_through_boxing() {
     let z = variable(&mut arena, 0);
     let induced = family.law(
         &mut arena,
-        QUOTIENT_IND_PROP,
+        scheme.ind_prop,
         vec![zero.clone()],
         &[strict_motive, case, z],
     );
@@ -228,7 +222,7 @@ fn quotient_ind_prop_reaches_strict_targets_through_boxing() {
     let z = variable(&mut arena, 0);
     let wrong = family.law(
         &mut arena,
-        QUOTIENT_IND_PROP,
+        scheme.ind_prop,
         vec![zero],
         &[relevant_motive, case, z],
     );
@@ -243,12 +237,12 @@ fn quotient_ind_prop_reaches_strict_targets_through_boxing() {
 fn quotient_unique_collapses_sections_agreeing_on_projections() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let two_type = two(&mut arena);
-    let set_b = is_set_zero(&mut arena, two_type);
+    let set_b = is_set_zero(&mut arena, scheme, two_type);
     let section = {
         let domain = family.quotient(&mut arena);
         let codomain = two(&mut arena);
@@ -301,7 +295,7 @@ fn quotient_unique_collapses_sections_agreeing_on_projections() {
     let z = variable(&mut arena, 0);
     let unique = family.law(
         &mut arena,
-        QUOTIENT_UNIQUE,
+        scheme.unique,
         vec![zero.clone()],
         &[constant_family, sets, s1, s2, h, z],
     );
@@ -323,7 +317,7 @@ fn quotient_unique_collapses_sections_agreeing_on_projections() {
     let z = variable(&mut arena, 0);
     let unique = family.law(
         &mut arena,
-        QUOTIENT_UNIQUE,
+        scheme.unique,
         vec![zero],
         &[constant_family, sets, s1, s2, h, z],
     );
