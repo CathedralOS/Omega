@@ -109,7 +109,7 @@ fn windows_long_path_configuration() -> [&'static str; 0] {
 }
 
 fn protocol_file_allow_config(transport: GitExecutionTransport) -> &'static str {
-    #[cfg(any(test, feature = "test-fixtures"))]
+    #[cfg(test)]
     {
         if transport.permits(GitExecutionTransport::File) {
             "protocol.file.allow=always"
@@ -117,7 +117,7 @@ fn protocol_file_allow_config(transport: GitExecutionTransport) -> &'static str 
             "protocol.file.allow=never"
         }
     }
-    #[cfg(not(any(test, feature = "test-fixtures")))]
+    #[cfg(not(test))]
     {
         let _ = transport;
         "protocol.file.allow=never"

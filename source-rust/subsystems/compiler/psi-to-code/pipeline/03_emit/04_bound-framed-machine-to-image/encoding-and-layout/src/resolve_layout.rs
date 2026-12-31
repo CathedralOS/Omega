@@ -230,9 +230,6 @@ impl LayoutError {
 /// The issued function object and the optional baseline layout captured for
 /// independent replay.
 pub struct PublishedBodyResolution {
-    /// Framed machine code before trailing function alignment.
-    #[cfg(feature = "recovery-trace")]
-    pub occupied_bytes: u64,
     pub published: PublishedFunctionObject, // Final relocation-free object, sections, and optional replay container.
     pub encoding_for_audit: Option<Arc<machine_code::EncodedMachineProgram>>, // Captured only when `contracts.audit_requested()` is true.
     pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>, // Captured only when `contracts.audit_requested()` is true.
@@ -342,13 +339,6 @@ pub fn publish_function_body(
     )
     .map_err(FunctionTextLayoutError::PccWitness)?;
     Ok(PublishedBodyResolution {
-        #[cfg(feature = "recovery-trace")]
-        occupied_bytes: application
-            .fragments
-            .functions
-            .iter()
-            .map(|function| function.byte_count)
-            .sum(),
         published,
         encoding_for_audit,
         baseline_for_audit,

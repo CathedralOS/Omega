@@ -270,15 +270,6 @@ pub(crate) fn place_fixed_frame(
         }
         let padded_byte_count = padded_function_byte_count(architecture, function.byte_count)?;
         let padding = (padded_byte_count - function.byte_count) as usize;
-        #[cfg(feature = "recovery-trace")]
-        if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
-            eprintln!(
-                "placed {} {section_offset} {} {} {padded_byte_count}",
-                function.machine.get(),
-                function.byte_count,
-                padding
-            );
-        }
         if padding != 0 {
             append_x86_64_nop_padding(&mut bytes, padding);
         }

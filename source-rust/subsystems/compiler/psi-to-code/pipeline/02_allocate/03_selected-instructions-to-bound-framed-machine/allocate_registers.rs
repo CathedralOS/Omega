@@ -119,20 +119,6 @@ impl std::error::Error for PhysicalFrameError {}
 pub type PhysicalFrameProgram =
     physical_recipes::frame_protocol::PhysicalFrameProgram<FrameRecipeOrigin>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AllocationTrafficMetrics {
-    pub spill_stores: u32,
-    pub spill_reloads: u32,
-    pub register_copies: u32,
-    pub total_instructions: u32,
-}
-
-impl AllocationTrafficMetrics {
-    pub const fn total_spills(self) -> u32 {
-        self.spill_stores.saturating_add(self.spill_reloads)
-    }
-}
-
 /// Derive the physical-instruction emission facts committed for a framed body
 /// before encoding.
 pub struct PhysicalEmissionFactsCapture<'a> {

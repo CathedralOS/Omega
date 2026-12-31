@@ -224,7 +224,6 @@ pub fn execute_prepared_project(prepared: PreparedProjectRun) -> Result<RunOutco
                 stderr: Vec::new(),
                 private_entry_ram: Vec::new(),
                 effects: Vec::new(),
-                branches: Vec::new(),
                 work_usage: terminal_work::WorkMeter::with_budget(0).into_usage(),
                 work_suspensions: 0,
                 component_suspensions: 0,

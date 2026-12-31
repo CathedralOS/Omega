@@ -93,7 +93,7 @@ fn assert_v2_header(output: &str, expected_target: Option<&str>) -> Vec<String> 
     header
 }
 
-fn profile_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
+fn execute_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
     omega_stdout(
         root,
         &[
@@ -131,7 +131,7 @@ fn profile_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
         .begin_invocation(sponsor.measurement(), u64::MAX)
         .unwrap();
     let target_name = "linux_x86_64";
-    terminal_runtime::retained_image::execute_profiled(
+    terminal_runtime::retained_image::execute(
         terminal_runtime::TerminalRuntimeRequest {
             entry: None,
             filesystem: terminal_runtime::TerminalFilesystemDelegation::StandardStreamsOnly,
@@ -171,7 +171,7 @@ fn profile_psi(root: &Path) -> terminal_runtime::TerminalRuntimeObservation {
 fn measure(root: &Path, body: &str, exact: bool) -> u64 {
     let report = omega_stdout(root, &["source", "complexity"]);
     assert!(!omega_stdout(root, &["run"]).contains("Advisory Psi"));
-    let observation = profile_psi(root);
+    let observation = execute_psi(root);
     assert!(
         matches!(
             observation.status,
@@ -182,9 +182,6 @@ fn measure(root: &Path, body: &str, exact: bool) -> u64 {
         "{body}: {:?}",
         observation.status
     );
-    if body == "outer(4);" {
-        assert!(!observation.branches.is_empty(), "{body}: no branch counts");
-    }
     assert!(observation.work_usage.schedule().marker() == 1 && report.contains("schedule 1"));
     let measured = observation.work_usage.total_units();
     let maximum = ceiling(&report);
@@ -1175,34 +1172,4 @@ fn native_readback_is_opt_in_and_target_scoped() {
         x86_report.contains("transfer widths unavailable") && !x86_report.contains("store_count="),
         "{x86_report}"
     );
-}
-
-#[test]
-fn branch_counts_are_local_to_the_executing_machine() {
-    let mut source = String::new();
-    for name in ["first", "second", "unused"] {
-        source.push_str(&format!(
-            "machine {name}(n: u64) terminates by n {{ transition n == 0 {{ true -> {{}}, false -> {name}(n - 1) }} }}\n"
-        ));
-    }
-    source.push_str("machine main() { first(2); second(3); }\n");
-    let scratch_directory = project::stage(
-        "branch-visits",
-        &[
-            (
-                "build.omg",
-                &fs::read_to_string(traversal_fixture().join("build.omg")).unwrap(),
-            ),
-            ("main.omg", &source),
-        ],
-    );
-    let observation = profile_psi(scratch_directory.path());
-    let mut counts: Vec<_> = observation
-        .branches
-        .iter()
-        .filter(|branch| branch.executions > 0)
-        .map(|branch| branch.executions)
-        .collect();
-    counts.sort_unstable();
-    assert_eq!(counts, [1, 1, 2, 3], "{:?}", observation.branches);
 }

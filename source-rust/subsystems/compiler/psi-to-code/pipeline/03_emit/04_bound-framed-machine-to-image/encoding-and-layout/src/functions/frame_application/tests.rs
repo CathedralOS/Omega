@@ -107,7 +107,7 @@ fn apply_frame_protocol_to_fragments(
         )?;
         let (mut framed, mut frame) =
             crate::fragment_emission::emit_function(&origin, &layout, writer)?;
-        let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+        let pgo_profile = crate::pgo_layout::PgoProfile::empty();
         let resolved_controls = crate::pgo_layout::reorder_function_fragment(
             &mut framed,
             &mut frame.epilogues,
@@ -1488,13 +1488,8 @@ fn check_loop_entry(elide_jump: bool) {
         elide_jump
     );
     let pad_len = (b2_off - b1_end) as usize;
-    if elide_jump && cfg!(feature = "compact-loop-entry") {
-        assert_eq!(pad_len, 0);
-        assert_ne!(b2_off % 16, 0);
-    } else {
-        assert_eq!(b2_off % 16, 0);
-        assert!(pad_len > 0 && pad_len < 16);
-    }
+    assert_eq!(b2_off % 16, 0);
+    assert!(pad_len > 0 && pad_len < 16);
     let mut expected_pad = Vec::new();
     crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad_len);
     assert_eq!(

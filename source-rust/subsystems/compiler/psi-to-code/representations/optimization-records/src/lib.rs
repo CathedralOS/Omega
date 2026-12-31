@@ -44,6 +44,5 @@ pub use optimization_selections::{
     PostTerminalOptimizationSelections, PsiOptimizationSelectionProjection,
 };
 pub use pgo::{
-    MAX_EMPIRICAL_BLOCK_WEIGHT, PGO_PROFILE_ENV_VAR, PgoEdgeCount, PgoEdgeKey, PgoProfile,
-    PgoProfileParseError,
+    MAX_EMPIRICAL_BLOCK_WEIGHT, PgoEdgeCount, PgoEdgeKey, PgoProfile, PgoProfileParseError,
 };

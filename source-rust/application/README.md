@@ -143,50 +143,6 @@ Windows and macOS keep mimalloc's page-size defaults. On Windows this avoids
 requesting the lock-pages privilege. Explicit environment settings override
 these defaults on every platform.
 
-## Page faults during repeated native builds
-
-A long-lived Linux x86-64 host can reuse committed memory across builds.
-The CLI binary's [opt-in measurement](src/commands/compile/compile_pages.rs) runs
-the production build command with one persistent compiler worker and
-mimalloc. It builds standalone, text greeting, prime sieve and bubble sort
-from source into new directories. Every build must lower machines, verify
-proofs and publish the same ELF bytes as its first build.
-
-On a dedicated Linux VM under the repository heavy-job lock, run from the
-worker root with a new output path. The test starts a dedicated process
-with mimalloc settings for repeated compilation. Explicit settings override
-the test worker's defaults below.
-
-| Worker setting | Default |
-| --- | --- |
-| `MIMALLOC_PURGE_DELAY` | `-1` |
-| `MIMALLOC_ARENA_RESERVE` | `64MiB` |
-| `MIMALLOC_PAGE_FULL_RETAIN` | `0` |
-| `MIMALLOC_PAGE_MAX_CANDIDATES` | `16` |
-
-```bash
-OMEGA_LIBRARY_ROOT="$PWD/source/library" \
-OMEGA_PAGE_TEST_DIR="$(mktemp -d)/outputs" \
-timeout 900 mbx test --release -p omega --bin omega --features compile-page-faults \
-  -- complete_compilation_pages --nocapture --test-threads=1 </dev/null
-```
-
-The first seven passes warm the worker. The next three passes must record
-zero minor and major page faults across all twelve builds. The interval
-includes source acquisition, Build execution, checking, native generation,
-publication, pending writes and the gaps between builds. Linux counters
-include all process threads and waited-for children. Running other tests in
-the same process can affect the count. The test compares the emitted files
-after measurement and leaves them in the output directory for inspection.
-
-The worker reports peak resident memory in KiB through the final build,
-including startup and warmup. Retaining pages can keep temporary memory
-from cache construction resident. To compare cold and warm caches, run
-twice with the same initially empty private `OMEGA_CACHE_DIR` and a fresh
-output directory each time. Compare fault counts and peak memory separately.
-Fresh processes, other inputs, parallelism and memory pressure can change
-the result.
-
 ## Command surface
 
 The [command-line contract](../../wiki/spec/build/command_line.md) owns
@@ -368,14 +324,6 @@ to print each build's `--stats` report, including stage timings and, on Linux
 with procfs, peak RSS and minor and major faults. Each run starts a new
 compiler process. Output goes under `build/bench-out/stats-<run>` by default.
 Use a fresh `--out-dir` to avoid reusing previous outputs.
-
-Build with `mbx build --release -p omega --features allocation-stats` to add
-`allocation_requests`. This counts Rust global allocator calls to allocate,
-allocate zeroed or resize, including startup and worker threads through the
-stats snapshot. It excludes frees, direct foreign allocations and children.
-The profiling binary updates an atomic on every request even without
-`--stats`. Rebuild without the feature for timing runs. Ordinary binaries
-use mimalloc directly.
 
 ## Bundled Psi proofs
 

@@ -101,19 +101,6 @@ impl LoopHeaderSet {
         self.has_any = true;
     }
 
-    #[cfg(feature = "compact-loop-entry")]
-    #[inline]
-    fn clear_bit(&mut self, block_index: usize) {
-        debug_assert!(block_index < self.len);
-        let word_index = block_index >> 6;
-        let mask = 1u64 << (block_index & 63);
-        if word_index < 4 {
-            self.inline_words[word_index] &= !mask;
-        } else {
-            self.spill_words[word_index - 4] &= !mask;
-        }
-    }
-
     #[inline]
     pub(super) fn contains(&self, block_index: usize) -> bool {
         if block_index >= self.len {
@@ -245,27 +232,6 @@ pub(super) fn x86_64_loop_header_blocks(
         }) {
             arm = None;
         }
-    }
-    // A zero-byte jump to the next block executes any intervening padding.
-    // Use the final physical predecessor, independent of block numbering.
-    #[cfg(feature = "compact-loop-entry")]
-    {
-        let mut remaining = false;
-        for (block_index, adjacent) in function.blocks.windows(2).enumerate() {
-            let header_index = block_index + 1;
-            if headers.contains(header_index) {
-                if let Some(last) = adjacent[0].instructions.last()
-                    && last.bytes.is_empty()
-                    && let Some(FunctionFragmentBranchEvidence::Jump(jump)) = last.branch.as_deref()
-                    && jump.target_block == adjacent[1].block
-                {
-                    headers.clear_bit(header_index);
-                } else {
-                    remaining = true;
-                }
-            }
-        }
-        headers.has_any = remaining;
     }
     headers
 }

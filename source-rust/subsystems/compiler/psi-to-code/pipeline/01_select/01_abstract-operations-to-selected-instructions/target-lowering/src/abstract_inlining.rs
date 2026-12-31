@@ -422,7 +422,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
     let structural_types = plan.structural_types.as_slice();
     let type_index =
         terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(structural_types);
-    let pgo_profile = optimization_core::PgoProfile::from_env();
+    let pgo_profile = optimization_core::PgoProfile::empty();
     let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
     let completed: Vec<std::sync::OnceLock<CompletedInline>> = (0..machine_count)
         .map(|_| std::sync::OnceLock::new())

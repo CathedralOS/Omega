@@ -1,24 +1,16 @@
-// Shared empirical PGO edge-count profile (`OMEGA_PGO_PROFILE`).
+// Shared empirical PGO edge-count profile.
 //
-// Loaded once at compilation entry (or constructed directly in tests) and
-// carried linearly through native stages via `SelectedProgramContracts`.
-// Backed by an `Option<Arc<PgoProfileData>>` so an empty profile is a single
-// null pointer (zero allocations, zero atomic traffic) and a populated profile
-// clones in O(1) across stages and worker threads.
+// Carried linearly through native stages via `SelectedProgramContracts` (or
+// constructed directly in tests). Backed by an `Option<Arc<PgoProfileData>>`
+// so an empty profile is a single null pointer (zero allocations, zero atomic
+// traffic) and a populated profile clones in O(1) across stages and worker
+// threads.
 //
 // Edges are stored strictly sorted and deduplicated (last-wins) by
 // `(machine, source_block, destination_block)`, enabling O(log N) edge lookup
 // and O(log N) contiguous per-machine slice queries.
 
-use std::io::Read;
-use std::path::Path;
 use std::sync::Arc;
-
-/// Environment variable pointing to an optional empirical PGO edge-count file.
-pub const PGO_PROFILE_ENV_VAR: &str = "OMEGA_PGO_PROFILE";
-
-/// Maximum empirical PGO profile file size accepted from `OMEGA_PGO_PROFILE` (64 MiB).
-const MAX_PGO_PROFILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Maximum per-block or per-edge empirical weight retained by downstream cost models.
 pub const MAX_EMPIRICAL_BLOCK_WEIGHT: u64 = 1_000_000;
@@ -275,24 +267,6 @@ impl PgoProfile {
         }
     }
 
-    /// Load an empirical PGO profile from `OMEGA_PGO_PROFILE` when set.
-    ///
-    /// Returns an empty profile when the variable is unset or empty, or if the
-    /// path is not a regular file within the size limit or cannot be parsed.
-    pub fn from_env() -> Self {
-        let Some(path) = std::env::var_os(PGO_PROFILE_ENV_VAR) else {
-            return Self::empty();
-        };
-        if path.is_empty() {
-            return Self::empty();
-        }
-        let Some(contents) = read_bounded_profile_file(Path::new(&path), MAX_PGO_PROFILE_BYTES)
-        else {
-            return Self::empty();
-        };
-        Self::parse(&contents).unwrap_or_else(|_| Self::empty())
-    }
-
     /// Parse a deterministic edge-count table in either line-oriented format or JSON.
     ///
     /// Supported line formats (ignoring blank lines and `#` / `//` comments):
@@ -331,38 +305,6 @@ impl PgoProfile {
         }
         Ok(Self::from_entries(entries))
     }
-}
-
-fn read_bounded_profile_file(path: &Path, max_bytes: u64) -> Option<String> {
-    // Stat before opening so special files (FIFOs, devices, sockets, directories)
-    // are rejected without blocking in `open`.
-    let pre_meta = std::fs::metadata(path).ok()?;
-    if !pre_meta.is_file() || pre_meta.len() > max_bytes {
-        return None;
-    }
-    let file = std::fs::File::open(path).ok()?;
-    let open_meta = file.metadata().ok()?;
-    if !open_meta.is_file() || open_meta.len() > max_bytes {
-        return None;
-    }
-    let capacity = usize::try_from(open_meta.len().min(max_bytes)).ok()?;
-    let mut bytes = Vec::with_capacity(capacity);
-    let mut reader = file.take(max_bytes.saturating_add(1));
-    let mut chunk = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(read_count) => {
-                if bytes.len().saturating_add(read_count) as u64 > max_bytes {
-                    return None;
-                }
-                bytes.extend_from_slice(&chunk[..read_count]);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
-        }
-    }
-    String::from_utf8(bytes).ok()
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -667,38 +609,5 @@ mod tests {
         assert!(PgoProfile::empty().identity_bytes().is_none());
         assert!(PgoProfile::parse("1 2 3").is_err());
         assert!(PgoProfile::parse(r#"{"bad": []}"#).is_err());
-    }
-
-    #[test]
-    fn bounded_profile_file_reader_enforces_regular_file_and_size_limit() {
-        let dir = std::env::temp_dir().join(format!(
-            "omega-pgo-profile-read-test-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        assert_eq!(read_bounded_profile_file(&dir, 64), None);
-
-        let regular = dir.join("profile.txt");
-        std::fs::write(&regular, "10 0 2 500\n").unwrap();
-        assert_eq!(
-            read_bounded_profile_file(&regular, 64).as_deref(),
-            Some("10 0 2 500\n")
-        );
-        assert_eq!(read_bounded_profile_file(&regular, 4), None);
-
-        #[cfg(unix)]
-        {
-            let fifo = dir.join("profile.fifo");
-            let status = std::process::Command::new("mkfifo")
-                .arg(&fifo)
-                .status()
-                .expect("spawn mkfifo");
-            assert!(status.success());
-            assert_eq!(read_bounded_profile_file(&fifo, 64), None);
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

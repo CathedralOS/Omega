@@ -82,7 +82,6 @@ use selected_instruction_analyses::{
     stage_optimized_live_ranges, stage_optimized_liveness, validate_machine_effect_catalog,
 };
 use selected_instructions::{
-    FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, LocalStorageSlotId,
     PreparedMachineEffectCatalog, SelectedBlockId, SelectedCallSummary, SelectedFunction,
     SelectedFunctionContracts, SelectedFunctions, SelectedImageAddressReference,
     SelectedInstructionId, SelectedInstructionKind, SelectedInstructionPlan,
@@ -130,7 +129,7 @@ use crate::post_allocation::{
 use crate::register_mask::RegisterMask;
 use crate::stack_demand::{StreamedStackAcc, capture_streamed_function};
 pub use crate::stack_demand::{StreamedStackFunctionRecord, finalize_physical_stack_program};
-use crate::{AllocationTrafficMetrics, PhysicalFrameError, RegisterAllocationError};
+use crate::{PhysicalFrameError, RegisterAllocationError};
 
 /// Configuration for preparing a streaming Stage 06 allocation + framing session.
 pub struct StreamingAllocationConfig {
@@ -149,7 +148,6 @@ pub struct StreamingAllocationConfig {
     pub retain_stage_inputs: bool,
     pub retain_readback: bool,
     pub has_fixed_activations: bool,
-    pub collect_traffic_metrics: bool,
 }
 
 /// Schedule item for one function within a parallel wave.
@@ -405,7 +403,6 @@ pub struct StreamedFunctionAllocationFacts {
     cpu_origin_roster: Vec<(MachineId, SelectedInstructionId)>,
     cpu_origin_function: Option<PhysicalFunctionCpuOrigins>,
     fault_origin_function: Option<Result<PhysicalFunctionFaultOrigins, String>>,
-    traffic: AllocationTrafficMetrics,
     audit: Option<Box<RetainedFunctionAllocationAudit>>,
 }
 
@@ -455,7 +452,6 @@ pub struct FinalizedStreamedAllocation {
     pub audit_machine: Option<RetainedPostAllocationMachine>,
     pub ordered_machines: Vec<MachineId>,
     pub total_instructions: u64,
-    pub traffic_metrics: AllocationTrafficMetrics,
 }
 
 /// Session state shared read-only across all worker threads during streaming Stage 06.
@@ -499,7 +495,6 @@ pub struct PreparedAllocationSession {
     retain_stage_inputs: bool,
     retain_readback: bool,
     has_fixed_activations: bool,
-    collect_traffic_metrics: bool,
 }
 
 impl PreparedAllocationSession {
@@ -712,7 +707,6 @@ impl PreparedAllocationSession {
             retain_stage_inputs: config.retain_stage_inputs,
             retain_readback: config.retain_readback,
             has_fixed_activations: config.has_fixed_activations,
-            collect_traffic_metrics: config.collect_traffic_metrics,
         })
     }
 
@@ -997,7 +991,6 @@ impl PreparedAllocationSession {
             has_park_fixed_activation,
             park_boundaries,
             fatal_fault_check,
-            traffic,
         } = collected;
 
         // Capture `cpu_origins` & `fault_origins` only when readback / audit / interrupts need them.
@@ -1060,7 +1053,6 @@ impl PreparedAllocationSession {
                 cpu_origin_roster,
                 cpu_origin_function,
                 fault_origin_function,
-                traffic,
                 audit,
             },
         })
@@ -1244,8 +1236,6 @@ impl PreparedAllocationSession {
         };
         let check_fatal_fault_inline =
             self.fatal_fault_check && fatal_fault_check == StreamedFatalFaultCheck::Verified;
-
-        let mut traffic = AllocationTrafficMetrics::default();
 
         let mut prev_inst_id: Option<SelectedInstructionId> = None;
         let mut ids_strictly_increasing = true;
@@ -1487,11 +1477,6 @@ impl PreparedAllocationSession {
                 {
                     fatal_fault_check = failure;
                 }
-
-                // 14. Optional allocation traffic counters.
-                if self.collect_traffic_metrics {
-                    record_instruction_traffic(&mut traffic, sel_inst);
-                }
             }
         }
 
@@ -1695,7 +1680,6 @@ impl PreparedAllocationSession {
             has_park_fixed_activation,
             park_boundaries,
             fatal_fault_check,
-            traffic,
         }))
     }
 
@@ -1875,11 +1859,6 @@ impl PreparedAllocationSession {
         } else {
             StreamedFatalFaultCheck::NotApplicable
         };
-        let traffic = if self.collect_traffic_metrics {
-            measure_function_traffic(final_fn)
-        } else {
-            AllocationTrafficMetrics::default()
-        };
         Ok(PostAllocCollectedFacts {
             ipra_clobbers,
             write_walk,
@@ -1906,7 +1885,6 @@ impl PreparedAllocationSession {
             has_park_fixed_activation,
             park_boundaries,
             fatal_fault_check,
-            traffic,
         })
     }
 
@@ -1967,7 +1945,6 @@ impl PreparedAllocationSession {
         let mut fault_origin_functions =
             Vec::with_capacity(if self.retain_readback { count } else { 0 });
         let mut fault_origin_error: Option<String> = None;
-        let mut traffic_metrics = AllocationTrafficMetrics::default();
 
         let mut audit_functions =
             Vec::with_capacity(if self.retain_stage_inputs { count } else { 0 });
@@ -2085,21 +2062,6 @@ impl PreparedAllocationSession {
                         Err(_) => {}
                     }
                 }
-            }
-
-            if self.collect_traffic_metrics {
-                traffic_metrics.spill_stores = traffic_metrics
-                    .spill_stores
-                    .saturating_add(item.traffic.spill_stores);
-                traffic_metrics.spill_reloads = traffic_metrics
-                    .spill_reloads
-                    .saturating_add(item.traffic.spill_reloads);
-                traffic_metrics.register_copies = traffic_metrics
-                    .register_copies
-                    .saturating_add(item.traffic.register_copies);
-                traffic_metrics.total_instructions = traffic_metrics
-                    .total_instructions
-                    .saturating_add(item.traffic.total_instructions);
             }
 
             if let Some(audit) = item.audit {
@@ -2492,7 +2454,6 @@ impl PreparedAllocationSession {
             audit_machine,
             ordered_machines: self.ordered_machines,
             total_instructions,
-            traffic_metrics,
         })
     }
 
@@ -3227,7 +3188,6 @@ struct PostAllocCollectedFacts {
     has_park_fixed_activation: bool,
     park_boundaries: Vec<BoundaryMachineId>,
     fatal_fault_check: StreamedFatalFaultCheck,
-    traffic: AllocationTrafficMetrics,
 }
 
 struct SingleFunctionAllocated {
@@ -3522,46 +3482,6 @@ fn check_fatal_fault_exclusion_function(
     StreamedFatalFaultCheck::Verified
 }
 
-#[inline]
-fn record_instruction_traffic(
-    metrics: &mut AllocationTrafficMetrics,
-    instruction: &selected_instructions::SelectedInstruction,
-) {
-    metrics.total_instructions = metrics.total_instructions.saturating_add(1);
-    if let Some(selected_instructions::InstructionSlotRef::Frame(FrameSlotAccess {
-        slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
-        access,
-        ..
-    })) = instruction.kind.slot_ref()
-    {
-        match access {
-            FrameSlotAccessKind::Store { .. } => {
-                metrics.spill_stores = metrics.spill_stores.saturating_add(1);
-            }
-            FrameSlotAccessKind::Load { .. } => {
-                metrics.spill_reloads = metrics.spill_reloads.saturating_add(1);
-            }
-            FrameSlotAccessKind::Address => {}
-        }
-    }
-    if matches!(
-        instruction.kind,
-        SelectedInstructionKind::CopyI64
-            | SelectedInstructionKind::PackedCopy128Reg
-            | SelectedInstructionKind::PackedCopy256Reg
-    ) {
-        metrics.register_copies = metrics.register_copies.saturating_add(1);
-    }
-}
-
-fn measure_function_traffic(function: &SelectedFunction) -> AllocationTrafficMetrics {
-    let mut metrics = AllocationTrafficMetrics::default();
-    for instruction in function.instructions_and_terminators() {
-        record_instruction_traffic(&mut metrics, instruction);
-    }
-    metrics
-}
-
 fn selected_function_has_call(function: &SelectedFunction) -> bool {
     function
         .instructions_and_terminators()
@@ -3613,9 +3533,10 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     use register_environment::baseline_target_register_environment;
     use register_homes::{FunctionRegisterHomes, VirtualRegisterHome};
     use selected_instructions::{
-        SelectedBlock, SelectedBlockOrigin, SelectedInstruction, SelectedInstructionProvenance,
-        SelectedLocalStorageSlot, SelectedOperand, SelectedTerminator, StackSlotReason,
-        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockOrigin,
+        SelectedInstruction, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+        SelectedOperand, SelectedTerminator, StackSlotReason, VirtualRegister, VirtualRegisterId,
+        VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
         BlockId, EdgeId, OperationId, ScalarType, ValueId, WorkScheduleIdentity,
@@ -3722,7 +3643,6 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         retain_stage_inputs: false,
         retain_readback: false,
         has_fixed_activations: true,
-        collect_traffic_metrics: true,
     };
 
     let make_inst = |id: u32,
@@ -4220,17 +4140,6 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
     );
     assert_eq!(fused.park_boundaries, indiv.park_boundaries);
     assert_eq!(fused.fatal_fault_check, indiv.fatal_fault_check);
-    assert_eq!(fused.traffic.spill_stores, indiv.traffic.spill_stores);
-    assert_eq!(fused.traffic.spill_reloads, indiv.traffic.spill_reloads);
-    assert_eq!(fused.traffic.register_copies, indiv.traffic.register_copies);
-    assert_eq!(
-        fused.traffic.total_instructions,
-        indiv.traffic.total_instructions
-    );
-    assert_eq!(fused.traffic.spill_stores, 1);
-    assert_eq!(fused.traffic.spill_reloads, 1);
-    assert_eq!(fused.traffic.register_copies, 1);
-    assert_eq!(fused.traffic.total_instructions, 9);
     assert_eq!(fused.demands.stable_address_loans, vec![local_slot]);
     assert_eq!(fused.port_writes.as_ref().unwrap().len(), 1);
     assert_eq!(fused.private_references.len(), 1);

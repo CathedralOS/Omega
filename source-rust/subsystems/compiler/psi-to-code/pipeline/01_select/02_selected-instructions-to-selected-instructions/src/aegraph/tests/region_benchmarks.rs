@@ -231,7 +231,7 @@ fn paired_inputs_preserve_the_separator_and_pass_verification() {
                 selected_instructions::verify_selected_function_invariants(&function).unwrap();
                 assert_eq!(separators(&function), original);
                 let count = function.blocks[0].instructions.len();
-                let extra = usize::from(separated && !cfg!(feature = "region-lookback"));
+                let extra = usize::from(separated);
                 match shape {
                     Shape::Shift | Shape::Copies => assert_eq!(count, 2 + extra),
                     Shape::Indexed => assert_eq!(count, 5 + extra),

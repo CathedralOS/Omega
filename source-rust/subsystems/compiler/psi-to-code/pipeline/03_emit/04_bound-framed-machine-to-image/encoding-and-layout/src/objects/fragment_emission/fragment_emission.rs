@@ -177,13 +177,7 @@ pub(super) fn emit_functions(
     };
     let run_ipra =
         selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation);
-    let pgo_profile = if !program.context.contracts.pgo_profile().is_empty() {
-        program.context.contracts.pgo_profile().clone()
-    } else if run_pgo_layout {
-        crate::pgo_layout::PgoProfile::from_env()
-    } else {
-        crate::pgo_layout::PgoProfile::empty()
-    };
+    let pgo_profile = program.context.contracts.pgo_profile().clone();
     use worker_budget::prelude::*;
     let count = source.functions.len();
     let target = source.target;

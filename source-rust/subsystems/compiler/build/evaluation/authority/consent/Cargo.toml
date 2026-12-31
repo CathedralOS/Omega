@@ -7,9 +7,6 @@ version.workspace = true
 [lib]
 path = "requests.rs"
 
-[features]
-test-fixtures = []
-
 [dependencies]
 bounded-process = { path = "../../../../../../foundation/bounded-process" }
 diagnostics = { path = "../../../../../../foundation/diagnostics" }
