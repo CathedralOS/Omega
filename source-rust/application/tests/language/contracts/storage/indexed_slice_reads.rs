@@ -1068,3 +1068,257 @@ machine main() reaches none {}
         &["cannot prove ensures contract for exit from shrink_bad"],
     );
 }
+
+#[test]
+fn forwarded_view_loop_structural_case_payload_binding_and_negative_twins() {
+    // Mirrors `scalar_arrival_intervals.omg:396-399`: a tail-recursive loop forwards
+    // an incoming shared slice parameter (`rows: @[Row]`) onto a `BlockParameter`,
+    // guards `rows[previous].exit in Exit::StructuralCase`, and binds its payload
+    // inside `match rows[previous].exit { Exit::StructuralCase { dispatch } -> ... }`.
+    let positive = r#"
+data Dispatch [copy] {
+    first: u64;
+    count: u64;
+}
+
+data Exit [copy] {
+    case None;
+    case StructuralCase(dispatch: Dispatch);
+}
+
+data Row [copy] {
+    exit: Exit;
+}
+
+machine walk_rows(
+    rows: @[Row],
+    index: u64,
+    remaining: u64,
+    total: u64
+) -> u64
+    requires index < rows.length
+    terminates by remaining
+    reaches none
+{
+    transition remaining == 0u64 {
+        true -> total,
+        false -> step(rows, index, remaining, total)
+    }
+
+    machine step(
+        rows: @[Row],
+        index: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        requires index < rows.length && remaining > 0u64
+        terminates by remaining
+    {
+        let previous: u64 = index;
+        let next_total: u64 = match {
+            rows[previous].exit in Exit::StructuralCase ->
+                match rows[previous].exit {
+                    Exit::StructuralCase { dispatch } -> {
+                        let selected: Dispatch = dispatch;
+                        total +| selected.first
+                    },
+                    _ -> total
+                },
+            _ -> total
+        };
+        walk_rows(rows, index, remaining - 1u64, next_total)
+    }
+}
+
+public machine main()
+    crashes? Trap
+    reaches none
+{
+    let rows: [Row; 2] = [
+        Row { exit: Exit::None },
+        Row { exit: Exit::StructuralCase { dispatch: Dispatch { first: 7u64, count: 2u64 } } }
+    ];
+    let total: u64 = walk_rows(@rows[..], 1u64, 2u64, 0u64);
+    transition total == 14u64 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(positive);
+
+    // Negative twin 1: unguarded payload projection without a dominating StructuralCase match.
+    let unguarded = r#"
+data Dispatch [copy] {
+    first: u64;
+}
+
+data Exit [copy] {
+    case None;
+    case StructuralCase(dispatch: Dispatch);
+}
+
+data Row [copy] {
+    exit: Exit;
+}
+
+machine walk_unguarded(
+    rows: @[Row],
+    index: u64,
+    remaining: u64,
+    total: u64
+) -> u64
+    requires index < rows.length
+    terminates by remaining
+    reaches none
+{
+    transition remaining == 0u64 {
+        true -> total,
+        false -> step(rows, index, remaining, total)
+    }
+
+    machine step(
+        rows: @[Row],
+        index: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        requires index < rows.length && remaining > 0u64
+        terminates by remaining
+    {
+        let Exit::StructuralCase { dispatch } = rows[index].exit;
+        walk_unguarded(rows, index, remaining - 1u64, total +| dispatch.first)
+    }
+}
+
+public machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        unguarded,
+        &["the active case is different or unknown at this binding"],
+    );
+
+    // Negative twin 2: matching `rows[index].exit` does not justify projecting `rows[other].exit`.
+    let changed_selector = r#"
+data Dispatch [copy] {
+    first: u64;
+}
+
+data Exit [copy] {
+    case None;
+    case StructuralCase(dispatch: Dispatch);
+}
+
+data Row [copy] {
+    exit: Exit;
+}
+
+machine walk_changed_selector(
+    rows: @[Row],
+    index: u64,
+    other: u64,
+    remaining: u64,
+    total: u64
+) -> u64
+    requires index < rows.length && other < rows.length
+    terminates by remaining
+    reaches none
+{
+    transition remaining == 0u64 {
+        true -> total,
+        false -> step(rows, index, other, remaining, total)
+    }
+
+    machine step(
+        rows: @[Row],
+        index: u64,
+        other: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        requires index < rows.length && other < rows.length && remaining > 0u64
+        terminates by remaining
+    {
+        let next_total: u64 = match rows[index].exit {
+            Exit::StructuralCase { dispatch as _ } -> {
+                let Exit::StructuralCase { dispatch } = rows[other].exit;
+                total +| dispatch.first
+            },
+            _ -> total
+        };
+        walk_changed_selector(rows, index, other, remaining - 1u64, next_total)
+    }
+}
+
+public machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        changed_selector,
+        &["the active case is different or unknown at this binding"],
+    );
+
+    // Negative twin 3: a StructuralCase match in one iteration cannot justify an unguarded
+    // payload projection after a back-edge rebinds the loop selector.
+    let changed_across_loop = r#"
+data Dispatch [copy] {
+    first: u64;
+}
+
+data Exit [copy] {
+    case None;
+    case StructuralCase(dispatch: Dispatch);
+}
+
+data Row [copy] {
+    exit: Exit;
+}
+
+machine walk_loop_rebound(
+    rows: @[Row],
+    index: u64,
+    step: u64
+) -> u64
+    requires rows.length >= 2u64 && index < rows.length
+    terminates by step
+    reaches none
+{
+    transition {
+        step == 0u64 -> 0u64,
+        step == 1u64 -> use_without_match(rows, index),
+        _ -> check_then_rebind(rows, index, step)
+    }
+
+    machine check_then_rebind(
+        rows: @[Row],
+        index: u64,
+        step: u64
+    ) -> u64
+        requires rows.length >= 2u64 && index < rows.length && step >= 2u64
+        terminates by step
+    {
+        transition rows[index].exit {
+            Exit::StructuralCase { dispatch as _ } -> walk_loop_rebound(rows, 0u64, step - 1u64),
+            Exit::None -> 0u64
+        }
+    }
+
+    machine use_without_match(
+        rows: @[Row],
+        index: u64
+    ) -> u64
+        requires rows.length >= 2u64 && index < rows.length
+    {
+        let Exit::StructuralCase { dispatch } = rows[index].exit;
+        dispatch.first
+    }
+}
+
+public machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        changed_across_loop,
+        &[
+            "cannot prove selected case for payload access: a path to this access does not establish the case",
+        ],
+    );
+}

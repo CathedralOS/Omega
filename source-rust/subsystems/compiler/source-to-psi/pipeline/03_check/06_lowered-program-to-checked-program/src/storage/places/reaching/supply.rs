@@ -1191,15 +1191,29 @@ impl<'a> Storage<'a> {
                         return Ok(None);
                     }
                 } else if selected != *sum {
-                    // The reaching walk follows a borrowed block input to its
-                    // caller's storage. The dispatch still names the input.
-                    // Its exact inline path identifies that storage only until
-                    // the next entry or a fresh evaluation of a selector.
-                    let Some(owner) = watched.inline_borrowed_input(&selected) else {
-                        return Ok(None);
-                    };
-                    if !crossed.is_uncrossed(index(owner.get())) {
-                        return Ok(None);
+                    // Canonicalize an exact forwarded incoming-view `BlockParameter`
+                    // element so `StructuralCase` matches the canonicalized watched
+                    // cell while still requiring the exact same runtime selector
+                    // evaluation at `from` and `use_block`.
+                    let forwarded_matches = self
+                        .forwarded_incoming_view_element(
+                            references,
+                            &selected,
+                            (from, self.block(from)?.operations.len()),
+                            concerns,
+                        )?
+                        .is_some_and(|canonical| canonical == *sum);
+                    if !forwarded_matches {
+                        // The reaching walk follows a borrowed block input to its
+                        // caller's storage. The dispatch still names the input.
+                        // Its exact inline path identifies that storage only until
+                        // the next entry or a fresh evaluation of a selector.
+                        let Some(owner) = watched.inline_borrowed_input(&selected) else {
+                            return Ok(None);
+                        };
+                        if !crossed.is_uncrossed(index(owner.get())) {
+                            return Ok(None);
+                        }
                     }
                     for segment in &selected.segments {
                         if let Segment::RuntimeIndex { selector } = segment
