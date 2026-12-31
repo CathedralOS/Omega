@@ -37,7 +37,7 @@ different sources. The toolchain provides `{omega}/language/core/` in both
 checked build and product contexts. For example,
 `use {omega}/language/core/proof/foundation.omg as proof;` exposes
 `|proof|::Identity` and `|proof|::Type` through an ordinary file-local alias.
-The [six mathematical declarations](../proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
+The [mathematical foundation declarations](../proofs/mathematical_bindings.md#importing-the-mathematical-foundation)
 use the same lookup rule.
 
 Paths must match the slash-separated logical filename exactly. Components may

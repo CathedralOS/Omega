@@ -19,9 +19,11 @@ terms, contracts, and assumption closure.
 
 ## Importing the mathematical foundation
 
-The toolchain file `{omega}/language/core/proof/foundation.omg` exports `Level`,
-`Type`, `Strict`, `Squash`, `Box`, and `Identity`. Examples below use this
-file-local import:
+The toolchain file `{omega}/language/core/proof/foundation.omg` exports the
+mathematical foundation formers (`Level`, `Type`, `Strict`, `Empty`, `Squash`,
+`Box`, and `Identity`) and their sealed mathematical operations (`absurd`,
+`box`, `unbox`, `open_box`, `squash`, and `open_squash`). Examples below use
+this file-local import:
 
 ```omega
 use {omega}/language/core/proof/foundation.omg as proof;
@@ -29,10 +31,12 @@ use {omega}/language/core/proof/foundation.omg as proof;
 
 Ordinary [file lookup](../language/modules.md#names-and-imports) resolves the
 alias and member. The proof kernel recognizes those exact declarations from that
-toolchain file and applies their formation and elimination rules, regardless of
-the local alias name. Same-named declarations in local code or other packages
-keep their ordinary meaning, and these names remain normal identifiers. Only an
-explicit import exposes these core declarations to another file.
+toolchain file and applies their formation, introduction, and elimination rules,
+regardless of the local alias name. Same-named declarations in local code or
+other packages keep their ordinary meaning, and these names remain normal
+identifiers. Only an explicit import exposes these core declarations to another
+file. None of these foundation declarations has a runtime representation, and
+none may be invoked as an executable machine or materialized into runtime bits.
 
 The sealed core declaration `|proof|::Identity::<Carrier>(left, right)` exposes
 proof-relevant identity, checked by the `Id` formation rules for its type,
@@ -41,13 +45,46 @@ own proof, nor introduces arbitrary proposition-returning machines. Value `==`
 keeps ordinary operator selection in facts; see
 [data identity in facts](contracts.md#data-identity-in-facts).
 
-For `Proposition : |proof|::Strict<level>`, `|proof|::Box<Proposition>` forms a type in
-`|proof|::Type<level>`. The kernel's `BoxIntro` rule wraps evidence of `Proposition` into a
-box, and `BoxElim` opens the box in a dependent proof targeting either `Type` or
-`Strict`, passing the wrapped proof to the elimination body. When `Proposition` is
-`|proof|::Squash<Witness>`, opening the box yields `|proof|::Squash<Witness>`, which still
-obeys ordinary squash elimination. See [the kernel rules](kernel_metatheory.md)
-and their use in [set quotients](quotients.md#set-quotient-foundation).
+The strict-layer foundation formers and operations map directly to the
+[kernel rules](kernel_metatheory.md) without adding special `match` rules,
+keywords, or anonymous mathematical functions:
+
+- **`|proof|::Empty` and `|proof|::absurd`:** `|proof|::Empty` is the
+  uninhabited strict proposition in `|proof|::Strict<0>` and has no constructor.
+  Ordinary fieldless records (`data Tag {}`) are inhabited records, never
+  mathematical falsehood. `|proof|::absurd(contradiction)` (or explicitly
+  `|proof|::absurd::<Goal>(contradiction)`) eliminates
+  `contradiction: |proof|::Empty` into any mathematical target `Goal` of sort
+  `|proof|::Type<level>` or `|proof|::Strict<level>` via `EmptyEliminate`.
+  Omitting the explicit target requires an expected mathematical type from the
+  enclosing context; ambiguous or unconstrained uses reject.
+- **`|proof|::Box`, `|proof|::box`, `|proof|::unbox`, and `|proof|::open_box`:**
+  For `Claim: |proof|::Strict<level>`, `|proof|::Box<Claim>` forms a type in
+  `|proof|::Type<level>`. `|proof|::box(evidence)` (or
+  `|proof|::box::<Claim>(evidence)`) wraps `evidence: Claim` into
+  `|proof|::Box<Claim>` (`BoxIntro`), inferring `Claim` from `evidence` or the
+  expected type when omitted. `|proof|::unbox(boxed)` recovers `Claim` from
+  `boxed: |proof|::Box<Claim>` (`BoxEliminate` with a constant motive).
+  `|proof|::open_box(boxed, motive, prove)` performs full dependent elimination
+  of `boxed: |proof|::Box<Claim>` along a motive
+  `|proof|::Box<Claim> -> |proof|::Type<target_level>` or
+  `|proof|::Box<Claim> -> |proof|::Strict<target_level>`, given
+  `prove: (evidence: Claim) -> motive(|proof|::box(evidence))`, producing
+  `motive(boxed)` (`BoxEliminate`). When `Claim` is `|proof|::Squash<Witness>`,
+  opening the box yields `|proof|::Squash<Witness>`, which still obeys ordinary
+  squash elimination. See also [set quotients](quotients.md#set-quotient-foundation).
+- **`|proof|::Squash`, `|proof|::squash`, and `|proof|::open_squash`:**
+  For `Carrier: |proof|::Type<level>`, `|proof|::Squash<Carrier>` forms a strict
+  proposition in `|proof|::Strict<level>`. `|proof|::squash(witness)` (or
+  `|proof|::squash::<Carrier>(witness)`) establishes existence from
+  `witness: Carrier` (`SquashIntro`), inferring `Carrier` from `witness` or the
+  expected type when omitted. `|proof|::open_squash(present, prove)` (or
+  `|proof|::open_squash::<Carrier, Goal>(present, prove)`) eliminates
+  `present: |proof|::Squash<Carrier>` into a strict target
+  `Goal: |proof|::Strict<target_level>` using a named mathematical function or
+  partial application `prove: Carrier -> Goal` (`SquashEliminate`). Attempting
+  to eliminate a `Squash` into a relevant `|proof|::Type<target_level>` target
+  (extracting the witness) is rejected by the kernel.
 
 ## Universes and mathematical function types
 
@@ -134,7 +171,16 @@ combine(first_value, second_value) : Result(first_value, second_value)
 
 Passing fewer ordinary arguments yields the remaining function term; the
 compiler never infers missing ordinary arguments from context. Passing extra
-arguments rejects unless the preceding result is itself a function. Substitution
+arguments rejects unless the preceding result is itself a function. When
+lowering ordinary arguments of a mathematical call whose callee's inferred type
+weak-head normalizes to a dependent arrow, the compiler propagates each
+parameter's domain (after substituting earlier lowered arguments) as the
+expected type for that argument, unfolding transparent mathematical aliases when
+checking constructors and foundation operations. Expected-type propagation lets
+expressions such as `consume(|proof|::absurd(contradiction))` inherit their
+target type from the enclosing parameter; when no expected type is available or
+the callee does not normalize to an arrow, elaboration falls back without
+guessing and rejects genuinely ambiguous expressions. Substitution
 is capture-avoiding and keyed by binder identity, including across dependent
 types and level applications, while keeping retained arguments, exact subjects,
 and assumption dependencies intact. Alpha-renaming does not matter, but
@@ -401,7 +447,16 @@ must include both valid cases and invalid controls for:
 - an operational reset/callback rejecting proof-only supply, and missing machine
   arguments rejecting;
 - partial mathematical applications accepted where a function is expected and
-  rejected where a proposition or Boolean is expected.
+  rejected where a proposition or Boolean is expected;
+- `|proof|::Empty` and `|proof|::absurd` into both `Type` and `Strict` targets
+  (including expected-type propagation through dependent call arguments and
+  rejection of unconstrained `absurd`), plus an ordinary fieldless record
+  `data Tag {}` remaining inhabited rather than lowering to `Empty`;
+- `|proof|::box`, `|proof|::unbox`, and dependent `|proof|::open_box` into both
+  `Type` and `Strict` motives;
+- `|proof|::squash` and `|proof|::open_squash` into `Strict` targets (including
+  partial-application handlers and transparent alias unfolding) with a negative
+  control rejecting witness extraction into `Type`.
 
 General mathematical coverage, metatheory, and executable correspondence remain
 separate obligations that these examples do not establish by themselves.
