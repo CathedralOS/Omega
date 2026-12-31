@@ -10,9 +10,10 @@ This specification builds on [general proof logic](contracts.md)—proof-static
 carrier families, relation expressions, witness/law bundles, and explicit
 conformances. [Mathematical bindings](mathematical_bindings.md) provide
 arbitrary relation terms, logical hypotheses, and existence evidence without new
-quantifier keywords. Schematic notation below is kernel mathematics, not extra
-source syntax, and implies no arbitrary runtime value-to-type computation or
-layout.
+quantifier keywords. The [foundation](#set-quotient-foundation) gives the
+kernel judgments. [Quotient evidence in source](#quotient-evidence-in-source)
+specifies the corresponding Omega operations. Neither grants arbitrary runtime
+value-to-type computation or layout.
 
 The set-quotient foundation below is an assumption-bearing interface: it adds
 no primitive quotient reductions or general higher inductive types to the
@@ -94,6 +95,103 @@ When the selected relation is a boxed squash, effectivity returns that boxed
 existence evidence and unboxing yields `Squash(Relation(left, right))`—never an original `Relation`
 witness or an executable extraction. Quotient setness also never erases the
 identities or assumption dependencies of relation witnesses elsewhere.
+
+## Quotient evidence in source
+
+For a fully applied quotient `Q` with carrier `A` and selected relation `R`,
+mathematical bindings can name `Q` and project `a: A` with `a as Q`. The
+following proof-only operations use the exact carrier, relation application,
+universe levels and checked evidence of that declaration. Resolve these by
+declaration identity. An unsupported relation must be diagnosed, never
+replaced with equality on the carrier. Distinct quotients and indexed data
+can occur in the same signature.
+
+### Evidence for a quotient
+
+- `Quotient::sound::<Q>(a, b, related)` takes `related: R(a, b)` and proves
+  `|proof|::Identity::<Q>(a as Q, b as Q)`.
+- `Quotient::effective::<Q>(a, b, same)` takes that identity and returns
+  `R(a, b)`. It requires the selected mere-equivalence evidence and an
+  admitted or derived effectivity law. A boxed squash stays a boxed squash.
+- `Quotient::set_proof::<Q>()` supplies `setQuotient`. Applied to two values
+  and two proofs of their identity, it proves the proofs identical. It says
+  nothing about setness of `A`. The ordinary transparent definition
+  `IsSet(Q)` in `core/proof/relation.omg` expresses this type by applying
+  `IsMere` to each identity type. Its name has no compiler privilege.
+
+### Dependent elimination
+
+In a mathematical definition, write
+`Quotient::eliminate(value, motive, sets, on_representative, coherence)`.
+Infer `Q` from `value` or write `Quotient::eliminate::<Q>(...)` to check the
+value against an explicit quotient type. Reject ambiguity and disagreement.
+The result has type `motive(value)`. The arguments implement the
+[dependent elimination judgment](#set-quotient-foundation) in this order.
+
+1. `value` has type `Q`.
+2. `motive` maps each quotient value to a type at a checked level.
+3. `sets` proves each such type is a set.
+4. `on_representative(a)` constructs a value of type `motive(a as Q)`.
+5. For every `a`, `b` and `related: R(a, b)`, `coherence` equates
+   `on_representative(a)` transported along
+   `Quotient::sound::<Q>(a, b, related)` with `on_representative(b)` in
+   `motive(b as Q)`. Setness alone does not prove this equation.
+
+`Quotient::beta::<Q>(a, motive, sets, on_representative, coherence)` takes
+the representative and the same four checked arguments. It proves identity
+in `motive(a as Q)` between that eliminator at `a as Q` and
+`on_representative(a)`. Use this evidence for rewriting. Neither this law
+nor the point equation for a lift changes definitional equality.
+
+### Induction in proof machines
+
+Use a resultless citation to prove a particular proposition about arbitrary
+quotient values. For example, in `core/math/real.omg` the theorem
+`sum_classes` takes two regular sequences and equates the projected sums.
+
+```omega
+public machine add_comm(left: Real, right: Real)
+    ensures |proof|::Identity::<Real>(add(left, right), add(right, left))
+{
+    Quotient::induct::<sum_classes>(left, right);
+}
+```
+
+`Quotient::induct::<theorem>(arguments...)` checks one unambiguous goal
+against an explicitly selected, checked, bodyful theorem subject to the
+[theorem eligibility rules](#lifting-operations) and ordinary
+[citation rules](contracts.md#citation-and-induction). For each quotient
+argument paired with a representative formal, introduce an arbitrary
+representative of the exact carrier and specialize the goal at its projection.
+Keep other arguments unchanged. Require at least one such quotient position.
+Compose the rule for any number of positions, preserving argument order,
+dependent indices and repeated uses. Reject ambiguous substitutions.
+
+Establish every instantiated premise and check the cited conclusion against
+the specialized goal. Use the checked point equations of the actual
+`define` or `lift` application, including any argument and result adaptations.
+For `add_comm`, one equation on each side relates the call on projected
+inputs to the projected result of `sum_representative`. An unrelated
+operation or a stronger unproved premise cannot discharge the goal.
+
+Derive induction from elimination. A `Strict` goal uses boxing and unboxing.
+A relevant goal needs checked evidence that each target is a mere
+proposition, which supplies coherence after transport. For identity in
+`Real`, quotient setness supplies this evidence. Identity in an arbitrary
+type supplies no such guarantee. Never infer function extensionality or
+general proof irrelevance when composing inductions.
+
+All six operations preserve the transitive assumptions of their types,
+arguments and cited laws. They expose no representative, add no runtime
+calls, and confer no executable realization. Transport, squashed coverage
+and pointwise uniqueness are ordinary mathematical derivations.
+
+Source tests must cover both commutativity laws on `Real`, a three-input
+law, and a dependent set-valued result carrying data, with checked coherence
+and its point equation. Reject a swapped theorem, an unmet premise, an
+unjustified mere target, missing setness or coherence, and any attempt to
+extract a representative. Check both acceptance and refusal under the
+applicable assumption policy.
 
 ## Representative layer and executable realization
 

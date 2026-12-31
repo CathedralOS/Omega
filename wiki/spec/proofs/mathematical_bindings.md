@@ -21,8 +21,9 @@ terms, contracts, and assumption closure.
 
 The toolchain file `{omega}/language/core/proof/foundation.omg` exports the
 mathematical foundation formers (`Level`, `Type`, `Strict`, `Empty`, `Squash`,
-`Box`, and `Identity`) and their sealed mathematical operations (`absurd`,
-`box`, `unbox`, `open_box`, `squash`, and `open_squash`). Examples below use
+`Box`, and `Identity`) and their sealed mathematical operations (`reflexivity`,
+`eliminate_identity`, `maximum_level`, `absurd`, `box`, `unbox`, `open_box`,
+`squash`, and `open_squash`). Examples below use
 this file-local import:
 
 ```omega
@@ -44,6 +45,44 @@ universe, and subjects. It neither returns an executable Boolean, assumes its
 own proof, nor introduces arbitrary proposition-returning machines. Value `==`
 keeps ordinary operator selection in facts; see
 [data identity in facts](contracts.md#data-identity-in-facts).
+
+### Constructing and using identity proofs
+
+`|proof|::reflexivity(value)` proves `|proof|::Identity::<T>(value, value)`.
+Infer the carrier from the value or its expected identity type. The explicit
+form `|proof|::reflexivity::<T>(value)` checks the argument against `T`, including
+when a nested call such as `|proof|::absurd(contradiction)` needs that type.
+Reject ambiguous carriers and conflicting type information.
+
+Given `equality: |proof|::Identity::<T>(start, end)`, the call
+`|proof|::eliminate_identity(equality, motive, base)` has type
+`motive(end, equality)`. The motive takes a target in `T` and evidence of
+identity from `start` to that target. Its result is in `Type<v>` or `Strict<v>`
+at an independently checked level. Check `base` against
+`motive(start, |proof|::reflexivity(start))`. At reflexivity the call computes
+to `base`. For a strict result, box the family and base, apply the
+[identity eliminator](inductive_profile.md#primitive-rules), then unbox.
+This rule preserves proof relevance and gives no general uniqueness of
+identity proofs.
+
+```omega
+let reverse_goal<u: |proof|::Level, T: |proof|::Type<u>>(
+    start: T, target: T, evidence: |proof|::Identity::<T>(start, target)
+): |proof|::Type<u> = |proof|::Identity::<T>(target, start);
+
+let symmetry<u: |proof|::Level, T: |proof|::Type<u>>(
+    start: T, end: T, equality: |proof|::Identity::<T>(start, end)
+): |proof|::Identity::<T>(end, start) =
+    |proof|::eliminate_identity(
+        equality, reverse_goal::<u, T>(start), |proof|::reflexivity(start)
+    );
+```
+
+Symmetry, transitivity, transport and congruence are ordinary mathematical
+definitions. [Quotient evidence](quotients.md#quotient-evidence-in-source)
+uses the same identity types and transport.
+
+### Strict logic
 
 The strict-layer foundation formers and operations map directly to the
 [kernel rules](kernel_metatheory.md) without adding special `match` rules,
@@ -109,6 +148,12 @@ declarations, not structs, import-sensitive conventions, or binding modifiers;
 display aliases cannot alter their identity. Sort formation, equality, and
 elimination follow the foundation, separate from `[erased]`, multiplicity, and
 runtime representation.
+
+`|proof|::maximum_level(first, second)` is a level expression wherever a
+level is accepted, including in `|proof|::Type<|proof|::maximum_level(u, v)>`.
+Both operands must be levels. It denotes their least upper bound under the
+kernel's level ordering, including after substitution for independent level
+parameters. It creates no runtime integer and cannot lower a universe.
 
 In the notation above, arrows represent dependent Π-types (this notation is not
 an inline function-type spelling for an Omega generic argument). `Domain -> Codomain`
@@ -366,6 +411,24 @@ relevant, a bundle stores it explicitly rather than treating it as predicate
 gating. Bundle and squash universe levels follow checked formation rules, never
 a fixed level-zero shortcut.
 
+Use ordinary dependent records for a mathematical pair with relevant evidence.
+
+```omega
+data Evidence<u: |proof|::Level, v: |proof|::Level,
+              A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+```
+
+For `item: Evidence<u, v, A, B>`, construction checks the second field at
+the actual first value. The projections have types `item.value: A` and
+`item.proof: B(item.value)`. Projection from a constructor computes to the
+corresponding supplied field. Preserve nominal record identity, dependencies,
+levels and relevance when elaborating this dependent pair (Σ). The two
+relevant components above require universe `maximum_level(u, v)`. A squashed
+pair grants no such projections. No additional pair syntax is required.
+
 This theorem transfers existence from `Premise` to `Conclusion`, passing both predicates
 explicitly so the alias contract binds the exact predicates in the theorem
 header:
@@ -441,6 +504,12 @@ must include both valid cases and invalid controls for:
 - `greater_than(limit)` under an enclosing symbolic parameter;
 - dependent result substitution and nested shadowing;
 - independent universe levels and stable inferred interfaces;
+- maximum levels in both argument orders and after substitution, rejecting
+  non-level operands and a result universe too small for either component;
+- inferred and explicit reflexivity, dependent identity elimination into both
+  sorts and computation at reflexivity, rejecting a base for the wrong endpoint;
+- dependent records projected at their actual indices, rejecting a second
+  field proved for a different first value;
 - relevant witness bundles and strict squash elimination;
 - admitted and refused choice, covering both direct use and branch
   materialization;
