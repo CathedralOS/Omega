@@ -1516,3 +1516,180 @@ public machine test_egraph_congruence_closure_and_bottom_up_nested_twins()
         }
     };
 }
+
+// Positive + fail-closed negative twins for large multi-field record disjunction
+// subsumption (`read_exponent_digits` / `XTASK-RECORD-MATCH-FIELD`):
+// - Arm 0 has 28 conjuncts and Arm 1 has 28 conjuncts (~1,568 subsumption steps,
+//   exceeding the old 1,024-step cap) where the goal drops 2 out-of-scope conjuncts.
+// - Positive twin proves the projected disjunction with `weakened_steps == 0`.
+// - Negative twin adds one unproved conjunct to Arm 1 and MUST refuse fail-closed.
+machine test_large_multi_field_disjunction_subsumption_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let u64_st: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+
+            require_ok(u64_st != |sa|::SYMBOLIC_NONE);
+
+            match |dynamic_buffer|::allocate::<u32>(32u64) {
+                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as arm0_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(32u64) {
+                        |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move arm0_init);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as arm1_init } ->
+                            match |dynamic_buffer|::allocate::<u32>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                    |dynamic_buffer|::release::<u32>(move arm1_init);
+                                    |dynamic_buffer|::release::<u32>(move arm0_init);
+                                    |sa|::symbolic_arena_release(move arena);
+                                    crash Trap;
+                                },
+                                |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as g_arm1_init } -> {
+                                    mutable arm0_buf: |dynamic_buffer|::DynamicBuffer<u32> = move arm0_init;
+                                    mutable arm1_buf: |dynamic_buffer|::DynamicBuffer<u32> = move arm1_init;
+                                    mutable g_arm1_buf: |dynamic_buffer|::DynamicBuffer<u32> = move g_arm1_init;
+
+                                    // Build 28 distinct equality conjuncts per arm (`v_i == v_{i+100}` / `v_i == v_{i+200}`).
+                                    require_ok(fill_arm_eqs(@mutable arena, u64_st, 1u32, 101u32, 28u32, @mutable arm0_buf));
+                                    require_ok(fill_arm_eqs(@mutable arena, u64_st, 1u32, 201u32, 28u32, @mutable arm1_buf));
+                                    // Projected goal arm 1 keeps the first 26 of 28 conjuncts (simulating out-of-scope drop).
+                                    require_ok(fill_arm_eqs(@mutable arena, u64_st, 1u32, 201u32, 26u32, @mutable g_arm1_buf));
+
+                                    let p_arm0: u32 = |sj|::join_intern_conjunction(@mutable arena, |dynamic_buffer|::as_slice::<u32>(@arm0_buf));
+                                    let p_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, |dynamic_buffer|::as_slice::<u32>(@arm1_buf));
+                                    let g_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, |dynamic_buffer|::as_slice::<u32>(@g_arm1_buf));
+                                    let prem_arms: [u32; 2] = [p_arm0, p_arm1];
+                                    let goal_arms: [u32; 2] = [p_arm0, g_arm1];
+                                    let prem_disj: u32 = |sj|::join_intern_disjunction(@mutable arena, @prem_arms[..]);
+                                    let goal_disj: u32 = |sj|::join_intern_disjunction(@mutable arena, @goal_arms[..]);
+
+                                    // Negative twin: add an unproved conjunct `v_1 == v_999` to goal arm 1.
+                                    let v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, u64_st);
+                                    let v999: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 999u32, u64_st);
+                                    let p_bad: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v1, v999);
+                                    require_ok(|dynamic_buffer|::push_in_place::<u32>(@mutable g_arm1_buf, p_bad));
+                                    let g_arm1_bad: u32 = |sj|::join_intern_conjunction(@mutable arena, |dynamic_buffer|::as_slice::<u32>(@g_arm1_buf));
+                                    let bad_arms: [u32; 2] = [p_arm0, g_arm1_bad];
+                                    let bad_disj: u32 = |sj|::join_intern_disjunction(@mutable arena, @bad_arms[..]);
+
+                                    match |sj|::dominance_row_index_create() {
+                                        |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u32>(move g_arm1_buf);
+                                            |dynamic_buffer|::release::<u32>(move arm1_buf);
+                                            |dynamic_buffer|::release::<u32>(move arm0_buf);
+                                            |sa|::symbolic_arena_release(move arena);
+                                            crash Trap;
+                                        },
+                                        |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                                            mutable dom: |sj|::DominanceRowIndex = move dom_init;
+                                            require_ok(|sj|::dominance_row_index_init(@mutable dom, 3u64));
+                                            require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, prem_disj));
+                                            let idom: [u32; 3] = [0u32, 0u32, 0u32];
+                                            let allowed: [u32; 1] = [1u32];
+                                            let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+                                            match |sj|::join_plan_create() {
+                                                |sj|::JoinPlanCreateOutcome::Failed -> {
+                                                    |sj|::dominance_row_index_release(move dom);
+                                                    |dynamic_buffer|::release::<u32>(move g_arm1_buf);
+                                                    |dynamic_buffer|::release::<u32>(move arm1_buf);
+                                                    |dynamic_buffer|::release::<u32>(move arm0_buf);
+                                                    |sa|::symbolic_arena_release(move arena);
+                                                    crash Trap;
+                                                },
+                                                |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                                                    mutable plan: |sj|::JoinPlan = move plan_init;
+                                                    require_ok(|sj|::join_plan_add_block(@mutable plan, 3u32, true, goal_disj, @allowed[..]));
+                                                    require_ok(|sj|::join_plan_add_arrival(@mutable plan, 1u32, 2u32, 3u32, 1u32, @empty_substs[..]));
+                                                    require_ok(|sj|::join_plan_prepare_and_infer(
+                                                        @mutable arena,
+                                                        @mutable plan,
+                                                        @dom,
+                                                        @idom[..],
+                                                        |sj|::DEFAULT_INFERRED_ATOM_BUDGET
+                                                    ) == |sj|::JOIN_OK);
+                                                    let pos_res: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(
+                                                        @mutable arena,
+                                                        @mutable plan,
+                                                        @dom,
+                                                        @idom[..]
+                                                    );
+                                                    require_ok(pos_res.ok && pos_res.status == |sj|::JOIN_OK && pos_res.weakened_steps == 0u32);
+
+                                                    // Fail-closed negative twin: unproved conjunct MUST refuse.
+                                                    require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, bad_disj, 0u32));
+                                                    let neg_res: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(
+                                                        @mutable arena,
+                                                        @mutable plan,
+                                                        @dom,
+                                                        @idom[..]
+                                                    );
+                                                    require_ok(!neg_res.ok && neg_res.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_res.failed_edge_id == 1u32);
+
+                                                    |sj|::join_plan_release(move plan);
+                                                }
+                                            };
+                                            |sj|::dominance_row_index_release(move dom);
+                                        }
+                                    };
+                                    |dynamic_buffer|::release::<u32>(move g_arm1_buf);
+                                    |dynamic_buffer|::release::<u32>(move arm1_buf);
+                                    |dynamic_buffer|::release::<u32>(move arm0_buf);
+                                }
+                            }
+                    }
+            };
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+
+    machine fill_arm_eqs(
+        arena: @mutable |sa|::SymbolicPropArena,
+        u64_st: u32,
+        lhs_base: u32,
+        rhs_base: u32,
+        remaining: u32,
+        out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let lhs_id: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, lhs_base, u64_st);
+                let rhs_id: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, rhs_base, u64_st);
+                let eq_id: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, lhs_id, rhs_id);
+                match eq_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(out_buf, eq_id) {
+                    false -> false,
+                    true -> fill_arm_eqs(arena, u64_st, lhs_base +| 1u32, rhs_base +| 1u32, remaining - 1u32, out_buf)
+                }
+            }
+        };
+        ok
+    }
+}
