@@ -38,7 +38,9 @@ use terminal_check_tables::program::BuildRequestOperation;
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, SideTableContext};
-use super::contracts::{lower_data_requires, lower_machine_contracts};
+use super::contracts::{
+    lower_data_requires, lower_machine_contracts, lower_machine_contracts_read_only,
+};
 use crate::Unserved;
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
@@ -1701,7 +1703,11 @@ pub(crate) fn lower_declarations_and_signatures(
             MachineId,
         )> = None;
         let mut extent_planned = false;
-        for order_pos in 0..ordered_slots.len() {
+        let pass4_workers = worker_budget::current_workers();
+        let mut next_order_pos = 0usize;
+        while next_order_pos < ordered_slots.len() {
+            let order_pos = next_order_pos;
+            next_order_pos += 1;
             if order_pos == 1
                 && tail_eligible_context
                 && let Some(snapshot) = prelude_snapshot
@@ -1898,6 +1904,345 @@ pub(crate) fn lower_declarations_and_signatures(
                 entry.declaration_symbol_id,
                 entry.type_args.is_empty(),
             )?;
+
+            // After `order_pos == 1` has executed any tail-plan restore/capture
+            // setup and `extent_symbols` have been planned, process the remaining
+            // Pass 4 specializations in deterministic read-only parallel waves
+            // while preserving exact `MachineId`, intern, and refusal order.
+            if pass4_workers > 1
+                && order_pos >= 1
+                && extent_planned
+                && ordered_slots.len().saturating_sub(next_order_pos) >= 64
+            {
+                const PASS4_WAVE_SLOTS: usize = 512;
+                let compiling_plan_entry = context
+                    .explicit_entry_spec
+                    .and_then(|entry| context.prepared.specialization(entry))
+                    .and_then(|entry| {
+                        context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    })
+                    .is_some_and(|entry_source| super::views::is_plan(context, entry_source));
+                enum WaveAction {
+                    BindSpec {
+                        spec_id: SpecId,
+                        machine_id: MachineId,
+                    },
+                    ErasedPrivate(u32),
+                    PlannedGroup {
+                        first_state_index: usize,
+                        state_count: usize,
+                        source: MachineSource,
+                        spec_id: SpecId,
+                        declaration_symbol_id: u32,
+                        is_monomorphic: bool,
+                    },
+                }
+                while next_order_pos < ordered_slots.len() {
+                    let wave_limit = (next_order_pos + PASS4_WAVE_SLOTS).min(ordered_slots.len());
+                    let mut wave_actions: Vec<WaveAction> =
+                        Vec::with_capacity(wave_limit - next_order_pos);
+                    let mut wave_states: Vec<(LoweredMachinePlan, u32, bool)> =
+                        Vec::with_capacity(wave_limit - next_order_pos);
+                    let mut wave_first_machine: arena::FlatFnvMap<MachineSource, MachineId> =
+                        arena::FlatFnvMap::new();
+                    let mut next_machine_raw = (signatures.len() + 1) as u64;
+                    let mut serial_stop: Option<usize> = None;
+
+                    while next_order_pos < wave_limit {
+                        let spec_slot = ordered_slots[next_order_pos];
+                        let spec_id = SpecId::from_zero_based(spec_slot);
+                        let entry = context.prepared.specs[spec_slot];
+                        let Some(source) =
+                            context.machine_source_for_symbol(entry.declaration_symbol_id)
+                        else {
+                            next_order_pos += 1;
+                            continue;
+                        };
+                        if entry.type_args.is_empty()
+                            && let Some(existing) = context
+                                .first_machine_for_source(source)
+                                .or_else(|| wave_first_machine.get(source).copied())
+                        {
+                            wave_actions.push(WaveAction::BindSpec {
+                                spec_id,
+                                machine_id: existing,
+                            });
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if let Some(reachable) = reachable_sources
+                            && !reachable.contains_key(source)
+                        {
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if reachable_info
+                            .as_ref()
+                            .is_some_and(|info| info.inactive_specs.get(spec_slot) == Some(&true))
+                        {
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        let spec_type_arguments =
+                            context.prepared.specialization_type_args(spec_id);
+                        if matches!(source, MachineSource::Item(handle) if is_proof_step(handle)) {
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        let Some(decl) = context.machine_decl(source) else {
+                            next_order_pos += 1;
+                            continue;
+                        };
+                        if is_imported_proof_machine(context, decl)
+                            || (entry_specialization != Some(spec_id)
+                                && is_quotient_proof_machine(context, decl)
+                                && !selected_law(context, decl))
+                        {
+                            wave_actions
+                                .push(WaveAction::ErasedPrivate(entry.declaration_symbol_id));
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        let is_indexed_theorem = !context.indexed.records.is_empty()
+                            && super::indexed::is_theorem(context, decl);
+                        let is_abstract_law =
+                            super::structural_laws::is_abstract_trait_law(context, decl);
+                        if entry.type_args.is_empty()
+                            && !is_indexed_theorem
+                            && !is_abstract_law
+                            && (needs_static_arguments(context, decl)
+                                || context.enclosing_machine_parameters(source).is_some()
+                                || machine_has_uninstantiated_generic_param(
+                                    context,
+                                    decl,
+                                    spec_type_arguments,
+                                ))
+                        {
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if is_indexed_theorem
+                            && let Some(existing) = context
+                                .first_machine_for_source(source)
+                                .or_else(|| wave_first_machine.get(source).copied())
+                        {
+                            wave_actions.push(WaveAction::BindSpec {
+                                spec_id,
+                                machine_id: existing,
+                            });
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if decl.bodyless || decl.boundary {
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if super::contracts::content::is_projection(context, decl)
+                            || (super::views::is_plan(context, source) && !compiling_plan_entry)
+                            || is_mathematical_proof_only_machine(context, decl)
+                        {
+                            wave_actions
+                                .push(WaveAction::ErasedPrivate(entry.declaration_symbol_id));
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        if is_core_numeric_shift_candidate(context, decl) {
+                            serial_stop = Some(next_order_pos);
+                            break;
+                        }
+                        if super::structural_laws::lower(
+                            context,
+                            decl,
+                            entry.declaration_symbol_id,
+                            MachineId::new(next_machine_raw).expect("nonzero machine id"),
+                        )? {
+                            wave_actions
+                                .push(WaveAction::ErasedPrivate(entry.declaration_symbol_id));
+                            next_order_pos += 1;
+                            continue;
+                        }
+                        let state_count =
+                            context.syntax.items.state_handles(decl.states).len().max(1);
+                        let first_state_index = wave_states.len();
+                        let first_machine_id =
+                            MachineId::new(next_machine_raw).expect("nonzero machine id");
+                        if (entry.type_args.is_empty() || is_indexed_theorem)
+                            && !wave_first_machine.contains_key(source)
+                        {
+                            wave_first_machine.insert(source, first_machine_id);
+                        }
+                        for state_index in 0..state_count {
+                            let machine_id =
+                                MachineId::new(next_machine_raw).expect("nonzero machine id");
+                            next_machine_raw += 1;
+                            let plan = LoweredMachinePlan {
+                                machine_id,
+                                spec_id: Some(spec_id),
+                                synthetic_spec: None,
+                                source,
+                                state_index,
+                                next_slot_for_source: None,
+                            };
+                            wave_states.push((
+                                plan,
+                                entry.declaration_symbol_id,
+                                entry.type_args.is_empty(),
+                            ));
+                        }
+                        wave_actions.push(WaveAction::PlannedGroup {
+                            first_state_index,
+                            state_count,
+                            source,
+                            spec_id,
+                            declaration_symbol_id: entry.declaration_symbol_id,
+                            is_monomorphic: entry.type_args.is_empty(),
+                        });
+                        next_order_pos += 1;
+                    }
+
+                    let mut wave_results: Vec<
+                        Option<
+                            Checked<Option<(Signature, super::contracts::MachineContractOutput)>>,
+                        >,
+                    > = Vec::new();
+                    if wave_states.len() >= 32 {
+                        use worker_budget::prelude::*;
+                        let context_ref: &SideTableContext<'_> = &*context;
+                        let chunk_len = wave_states.len().div_ceil(pass4_workers);
+                        let chunks: Vec<
+                            Vec<
+                                Checked<
+                                    Option<(Signature, super::contracts::MachineContractOutput)>,
+                                >,
+                            >,
+                        > = wave_states
+                            .par_chunks(chunk_len)
+                            .map(|chunk| {
+                                chunk
+                                    .iter()
+                                    .map(|&(plan, decl_sym, _)| {
+                                        let decl = context_ref
+                                            .machine_decl(plan.source)
+                                            .expect("validated wave machine declaration");
+                                        let state = context_ref
+                                            .machine_state(plan.source, plan.state_index);
+                                        let spec_args = plan
+                                            .spec_id
+                                            .map(|id| {
+                                                context_ref.prepared.specialization_type_args(id)
+                                            })
+                                            .unwrap_or(&[]);
+                                        try_lower_planned_machine_state_read_only(
+                                            context_ref,
+                                            plan,
+                                            decl_sym,
+                                            decl,
+                                            state,
+                                            spec_args,
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        wave_results.reserve(wave_states.len());
+                        for chunk in chunks {
+                            for entry in chunk {
+                                wave_results.push(Some(entry));
+                            }
+                        }
+                    }
+
+                    for action in wave_actions {
+                        match action {
+                            WaveAction::BindSpec {
+                                spec_id,
+                                machine_id,
+                            } => {
+                                context.bind_spec_machine(spec_id, machine_id);
+                            }
+                            WaveAction::ErasedPrivate(decl_sym) => {
+                                context.record_erased_private_machine(decl_sym);
+                            }
+                            WaveAction::PlannedGroup {
+                                first_state_index,
+                                state_count,
+                                source,
+                                spec_id,
+                                declaration_symbol_id,
+                                is_monomorphic,
+                            } => {
+                                let all_ready = !wave_results.is_empty()
+                                    && (0..state_count).all(|offset| {
+                                        matches!(
+                                            wave_results[first_state_index + offset].as_ref(),
+                                            Some(Ok(Some(_)))
+                                        )
+                                    });
+                                if all_ready {
+                                    for offset in 0..state_count {
+                                        let (plan, decl_sym, mono) =
+                                            wave_states[first_state_index + offset];
+                                        let (signature, contract_output) = wave_results
+                                            [first_state_index + offset]
+                                            .take()
+                                            .expect("ready wave result")
+                                            .expect("checked ready result")
+                                            .expect("lowered wave state");
+                                        commit_planned_machine_state(
+                                            context,
+                                            &mut signatures,
+                                            plan,
+                                            decl_sym,
+                                            mono,
+                                            signature,
+                                            Some(contract_output),
+                                        );
+                                    }
+                                } else {
+                                    for offset in 0..state_count {
+                                        match wave_results
+                                            .get_mut(first_state_index + offset)
+                                            .and_then(Option::take)
+                                        {
+                                            Some(Ok(Some(_))) => continue,
+                                            Some(Err(refusal)) => return Err(refusal),
+                                            Some(Ok(None)) | None => break,
+                                        }
+                                    }
+                                    plan_machine_states(
+                                        context,
+                                        &mut signatures,
+                                        source,
+                                        Some(spec_id),
+                                        None,
+                                        declaration_symbol_id,
+                                        is_monomorphic,
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(stop_pos) = serial_stop {
+                        let spec_slot = ordered_slots[stop_pos];
+                        let spec_id = SpecId::from_zero_based(spec_slot);
+                        let entry = context.prepared.specs[spec_slot];
+                        let source = context
+                            .machine_source_for_symbol(entry.declaration_symbol_id)
+                            .expect("validated serial stop source");
+                        plan_machine_states(
+                            context,
+                            &mut signatures,
+                            source,
+                            Some(spec_id),
+                            None,
+                            entry.declaration_symbol_id,
+                            entry.type_args.is_empty(),
+                        )?;
+                        next_order_pos = stop_pos + 1;
+                    }
+                }
+            }
         }
         if let Some((
             key,

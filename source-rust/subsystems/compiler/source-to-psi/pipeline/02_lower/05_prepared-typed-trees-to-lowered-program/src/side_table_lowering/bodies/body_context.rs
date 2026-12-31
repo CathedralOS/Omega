@@ -32,6 +32,7 @@ pub(in crate::side_table_lowering) enum BodyContext<'a, 'ctx> {
         active_const_overrides: &'a [(usize, u64)],
         carriers: &'a [super::QualifiedCarrier],
         qualified_arguments: Vec<(MachineId, usize, ValueType)>,
+        issued_domains: &'a mut Vec<(crate::body::DomainInstance, Option<ValueType>)>,
     },
 }
 
@@ -53,7 +54,9 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         active_spec_type_arg_refs: Vec<TypeReferenceHandle>,
         active_const_overrides: &'a [(usize, u64)],
         carriers: &'a [super::QualifiedCarrier],
+        issued_domains: &'a mut Vec<(crate::body::DomainInstance, Option<ValueType>)>,
     ) -> Self {
+        issued_domains.clear();
         Self::ReadOnly {
             context,
             needs_serial_intern: false,
@@ -62,6 +65,7 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
             active_type_parameters,
             active_spec_type_arg_refs,
             qualified_arguments: Vec::new(),
+            issued_domains,
         }
     }
 
@@ -621,6 +625,54 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         context.resident_qualification(machine, scalar, resident, spec_type_arguments)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn application_for_definition(
+        &mut self,
+        machine: MachineId,
+        definition: &syntax_trees::item::DomainDefinition,
+        carrier: Option<ValueType>,
+        include_ancestors: bool,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        spec_type_arguments: &[u32],
+    ) -> Checked<crate::body::DomainSet> {
+        match self {
+            Self::Mutable(context) => super::super::access::application_for_definition(
+                context,
+                machine,
+                definition,
+                carrier,
+                include_ancestors,
+                arguments,
+                spec_type_arguments,
+            ),
+            Self::ReadOnly {
+                context,
+                needs_serial_intern,
+                active_type_parameters,
+                active_spec_type_arg_refs,
+                issued_domains,
+                ..
+            } => match super::super::access::lookup_application_for_definition_read_only(
+                context,
+                machine,
+                definition,
+                carrier,
+                include_ancestors,
+                arguments,
+                spec_type_arguments,
+                *active_type_parameters,
+                active_spec_type_arg_refs,
+                issued_domains,
+            )? {
+                Some(set) => Ok(set),
+                None => {
+                    *needs_serial_intern = true;
+                    Err(Unserved::Machine(DEFERRED_SERIAL_INTERN_DETAIL).at_machine(machine))
+                }
+            },
+        }
+    }
+
     pub(super) fn nominal_instance(
         &mut self,
         machine: MachineId,
@@ -629,8 +681,32 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         arguments: arena::HandleSpan<TypeReferenceHandle>,
         specialization: &[u32],
     ) -> Checked<Option<crate::body::DomainInstance>> {
-        let context = self.as_mut_or_defer(machine)?;
-        context.nominal_instance(machine, carrier, domain, arguments, specialization)
+        match self {
+            Self::Mutable(context) => {
+                context.nominal_instance(machine, carrier, domain, arguments, specialization)
+            }
+            Self::ReadOnly {
+                context,
+                needs_serial_intern,
+                active_type_parameters,
+                active_spec_type_arg_refs,
+                ..
+            } => match context.lookup_nominal_instance_read_only(
+                machine,
+                carrier,
+                domain,
+                arguments,
+                specialization,
+                *active_type_parameters,
+                active_spec_type_arg_refs,
+            )? {
+                Some(result) => Ok(result),
+                None => {
+                    *needs_serial_intern = true;
+                    Err(Unserved::Machine(DEFERRED_SERIAL_INTERN_DETAIL).at_machine(machine))
+                }
+            },
+        }
     }
 
     pub(super) fn lower_named_type_symbol(
@@ -670,8 +746,20 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         if reaches.is_empty() {
             return Ok(Vec::new());
         }
-        let context = self.as_mut_or_defer(machine_id)?;
-        Ok(context.lower_service_reaches(reaches))
+        match self {
+            Self::Mutable(context) => Ok(context.lower_service_reaches(reaches)),
+            Self::ReadOnly {
+                context,
+                needs_serial_intern,
+                ..
+            } => match context.lookup_service_reaches(reaches) {
+                Some(services) => Ok(services),
+                None => {
+                    *needs_serial_intern = true;
+                    Err(Unserved::Machine(DEFERRED_SERIAL_INTERN_DETAIL).at_machine(machine_id))
+                }
+            },
+        }
     }
 
     pub(in crate::side_table_lowering) fn intern_service_key(
@@ -705,7 +793,23 @@ impl<'a, 'ctx> BodyContext<'a, 'ctx> {
         domain: symbol_resolved_trees::side_table::SymbolId,
         arguments: arena::HandleSpan<TypeReferenceHandle>,
     ) -> Checked<Vec<crate::body::DomainInstance>> {
-        let context = self.as_mut_or_defer(machine)?;
-        context.scalar_nominal_with_ancestors(machine, scalar, domain, arguments)
+        match self {
+            Self::Mutable(context) => {
+                context.scalar_nominal_with_ancestors(machine, scalar, domain, arguments)
+            }
+            Self::ReadOnly {
+                context,
+                needs_serial_intern,
+                ..
+            } => match context.lookup_scalar_nominal_with_ancestors_read_only(
+                machine, scalar, domain, arguments,
+            )? {
+                Some(instances) => Ok(instances),
+                None => {
+                    *needs_serial_intern = true;
+                    Err(Unserved::Machine(DEFERRED_SERIAL_INTERN_DETAIL).at_machine(machine))
+                }
+            },
+        }
     }
 }

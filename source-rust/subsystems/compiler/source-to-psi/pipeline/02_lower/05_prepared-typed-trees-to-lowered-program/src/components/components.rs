@@ -115,41 +115,110 @@ pub(crate) fn index(machine: MachineId) -> usize {
 
 fn call_graph(bodies: &IdTable<MachineId, Body>) -> Checked<(CallGraph<'_>, Components)> {
     let count = bodies.len();
-    let mut calls = CallGraph {
-        sites: Vec::with_capacity(count),
-        offsets: Vec::with_capacity(count + 1),
-        has_designated: Vec::with_capacity(count),
-    };
-    calls.offsets.push(0);
-    for (machine, body) in bodies.iter() {
-        let start = calls.sites.len();
-        let mut walk = BodyWalk::Calls {
-            sites: &mut calls.sites,
-            has_designated: false,
-        };
-        let (prefix, forwarded) = body.split_forwarded_match();
-        statements(prefix, &mut walk);
-        if let Some(value) = forwarded {
-            expression(value, true, &mut walk);
-        }
-        calls.has_designated.push(matches!(
-            walk,
-            BodyWalk::Calls {
-                has_designated: true,
-                ..
+    let workers = worker_budget::current_workers();
+    let body_slice = bodies.as_slice();
+    let calls = if workers > 1 && count >= 64 {
+        use worker_budget::prelude::*;
+        let first_raw = bodies.first_raw();
+        let chunk_len = count.div_ceil(workers);
+        let chunk_results: Vec<Checked<(Vec<CallSite<'_>>, Vec<usize>, Vec<bool>)>> = body_slice
+            .par_chunks(chunk_len)
+            .enumerate()
+            .map(|(chunk_index, chunk)| {
+                let base = chunk_index * chunk_len;
+                let mut chunk_sites = Vec::with_capacity(chunk.len());
+                let mut chunk_counts = Vec::with_capacity(chunk.len());
+                let mut chunk_designated = Vec::with_capacity(chunk.len());
+                for (offset, body) in chunk.iter().enumerate() {
+                    let machine = MachineId::new(first_raw + (base + offset) as u64)
+                        .expect("dense body machine identity");
+                    let start = chunk_sites.len();
+                    let mut walk = BodyWalk::Calls {
+                        sites: &mut chunk_sites,
+                        has_designated: false,
+                    };
+                    let (prefix, forwarded) = body.split_forwarded_match();
+                    statements(prefix, &mut walk);
+                    if let Some(value) = forwarded {
+                        expression(value, true, &mut walk);
+                    }
+                    chunk_designated.push(matches!(
+                        walk,
+                        BodyWalk::Calls {
+                            has_designated: true,
+                            ..
+                        }
+                    ));
+                    if chunk_sites[start..]
+                        .iter()
+                        .any(|site| index(site.callee) >= count)
+                    {
+                        return Err(crate::publication::identity(
+                            machine,
+                            "callee outside the module",
+                        ));
+                    }
+                    chunk_counts.push(chunk_sites.len() - start);
+                }
+                Ok((chunk_sites, chunk_counts, chunk_designated))
+            })
+            .collect();
+        let chunks = chunk_results.into_iter().collect::<Checked<Vec<_>>>()?;
+        let total_sites: usize = chunks.iter().map(|(sites, _, _)| sites.len()).sum();
+        let mut sites = Vec::with_capacity(total_sites);
+        let mut offsets = Vec::with_capacity(count + 1);
+        let mut has_designated = Vec::with_capacity(count);
+        offsets.push(0);
+        for (mut chunk_sites, chunk_counts, chunk_designated) in chunks {
+            sites.append(&mut chunk_sites);
+            for site_count in chunk_counts {
+                offsets.push(offsets.last().copied().unwrap_or(0) + site_count);
             }
-        ));
-        if calls.sites[start..]
-            .iter()
-            .any(|site| index(site.callee) >= count)
-        {
-            return Err(crate::publication::identity(
-                machine,
-                "callee outside the module",
-            ));
+            has_designated.extend(chunk_designated);
         }
-        calls.offsets.push(calls.sites.len());
-    }
+        CallGraph {
+            sites,
+            offsets,
+            has_designated,
+        }
+    } else {
+        let mut calls = CallGraph {
+            sites: Vec::with_capacity(count),
+            offsets: Vec::with_capacity(count + 1),
+            has_designated: Vec::with_capacity(count),
+        };
+        calls.offsets.push(0);
+        for (machine, body) in bodies.iter() {
+            let start = calls.sites.len();
+            let mut walk = BodyWalk::Calls {
+                sites: &mut calls.sites,
+                has_designated: false,
+            };
+            let (prefix, forwarded) = body.split_forwarded_match();
+            statements(prefix, &mut walk);
+            if let Some(value) = forwarded {
+                expression(value, true, &mut walk);
+            }
+            calls.has_designated.push(matches!(
+                walk,
+                BodyWalk::Calls {
+                    has_designated: true,
+                    ..
+                }
+            ));
+            if calls.sites[start..]
+                .iter()
+                .any(|site| index(site.callee) >= count)
+            {
+                return Err(crate::publication::identity(
+                    machine,
+                    "callee outside the module",
+                ));
+            }
+            calls.offsets.push(calls.sites.len());
+        }
+        calls
+    };
     let machines: Vec<_> = bodies.keys().collect();
     let table = Components::discover(&calls, &machines);
     Ok((calls, table))
@@ -272,18 +341,60 @@ pub(crate) fn components<'a>(
         table.mark_non_tail_ranked(member);
     }
     let mut forwarding = Vec::new();
-    for (machine, body) in bodies.iter() {
-        if table.is_non_tail_ranked(machine) {
-            continue;
+    let workers = worker_budget::current_workers();
+    let body_slice = bodies.as_slice();
+    if workers > 1 && body_slice.len() >= 64 {
+        use worker_budget::prelude::*;
+        let first_raw = bodies.first_raw();
+        let chunk_len = body_slice.len().div_ceil(workers);
+        let chunk_results: Vec<Checked<Vec<(MachineId, bool, Option<MachineId>)>>> = body_slice
+            .par_chunks(chunk_len)
+            .enumerate()
+            .map(|(chunk_index, chunk)| {
+                let base = chunk_index * chunk_len;
+                let mut entries = Vec::new();
+                for (offset, body) in chunk.iter().enumerate() {
+                    let machine = MachineId::new(first_raw + (base + offset) as u64)
+                        .expect("dense body machine identity");
+                    if table.is_non_tail_ranked(machine) {
+                        continue;
+                    }
+                    let separate =
+                        needs_separate_entry(machine, body, bodies, signatures, &calls, &table)?;
+                    let receiver =
+                        forwarding_receiver(machine, body, bodies, signatures, &calls, &table)?;
+                    if separate || receiver.is_some() {
+                        entries.push((machine, separate, receiver));
+                    }
+                }
+                Ok(entries)
+            })
+            .collect();
+        for chunk in chunk_results {
+            for (machine, separate, receiver) in chunk? {
+                if separate {
+                    table.separate_entry(machine);
+                }
+                if let Some(receiver) = receiver {
+                    table.separate_entry(receiver);
+                    forwarding.push(machine);
+                }
+            }
         }
-        if needs_separate_entry(machine, body, bodies, signatures, &calls, &table)? {
-            table.separate_entry(machine);
-        }
-        if let Some(receiver) =
-            forwarding_receiver(machine, body, bodies, signatures, &calls, &table)?
-        {
-            table.separate_entry(receiver);
-            forwarding.push(machine);
+    } else {
+        for (machine, body) in bodies.iter() {
+            if table.is_non_tail_ranked(machine) {
+                continue;
+            }
+            if needs_separate_entry(machine, body, bodies, signatures, &calls, &table)? {
+                table.separate_entry(machine);
+            }
+            if let Some(receiver) =
+                forwarding_receiver(machine, body, bodies, signatures, &calls, &table)?
+            {
+                table.separate_entry(receiver);
+                forwarding.push(machine);
+            }
         }
     }
     // Receivers keep their local loops; a forwarding entry cannot chain into
@@ -1496,5 +1607,92 @@ fn expression<'body>(value: &'body Expression, terminal: bool, sites: &mut BodyW
                 sites,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod parallel_call_graph_tests {
+    use super::*;
+
+    fn call_body(callee: MachineId) -> Body {
+        let source = crate::SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent);
+        let call = Expression {
+            call_context: None,
+            kind: ExpressionKind::Call {
+                callee: CallTarget::Machine(callee),
+                required_contract: None,
+                static_reach_binding: None,
+                static_reach_arguments: std::sync::Arc::from([]),
+                forwarded_binders: std::sync::Arc::from([]),
+                proof_arguments: std::sync::Arc::from([]),
+                arguments: std::sync::Arc::from([]),
+                designated: None,
+            },
+            result: None,
+            source,
+        };
+        Body {
+            assembly_target_requirement: Default::default(),
+            assembly_verbatim: false,
+            slots: std::sync::Arc::from([]),
+            statements: std::sync::Arc::from([Statement::Evaluate {
+                expression: call,
+                discards_result: false,
+            }]),
+            has_selected_call: false,
+        }
+    }
+
+    #[test]
+    fn parallel_call_graph_matches_serial_and_preserves_lowest_machine_refusal() {
+        let machine_count = 96usize;
+        let mut bodies: IdTable<MachineId, Body> = IdTable::default();
+        for ordinal in 0..machine_count {
+            let target = if ordinal % 8 < 7 {
+                ordinal + 1
+            } else {
+                ordinal - 7
+            };
+            bodies.push(call_body(MachineId::new(target as u64 + 1).unwrap()));
+        }
+        let run = |workers| -> Checked<_> {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let (graph, components) = call_graph(&bodies)?;
+                    let edges: Vec<_> = graph
+                        .sites
+                        .iter()
+                        .map(|site| (site.callee, site.terminal))
+                        .collect();
+                    let members: Vec<_> = bodies
+                        .keys()
+                        .map(|machine| components.members(machine).unwrap().to_vec())
+                        .collect();
+                    Ok((edges, graph.offsets, graph.has_designated, members))
+                })
+        };
+        let serial = run(1).unwrap();
+        for workers in [4, 8] {
+            assert_eq!(run(workers).unwrap(), serial);
+        }
+
+        // Two invalid callees in different chunks must refuse the lowest machine ID.
+        let outside = MachineId::new(machine_count as u64 + 5).unwrap();
+        *bodies.get_mut(MachineId::new(7).unwrap()).unwrap() = call_body(outside);
+        *bodies.get_mut(MachineId::new(80).unwrap()).unwrap() = call_body(outside);
+        let serial_err = worker_budget::ExecutionBudget::with_workers(1)
+            .unwrap()
+            .run(|| call_graph(&bodies).map(|_| ()))
+            .unwrap_err();
+        let parallel_err = worker_budget::ExecutionBudget::with_workers(8)
+            .unwrap()
+            .run(|| call_graph(&bodies).map(|_| ()))
+            .unwrap_err();
+        assert_eq!(
+            serial_err,
+            crate::publication::identity(MachineId::new(7).unwrap(), "callee outside the module")
+        );
+        assert_eq!(parallel_err, serial_err);
     }
 }

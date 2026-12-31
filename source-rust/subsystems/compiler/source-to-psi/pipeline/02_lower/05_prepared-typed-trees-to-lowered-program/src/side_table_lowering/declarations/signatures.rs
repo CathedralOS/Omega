@@ -167,39 +167,593 @@ pub(super) fn plan_machine_states(
             record_erased_private(context);
             return Ok(());
         }
-        let pushed_id = signatures.push(signature);
-        debug_assert_eq!(pushed_id, machine_id);
-
-        if state_index == 0 {
-            if let Some(spec) = spec_id {
-                context.bind_spec_machine(spec, machine_id);
-            }
-            if is_monomorphic && declaration_symbol_id != 0 {
-                context.bind_symbol_machine(declaration_symbol_id, machine_id);
-            }
-            if is_monomorphic && let MachineSource::Item(item_handle) = source {
-                context.bind_item_machine(item_handle, machine_id);
-            }
-            // Inherited bodies are addressable only through their closed
-            // specialization. They do not introduce a free machine name.
-            if is_monomorphic
-                && let MachineSource::ConformanceMember {
-                    conformance_item,
-                    member_index,
-                } = source
-                && let Some(owner) = context
-                    .resolved
-                    .item_symbol(context.dense_index, conformance_item)
-                && let Some(member) = context
-                    .resolved
-                    .conformance_member_symbol(owner.raw(), member_index)
-            {
-                context.bind_symbol_machine(member.raw(), machine_id);
-            }
-        }
-        context.push_machine_plan(plan);
+        commit_planned_machine_state(
+            context,
+            signatures,
+            plan,
+            declaration_symbol_id,
+            is_monomorphic,
+            signature,
+            None,
+        );
     }
     Ok(())
+}
+
+pub(super) fn commit_planned_machine_state(
+    context: &mut SideTableContext<'_>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    plan: LoweredMachinePlan,
+    declaration_symbol_id: u32,
+    is_monomorphic: bool,
+    signature: Signature,
+    contract_output: Option<super::super::contracts::MachineContractOutput>,
+) {
+    let pushed_id = signatures.push(signature);
+    debug_assert_eq!(pushed_id, plan.machine_id);
+    if let Some((clause_calls, aligned_requires_texts, aligned_ensures_texts)) = contract_output {
+        if !clause_calls.is_empty() {
+            context.clause_calls.extend(clause_calls);
+        }
+        if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
+            context.set_machine_contract_texts(
+                plan.machine_id,
+                aligned_requires_texts,
+                aligned_ensures_texts,
+            );
+        }
+    }
+    if plan.state_index == 0 {
+        if let Some(spec) = plan.spec_id {
+            context.bind_spec_machine(spec, plan.machine_id);
+        }
+        if is_monomorphic && declaration_symbol_id != 0 {
+            context.bind_symbol_machine(declaration_symbol_id, plan.machine_id);
+        }
+        if is_monomorphic && let MachineSource::Item(item_handle) = plan.source {
+            context.bind_item_machine(item_handle, plan.machine_id);
+        }
+        // Inherited bodies are addressable only through their closed
+        // specialization. They do not introduce a free machine name.
+        if is_monomorphic
+            && let MachineSource::ConformanceMember {
+                conformance_item,
+                member_index,
+            } = plan.source
+            && let Some(owner) = context
+                .resolved
+                .item_symbol(context.dense_index, conformance_item)
+            && let Some(member) = context
+                .resolved
+                .conformance_member_symbol(owner.raw(), member_index)
+        {
+            context.bind_symbol_machine(member.raw(), plan.machine_id);
+        }
+    }
+    context.push_machine_plan(plan);
+}
+
+pub(super) fn is_core_numeric_shift_candidate(
+    context: &SideTableContext<'_>,
+    declaration: &Machine,
+) -> bool {
+    use language_core::{OperatorSpelling, bundled_files::BundledFile};
+    matches!(
+        declaration.spelling,
+        Some(OperatorSpelling::ShiftLeft | OperatorSpelling::ShiftRight)
+    ) && context.sources.is_some_and(|sources| {
+        sources.bundled_core_file(declaration.name.source_span().source_id)
+            == Some(BundledFile::CoreNumericPolicy)
+    })
+}
+
+pub(super) fn try_lower_planned_machine_state_read_only(
+    context: &SideTableContext<'_>,
+    plan: LoweredMachinePlan,
+    declaration_symbol_id: u32,
+    machine_decl: &Machine,
+    state: Option<&State>,
+    spec_type_args: &[u32],
+) -> Checked<Option<(Signature, super::super::contracts::MachineContractOutput)>> {
+    if plan.synthetic_spec.is_some()
+        || spec_type_args
+            .iter()
+            .any(|&raw_arg| (raw_arg & 0x4000_0000) != 0)
+    {
+        return Ok(None);
+    }
+    let machine_id = plan.machine_id;
+    let active_tparams =
+        Some(context.effective_machine_type_parameters(Some(plan.source), machine_decl));
+    let active_arg_refs = context.plan_type_arg_refs(Some(plan));
+    let mut parameters = Vec::new();
+    let mut erased = Vec::new();
+    let mut borrowed = Vec::new();
+
+    if let Some(state) = state {
+        let parameter_handles = context.syntax.items.state_parameters(state.parameters);
+        for &param_handle in parameter_handles {
+            let parameter = context.syntax.items.state_parameter(param_handle);
+            if super::super::indexed::family(context, parameter.type_reference).is_some() {
+                if parameter.relevance != language_core::BindingRelevance::Erased {
+                    return Err(Unserved::Parameter("runtime use of indexed evidence")
+                        .at_machine(machine_id));
+                }
+                erased.push(parameters.len());
+                parameters.push(crate::body::ValueType::plain(
+                    semantic_vocabulary::ScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
+                ));
+                continue;
+            }
+            let raw_type_id = context
+                .type_reference_type(parameter.type_reference)
+                .ok_or_else(|| {
+                    Unserved::Parameter("parameter missing TypeId in TypedSideTable")
+                        .at_machine(machine_id)
+                })?;
+            let concrete_type_id = resolve_machine_type_param_reference_in_scope(
+                context,
+                machine_decl,
+                parameter.type_reference,
+                raw_type_id,
+                spec_type_args,
+                active_tparams,
+            );
+            let Some(lowered_carrier) = context.lookup_parameter_carrier_read_only(
+                machine_id,
+                parameter.type_reference,
+                concrete_type_id,
+                spec_type_args,
+                active_tparams,
+                &active_arg_refs,
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(mut value_type) = lowered_carrier else {
+                continue;
+            };
+            if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+                && qualification.policy.is_none()
+                && let Some(policy) = context.policy_for_type_reference(parameter.type_reference)
+            {
+                qualification.policy = Some(policy);
+            }
+            let position = parameters.len();
+            let syntax_ref_info = match context
+                .syntax
+                .type_references
+                .type_reference(parameter.type_reference)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access, referee, ..
+                } => {
+                    let referent = if matches!(
+                        context.syntax.type_references.type_reference(*referee),
+                        syntax_trees::types::TypeReferenceNode::Slice { .. }
+                    ) {
+                        BorrowedReferent::Slice
+                    } else {
+                        BorrowedReferent::Value
+                    };
+                    Some((*access, referent))
+                }
+                _ => None,
+            };
+            let ref_info = syntax_ref_info.or_else(|| {
+                context
+                    .reference_access(concrete_type_id)
+                    .map(|access| (access, BorrowedReferent::Value))
+                    .or_else(|| {
+                        context
+                            .slice_reference_access(concrete_type_id)
+                            .map(|access| (access, BorrowedReferent::Slice))
+                    })
+            });
+            if let Some((access, referent)) = ref_info {
+                let home = if referent == BorrowedReferent::Slice {
+                    None
+                } else {
+                    match value_type {
+                        crate::body::ValueType::Scalar(scalar, qualification) => {
+                            if context
+                                .lookup_scalar_element_record(scalar, qualification)
+                                .is_none()
+                            {
+                                return Ok(None);
+                            }
+                            Some(context.scalar_home_identity(scalar, qualification))
+                        }
+                        crate::body::ValueType::Record(..) => None,
+                    }
+                };
+                borrowed.push(Borrowed {
+                    position,
+                    proof_fields: std::sync::Arc::from(
+                        reference_observations(context, parameter.relevance, access, value_type)
+                            .ok_or_else(|| {
+                                Unserved::Parameter(
+                                    "erased reference requires shared scalar observations",
+                                )
+                                .at_machine(machine_id)
+                            })?,
+                    ),
+                    access,
+                    referent,
+                    regions: Regions::NONE,
+                    home,
+                });
+            }
+            if parameter.relevance == language_core::BindingRelevance::Erased {
+                erased.push(position);
+            }
+            parameters.push(value_type);
+        }
+        let type_parameters = context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters);
+        for type_param in type_parameters {
+            let syntax_trees::item::TypeParameterKind::Value { type_reference } = type_param.kind
+            else {
+                continue;
+            };
+            if super::super::contracts::is_theorem_type_parameter(context, type_param) {
+                continue;
+            }
+            let raw_type_id = context.type_reference_type(type_reference).ok_or_else(|| {
+                Unserved::Parameter("runtime value type parameter missing TypeId in TypedSideTable")
+                    .at_machine(machine_id)
+            })?;
+            let concrete_type_id = resolve_machine_type_param_reference_in_scope(
+                context,
+                machine_decl,
+                type_reference,
+                raw_type_id,
+                spec_type_args,
+                active_tparams,
+            );
+            let Some(lowered_value) = context.lookup_type_for_reference_read_only(
+                machine_id,
+                type_reference,
+                concrete_type_id,
+                spec_type_args,
+                active_tparams,
+                &active_arg_refs,
+            )?
+            else {
+                return Ok(None);
+            };
+            if let Some(mut value_type) = lowered_value {
+                if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+                    && qualification.policy.is_none()
+                    && let Some(policy) = context.policy_for_type_reference(type_reference)
+                {
+                    qualification.policy = Some(policy);
+                }
+                parameters.push(value_type);
+            }
+        }
+    } else if declaration_symbol_id != 0
+        && let Some(machine_type_id) = context.typed.symbol_type(declaration_symbol_id - 1)
+        && let Some(row) = context.typed.type_pool.row(machine_type_id)
+        && row.kind == typed_trees::side_table::TypeKind::Machine
+    {
+        let raw_parameters = context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second);
+        for &raw_parameter_type in raw_parameters {
+            if let Some(param_ty) = TypeId::new(raw_parameter_type) {
+                let concrete = substitute_generic_param_in_scope(
+                    context,
+                    param_ty,
+                    spec_type_args,
+                    active_tparams,
+                );
+                let Some(lowered) = context.lookup_type_read_only(
+                    machine_id,
+                    concrete,
+                    spec_type_args,
+                    active_tparams,
+                )?
+                else {
+                    return Ok(None);
+                };
+                if let Some(value_type) = lowered {
+                    parameters.push(value_type);
+                }
+            }
+        }
+    }
+
+    let result = if let Some(state) = state {
+        if state.return_type.is_valid() {
+            let raw_return_type =
+                context
+                    .type_reference_type(state.return_type)
+                    .ok_or_else(|| {
+                        Unserved::Type("machine return type missing TypeId in TypedSideTable")
+                            .at_machine(machine_id)
+                    })?;
+            let concrete = resolve_machine_type_param_reference_in_scope(
+                context,
+                machine_decl,
+                state.return_type,
+                raw_return_type,
+                spec_type_args,
+                active_tparams,
+            );
+            let Some(mut return_type) = context.lookup_type_for_reference_read_only(
+                machine_id,
+                state.return_type,
+                concrete,
+                spec_type_args,
+                active_tparams,
+                &active_arg_refs,
+            )?
+            else {
+                return Ok(None);
+            };
+            if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
+                && qualification.policy.is_none()
+                && let Some(policy) = context.policy_for_type_reference(state.return_type)
+            {
+                qualification.policy = Some(policy);
+            }
+            let is_slice_or_ref_record = matches!(
+                return_type,
+                Some(crate::body::ValueType::Record(rec_id, _, _))
+                    if matches!(
+                        context.records.get(rec_id).map(|rec| &rec.shape),
+                        Some(
+                            StorageShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            ) | StorageShape::ElementView { .. }
+                                | StorageShape::Reference { .. }
+                        )
+                    )
+            );
+            let syntax_return_ref_access = match context
+                .syntax
+                .type_references
+                .type_reference(state.return_type)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access, referee, ..
+                } if !matches!(
+                    context.syntax.type_references.type_reference(*referee),
+                    syntax_trees::types::TypeReferenceNode::Slice { .. }
+                ) =>
+                {
+                    Some(*access)
+                }
+                _ => None,
+            };
+            if !is_slice_or_ref_record
+                && let Some(referent_ty) = return_type
+                && let Some(ref_access) =
+                    syntax_return_ref_access.or_else(|| context.reference_access(concrete))
+            {
+                let structural_access = match ref_access {
+                    language_core::ReferenceAccess::Shared => {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    }
+                    language_core::ReferenceAccess::Mutable => {
+                        terminal_psi::StructuralAccess::MutableBorrow
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    }
+                };
+                let Some(ref_record_id) =
+                    context.lookup_reference_record(machine_id, referent_ty, structural_access)?
+                else {
+                    return Ok(None);
+                };
+                return_type = Some(crate::body::ValueType::Record(
+                    ref_record_id,
+                    referent_ty.qualification(),
+                    Regions::NONE,
+                ));
+            }
+            return_type
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let crashes = if machine_decl.declares_no_crash_route || machine_decl.is_public {
+        CrashCeiling::Authored(Vec::new())
+    } else {
+        CrashCeiling::Inferred
+    };
+
+    let dependencies = context.callback_dependencies.for_plan(context, Some(plan));
+    let base_terminates = machine_decl.terminates_guarantee
+        || !machine_decl.ranking_subjects.is_empty()
+        || dependencies.terminates_premise;
+    let has_unmet_callback_term_premise = context
+        .callback_dependencies
+        .has_unmet_termination_premise_for_plan(context, Some(plan));
+    let termination = if base_terminates && !has_unmet_callback_term_premise {
+        Termination::Promised
+    } else {
+        Termination::Silent
+    };
+    let operational = OperationalCeilings {
+        suspension: (!dependencies.suspends || !machine_decl.suspends)
+            .then_some(machine_decl.suspends),
+        blocking: (!dependencies.blocks || !machine_decl.blocks).then_some(machine_decl.blocks),
+        must_suspend: machine_decl.suspend_modality == language_core::OperationalModality::Must,
+        must_block: machine_decl.block_modality == language_core::OperationalModality::Must,
+        must_crash: false,
+    };
+
+    // Authored invocations intern service keys, so they lower serially.
+    let invokes = if !machine_decl.invokes.is_empty() {
+        return Ok(None);
+    } else if machine_decl.bodyless || machine_decl.boundary {
+        Ceiling::Authored(Vec::new())
+    } else {
+        Ceiling::Inferred
+    };
+
+    let reaches = if !machine_decl.service_reaches.is_empty() {
+        let mut param_names: Vec<&str> = Vec::new();
+        if let Some(conformance_item) = plan.source.conformance()
+            && let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item)
+        {
+            param_names.extend(
+                context
+                    .syntax
+                    .items
+                    .type_parameters(conformance_def.type_parameters)
+                    .iter()
+                    .map(|parameter| parameter.name.as_str(context.syntax)),
+            );
+        }
+        param_names.extend(
+            context
+                .syntax
+                .items
+                .type_parameters(machine_decl.type_parameters)
+                .iter()
+                .map(|parameter| parameter.name.as_str(context.syntax)),
+        );
+        let Some(services) = context.lookup_service_reaches_in_scope(
+            machine_decl.service_reaches,
+            &param_names,
+            spec_type_args,
+        ) else {
+            return Ok(None);
+        };
+        Ceiling::Authored(services)
+    } else if !machine_decl.service_reach_keyword_source_spans.is_empty()
+        || (machine_decl.is_public && (machine_decl.bodyless || machine_decl.boundary))
+    {
+        Ceiling::Authored(Vec::new())
+    } else {
+        Ceiling::Inferred
+    };
+
+    let mut signature = Signature {
+        operational,
+        parameters: std::sync::Arc::from(parameters),
+        erased: std::sync::Arc::from(erased),
+        borrowed: std::sync::Arc::from(borrowed),
+        result,
+        membership_requires: std::sync::Arc::from([]),
+        membership_ensures: std::sync::Arc::from([]),
+        termination_premises: std::sync::Arc::from([]),
+        content_ensures: std::sync::Arc::from([]),
+        requires: std::sync::Arc::from([]),
+        ensures: std::sync::Arc::from([]),
+        crashes,
+        reaches,
+        invokes,
+        termination,
+        ranking: None,
+    };
+
+    let Some(contract_output) = lower_machine_contracts_read_only(
+        context,
+        None,
+        super::super::contracts::MachineContractTarget {
+            machine_id,
+            conformance: plan.source.conformance(),
+            spec_type_args,
+            machine_decl,
+            state,
+        },
+        &mut signature,
+    )?
+    else {
+        return Ok(None);
+    };
+
+    if let Some(conformance_item) = plan.source.conformance() {
+        let machine_name = machine_decl.name.as_str(context.syntax);
+        restrict_conformance_member_crash_ceiling(
+            context,
+            machine_id,
+            conformance_item,
+            machine_name,
+            &mut signature.crashes,
+            crate::SourceOrigin::of(machine_decl.name.source_span()),
+        )?;
+        let member_requirement = match plan.source {
+            MachineSource::ConformanceMember { member_index, .. } => context
+                .resolved
+                .item_symbol(context.dense_index, conformance_item)
+                .and_then(|conf_sym| {
+                    context.boundary_requirement_for_member(
+                        conformance_item,
+                        conf_sym.raw(),
+                        member_index,
+                        machine_name,
+                    )
+                })
+                .or_else(|| context.boundary_requirement(conformance_item, machine_name)),
+            MachineSource::Item(_) | MachineSource::TraitDefault { .. } => {
+                context.boundary_requirement(conformance_item, machine_name)
+            }
+        };
+        if let Some(requirement) = member_requirement {
+            let state_signature = context.syntax.items.state_signature(requirement.signature);
+            let reaches_span = state_signature.service_reaches;
+            if !reaches_span.is_empty() {
+                let mut trait_param_names: Vec<&str> = Vec::new();
+                if let Some(trait_item) = context.item_for_symbol(requirement.owner.raw())
+                    && let Item::Trait(trait_def) = context.syntax.items.item(trait_item)
+                {
+                    trait_param_names.extend(
+                        context
+                            .syntax
+                            .items
+                            .type_parameters(trait_def.type_parameters)
+                            .iter()
+                            .map(|param| param.name.as_str(context.syntax)),
+                    );
+                }
+                trait_param_names.extend(
+                    context
+                        .syntax
+                        .items
+                        .type_parameters(state_signature.type_parameters)
+                        .iter()
+                        .map(|param| param.name.as_str(context.syntax)),
+                );
+                let Some(mut services) = context.lookup_service_reaches_in_scope(
+                    reaches_span,
+                    &trait_param_names,
+                    spec_type_args,
+                ) else {
+                    return Ok(None);
+                };
+                match &mut signature.reaches {
+                    Ceiling::Authored(existing) => {
+                        for service in services {
+                            if !existing.contains(&service) {
+                                existing.push(service);
+                            }
+                        }
+                    }
+                    Ceiling::Inferred => {
+                        services.sort_unstable();
+                        services.dedup();
+                        signature.reaches = Ceiling::Authored(services);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Some((signature, contract_output)))
 }
 
 fn exact_core_shift(
@@ -962,6 +1516,24 @@ pub(super) fn resolve_machine_type_param_reference(
     raw_type_id: TypeId,
     spec_type_arguments: &[u32],
 ) -> TypeId {
+    resolve_machine_type_param_reference_in_scope(
+        context,
+        machine_declaration,
+        type_reference,
+        raw_type_id,
+        spec_type_arguments,
+        context.active_type_parameters,
+    )
+}
+
+fn resolve_machine_type_param_reference_in_scope(
+    context: &SideTableContext<'_>,
+    machine_declaration: &Machine,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    raw_type_id: TypeId,
+    spec_type_arguments: &[u32],
+    active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+) -> TypeId {
     if !spec_type_arguments.is_empty() && type_reference.is_valid() {
         let machine_tparams = context
             .syntax
@@ -996,7 +1568,12 @@ pub(super) fn resolve_machine_type_param_reference(
             }
         }
     }
-    substitute_generic_param_type(context, raw_type_id, spec_type_arguments)
+    substitute_generic_param_in_scope(
+        context,
+        raw_type_id,
+        spec_type_arguments,
+        active_type_parameters,
+    )
 }
 
 /// Substitutes a `TypeKind::GenericParam` row using the specialization's concrete `type_args`

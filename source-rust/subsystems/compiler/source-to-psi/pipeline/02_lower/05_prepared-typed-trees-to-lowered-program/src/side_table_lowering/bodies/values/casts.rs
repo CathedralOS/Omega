@@ -160,18 +160,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         None => self.context.domain_definition_by_name(raw),
                     });
                 let routed = match definition {
-                    Some(definition) => {
-                        let ctx = self.context.as_mut_or_defer(self.machine_id)?;
-                        super::super::access::application_for_definition(
-                            ctx,
-                            self.machine_id,
-                            definition,
-                            carrier_for_access,
-                            true,
-                            cast.semantic_domain_arguments,
-                            self.spec_type_args,
-                        )?
-                    }
+                    Some(definition) => self.context.application_for_definition(
+                        self.machine_id,
+                        definition,
+                        carrier_for_access,
+                        true,
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
+                    )?,
                     None => crate::body::DomainSet::EMPTY,
                 };
                 for instance in routed.members() {
@@ -429,17 +425,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let carrier = self
                     .context
                     .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
-                let Some(application) = self
-                    .context
-                    .as_mut_or_defer(self.machine_id)?
-                    .scalar_applications
-                    .iter_mut()
-                    .find(|application| application.instance == instance)
-                else {
-                    return Err(self.index_error());
-                };
-                if !application.borrowed_carriers.contains(&carrier) {
-                    application.borrowed_carriers.push(carrier);
+                match self.context.has_scalar_borrowed_carrier(instance, carrier) {
+                    Some(true) => {}
+                    Some(false) => {
+                        let Some(application) = self
+                            .context
+                            .as_mut_or_defer(self.machine_id)?
+                            .scalar_applications
+                            .iter_mut()
+                            .find(|application| application.instance == instance)
+                        else {
+                            return Err(self.index_error());
+                        };
+                        if !application.borrowed_carriers.contains(&carrier) {
+                            application.borrowed_carriers.push(carrier);
+                        }
+                    }
+                    None => return Err(self.index_error()),
                 }
                 let descriptor = self.context.intern_reference_record(
                     self.machine_id,

@@ -2327,6 +2327,79 @@ impl<'a> SideTableContext<'a> {
         );
     }
 
+    pub(super) fn clone_machine_contract_texts(
+        &self,
+        machine_id: MachineId,
+    ) -> (Vec<crate::ClauseText>, Vec<crate::ClauseText>) {
+        let Some(&(_, req_start, req_end, ens_end)) = self
+            .machine_contract_ranges
+            .get(arena::NumericId::get(machine_id))
+        else {
+            return (Vec::new(), Vec::new());
+        };
+        let rs = req_start as usize;
+        let re = req_end as usize;
+        let ee = ens_end as usize;
+        (
+            self.machine_contract_texts[rs..re].to_vec(),
+            self.machine_contract_texts[re..ee].to_vec(),
+        )
+    }
+
+    pub(crate) fn lookup_parameter_carrier_read_only(
+        &self,
+        machine_id: MachineId,
+        type_reference: TypeReferenceHandle,
+        type_id: TypeId,
+        spec_type_arguments: &[u32],
+        active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        active_spec_type_arg_refs: &[TypeReferenceHandle],
+    ) -> Checked<Option<Option<ValueType>>> {
+        if self.slice_reference_access(type_id) != Some(language_core::ReferenceAccess::Mutable) {
+            return self.lookup_type_for_reference_read_only(
+                machine_id,
+                type_reference,
+                type_id,
+                spec_type_arguments,
+                active_type_parameters,
+                active_spec_type_arg_refs,
+            );
+        }
+        let inner = self
+            .typed
+            .type_pool
+            .row(type_id)
+            .and_then(|row| TypeId::new(row.data_first))
+            .ok_or_else(|| Unserved::Type("missing slice referent").at_machine(machine_id))?;
+        let Some(mut carrier) = self.lookup_type_for_reference_read_only(
+            machine_id,
+            type_reference,
+            inner,
+            spec_type_arguments,
+            active_type_parameters,
+            active_spec_type_arg_refs,
+        )?
+        else {
+            return Ok(None);
+        };
+        if let Some(ValueType::Record(record_id, _, _)) = &mut carrier
+            && let Some(record) = self.records.get(*record_id)
+            && matches!(record.shape, StorageShape::ElementView { access: None, .. })
+            && record.multiplicity == StructuralMultiplicity::Linear
+        {
+            let identity = format!("borrowed#{}", record.identity);
+            let Some(existing) = self
+                .records
+                .iter()
+                .find_map(|(id, row)| (row.identity.as_ref() == identity.as_str()).then_some(id))
+            else {
+                return Ok(None);
+            };
+            *record_id = existing;
+        }
+        Ok(Some(carrier))
+    }
+
     pub(super) fn take_machine_contract_texts(
         &mut self,
         machine_id: MachineId,

@@ -268,6 +268,16 @@ pub(super) fn prepare_provider_roots(
         .collect();
 
     let mut native_callbacks = Vec::new();
+    let mut inbound_boundary_members: Option<
+        arena::FlatFnvMap<
+            u32,
+            (
+                u32,
+                syntax_trees::item::ItemHandle,
+                syntax_trees::item::StateSignatureHandle,
+            ),
+        >,
+    > = None;
     for method in &context.specialized_boundary_methods {
         let state_sig = context
             .syntax
@@ -331,44 +341,54 @@ pub(super) fn prepare_provider_roots(
             else {
                 continue;
             };
-            let Some((inbound_trait_symbol, inbound_owner_name, inbound_method_name)) = context
-                .syntax
-                .root_item_handles()
-                .iter()
-                .find_map(|&item_handle| {
+            let boundary_member_index = inbound_boundary_members.get_or_insert_with(|| {
+                let mut map = arena::FlatFnvMap::new();
+                for &item_handle in context.syntax.root_item_handles() {
                     let syntax_trees::item::Item::Trait(trait_def) =
                         context.syntax.items.item(item_handle)
                     else {
-                        return None;
+                        continue;
                     };
-                    let owner_sym = context
+                    let Some(owner_sym) = context
                         .resolved
-                        .item_symbol(context.dense_index, item_handle)?;
-                    let signature_handle = context
-                        .syntax
-                        .items
-                        .state_signatures(trait_def.machines)
-                        .iter()
-                        .copied()
-                        .find(|&sig| {
-                            context.resolved.boundary_member(sig) == Some(inbound_member_symbol)
-                        })?;
-                    let method_name = context
-                        .syntax
-                        .items
-                        .state_signature(signature_handle)
-                        .name
-                        .as_str(context.syntax)
-                        .to_owned();
-                    Some((
-                        owner_sym.raw(),
-                        trait_def.name.as_str(context.syntax).to_owned(),
-                        method_name,
-                    ))
-                })
+                        .item_symbol(context.dense_index, item_handle)
+                    else {
+                        continue;
+                    };
+                    for &signature_handle in
+                        context.syntax.items.state_signatures(trait_def.machines)
+                    {
+                        if let Some(member_symbol) =
+                            context.resolved.boundary_member(signature_handle)
+                            && !map.contains_key(member_symbol.raw())
+                        {
+                            map.insert(
+                                member_symbol.raw(),
+                                (owner_sym.raw(), item_handle, signature_handle),
+                            );
+                        }
+                    }
+                }
+                map
+            });
+            let Some(&(inbound_trait_symbol, trait_item_handle, signature_handle)) =
+                boundary_member_index.get(inbound_member_symbol.raw())
             else {
                 continue;
             };
+            let syntax_trees::item::Item::Trait(inbound_trait_def) =
+                context.syntax.items.item(trait_item_handle)
+            else {
+                continue;
+            };
+            let inbound_owner_name = inbound_trait_def.name.as_str(context.syntax).to_owned();
+            let inbound_method_name = context
+                .syntax
+                .items
+                .state_signature(signature_handle)
+                .name
+                .as_str(context.syntax)
+                .to_owned();
             let argument_slot = trait_param_count + method_param_index;
             let Some(&raw_arg) = method.type_args.get(argument_slot) else {
                 continue;
@@ -402,12 +422,28 @@ pub(super) fn prepare_provider_roots(
         }
     }
 
-    for row in &mut context.lowered_requirements {
-        if let Some(method) = context
-            .specialized_boundary_methods
+    let mut boundary_method_index: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = context
+        .specialized_boundary_methods
+        .iter()
+        .enumerate()
+        .map(|(method_slot, method)| (method.boundary_id, method_slot))
+        .collect();
+    boundary_method_index.sort_unstable();
+    let mut native_callback_index: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> =
+        native_callbacks
             .iter()
-            .find(|method| method.boundary_id == row.boundary)
+            .enumerate()
+            .map(|(callback_slot, callback)| (callback.registrar_boundary, callback_slot))
+            .collect();
+    native_callback_index.sort_unstable();
+    for row in &mut context.lowered_requirements {
+        let method_pos =
+            boundary_method_index.partition_point(|&(boundary_id, _)| boundary_id < row.boundary);
+        if let Some(&(_, method_slot)) = boundary_method_index
+            .get(method_pos)
+            .filter(|&&(boundary_id, _)| boundary_id == row.boundary)
         {
+            let method = &context.specialized_boundary_methods[method_slot];
             row.constants.clear();
             row.constants.extend_from_slice(&method.const_overrides);
             for (slot, &argument) in method.type_args.iter().enumerate() {
@@ -419,13 +455,20 @@ pub(super) fn prepare_provider_roots(
                 }
             }
         }
-        for callback in &native_callbacks {
-            if callback.registrar_boundary == row.boundary
-                && let Some(span) = callback.body_span
-            {
+        let mut callback_pos = native_callback_index
+            .partition_point(|&(registrar_boundary, _)| registrar_boundary < row.boundary);
+        while let Some(&(registrar_boundary, callback_slot)) =
+            native_callback_index.get(callback_pos)
+        {
+            if registrar_boundary != row.boundary {
+                break;
+            }
+            let callback = &native_callbacks[callback_slot];
+            if let Some(span) = callback.body_span {
                 row.callbacks
                     .push((callback.generic_formal_ordinal as usize, span));
             }
+            callback_pos += 1;
         }
     }
 
