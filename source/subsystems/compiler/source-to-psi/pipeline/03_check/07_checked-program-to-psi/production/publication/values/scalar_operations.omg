@@ -180,7 +180,7 @@ machine emit_integer_site(
     let first_scalar_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let shift: bool8 = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
     let second_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    let left_operand_fact: |facts|::OperandFact = |evidence|::fact(
+    mutable left_operand_fact: |facts|::OperandFact = |evidence|::fact(
         verdict,
         instruction.arg_a,
         left,
@@ -238,6 +238,18 @@ machine emit_integer_site(
         },
         false -> {}
     };
+    match checked_wave_ok && proved_exact_slot && (safety == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || safety == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT) {
+        true -> {
+            right_operand_fact = refine_proved_shift_count_fact(value, right_operand_fact);
+            match safety == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT {
+                true -> {
+                    left_operand_fact = refine_proved_shift_left_fact(value, left_operand_fact, right_operand_fact);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
     let outcome: |block_state|::MachineBlockState = match {
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -287,6 +299,160 @@ machine emit_integer_site(
         }
     };
     outcome
+}
+
+// Narrow non-const shift-count bounds for a Stage-06-proved exact shift when
+// the shift count was refined by a branch guard rather than at its def site.
+// Never overrides known constants or values already known out of range.
+machine refine_proved_shift_count_fact(
+    value: |scalar_body|::ScalarType,
+    right_fact: |facts|::OperandFact
+) -> |facts|::OperandFact {
+    mutable updated: |facts|::OperandFact = right_fact;
+    match right_fact.is_const || value.width == 0u16 || value.width > 128u16 {
+        true -> {},
+        false -> {
+            let max_shift: u64 = (value.width as u64) - 1u64;
+            match right_fact.has_bounds {
+                false -> {
+                    updated.has_bounds = true;
+                    updated.lo_neg = 0u8;
+                    updated.lo_mag = 0u64;
+                    updated.lo_mag_hi = 0u64;
+                    updated.hi_neg = 0u8;
+                    updated.hi_mag = max_shift;
+                    updated.hi_mag_hi = 0u64;
+                },
+                true -> {
+                    let known_too_large: bool8 = right_fact.lo_neg == 0u8 && (right_fact.lo_mag_hi > 0u64 || right_fact.lo_mag > max_shift);
+                    let known_negative: bool8 = right_fact.hi_neg != 0u8;
+                    match known_too_large || known_negative {
+                        true -> {},
+                        false -> {
+                            updated.has_bounds = true;
+                            updated.lo_neg = 0u8;
+                            updated.lo_mag = match right_fact.lo_neg != 0u8 {
+                                true -> 0u64,
+                                false -> right_fact.lo_mag
+                            };
+                            updated.lo_mag_hi = 0u64;
+                            updated.hi_neg = 0u8;
+                            updated.hi_mag = match right_fact.hi_mag_hi > 0u64 || right_fact.hi_mag > max_shift {
+                                true -> max_shift,
+                                false -> right_fact.hi_mag
+                            };
+                            updated.hi_mag_hi = 0u64;
+                        }
+                    };
+                }
+            };
+        }
+    };
+    updated
+}
+
+// Narrow non-const left-operand bounds for a Stage-06-proved exact left shift
+// when the operand was refined by a branch guard (e.g. `match valid_step { true -> acc << 4 }`)
+// rather than at its defining instruction. Never overrides constants or values
+// already known outside the shift-safe domain.
+machine refine_proved_shift_left_fact(
+    value: |scalar_body|::ScalarType,
+    left_fact: |facts|::OperandFact,
+    right_fact: |facts|::OperandFact
+) -> |facts|::OperandFact {
+    mutable updated: |facts|::OperandFact = left_fact;
+    let shift_known: bool8 = (right_fact.is_const || right_fact.has_bounds) && right_fact.lo_neg == 0u8 && right_fact.lo_mag_hi == 0u64 && right_fact.hi_neg == 0u8
+        && right_fact.hi_mag_hi == 0u64 && right_fact.lo_mag <= right_fact.hi_mag;
+    match {
+        left_fact.is_const || !shift_known || value.width == 0u16 || value.width > 64u16 -> {},
+        right_fact.hi_mag >= (value.width as u64) -> {},
+        !value.signed -> {
+            let max_safe: u64 = |bits|::bit_width_mask_u64(value.width as u64) >> right_fact.hi_mag;
+            match left_fact.has_bounds {
+                false -> {
+                    updated.has_bounds = true;
+                    updated.lo_neg = 0u8;
+                    updated.lo_mag = 0u64;
+                    updated.lo_mag_hi = 0u64;
+                    updated.hi_neg = 0u8;
+                    updated.hi_mag = max_safe;
+                    updated.hi_mag_hi = 0u64;
+                },
+                true -> {
+                    let known_too_large: bool8 = left_fact.lo_neg == 0u8 && (left_fact.lo_mag_hi > 0u64 || left_fact.lo_mag > max_safe);
+                    let known_negative: bool8 = left_fact.hi_neg != 0u8;
+                    match known_too_large || known_negative {
+                        true -> {},
+                        false -> {
+                            updated.has_bounds = true;
+                            updated.lo_neg = 0u8;
+                            updated.lo_mag = match left_fact.lo_neg != 0u8 {
+                                true -> 0u64,
+                                false -> left_fact.lo_mag
+                            };
+                            updated.lo_mag_hi = 0u64;
+                            updated.hi_neg = 0u8;
+                            updated.hi_mag = match left_fact.hi_mag_hi > 0u64 || left_fact.hi_mag > max_safe {
+                                true -> max_safe,
+                                false -> left_fact.hi_mag
+                            };
+                            updated.hi_mag_hi = 0u64;
+                        }
+                    };
+                }
+            };
+        },
+        _ -> {
+            let rem_bits: u64 = ((value.width as u64) - 1u64) - right_fact.hi_mag;
+            let max_safe: u64 = match rem_bits == 0u64 {
+                true -> 0u64,
+                false -> |bits|::bit_width_mask_u64(rem_bits)
+            };
+            let min_safe_mag: u64 = max_safe +| 1u64;
+            match left_fact.has_bounds {
+                false -> {
+                    updated.has_bounds = true;
+                    updated.lo_neg = 1u8;
+                    updated.lo_mag = min_safe_mag;
+                    updated.lo_mag_hi = 0u64;
+                    updated.hi_neg = 0u8;
+                    updated.hi_mag = max_safe;
+                    updated.hi_mag_hi = 0u64;
+                },
+                true -> {
+                    let known_above: bool8 = left_fact.lo_neg == 0u8 && (left_fact.lo_mag_hi > 0u64 || left_fact.lo_mag > max_safe);
+                    let known_below: bool8 = left_fact.hi_neg != 0u8 && (left_fact.hi_mag_hi > 0u64 || left_fact.hi_mag > min_safe_mag);
+                    match known_above || known_below {
+                        true -> {},
+                        false -> {
+                            let lo_below: bool8 = left_fact.lo_neg != 0u8 && (left_fact.lo_mag_hi > 0u64 || left_fact.lo_mag > min_safe_mag);
+                            let hi_above: bool8 = left_fact.hi_neg == 0u8 && (left_fact.hi_mag_hi > 0u64 || left_fact.hi_mag > max_safe);
+                            updated.has_bounds = true;
+                            updated.lo_neg = match lo_below {
+                                true -> 1u8,
+                                false -> left_fact.lo_neg
+                            };
+                            updated.lo_mag = match lo_below {
+                                true -> min_safe_mag,
+                                false -> left_fact.lo_mag
+                            };
+                            updated.lo_mag_hi = 0u64;
+                            updated.hi_neg = match hi_above {
+                                true -> 0u8,
+                                false -> left_fact.hi_neg
+                            };
+                            updated.hi_mag = match hi_above {
+                                true -> max_safe,
+                                false -> left_fact.hi_mag
+                            };
+                            updated.hi_mag_hi = 0u64;
+                        }
+                    };
+                }
+            };
+        }
+    };
+    updated
 }
 
 // An anonymous integer literal has no fixed source width. Materialize

@@ -18,7 +18,7 @@ public machine test_forward_calls_and_late_refusal(
     crashes? Trap
 {
     mutable source: [u8; 16384];
-    mutable output: [u8; 1048576];
+    mutable output: [u8; 65536];
     mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
     let prefix: u64 = callers(@mutable source[..], 0, 0);
     let positive: u64 = append(@mutable source[..], prefix, "machine m256(divisor: u64) -> u64 { divisor }", 0);
@@ -113,6 +113,48 @@ public machine test_second_wave_exact_arithmetic_and_div_twins(
             |checks|::require_true(!refused.ok && refused.written == 0 && !|frontend|::admitted(@workspace));
         }
     };
+    |frontend|::stage06_workspace_release(move workspace);
+}
+
+// Branch-guarded exact shifts (`(accumulator << 4u64) | (nibble as u64)` under
+// `let valid_step = ... && accumulator <= 1152921504606846975u64; match valid_step`)
+// must publish cleanly through Stage 07, while unguarded or out-of-range shifts
+// remain rejected fail-closed at Stage 06.
+public machine test_branch_guarded_exact_shift_left_and_right_twins(
+    publication: @mutable |frontend|::CanonicalPsiartWorkspace
+)
+    satisfies WavePublicationTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 1048576];
+    mutable workspace: |frontend|::Stage06Workspace = |fixtures|::open_stage06_workspace();
+    let positive: @[u8] = "public machine accumulate_hex_step(nibble: i8, accumulator: u64) -> u64 { let valid_step: bool8 = nibble >= 0i8 && nibble < 16i8 && accumulator <= 1152921504606846975u64; let next_acc: u64 = match valid_step { true -> (accumulator << 4u64) | (nibble as u64), false -> accumulator }; next_acc } public machine signed_shift_step(value: i64) -> i64 { let ok: bool8 = value >= -576460752303423488i64 && value <= 576460752303423487i64; transition ok { true -> value << 4i64, false -> value } } public machine guarded_shr(value: u64, shift: u64) -> u64 { transition shift < 64u64 { true -> value >> shift, false -> 0u64 } } public machine entry() -> u64 { let _: i64 = signed_shift_step(2i64); accumulate_hex_step(10i8, 16u64) +| guarded_shr(64u64, 2u64) }";
+    let ok_res: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        positive,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(ok_res.ok && ok_res.written > 0 && |frontend|::admitted(@workspace));
+
+    let neg_overflow: @[u8] = "public machine bad_shl(accumulator: u64) -> u64 { accumulator << 4u64 }";
+    let bad1: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_overflow,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!bad1.ok && bad1.written == 0 && !|frontend|::admitted(@workspace));
+
+    let neg_count: @[u8] = "public machine bad_count(accumulator: u64) -> u64 requires accumulator <= 1u64 { accumulator << 64u64 }";
+    let bad2: |frontend|::CanonicalPsiartResult = |frontend|::compile_source_to_canonical_psiart_v4(
+        neg_count,
+        @mutable workspace,
+        publication,
+        @mutable output[..]
+    );
+    |checks|::require_true(!bad2.ok && bad2.written == 0 && !|frontend|::admitted(@workspace));
+
     |frontend|::stage06_workspace_release(move workspace);
 }
 
