@@ -4,7 +4,8 @@
 use super::*;
 
 pub(super) fn publish_envelopes_and_reach(
-    context: &mut SideTableContext<'_>,
+    detached: &context::DetachedSideTableContext,
+    pre: &mut pre_extract::PreExtractedPostElaboration,
     projected_record_invocations: &[(
         MachineId,
         Checked<Vec<terminal_psi::TerminalCallableInvocation>>,
@@ -22,28 +23,10 @@ pub(super) fn publish_envelopes_and_reach(
     // verifies every lowered machine's operational contract.
     // Derive termination for private machines whose CFG is acyclic and whose
     // direct callees all terminate (least fixed point, matching legacy `envelopes.rs`).
-    let mut planned_conformance_items: arena::FlatFnvMap<(u32, u32), ()> = arena::FlatFnvMap::new();
-    // Fuse CFG acyclicity, direct-call checking, direct callee extraction,
-    // inferred service collection, open-conformance checking, invocation
-    // extraction, and initial progress-premise lowering into one parallel pass
-    // over `signatures` + `elaboration.module.machines`.
     let machine_count = elaboration.module.machines.len();
     let signature_count = signatures.len();
-    let mut inferred_service_machines = arena::IdSet::new();
-    for plan in &context.machine_plans {
-        if let Some(conf_item) = plan.source.conformance() {
-            planned_conformance_items.insert((conf_item.arena_index(), conf_item.generation()), ());
-        }
-        if matches!(plan.source, self::context::MachineSource::Item(_))
-            && let Some(decl) = context.machine_decl(plan.source)
-            && !decl.bodyless
-            && !decl.boundary
-            && decl.service_reaches.is_empty()
-            && decl.service_reach_keyword_source_spans.is_empty()
-        {
-            inferred_service_machines.insert(plan.machine_id);
-        }
-    }
+    let inferred_service_machines = &pre.inferred_service_machines;
+    let machine_envelopes_meta = &pre.machine_envelopes_meta;
     struct FusedEnvelopeScan {
         machine_id: MachineId,
         machine_slot: Option<usize>,
@@ -52,16 +35,13 @@ pub(super) fn publish_envelopes_and_reach(
         direct_callees: Vec<MachineId>,
         inferred_services: Vec<semantic_vocabulary::ServiceId>,
         invocations: Vec<terminal_psi::TerminalCallableInvocation>,
-        needs_authored_invocations: bool,
         infer_entries: bool,
         infer_parameters: bool,
         suspends: bool,
         blocks: bool,
         initial_premises: Option<Vec<terminal_psi::TerminalCallableTerminationPremise>>,
     }
-    let context_ref: &SideTableContext<'_> = &*context;
     let scan_one_signature = |sig_slot: usize| -> Checked<FusedEnvelopeScan> {
-        let context = context_ref;
         let machine_id = MachineId::new(sig_slot as u64 + 1).expect("dense signature identity");
         let signature = signatures
             .get(machine_id)
@@ -97,122 +77,34 @@ pub(super) fn publish_envelopes_and_reach(
             None
         };
         let mut invocations = Vec::new();
-        let mut needs_authored_invocations = false;
-        let mut infer_entries = false;
-        let mut infer_parameters = false;
-        let mut eligible_private_decl = false;
-        if let Some(plan) = context.machine_plan(machine_id)
-            && let Some(machine_decl) = context.machine_decl(plan.source)
-        {
-            eligible_private_decl = !initial_terminates
-                && !machine_decl.is_public
-                && !machine_decl.bodyless
-                && !machine_decl.boundary
-                && machine_decl.terminates_guarantee;
-            if !machine_decl.service_reach_keyword_source_spans.is_empty() {
-                let open_conformance = context
-                    .syntax
-                    .items
-                    .type_parameters(machine_decl.type_parameters)
-                    .iter()
-                    .enumerate()
-                    .any(|(ordinal, param)| {
-                        let syntax_trees::item::TypeParameterKind::Const { type_reference } =
-                            param.kind
-                        else {
-                            return false;
-                        };
-                        if !type_reference.is_valid() {
-                            return false;
-                        }
-                        let Some(owner) = context
-                            .resolved
-                            .type_symbol(context.dense_index, type_reference)
-                        else {
-                            return false;
-                        };
-                        let Some(trait_handle) = context.item_for_symbol(owner.raw()) else {
-                            return false;
-                        };
-                        let syntax_trees::item::Item::Trait(trait_def) =
-                            context.syntax.items.item(trait_handle)
-                        else {
-                            return false;
-                        };
-                        if trait_def.machines.is_empty()
-                            && trait_def.parents.is_empty()
-                            && trait_def.refines.is_none()
-                        {
-                            return false;
-                        }
-                        let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {
-                            return true;
-                        };
-                        if context.static_machine_source(argument).is_some() {
-                            return false;
-                        }
-                        let Some(item) = context.service_implementation(argument, type_reference)
-                        else {
-                            return true;
-                        };
-                        let syntax_trees::item::Item::Conformance(record) =
-                            context.syntax.root_item(item)
-                        else {
-                            return true;
-                        };
-                        let conf_symbol = context
-                            .resolved
-                            .item_symbol(context.dense_index, item)
-                            .map(symbol_resolved_trees::side_table::SymbolId::raw);
-                        let has_planned_member = planned_conformance_items
-                            .contains_key((item.arena_index(), item.generation()))
-                            || conf_symbol.is_some_and(|conf_sym| {
-                                context
-                                    .syntax
-                                    .items
-                                    .conformance_members(record.members)
-                                    .iter()
-                                    .enumerate()
-                                    .any(|(ord, member)| {
-                                        matches!(
-                                            member,
-                                            syntax_trees::item::ConformanceMember::Selection { .. }
-                                        ) && context
-                                            .resolved
-                                            .conformance_member_symbol(conf_sym, ord)
-                                            .and_then(|ms| context.resolved.selected_machine(ms))
-                                            .is_some()
-                                    })
-                            });
-                        !record.type_parameters.is_empty()
-                            || !context.conformance_satisfies_trait(item, owner)
-                            || !has_planned_member
-                    });
-                if open_conformance {
-                    return Err(Unserved::Contract(
-                        "open conformance evidence service reach under finite generic ceiling",
-                    )
-                    .at_machine(machine_id));
-                }
+        let meta = machine_envelopes_meta
+            .get(machine_id)
+            .expect("pre-extracted machine envelope metadata");
+        let eligible_private_decl = !initial_terminates && meta.eligible_private_decl;
+        if meta.open_conformance_error {
+            return Err(Unserved::Contract(
+                "open conformance evidence service reach under finite generic ceiling",
+            )
+            .at_machine(machine_id));
+        }
+        let infer_entries = meta.infer_entries;
+        let infer_parameters = meta.infer_parameters;
+        if let Some(authored) = &meta.authored_invocations {
+            match authored {
+                Ok(list) => invocations.extend(list.iter().cloned()),
+                Err(error) => return Err(error.clone()),
             }
-            infer_entries = machine_decl.invokes.is_empty() && !machine_decl.bodyless;
-            infer_parameters = infer_entries
-                && !machine_decl.boundary
-                && matches!(plan.source, self::context::MachineSource::Item(_));
-            if !machine_decl.invokes.is_empty() {
-                needs_authored_invocations = true;
-            } else if infer_parameters
-                && signature
-                    .parameters
-                    .iter()
-                    .any(|ty| matches!(ty, crate::ValueType::Record(..)))
-                && let Ok(position) =
-                    projected_record_invocations.binary_search_by_key(&machine_id, |(id, _)| *id)
-            {
-                match &projected_record_invocations[position].1 {
-                    Ok(projected) => invocations.extend(projected.iter().cloned()),
-                    Err(error) => return Err(error.clone()),
-                }
+        } else if infer_parameters
+            && signature
+                .parameters
+                .iter()
+                .any(|ty| matches!(ty, crate::ValueType::Record(..)))
+            && let Ok(position) =
+                projected_record_invocations.binary_search_by_key(&machine_id, |(id, _)| *id)
+        {
+            match &projected_record_invocations[position].1 {
+                Ok(projected) => invocations.extend(projected.iter().cloned()),
+                Err(error) => return Err(error.clone()),
             }
         }
         let need_service_callees = inferred_service_machines.contains(machine_id);
@@ -424,7 +316,6 @@ pub(super) fn publish_envelopes_and_reach(
             direct_callees,
             inferred_services,
             invocations,
-            needs_authored_invocations,
             infer_entries,
             infer_parameters,
             suspends,
@@ -444,38 +335,7 @@ pub(super) fn publish_envelopes_and_reach(
     };
     let mut scans = Vec::with_capacity(signature_count);
     for result in scanned_results {
-        let mut scan = result?;
-        if scan.needs_authored_invocations
-            && let Some(plan) = context.machine_plan(scan.machine_id).copied()
-            && let Some(machine_decl) = context.machine_decl(plan.source)
-        {
-            let signature = signatures
-                .get(scan.machine_id)
-                .expect("signature present for authored invokes scan");
-            let parameters = context
-                .machine_state(plan.source, plan.state_index)
-                .map(|state| state.parameters);
-            let invokes = machine_decl.invokes;
-            let entries = parameters
-                .and_then(|parameters| context.authored_invocations(invokes, parameters))
-                .ok_or_else(|| {
-                    Unserved::Contract("synchronous service invocation entry in invokes clause")
-                        .at_machine(scan.machine_id)
-                })?;
-            scan.invocations
-                .extend(context.parameter_invocations(&signature.parameters, entries.parameters));
-            scan.invocations.extend(
-                entries
-                    .services
-                    .into_iter()
-                    .map(terminal_psi::TerminalCallableInvocation::Service),
-            );
-            if scan.invocations.len() > 1 {
-                scan.invocations.sort_unstable();
-                scan.invocations.dedup();
-            }
-        }
-        scans.push(scan);
+        scans.push(result?);
     }
 
     let mut derived_terminates = arena::IdSet::new();
@@ -819,7 +679,7 @@ pub(super) fn publish_envelopes_and_reach(
         }
     }
     let mut updated_boundary_reach = false;
-    for (boundary_id, boundary_source) in context.boundaries.rows.iter() {
+    for (boundary_id, boundary_source) in detached.boundaries.rows.iter() {
         // A sealed step executes exactly its specialization's worker. Publish
         // those effects on the step, never on the non-executing preparation.
         let worker = activation_worker_by_step
@@ -888,8 +748,11 @@ pub(super) fn publish_envelopes_and_reach(
             }
         }
     }
-    let callback_plans =
-        prepare_callback_plans(context, written_callback_binders, &mut elaboration.module);
+    let callback_plans = prepare_callback_plans(
+        &pre.callback_plan_candidates,
+        written_callback_binders,
+        &mut elaboration.module,
+    );
     if updated_boundary_reach || !derived_invokes_machines.is_empty() {
         propagate_boundary_services(
             &mut elaboration.module,

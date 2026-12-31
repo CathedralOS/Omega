@@ -620,7 +620,7 @@ pub fn attach_side_table_provider_selections(
 }
 
 pub(in crate::side_table_lowering) fn queue_checked_numeric(
-    context: &SideTableContext<'_>,
+    detached: &context::DetachedSideTableContext,
     elaboration: &mut Elaboration,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
 ) -> Result<(), &'static str> {
@@ -631,11 +631,11 @@ pub(in crate::side_table_lowering) fn queue_checked_numeric(
     use terminal_check_tables::contracts::{
         StaticConformanceQuestion, StaticImplementation, StaticProviderCandidate,
     };
-    for row in &context.checked_numeric {
-        let Some(boundary_id) = context.boundary_for_symbol(row.requirement) else {
+    for row in &detached.checked_numeric {
+        let Some(boundary_id) = detached.boundary_for_symbol(row.requirement) else {
             continue;
         };
-        let Some(implementation) = context.machine_for_symbol(row.implementation) else {
+        let Some(implementation) = detached.machine_for_symbol(row.implementation) else {
             return Err("checked numeric operation has no lowered implementation");
         };
         let boundary = elaboration

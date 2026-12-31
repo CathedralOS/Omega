@@ -1795,40 +1795,13 @@ pub(in super::super) fn compile_product_for_extent_target(
         &lowering_request,
     )
     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
-    let lowered_bodies = match extracted_bodies {
-        Ok(extracted) => {
-            if review_declarations.is_none()
-                && prepared_product.policy.native_export_constants.is_empty()
-            {
-                typed.ast.release_body_arenas();
-                typed.resolved.release_body_tables();
-                typed.typed.release_body_tables();
-                prepared_side_table.release_body_tables();
-            }
-            finish_extracted_side_table_bodies(
-                extracted,
-                SideTableLoweringInput {
-                    syntax: &typed.ast,
-                    dense_index: &typed.dense_index,
-                    resolved: &typed.resolved,
-                    typed: &typed.typed,
-                    prepared: &prepared_side_table,
-                    entry_specialization,
-                },
-                &lowering_request,
-            )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
-        }
-        Err(diagnostics) => Err(diagnostics),
-    };
-    let lower_a_elapsed = lower_a_start.elapsed();
-    let lowered_bodies = match lowered_bodies {
-        Ok(bodies) => bodies,
+    let extracted = match extracted_bodies {
+        Ok(extracted) => extracted,
         Err(diagnostics) => {
             if timings.is_enabled() {
                 timings.add_completed_with_counts(
                     stages::LOWER,
-                    lower_a_elapsed.as_micros(),
+                    lower_a_start.elapsed().as_micros(),
                     artifacts::compile_timings::BoundaryCounts::input(
                         prepared_bodies,
                         "prepared_bodies",
@@ -1838,10 +1811,11 @@ pub(in super::super) fn compile_product_for_extent_target(
             return Err(diagnostics);
         }
     };
-    // Resolve deferred-service symbol -> `ServiceId` mappings before dropping
-    // `typed` and `root_index`; ceiling applications are read after Stage 05b.
+    // Resolve deferred-service symbol -> `ServiceId` mappings and exported constant
+    // data objects from the frontend BEFORE dropping ALL frontend tables and running
+    // frontend-free `finish_extracted_side_table_bodies` (Chi -> Psi lowering).
+    let extracted_service_owners = extracted.service_owners();
     let (description_services, dependency_services_result) = {
-        let extra_roots = lowered_bodies.extra_roots();
         let toolchain_core_marker = |owner: symbol_resolved_trees::side_table::SymbolId| {
             let handle = root_index.item_by_symbol(owner)?;
             let syntax_trees::item::Item::Trait(definition) = typed.ast.items.item(handle) else {
@@ -1856,22 +1830,22 @@ pub(in super::super) fn compile_product_for_extent_target(
                 && definition.type_parameters.is_empty())
             .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
         };
-        let service_id_for =
-            |owner| {
-                extra_roots.service_for_symbol(owner).or_else(|| {
-                    let (path, text, span) = toolchain_core_marker(owner)?;
-                    extra_roots.service_owners().iter().enumerate().find_map(
-                        |(index, candidate)| {
-                            let candidate_owner = (*candidate)?;
-                            let (other_path, other_text, other_span) =
-                                toolchain_core_marker(candidate_owner)?;
-                            (path == other_path && span == other_span && text == other_text)
-                                .then(|| semantic_vocabulary::ServiceId::new(index as u64 + 1))
-                                .flatten()
-                        },
-                    )
-                })
-            };
+        let service_id_for = |owner| {
+            extracted.service_for_symbol(owner).or_else(|| {
+                let (path, text, span) = toolchain_core_marker(owner)?;
+                extracted_service_owners
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, candidate)| {
+                        let candidate_owner = (*candidate)?;
+                        let (other_path, other_text, other_span) =
+                            toolchain_core_marker(candidate_owner)?;
+                        (path == other_path && span == other_span && text == other_text)
+                            .then(|| semantic_vocabulary::ServiceId::new(index as u64 + 1))
+                            .flatten()
+                    })
+            })
+        };
         let description_services: Vec<(String, Option<semantic_vocabulary::ServiceId>)> =
             prepared_product
                 .policy
@@ -1928,18 +1902,17 @@ pub(in super::super) fn compile_product_for_extent_target(
     let exported_data_result = if prepared_product.policy.native_export_constants.is_empty() {
         Ok(Vec::new())
     } else {
-        let extra_roots = lowered_bodies.extra_roots();
         materialize_exported_data_objects_from_side_tables(
             &typed,
             &prepared_side_table,
             &prepared_product.policy.native_export_constants,
             &prepared_product.callback_bindings,
             &prepared_product.providers,
-            |symbol| extra_roots.machine_for_symbol(symbol.raw()),
+            |symbol| extracted.machine_for_symbol(symbol.raw()),
         )
     };
-    // Drop Stage 04 + Stage 01–03 frontend tables BEFORE Stage 05b storage
-    // elaboration (`finish_side_table_storage`), keeping `typed` only for
+    // Drop Stage 01–04 frontend tables completely BEFORE Chi -> Psi elaboration
+    // allocates `TerminalModule` and `CheckTables`, keeping `typed` only for
     // package review mode where `PackageDeclarations` retains it.
     drop(prepared_side_table);
     drop(root_index);
@@ -1948,6 +1921,26 @@ pub(in super::super) fn compile_product_for_extent_target(
     } else {
         drop(typed);
         None
+    };
+
+    let lowered_bodies = finish_extracted_side_table_bodies(extracted, &lowering_request)
+        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+    let lower_a_elapsed = lower_a_start.elapsed();
+    let lowered_bodies = match lowered_bodies {
+        Ok(bodies) => bodies,
+        Err(diagnostics) => {
+            if timings.is_enabled() {
+                timings.add_completed_with_counts(
+                    stages::LOWER,
+                    lower_a_elapsed.as_micros(),
+                    artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                );
+            }
+            return Err(diagnostics);
+        }
     };
 
     let SideTableLoweredOutput {

@@ -8136,20 +8136,12 @@ fn split_05a_release_body_arenas_preserves_module_and_retains_declaration_tables
     );
     assert_eq!(prepared.record_visitors.as_slice(), &[(spec_id, spec_id)]);
 
-    let finished = super::finish_extracted_side_table_bodies(
-        extracted,
-        SideTableLoweringInput {
-            syntax: &syntax,
-            dense_index: &dense_index,
-            resolved: &resolved,
-            typed: &typed,
-            prepared: &prepared,
-            entry_specialization: Some(spec_id),
-        },
-        &request,
-    )
-    .expect("finish extracted stage 05a succeeds after body release");
+    // Drop ALL frontend syntax and side-tables completely BEFORE finishing
+    // extracted bodies, proving zero frontend references cross the Chi boundary.
     drop((prepared, typed, resolved, dense_index, syntax));
+
+    let finished = super::finish_extracted_side_table_bodies(extracted, &request)
+        .expect("finish extracted stage 05a succeeds after full frontend drop");
     let output = super::finish_lowered_side_table_compilation(
         finished,
         super::SideTableFinishRequest::default(),

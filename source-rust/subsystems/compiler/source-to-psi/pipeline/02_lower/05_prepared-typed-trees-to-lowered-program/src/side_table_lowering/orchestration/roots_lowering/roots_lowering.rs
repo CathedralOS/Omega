@@ -11,6 +11,7 @@ use super::*;
 
 mod envelopes_and_reach;
 mod layouts_and_theorems;
+mod pre_extract;
 mod provider_roots;
 mod services_and_primitives;
 
@@ -229,7 +230,7 @@ pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
 /// before `lower_side_table_program` allocates the lowered IR.
 pub struct ExtractedSideTableBodies {
     context: context::DetachedSideTableContext,
-    owned_defaults: Vec<context::TraitDefault>,
+    pre_extracted: pre_extract::PreExtractedPostElaboration,
     has_prelude_snapshot: bool,
     bodies: arena::IdTable<MachineId, crate::body::Body>,
     signatures: arena::IdTable<MachineId, crate::body::Signature>,
@@ -248,13 +249,58 @@ pub struct ExtractedSideTableBodies {
     collected_calls: Vec<SideTableCallSite>,
     scratch_stats: SideTableScratchStats,
     program_entry_present: bool,
-    is_declaration_product: bool,
     entry: MachineId,
     publication: terminal_codec::TerminalPublication,
     frozen_tail_hit: Option<std::sync::Arc<prelude_declarations::FrozenPreludeTail>>,
     pending_tail_plan: Option<prelude_declarations::PendingTailPlanRecord>,
     captured_tail_names: Vec<crate::MachineNames>,
     captured_tail_calls: Vec<SideTableCallSite>,
+}
+
+impl ExtractedSideTableBodies {
+    pub fn service_for_symbol(
+        &self,
+        symbol: symbol_resolved_trees::side_table::SymbolId,
+    ) -> Option<semantic_vocabulary::ServiceId> {
+        if let Some((_, service_id)) = self
+            .context
+            .service_aliases
+            .iter()
+            .find(|(alias, _)| *alias == symbol)
+        {
+            return Some(*service_id);
+        }
+        let index = self.context.service_keys.iter().position(|key| match key {
+            context::ServiceKey::Declaration(owner) | context::ServiceKey::Applied(owner, _) => {
+                *owner == symbol
+            }
+            context::ServiceKey::Unresolved(_) | context::ServiceKey::Intrinsic(_) => false,
+        })?;
+        semantic_vocabulary::ServiceId::new(index as u64 + 1)
+    }
+
+    pub fn service_owners(&self) -> Vec<Option<symbol_resolved_trees::side_table::SymbolId>> {
+        self.context
+            .service_keys
+            .iter()
+            .map(|key| match key {
+                context::ServiceKey::Declaration(owner)
+                | context::ServiceKey::Applied(owner, _) => Some(*owner),
+                context::ServiceKey::Unresolved(_) | context::ServiceKey::Intrinsic(_) => None,
+            })
+            .collect()
+    }
+
+    pub fn machine_for_symbol(&self, symbol_id: u32) -> Option<MachineId> {
+        let mut targets = self
+            .pre_extracted
+            .provider_roots
+            .extra_root_machines
+            .iter()
+            .filter_map(|&(symbol, machine_id)| (symbol == symbol_id).then_some(machine_id));
+        let selected = targets.next()?;
+        targets.all(|other| other == selected).then_some(selected)
+    }
 }
 
 pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
@@ -949,10 +995,21 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
     };
     let written_callback_binders =
         callbacks_and_closed_reach::pre_extract_written_callback_binders(&context);
+    let pre_extracted = pre_extract::pre_extract_post_elaboration(
+        &mut context,
+        &signatures,
+        input,
+        sources,
+        &selections,
+        entry,
+        is_declaration_product,
+        publication,
+    )?;
     let detached = context.into_detached();
+    drop(owned_defaults);
     Ok(ExtractedSideTableBodies {
         context: detached,
-        owned_defaults,
+        pre_extracted,
         has_prelude_snapshot: matched_prelude_declarations.is_some(),
         bodies,
         signatures,
@@ -969,7 +1026,6 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         scratch_stats,
         program_entry_present: program_entry.is_some()
             || matches!(scope, EntryScope::Initializer(_)),
-        is_declaration_product,
         entry,
         publication,
         frozen_tail_hit,
@@ -981,13 +1037,12 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
 
 pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_internal(
     extracted: ExtractedSideTableBodies,
-    input: SideTableLoweringInput<'_>,
     lowering_context: SideTableLoweringContext<'_>,
     selections: SideTableRootSelections<'_>,
 ) -> Checked<LoweredSideTableBodies> {
     let ExtractedSideTableBodies {
-        context: detached,
-        owned_defaults,
+        context: mut detached,
+        mut pre_extracted,
         has_prelude_snapshot,
         mut bodies,
         mut signatures,
@@ -1003,7 +1058,6 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
         collected_calls,
         scratch_stats,
         program_entry_present,
-        is_declaration_product,
         entry,
         publication,
         frozen_tail_hit,
@@ -1018,8 +1072,6 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
         ..
     } = lowering_context;
     let SideTableRootSelections {
-        extra_root_symbols,
-        calling_policy_specs,
         prepared_provider_selections,
         ..
     } = selections;
@@ -1065,26 +1117,8 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     drop(record_declarations);
     drop(declarations);
     drop(binder_crash_relaxations);
-    let matched_prelude = if has_prelude_snapshot {
-        prelude_reuse.declarations
-    } else {
-        None
-    };
-    let mut context = SideTableContext::from_detached(
-        detached,
-        input.syntax,
-        input.dense_index,
-        input.resolved,
-        input.typed,
-        input.prepared,
-        sources,
-        target,
-        prepared_provider_selections,
-        matched_prelude,
-        &owned_defaults,
-    );
     elaboration.names = names;
-    for group in context.clause_calls.chunk_by(|a, b| a.0 == b.0) {
+    for group in detached.clause_calls.chunk_by(|a, b| a.0 == b.0) {
         let machine_id = group[0].0;
         if let Some(machine) = elaboration.module.machine(machine_id) {
             elaboration.clause_applications.push(
@@ -1100,15 +1134,16 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     }
 
     let activation_steps = layouts_and_theorems::publish_layouts_and_theorems(
-        &mut context,
+        &mut detached,
+        &mut pre_extracted,
         entry,
-        is_declaration_product,
         publication,
         &mut elaboration,
     )?;
     let identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let (machine_envelopes, callback_plans) = envelopes_and_reach::publish_envelopes_and_reach(
-        &mut context,
+        &detached,
+        &mut pre_extracted,
         &projected_record_invocations,
         &written_callback_binders,
         &signatures,
@@ -1118,7 +1153,8 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     drop(projected_record_invocations);
     drop(activation_steps);
     services_and_primitives::publish_services_and_primitives(
-        &mut context,
+        &detached,
+        &pre_extracted,
         entry,
         &signatures,
         &domains,
@@ -1130,18 +1166,17 @@ pub(in crate::side_table_lowering) fn finish_extracted_side_table_bodies_interna
     drop(domains);
     provider_roots::prepare_provider_roots(
         provider_roots::ProviderRootsConfig {
-            input,
             sources,
             target,
-            extra_root_symbols,
-            calling_policy_specs,
             prepared_provider_selections,
             publication,
             entry,
             has_prelude_snapshot,
             frozen_tail_hit,
         },
-        context,
+        detached,
+        pre_extracted.provider_roots,
+        pre_extracted.post_storage_sources,
         elaboration,
         mathematics,
         callback_plans,

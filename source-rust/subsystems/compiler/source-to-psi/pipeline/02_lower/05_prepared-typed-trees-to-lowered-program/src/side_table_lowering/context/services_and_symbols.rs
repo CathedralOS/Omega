@@ -1836,7 +1836,7 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(super) fn pre_evaluate_trait_parent_const_args(&mut self) {
+    pub(in crate::side_table_lowering) fn pre_evaluate_trait_parent_const_args(&mut self) {
         let mut worklist = Vec::new();
         for &item_handle in self.syntax.root_item_handles() {
             if let syntax_trees::item::Item::Trait(trait_def) = self.syntax.items.item(item_handle)

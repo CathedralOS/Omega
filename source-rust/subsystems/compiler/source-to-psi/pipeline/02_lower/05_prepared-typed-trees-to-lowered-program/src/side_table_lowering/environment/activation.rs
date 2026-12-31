@@ -58,6 +58,247 @@ fn stored_type(identity: &str) -> String {
     )
 }
 
+pub(super) enum PreExtractedTypeIdentity {
+    Fixed(Box<str>),
+    Record(StructuralTypeId),
+    Error(&'static str),
+}
+
+pub(super) enum PreExtractedReplyIssuerArgs {
+    Reply(PreExtractedTypeIdentity),
+    Lease {
+        mode: Result<&'static str, &'static str>,
+        payload: PreExtractedTypeIdentity,
+        reply: PreExtractedTypeIdentity,
+    },
+}
+
+pub(super) struct PreExtractedReplyIssuer {
+    machine_id: MachineId,
+    kind: &'static str,
+    args: PreExtractedReplyIssuerArgs,
+}
+
+pub(super) struct PreExtractedActivation {
+    storages: Vec<(u32, Storage)>,
+    lease_modes: Vec<(u32, &'static str)>,
+    type_arg_identities: Vec<(u32, PreExtractedTypeIdentity)>,
+    app_workers: Vec<(usize, u32, MachineId)>,
+    reply_custody_entry: Option<Vec<u8>>,
+    reply_issuers: Vec<PreExtractedReplyIssuer>,
+    has_sources: bool,
+}
+
+impl PreExtractedActivation {
+    fn storage(&self, argument: u32) -> Option<Storage> {
+        let pos = self.storages.partition_point(|&(arg, _)| arg < argument);
+        self.storages
+            .get(pos)
+            .filter(|&&(arg, _)| arg == argument)
+            .map(|&(_, plan)| plan)
+    }
+
+    fn lease_mode_name(&self, argument: u32) -> Option<&'static str> {
+        let pos = self.lease_modes.partition_point(|&(arg, _)| arg < argument);
+        self.lease_modes
+            .get(pos)
+            .filter(|&&(arg, _)| arg == argument)
+            .map(|&(_, mode)| mode)
+    }
+
+    fn worker_for(&self, app_index: usize, worker_arg: u32) -> Option<MachineId> {
+        let pos = self
+            .app_workers
+            .partition_point(|&(idx, arg, _)| (idx, arg) < (app_index, worker_arg));
+        self.app_workers
+            .get(pos)
+            .filter(|&&(idx, arg, _)| idx == app_index && arg == worker_arg)
+            .map(|&(_, _, machine_id)| machine_id)
+    }
+
+    fn resolve_type_identity(
+        &self,
+        module: &mut TerminalModule,
+        identities: &mut TerminalIdentityTableBuilder,
+        raw_argument: u32,
+    ) -> Result<String, &'static str> {
+        let pos = self
+            .type_arg_identities
+            .partition_point(|(arg, _)| *arg < raw_argument);
+        let entry = self
+            .type_arg_identities
+            .get(pos)
+            .filter(|(arg, _)| *arg == raw_argument)
+            .map(|(_, entry)| entry)
+            .ok_or("activation type argument missing TypeId")?;
+        resolve_pre_extracted_type_identity(module, identities, entry)
+    }
+}
+
+fn pre_extract_type_identity(
+    context: &SideTableContext<'_>,
+    raw_argument: u32,
+) -> PreExtractedTypeIdentity {
+    use semantic_vocabulary::ScalarType;
+    use typed_trees::side_table::{TypeId, TypeKind};
+    let Some(type_id) = TypeId::new(raw_argument) else {
+        return PreExtractedTypeIdentity::Error("activation type argument missing TypeId");
+    };
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return PreExtractedTypeIdentity::Error("activation type argument missing type row");
+    };
+    match row.kind {
+        TypeKind::Unit => PreExtractedTypeIdentity::Fixed(bare(TypeForm::Unit).into_boxed_str()),
+        TypeKind::Bool => match super::boundary_boolean_identity(&context.typed.type_pool, type_id)
+        {
+            Some(identity) => PreExtractedTypeIdentity::Fixed(identity.into_boxed_str()),
+            None => PreExtractedTypeIdentity::Error("invalid activation Boolean type argument"),
+        },
+        TypeKind::Int => {
+            let Some(integer) = context.integer_type(type_id) else {
+                return PreExtractedTypeIdentity::Error("unsupported activation integer type");
+            };
+            match terminal_semantics::calls::owned_activation::scalar_identity(ScalarType::Integer(
+                integer,
+            )) {
+                Some(identity) => PreExtractedTypeIdentity::Fixed(identity.into_boxed_str()),
+                None => PreExtractedTypeIdentity::Error("missing integer identity"),
+            }
+        }
+        TypeKind::Float => match row.data_first {
+            32 => PreExtractedTypeIdentity::Fixed(compiler_type_identity("f32").into_boxed_str()),
+            64 => PreExtractedTypeIdentity::Fixed(compiler_type_identity("f64").into_boxed_str()),
+            _ => PreExtractedTypeIdentity::Error("unsupported activation float type"),
+        },
+        _ => {
+            let Some(record_id) = context.record_for_type(type_id).or_else(|| {
+                (row.kind == TypeKind::Data)
+                    .then(|| context.record_for_symbol(row.data_first))
+                    .flatten()
+            }) else {
+                return PreExtractedTypeIdentity::Error(
+                    "activation structural type argument not lowered",
+                );
+            };
+            PreExtractedTypeIdentity::Record(record_id)
+        }
+    }
+}
+
+fn resolve_pre_extracted_type_identity(
+    module: &mut TerminalModule,
+    identities: &mut TerminalIdentityTableBuilder,
+    entry: &PreExtractedTypeIdentity,
+) -> Result<String, &'static str> {
+    match entry {
+        PreExtractedTypeIdentity::Fixed(text) => Ok(text.to_string()),
+        PreExtractedTypeIdentity::Record(record_id) => {
+            canonicalize_structural_identity(module, identities, *record_id)
+        }
+        PreExtractedTypeIdentity::Error(message) => Err(*message),
+    }
+}
+
+pub(super) fn pre_extract(context: &SideTableContext<'_>) -> PreExtractedActivation {
+    if context.activation_applications.is_empty() {
+        return PreExtractedActivation {
+            storages: Vec::new(),
+            lease_modes: Vec::new(),
+            type_arg_identities: Vec::new(),
+            app_workers: Vec::new(),
+            reply_custody_entry: None,
+            reply_issuers: Vec::new(),
+            has_sources: context.sources.is_some(),
+        };
+    }
+    let mut raw_args: Vec<u32> = Vec::new();
+    let mut app_workers: Vec<(usize, u32, MachineId)> = Vec::new();
+    for (app_index, (_, arguments)) in context.activation_applications.iter().enumerate() {
+        let slice = arguments.as_slice();
+        for &arg in slice {
+            raw_args.push(arg);
+            if let Some(worker_id) = context.callback_machine(arg, slice) {
+                app_workers.push((app_index, arg, worker_id));
+            }
+        }
+    }
+    raw_args.sort_unstable();
+    raw_args.dedup();
+    app_workers.sort_unstable_by_key(|&(idx, arg, _)| (idx, arg));
+    app_workers.dedup_by_key(|&mut (idx, arg, _)| (idx, arg));
+
+    let mut storages = Vec::new();
+    let mut lease_modes = Vec::new();
+    let mut type_arg_identities = Vec::with_capacity(raw_args.len());
+    for &arg in &raw_args {
+        if let Some(plan) = storage(context, arg) {
+            storages.push((arg, plan));
+        }
+        if let Some(mode) = lease_mode_name(context, arg) {
+            lease_modes.push((arg, mode));
+        }
+        type_arg_identities.push((arg, pre_extract_type_identity(context, arg)));
+    }
+
+    let mut reply_custody_entry: Option<Vec<u8>> = None;
+    let mut reply_issuers = Vec::new();
+    if let Some(sources) = context.sources {
+        for plan in &context.machine_plans {
+            let Some(decl) = context.machine_decl(plan.source) else {
+                continue;
+            };
+            let source_id = decl.name.source_span().source_id;
+            if sources.bundled_core_file(source_id) != Some(BundledFile::CoreReply) {
+                continue;
+            }
+            if plan.state_index != 0 {
+                continue;
+            }
+            let (kind, args) = match (
+                decl.name.as_str(context.syntax),
+                context.plan_type_args(plan),
+            ) {
+                ("new_reply_pair", [argument]) => (
+                    "new_reply_pair",
+                    PreExtractedReplyIssuerArgs::Reply(pre_extract_type_identity(
+                        context, *argument,
+                    )),
+                ),
+                ("new_lease_pair", [mode, payload, reply]) => (
+                    "new_lease_pair",
+                    PreExtractedReplyIssuerArgs::Lease {
+                        mode: lease_mode_name(context, *mode).ok_or("unknown lease issuer mode"),
+                        payload: pre_extract_type_identity(context, *payload),
+                        reply: pre_extract_type_identity(context, *reply),
+                    },
+                ),
+                _ => continue,
+            };
+            if reply_custody_entry.is_none()
+                && let Some(file) = sources.get(source_id)
+                && let Ok(entry) = source_admission::source_identity::canonical_source_entry(file)
+            {
+                reply_custody_entry = Some(entry);
+            }
+            reply_issuers.push(PreExtractedReplyIssuer {
+                machine_id: plan.machine_id,
+                kind,
+                args,
+            });
+        }
+    }
+
+    PreExtractedActivation {
+        storages,
+        lease_modes,
+        type_arg_identities,
+        app_workers,
+        reply_custody_entry,
+        reply_issuers,
+        has_sources: context.sources.is_some(),
+    }
+}
+
 fn storage(context: &SideTableContext<'_>, argument: u32) -> Option<Storage> {
     use syntax_trees::item::{DataMember, Item};
     let symbol = symbol_resolved_trees::side_table::SymbolId::new(
@@ -170,50 +411,15 @@ fn identity_from_result(
     }
 }
 
+#[cfg(test)]
 fn identity_from_type_arg(
     context: &SideTableContext<'_>,
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
     raw_argument: u32,
 ) -> Result<String, &'static str> {
-    use semantic_vocabulary::ScalarType;
-    use typed_trees::side_table::{TypeId, TypeKind};
-    let type_id = TypeId::new(raw_argument).ok_or("activation type argument missing TypeId")?;
-    let row = context
-        .typed
-        .type_pool
-        .row(type_id)
-        .ok_or("activation type argument missing type row")?;
-    match row.kind {
-        TypeKind::Unit => Ok(bare(TypeForm::Unit)),
-        TypeKind::Bool => super::boundary_boolean_identity(&context.typed.type_pool, type_id)
-            .ok_or("invalid activation Boolean type argument"),
-        TypeKind::Int => {
-            let integer = context
-                .integer_type(type_id)
-                .ok_or("unsupported activation integer type")?;
-            terminal_semantics::calls::owned_activation::scalar_identity(ScalarType::Integer(
-                integer,
-            ))
-            .ok_or("missing integer identity")
-        }
-        TypeKind::Float => match row.data_first {
-            32 => Ok(compiler_type_identity("f32")),
-            64 => Ok(compiler_type_identity("f64")),
-            _ => Err("unsupported activation float type"),
-        },
-        _ => {
-            let record_id = context
-                .record_for_type(type_id)
-                .or_else(|| {
-                    (row.kind == TypeKind::Data)
-                        .then(|| context.record_for_symbol(row.data_first))
-                        .flatten()
-                })
-                .ok_or("activation structural type argument not lowered")?;
-            canonicalize_structural_identity(module, identities, record_id)
-        }
-    }
+    let pre = pre_extract_type_identity(context, raw_argument);
+    resolve_pre_extracted_type_identity(module, identities, &pre)
 }
 
 fn publication_types(role: &str, reply: &str, region: usize) -> (String, String, String) {
@@ -329,7 +535,7 @@ fn lease_publication_types(
 }
 
 fn stamp_publication(
-    context: &SideTableContext<'_>,
+    pre: &PreExtractedActivation,
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
     carrier_id: StructuralTypeId,
@@ -347,52 +553,35 @@ fn stamp_publication(
         .ok_or("missing publication carrier")?;
     record.identity = base_id;
 
-    // Collect lowered `new_reply_pair` / `new_lease_pair` machines from bundled `core/concurrency/reply.omg`.
-    let sources = context
-        .sources
-        .ok_or("missing source table for reply issuer")?;
-    let mut reply_custody_entry: Option<Vec<u8>> = None;
+    // Match lowered `new_reply_pair` / `new_lease_pair` machines from bundled `core/concurrency/reply.omg`.
+    if !pre.has_sources {
+        return Err("missing source table for reply issuer");
+    }
+    let reply_custody_entry = pre.reply_custody_entry.as_deref();
     let mut issuer_machines: Vec<(semantic_vocabulary::MachineId, &str)> = Vec::new();
-    for plan in &context.machine_plans {
-        let Some(decl) = context.machine_decl(plan.source) else {
-            continue;
-        };
-        let source_id = decl.name.source_span().source_id;
-        if sources.bundled_core_file(source_id) != Some(BundledFile::CoreReply) {
-            continue;
-        }
-        // A pair issuer establishes both roles, but only for its closed
-        // application. Other instantiations share the declaration name.
-        if plan.state_index != 0 {
-            continue;
-        }
-        let kind = decl.name.as_str(context.syntax);
-        let matches_domain = match (kind, context.plan_type_args(plan)) {
-            ("new_reply_pair", [argument]) => {
-                let reply = identity_from_type_arg(context, module, identities, *argument)?;
+    for issuer in &pre.reply_issuers {
+        let matches_domain = match &issuer.args {
+            PreExtractedReplyIssuerArgs::Reply(reply_entry) => {
+                let reply = resolve_pre_extracted_type_identity(module, identities, reply_entry)?;
                 publication_types("RequestRole", &reply, 0).2 == issued
                     || publication_types("AnswerRole", &reply, 1).2 == issued
             }
-            ("new_lease_pair", [mode, payload, reply]) => {
-                let mode = lease_mode_name(context, *mode).ok_or("unknown lease issuer mode")?;
-                let payload = identity_from_type_arg(context, module, identities, *payload)?;
-                let reply = identity_from_type_arg(context, module, identities, *reply)?;
+            PreExtractedReplyIssuerArgs::Lease {
+                mode,
+                payload,
+                reply,
+            } => {
+                let mode = (*mode)?;
+                let payload = resolve_pre_extracted_type_identity(module, identities, payload)?;
+                let reply = resolve_pre_extracted_type_identity(module, identities, reply)?;
                 lease_publication_types("LeaseRequestRole", mode, &payload, &reply, 0).2 == issued
                     || lease_publication_types("LeaseAnswerRole", mode, &payload, &reply, 1).2
                         == issued
             }
-            _ => continue,
         };
-        if !matches_domain {
-            continue;
+        if matches_domain {
+            issuer_machines.push((issuer.machine_id, issuer.kind));
         }
-        if reply_custody_entry.is_none()
-            && let Some(file) = sources.get(source_id)
-            && let Ok(entry) = source_admission::source_identity::canonical_source_entry(file)
-        {
-            reply_custody_entry = Some(entry);
-        }
-        issuer_machines.push((plan.machine_id, kind));
     }
 
     let existing_route_callables: Vec<terminal_psi::TerminalIdentityIndex> = module
@@ -460,7 +649,7 @@ fn stamp_publication(
                 [
                     semantic_str.into_bytes(),
                     applied.into_bytes(),
-                    custody_entry.clone(),
+                    custody_entry.to_vec(),
                 ],
             );
             let route = terminal_psi::StructuralEstablishmentRoute::ExactMachine {
@@ -598,14 +787,14 @@ struct WorkerSignature {
 }
 
 fn extract_worker(
-    context: &SideTableContext<'_>,
+    pre: &PreExtractedActivation,
+    app_index: usize,
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
     worker_argument: u32,
-    arguments: &[u32],
 ) -> Result<WorkerSignature, &'static str> {
-    let worker_id = context
-        .callback_machine(worker_argument, arguments)
+    let worker_id = pre
+        .worker_for(app_index, worker_argument)
         .ok_or("activation needs a selected worker")?;
     let (
         input_idx,
@@ -701,15 +890,16 @@ fn rebind_worker(
 }
 
 pub(super) fn publish(
-    context: &SideTableContext<'_>,
+    activation_applications: &[(BoundaryMachineId, super::context::ActivationApplicationArgs)],
+    pre: &PreExtractedActivation,
     module: &mut TerminalModule,
 ) -> Result<Vec<(BoundaryMachineId, MachineId)>, &'static str> {
     let mut steps = Vec::new();
-    if context.activation_applications.is_empty() {
+    if activation_applications.is_empty() {
         return Ok(steps);
     }
     let mut identities = std::mem::take(&mut module.identities).into_builder();
-    for (boundary_id, arguments) in &context.activation_applications {
+    for (app_index, (boundary_id, arguments)) in activation_applications.iter().enumerate() {
         let arguments = arguments.as_slice();
         let boundary = module
             .boundary_machine(*boundary_id)
@@ -736,7 +926,7 @@ pub(super) fn publish(
                 let (name, plan) = match (operation, arguments) {
                     (ActivationOperation::Prepare, [_, _, _, storage_argument]) => (
                         "prepare",
-                        storage(context, *storage_argument)
+                        pre.storage(*storage_argument)
                             .ok_or("activation needs a closed storage plan")?,
                     ),
                     (ActivationOperation::StepFixed, [_, _, _]) => ("step_fixed", Storage::Fixed),
@@ -749,8 +939,7 @@ pub(super) fn publish(
                     }
                     _ => return Err("unexpected activation operands"),
                 };
-                let worker =
-                    extract_worker(context, module, &mut identities, arguments[2], arguments)?;
+                let worker = extract_worker(pre, app_index, module, &mut identities, arguments[2])?;
                 let is_split = matches!(
                     operation,
                     ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress
@@ -969,7 +1158,7 @@ pub(super) fn publish(
                 let reply_id = identities.intern(&reply);
                 let (base, declared, issued) = publication_types("RequestRole", &reply, 0);
                 stamp_publication(
-                    context,
+                    pre,
                     module,
                     &mut identities,
                     request_carrier_id,
@@ -992,10 +1181,10 @@ pub(super) fn publish(
                 let [_, _, _, worker_arg, storage_arg] = arguments else {
                     return Err("resume expects five type arguments");
                 };
-                let plan =
-                    storage(context, *storage_arg).ok_or("resume needs a closed storage plan")?;
-                let worker =
-                    extract_worker(context, module, &mut identities, *worker_arg, arguments)?;
+                let plan = pre
+                    .storage(*storage_arg)
+                    .ok_or("resume needs a closed storage plan")?;
+                let worker = extract_worker(pre, app_index, module, &mut identities, *worker_arg)?;
                 let (argument_rebound, out_rebound) = rebind_worker(&worker, 2)?;
                 let value = plan.canonical_value().ok_or("missing resume plan")?;
                 let index = value
@@ -1082,7 +1271,7 @@ pub(super) fn publish(
                 ];
                 let (base, declared_permit, issued) = publication_types("AnswerRole", &reply, 1);
                 stamp_publication(
-                    context,
+                    pre,
                     module,
                     &mut identities,
                     permit_carrier_id,
@@ -1177,7 +1366,7 @@ pub(super) fn publish(
                 let (base, declared_request, issued) =
                     lease_publication_types("LeaseRequestRole", mode_name, &payload, &reply, 0);
                 stamp_publication(
-                    context,
+                    pre,
                     module,
                     &mut identities,
                     request_carrier_id,
@@ -1210,13 +1399,14 @@ pub(super) fn publish(
                 else {
                     return Err("open_lease expects seven type arguments");
                 };
-                let mode_name = lease_mode_name(context, *mode_arg)
+                let mode_name = pre
+                    .lease_mode_name(*mode_arg)
                     .ok_or("open_lease mode must be SharedLease or MutableLease")?;
                 let mode_identity = named(&toolchain_name(mode_name));
-                let plan = storage(context, *storage_arg)
+                let plan = pre
+                    .storage(*storage_arg)
                     .ok_or("open_lease needs a closed storage plan")?;
-                let worker =
-                    extract_worker(context, module, &mut identities, *worker_arg, arguments)?;
+                let worker = extract_worker(pre, app_index, module, &mut identities, *worker_arg)?;
                 let (argument_rebound, out_rebound) = rebind_worker(&worker, 2)?;
                 let value = plan.canonical_value().ok_or("missing open_lease plan")?;
                 let index = value
@@ -1242,9 +1432,8 @@ pub(super) fn publish(
                     result_id,
                     "toolchain::LeaseAttempt::Leased::lease",
                 )?;
-                let payload =
-                    identity_from_type_arg(context, module, &mut identities, *payload_arg)?;
-                let reply = identity_from_type_arg(context, module, &mut identities, *reply_arg)?;
+                let payload = pre.resolve_type_identity(module, &mut identities, *payload_arg)?;
+                let reply = pre.resolve_type_identity(module, &mut identities, *reply_arg)?;
                 let mut commitment = MachineApplicationCommitment::new(&template_callable)?;
                 commitment.type_argument(&worker.argument_carrier)?;
                 commitment.type_argument(&worker.output_carrier)?;
@@ -1278,7 +1467,7 @@ pub(super) fn publish(
                 let (base, declared_permit, issued) =
                     lease_publication_types("LeaseAnswerRole", mode_name, &payload, &reply, 1);
                 stamp_publication(
-                    context,
+                    pre,
                     module,
                     &mut identities,
                     permit_carrier_id,
@@ -1396,7 +1585,8 @@ pub(super) fn publish(
                     else {
                         return Err("lease_get expects seven type arguments");
                     };
-                    let mode_name = lease_mode_name(context, *mode_arg)
+                    let mode_name = pre
+                        .lease_mode_name(*mode_arg)
                         .ok_or("lease_get mode must be SharedLease or MutableLease")?;
                     (
                         "lease_get",
@@ -1409,10 +1599,10 @@ pub(super) fn publish(
                     )
                 };
                 let mode_identity = named(&toolchain_name(mode_name));
-                let plan =
-                    storage(context, storage_arg).ok_or("lease_get needs a closed storage plan")?;
-                let worker =
-                    extract_worker(context, module, &mut identities, worker_arg, arguments)?;
+                let plan = pre
+                    .storage(storage_arg)
+                    .ok_or("lease_get needs a closed storage plan")?;
+                let worker = extract_worker(pre, app_index, module, &mut identities, worker_arg)?;
                 let value = plan.canonical_value().ok_or("missing lease_get plan")?;
                 let index = value
                     .index_identity()
@@ -1436,7 +1626,7 @@ pub(super) fn publish(
                 let payload =
                     canonicalize_structural_identity(module, &mut identities, referent_id)?;
                 let _ = payload_arg;
-                let reply = identity_from_type_arg(context, module, &mut identities, reply_arg)?;
+                let reply = pre.resolve_type_identity(module, &mut identities, reply_arg)?;
                 let mut commitment = MachineApplicationCommitment::new(&template_callable)?;
                 commitment.type_argument(&worker.argument_carrier)?;
                 commitment.type_argument(&worker.output_carrier)?;
@@ -1517,13 +1707,14 @@ pub(super) fn publish(
                 else {
                     return Err("resume_lease expects seven type arguments");
                 };
-                let mode_name = lease_mode_name(context, *mode_arg)
+                let mode_name = pre
+                    .lease_mode_name(*mode_arg)
                     .ok_or("resume_lease mode must be SharedLease or MutableLease")?;
                 let mode_identity = named(&toolchain_name(mode_name));
-                let plan = storage(context, *storage_arg)
+                let plan = pre
+                    .storage(*storage_arg)
                     .ok_or("resume_lease needs a closed storage plan")?;
-                let worker =
-                    extract_worker(context, module, &mut identities, *worker_arg, arguments)?;
+                let worker = extract_worker(pre, app_index, module, &mut identities, *worker_arg)?;
                 let value = plan.canonical_value().ok_or("missing resume_lease plan")?;
                 let index = value
                     .index_identity()
@@ -1560,8 +1751,7 @@ pub(super) fn publish(
                     ) => Some(Ok(reply_param.structural_type)),
                     _ => None,
                 };
-                let payload =
-                    identity_from_type_arg(context, module, &mut identities, *payload_arg)?;
+                let payload = pre.resolve_type_identity(module, &mut identities, *payload_arg)?;
                 let reply = match reply_kind {
                     Some(Err(scalar)) => {
                         terminal_semantics::calls::owned_activation::scalar_identity(scalar)
@@ -1570,7 +1760,7 @@ pub(super) fn publish(
                     Some(Ok(reply_carrier)) => {
                         canonicalize_structural_identity(module, &mut identities, reply_carrier)?
                     }
-                    None => identity_from_type_arg(context, module, &mut identities, *reply_arg)?,
+                    None => pre.resolve_type_identity(module, &mut identities, *reply_arg)?,
                 };
                 let mut commitment = MachineApplicationCommitment::new(&template_callable)?;
                 commitment.type_argument(&worker.argument_carrier)?;

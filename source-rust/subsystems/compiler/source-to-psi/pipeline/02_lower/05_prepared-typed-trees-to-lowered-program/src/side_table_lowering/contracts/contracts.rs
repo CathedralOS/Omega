@@ -33,6 +33,7 @@ mod propositions;
 use boundary_delegation::{BoundaryDelegationContext, apply_boundary_delegations};
 pub(super) use boundary_delegation::{
     BoundaryDelegationEvaluation, DelegatedBoundaryRecord, finalize_delegated_boundaries,
+    pre_extract_delegated_boundaries,
 };
 pub(super) use domains::{
     applied_record_predicate, domain_predicate, domain_predicate_with_arguments, indexed_clauses,

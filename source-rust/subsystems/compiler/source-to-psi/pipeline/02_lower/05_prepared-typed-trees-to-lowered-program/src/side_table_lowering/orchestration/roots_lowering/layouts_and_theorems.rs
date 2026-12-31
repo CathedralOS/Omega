@@ -4,43 +4,19 @@
 use super::*;
 
 pub(super) fn publish_layouts_and_theorems(
-    context: &mut SideTableContext<'_>,
+    detached: &mut context::DetachedSideTableContext,
+    pre: &mut pre_extract::PreExtractedPostElaboration,
     entry: MachineId,
-    is_declaration_product: bool,
     publication: terminal_codec::TerminalPublication,
     elaboration: &mut Elaboration,
 ) -> Checked<Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>> {
-    let activation_steps = activation::publish(context, &mut elaboration.module)
-        .map_err(|reason| Unserved::Machine(reason).at_machine(entry))?;
-    for method in &context.specialized_boundary_methods {
-        let is_core_task_start = context
-            .item_for_symbol(method.requirement.owner.raw())
-            .is_some_and(|item| match context.syntax.items.item(item) {
-                syntax_trees::item::Item::Trait(trait_def)
-                    if context.sources.and_then(|sources| {
-                        sources.bundled_core_file(trait_def.name.source_span().source_id)
-                    }) == Some(language_core::bundled_files::BundledFile::CoreTask)
-                        && trait_def.name.as_str(context.syntax) == "TaskRuntime" =>
-                {
-                    let name = context
-                        .syntax
-                        .items
-                        .state_signature(method.requirement.signature)
-                        .name
-                        .as_str(context.syntax);
-                    matches!(name, "start" | "try_start")
-                }
-                _ => false,
-            });
-        if !is_core_task_start {
-            continue;
-        }
-        let Some(&worker_arg) = method.type_args.get(2) else {
-            continue;
-        };
-        let Some(worker_id) = context.callback_machine(worker_arg, &method.type_args) else {
-            continue;
-        };
+    let activation_steps = activation::publish(
+        &detached.activation_applications,
+        &pre.activation,
+        &mut elaboration.module,
+    )
+    .map_err(|reason| Unserved::Machine(reason).at_machine(entry))?;
+    for &(boundary_id, worker_id) in &pre.task_runtime_workers {
         let Some((identity, contract_commitment)) = elaboration
             .module
             .machine(worker_id)
@@ -54,7 +30,7 @@ pub(super) fn publish_layouts_and_theorems(
             .interfaces
             .boundary_machines
             .iter_mut()
-            .find(|boundary| boundary.id == method.boundary_id)
+            .find(|boundary| boundary.id == boundary_id)
             .and_then(|boundary| boundary.declaration.as_mut())
             && declaration.method_arguments.is_empty()
         {
@@ -66,14 +42,18 @@ pub(super) fn publish_layouts_and_theorems(
                 });
         }
     }
-    contracts::finalize_delegated_boundaries(context, &mut elaboration.module);
-    if !context.disambiguated_boundaries.is_empty() {
+    contracts::finalize_delegated_boundaries(
+        &detached.delegated_boundaries,
+        &pre.delegated_boundary_workers,
+        &mut elaboration.module,
+    );
+    if !detached.disambiguated_boundaries.is_empty() {
         use application_identity::conformance_identity::{
             MachineOperandSelectionIdentity, requirement_application_commitment,
         };
         use terminal_psi::{CheckedBoundaryExecution, CheckedMachineSpecialization};
         let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        for (boundary_id, base_callable) in &context.disambiguated_boundaries {
+        for (boundary_id, base_callable) in &detached.disambiguated_boundaries {
             let Some(boundary) = elaboration
                 .module
                 .interfaces
@@ -116,13 +96,13 @@ pub(super) fn publish_layouts_and_theorems(
         }
         elaboration.module.identities = identities.build();
     }
-    context.populate_elaboration_boundary_diagnostics(elaboration);
-    if !context.layout_observations.is_empty() {
+    detached.populate_elaboration_boundary_diagnostics(elaboration);
+    if !detached.layout_observations.is_empty() {
         let u64_scalar = semantic_vocabulary::ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .expect("u64"),
         );
-        for (index, entry_row) in context.layout_observations.iter().enumerate() {
+        for (index, entry_row) in detached.layout_observations.iter().enumerate() {
             let expected_id = u64::try_from(index + 1)
                 .ok()
                 .and_then(semantic_vocabulary::ScalarApplicationId::new)
@@ -155,8 +135,8 @@ pub(super) fn publish_layouts_and_theorems(
             }
         }
     }
-    if !context.opaque_representations.is_empty() {
-        let mut pairs = std::mem::take(&mut context.opaque_representations);
+    if !detached.opaque_representations.is_empty() {
+        let mut pairs = std::mem::take(&mut detached.opaque_representations);
         pairs.sort_by_key(|(opaque, ..)| *opaque);
         pairs.dedup_by_key(|(opaque, ..)| *opaque);
         let mut next_field_id = elaboration
@@ -346,7 +326,7 @@ pub(super) fn publish_layouts_and_theorems(
         }
         *layouts = ordered;
     }
-    for group in context
+    for group in detached
         .finite_contracts
         .chunk_by(|left_contract, right_contract| left_contract.0 == right_contract.0)
     {
@@ -367,241 +347,23 @@ pub(super) fn publish_layouts_and_theorems(
         }
         *storage = terminal_psi::StructuralRecordStorage::FiniteFamily;
     }
-    for layout_row in &context.layout_storage_records {
-        let mut matching_entries: Vec<_> = context
-            .prepared
-            .fixed_layouts
-            .iter()
-            .filter(|entry| {
-                entry.value_symbol_id == layout_row.value_symbol_id
-                    && entry.policy_symbol_id == layout_row.policy_symbol_id
-                    && entry.policy_const_args.as_slice() == layout_row.policy_const_args.as_ref()
-            })
-            .collect();
-        // On an executable product, uncalled primary-file helpers lowered only for
-        // source checking may carry undemanded layouts; do not attach an unclosed
-        // `TargetLayoutApplication` that target realization would reject. On a
-        // declaration product (entryless library), emit a pending application with
-        // empty `target_inputs` and `realizations`.
-        if matching_entries.is_empty() && !is_declaration_product {
+    for (layout_row, extracted_layout) in detached
+        .layout_storage_records
+        .iter()
+        .zip(pre.layout_applications.iter_mut())
+    {
+        let Some(extracted) = extracted_layout.take() else {
             continue;
-        }
-        // Terminal Psi wire validation and `admit_target_layouts` binary search
-        // require `target_inputs` and `realizations` in strictly increasing
-        // target-profile order.
-        matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));
-        matching_entries.dedup_by(|left, right| left.target_name == right.target_name);
+        };
         let app_id = terminal_psi::LayoutApplicationId(
             (elaboration.module.layouts.target_layout_applications.len() + 1) as u32,
         );
-        let (policy_name, plan_name) = if let Some(first) = matching_entries.first() {
-            (first.policy_identity.clone(), first.plan_identity.clone())
-        } else {
-            let alias = context
-                .item_for_symbol(layout_row.policy_symbol_id)
-                .and_then(|item| {
-                    let syntax_trees::item::Item::Conformance(conformance) =
-                        context.syntax.items.item(item)
-                    else {
-                        return None;
-                    };
-                    conformance
-                        .alias
-                        .as_ref()
-                        .map(|id| id.as_str(context.syntax).to_owned())
-                })
-                .unwrap_or_else(|| format!("policy@{}", layout_row.policy_symbol_id));
-            let plan = format!("{alias}::plan");
-            (alias.into_boxed_str(), plan.into_boxed_str())
-        };
         let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
-        let policy_identity = identities.intern(&policy_name);
-        let plan_identity = identities.intern(&plan_name);
+        let policy_identity = identities.intern(&extracted.policy_name);
+        let plan_identity = identities.intern(&extracted.plan_name);
         elaboration.module.identities = identities.build();
-        let mut target_inputs = Vec::with_capacity(matching_entries.len());
-        let mut realizations = Vec::with_capacity(matching_entries.len());
-        for entry in &matching_entries {
-            let target: std::sync::Arc<str> = entry.target_name.as_ref().into();
-            target_inputs.push(terminal_psi::TargetLayoutInput {
-                target: std::sync::Arc::clone(&target),
-                pointer_size: entry.pointer_size,
-                pointer_alignment: entry.pointer_alignment,
-                case_tag_size: entry.case_tag_size,
-                case_tag_alignment: entry.case_tag_alignment,
-                little_endian: entry.little_endian,
-            });
-            let mut schema_fields = Vec::with_capacity(entry.schema_fields.len());
-            for sf in &entry.schema_fields {
-                let Some(&(record_field, schema_field)) =
-                    layout_row.field_pairs.get(sf.declaration_position as usize)
-                else {
-                    continue;
-                };
-                let kind = match sf.kind {
-                    typed_trees::PlanLaidSchemaFieldKind::Scalar => {
-                        terminal_psi::TargetLayoutSchemaFieldKind::Scalar
-                    }
-                    typed_trees::PlanLaidSchemaFieldKind::Nested => {
-                        terminal_psi::TargetLayoutSchemaFieldKind::Nested
-                    }
-                    typed_trees::PlanLaidSchemaFieldKind::Repeated => {
-                        terminal_psi::TargetLayoutSchemaFieldKind::Repeated
-                    }
-                };
-                let layout_source = match sf.layout_source {
-                    typed_trees::PlanLaidFieldLayoutSource::Default => {
-                        terminal_psi::TargetLayoutFieldLayoutSource::Default
-                    }
-                    typed_trees::PlanLaidFieldLayoutSource::Scalar => {
-                        terminal_psi::TargetLayoutFieldLayoutSource::Scalar
-                    }
-                    typed_trees::PlanLaidFieldLayoutSource::Explicit => {
-                        terminal_psi::TargetLayoutFieldLayoutSource::Explicit
-                    }
-                };
-                schema_fields.push(terminal_psi::TargetLayoutSchemaField {
-                    record_field,
-                    schema_field,
-                    key: sf.key,
-                    identity: sf.identity,
-                    byte_size: sf.byte_size,
-                    byte_alignment: sf.byte_alignment,
-                    kind,
-                    layout_source,
-                });
-            }
-            let mut fields: Vec<_> = entry
-                .field_storages
-                .iter()
-                .filter_map(|fp| {
-                    let &(record_field, _) = layout_row
-                        .field_pairs
-                        .get(fp.declaration_position as usize)?;
-                    Some(terminal_psi::TargetLayoutFieldStorage {
-                        field: record_field,
-                        storage: fp.storage.clone(),
-                    })
-                })
-                .collect();
-            let tagged = entry.tagged.as_ref().map(|prepared_tagged| {
-                let mut sum_cases = Vec::with_capacity(prepared_tagged.cases.len());
-                for prepared_case in &prepared_tagged.cases {
-                    let Some(case_pair) = layout_row.case_pairs.get(prepared_case.ordinal as usize)
-                    else {
-                        continue;
-                    };
-                    let mut case_schema_fields = Vec::with_capacity(prepared_case.fields.len());
-                    for sf in &prepared_case.fields {
-                        let Some(&(record_field, schema_field)) = case_pair
-                            .payload_field_pairs
-                            .get(sf.declaration_position as usize)
-                        else {
-                            continue;
-                        };
-                        let kind = match sf.kind {
-                            typed_trees::PlanLaidSchemaFieldKind::Scalar => {
-                                terminal_psi::TargetLayoutSchemaFieldKind::Scalar
-                            }
-                            typed_trees::PlanLaidSchemaFieldKind::Nested => {
-                                terminal_psi::TargetLayoutSchemaFieldKind::Nested
-                            }
-                            typed_trees::PlanLaidSchemaFieldKind::Repeated => {
-                                terminal_psi::TargetLayoutSchemaFieldKind::Repeated
-                            }
-                        };
-                        let layout_source = match sf.layout_source {
-                            typed_trees::PlanLaidFieldLayoutSource::Default => {
-                                terminal_psi::TargetLayoutFieldLayoutSource::Default
-                            }
-                            typed_trees::PlanLaidFieldLayoutSource::Scalar => {
-                                terminal_psi::TargetLayoutFieldLayoutSource::Scalar
-                            }
-                            typed_trees::PlanLaidFieldLayoutSource::Explicit => {
-                                terminal_psi::TargetLayoutFieldLayoutSource::Explicit
-                            }
-                        };
-                        case_schema_fields.push(terminal_psi::TargetLayoutSchemaField {
-                            record_field,
-                            schema_field,
-                            key: sf.key,
-                            identity: sf.identity,
-                            byte_size: sf.byte_size,
-                            byte_alignment: sf.byte_alignment,
-                            kind,
-                            layout_source,
-                        });
-                    }
-                    for fp in &prepared_case.field_storages {
-                        if let Some(&(record_field, _)) = case_pair
-                            .payload_field_pairs
-                            .get(fp.declaration_position as usize)
-                        {
-                            fields.push(terminal_psi::TargetLayoutFieldStorage {
-                                field: record_field,
-                                storage: fp.storage.clone(),
-                            });
-                        }
-                    }
-                    sum_cases.push(terminal_psi::TargetSumCase {
-                        record_case: case_pair.record_case,
-                        schema_case: case_pair.schema_case,
-                        key: prepared_case.key,
-                        identity: prepared_case.identity,
-                        ordinal: prepared_case.ordinal,
-                        tag: prepared_case.tag,
-                        fields: case_schema_fields,
-                        retired_payload_identities: prepared_case
-                            .retired_payload_identities
-                            .clone(),
-                    });
-                }
-                terminal_psi::TargetTaggedLayout {
-                    tag_byte_offset: prepared_tagged.tag_byte_offset,
-                    tag_byte_size: prepared_tagged.tag_byte_size,
-                    cases: sum_cases,
-                }
-            });
-            fields.sort_unstable_by_key(|field_entry| field_entry.field);
-            let mut overlay_members: Vec<_> = entry
-                .overlay_members
-                .iter()
-                .filter_map(|&(field_position, group)| {
-                    let &(record_field, _) = layout_row.field_pairs.get(field_position as usize)?;
-                    Some(terminal_psi::TargetOverlayMember {
-                        field: record_field,
-                        group,
-                    })
-                })
-                .collect();
-            overlay_members.sort_unstable_by_key(|member| member.field);
-            realizations.push(terminal_psi::TargetLayoutRealization {
-                schema_argument: terminal_psi::TargetLayoutSchemaArgument {
-                    // ABI 4 = plain record, ABI 5 = tagged sum, ABI 6 = overlay record.
-                    abi_version: if tagged.is_some() {
-                        5
-                    } else if !overlay_members.is_empty() {
-                        6
-                    } else {
-                        4
-                    },
-                    fields: schema_fields,
-                    retired_field_identities: entry.retired_field_identities.clone(),
-                },
-                target,
-                pointer_size: entry.pointer_size,
-                pointer_alignment: entry.pointer_alignment,
-                case_tag_size: entry.case_tag_size,
-                case_tag_alignment: entry.case_tag_alignment,
-                little_endian: entry.little_endian,
-                storage: semantic_vocabulary::AuthoredRecordStorage {
-                    byte_size: entry.byte_size,
-                    byte_alignment: entry.byte_alignment,
-                },
-                fields,
-                tagged,
-                overlay_members,
-            });
-        }
+        let target_inputs = extracted.target_inputs;
+        let realizations = extracted.realizations;
         let all_tagged = !realizations.is_empty()
             && realizations
                 .iter()
@@ -723,41 +485,24 @@ pub(super) fn publish_layouts_and_theorems(
             );
         }
     }
-    for (record, _) in context.records.iter() {
-        if let Some(owner) = context
-            .record_metadata_for(record)
-            .and_then(|metadata| metadata.owner)
-            && let Some(handle) = context.item_for_symbol(owner.raw())
-            && let syntax_trees::item::Item::Data(definition) = context.syntax.items.item(handle)
-        {
-            elaboration
-                .record_spans
-                .push((record, definition.name.source_span()));
-            if publication == terminal_codec::TerminalPublication::Invocation
-                && context.record_for_symbol(owner.raw()) == Some(record)
-            {
-                elaboration
-                    .build_record_names
-                    .push((record, Box::from(definition.name.as_str(context.syntax))));
-            }
-        }
-    }
+    elaboration.record_spans = std::mem::take(&mut pre.record_spans);
+    elaboration.build_record_names = std::mem::take(&mut pre.build_record_names);
     elaboration.data_type_requires_origins =
-        std::mem::take(&mut context.data_type_requires_origins);
+        std::mem::take(&mut detached.data_type_requires_origins);
     if publication == terminal_codec::TerminalPublication::Invocation {
-        elaboration.build_protocol_boundaries = std::mem::take(&mut context.build_protocols);
-        elaboration.build_request_boundaries = context
+        elaboration.build_protocol_boundaries = std::mem::take(&mut detached.build_protocols);
+        elaboration.build_request_boundaries = detached
             .build_requests
             .iter()
             .map(|&(boundary, _, operation)| (boundary, operation))
             .collect();
     }
-    if !context.indexed.theorems.is_empty() {
+    if !detached.indexed.theorems.is_empty() {
         // Associate a kernel law only with the very contract from which it
         // was built. A routed contract can have different premises or goals.
         for machine in &elaboration.module.machines {
             let id = machine.id;
-            context
+            detached
                 .machine_plans
                 .get(id.get() as usize - 1)
                 .filter(|plan| plan.machine_id == id)
@@ -766,7 +511,7 @@ pub(super) fn publish_layouts_and_theorems(
                 })?;
             elaboration.machines.push(indexed::machine_symbol(id));
             if let Some((_, _, _, theorem)) =
-                context.indexed.theorems.iter().find(|row| row.0 == id)
+                detached.indexed.theorems.iter().find(|row| row.0 == id)
             {
                 let tables =
                     elaboration.tables.machines.get_mut(id).ok_or_else(|| {

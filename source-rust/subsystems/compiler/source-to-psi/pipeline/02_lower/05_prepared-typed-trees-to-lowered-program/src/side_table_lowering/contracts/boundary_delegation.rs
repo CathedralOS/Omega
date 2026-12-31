@@ -435,11 +435,28 @@ pub(super) fn apply_boundary_delegations(
     }))
 }
 
+pub(in super::super) fn pre_extract_delegated_boundaries(
+    context: &SideTableContext<'_>,
+) -> Vec<Vec<Option<MachineId>>> {
+    context
+        .delegated_boundaries
+        .iter()
+        .map(|record| {
+            let eval = &record.evaluation;
+            eval.delegated_callbacks
+                .iter()
+                .map(|&(_, raw_arg)| context.callback_machine(raw_arg, &eval.type_args))
+                .collect()
+        })
+        .collect()
+}
+
 /// Reconciles delegated boundaries against finalized `TerminalMachine` contracts
 /// and populates `CheckedBoundaryCallable::method_arguments` and
 /// `CheckedBoundaryCallable::operational_dependencies`.
 pub(in super::super) fn finalize_delegated_boundaries(
-    context: &SideTableContext<'_>,
+    delegated_boundaries: &[DelegatedBoundaryRecord],
+    resolved_workers: &[Vec<Option<MachineId>>],
     module: &mut terminal_psi::TerminalModule,
 ) {
     use semantic_vocabulary::Termination;
@@ -456,12 +473,14 @@ pub(in super::super) fn finalize_delegated_boundaries(
         formal_values: Arc<[Option<semantic_vocabulary::ValueId>]>,
     }
 
-    for record in &context.delegated_boundaries {
+    for (record, worker_ids) in delegated_boundaries.iter().zip(resolved_workers.iter()) {
         let eval = &record.evaluation;
         let mut workers: Vec<ResolvedWorker> = Vec::with_capacity(eval.delegated_callbacks.len());
         let mut all_resolved = true;
-        for &(param_index, raw_arg) in eval.delegated_callbacks.iter() {
-            let Some(worker_id) = context.callback_machine(raw_arg, &eval.type_args) else {
+        for (&(param_index, _), &maybe_worker_id) in
+            eval.delegated_callbacks.iter().zip(worker_ids.iter())
+        {
+            let Some(worker_id) = maybe_worker_id else {
                 all_resolved = false;
                 break;
             };

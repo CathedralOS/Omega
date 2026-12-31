@@ -796,10 +796,9 @@ pub fn extract_side_table_bodies(
 
 /// Stage 05a phase 2: elaborates [`ExtractedSideTableBodies`] into canonical
 /// Terminal Psi (`TerminalModule` + `CheckTables`) and finishes envelopes,
-/// services, and provider roots.
+/// services, and provider roots with zero frontend table references.
 pub fn finish_extracted_side_table_bodies(
     extracted: ExtractedSideTableBodies,
-    input: SideTableLoweringInput<'_>,
     request: &SideTableLoweringRequest<'_>,
 ) -> Checked<LoweredSideTableBodies> {
     let SideTableLoweringRequest {
@@ -816,7 +815,6 @@ pub fn finish_extracted_side_table_bodies(
     } = request;
     finish_extracted_side_table_bodies_internal(
         extracted,
-        input,
         orchestration::SideTableLoweringContext {
             sources: *sources,
             target: *target,
@@ -842,7 +840,7 @@ pub fn lower_side_table_bodies(
     request: SideTableLoweringRequest<'_>,
 ) -> Checked<LoweredSideTableBodies> {
     let extracted = extract_side_table_bodies(input, &request)?;
-    finish_extracted_side_table_bodies(extracted, input, &request)
+    finish_extracted_side_table_bodies(extracted, &request)
 }
 
 /// Runs Stage 05b: finishes storage elaboration, provider policies, WebAssembly
