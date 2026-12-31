@@ -1,17 +1,14 @@
 // Drives Stage 02's additive zero-copy resolver over frozen `SyntaxTrees`. We
 // move the syntax arena into a `ResolvedSyntaxProgram`, pre-size dense sentinel
 // side-tables (`expr_syms`, `type_syms`, `item_syms`, `local_syms`) in O(1)
-// from `DenseSyntaxIndex`, and run four sequential steps against a flat
+// from `DenseSyntaxIndex`, and run three sequential steps against a flat
 // `SideTableSymbolIndex` (zero `HashMap`/`BTreeMap`):
-//   1. `index_imported_interfaces` validates pre-verified `.psi` Section 6
-//      interface summaries (non-zero commitments, strictly increasing `decl_id`)
-//      and binds them directly under `SymbolId::ROOT` in O(interface size).
-//   2. `declarations::index_file_aliases` + `declarations::index_all_declarations`
+//   1. `declarations::index_file_aliases` + `declarations::index_all_declarations`
 //      register module scopes, file aliases, nominal declarations, and overload
 //      groups.
-//   3. `bodies::resolve_all_bodies` (or `resolve_member_dependencies` for a
+//   2. `bodies::resolve_all_bodies` (or `resolve_member_dependencies` for a
 //      member query) binds all references, statements, and call routes.
-//   4. `symbol_index.publish_intrinsics` exports recognized core symbols.
+//   3. `symbol_index.publish_intrinsics` exports recognized core symbols.
 // Every failure records a structured `ResolveRefusal` in
 // `side_table.resolve_refusals` so resolution fails closed.
 
@@ -31,9 +28,8 @@ mod symbols;
 
 use crate::ResolutionRequest;
 use symbol_resolved_trees::side_table::{
-    CallRoute, ImportedDeclarationKind, ImportedInterfaceSummary, ImportedSymbolBinding,
-    ResolveRefusalKind, ResolvedImportedMachine, ResolvedMemberTypes, ResolvedSideTable,
-    ResolvedSyntaxProgram, SymbolId,
+    CallRoute, ResolveRefusalKind, ResolvedMemberTypes, ResolvedSideTable, ResolvedSyntaxProgram,
+    SymbolId,
 };
 use symbols::SideTableSymbolIndex;
 use syntax_trees::DenseSyntaxIndex;
@@ -374,11 +370,10 @@ impl ResolveSink<'_> {
     }
 }
 
-/// Optional upstream interfaces, deferred test-group registrations, and
-/// verified bundled stdlib source flags for Stage 02 resolution.
+/// Optional deferred test-group registrations and verified bundled stdlib
+/// source flags for Stage 02 resolution.
 #[derive(Default)]
 pub struct ResolutionOptions<'a, 'g> {
-    pub imported_interfaces: &'a [ImportedInterfaceSummary],
     pub deferred_test_groups: Option<&'a TestGroups<'g>>,
     /// Per-`SourceId` mask marking bundled stdlib files already verified
     /// against shipped Format 332 stdlib `.psi` artifacts. Bodies of
@@ -404,19 +399,14 @@ pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgra
     resolve_side_table(request, ResolutionOptions::default())
 }
 
-/// Resolve a [`ResolutionRequest`] with optional pre-verified upstream Section 6
-/// [`ImportedInterfaceSummary`] records and deferred root test groups.
-///
-/// Fails closed by recording [`ResolveRefusalKind::InvalidImportedInterface`] if any imported
-/// summary carries zero cryptographic commitments, empty declaration names, or non-canonical
-/// `decl_id` ordering.
+/// Resolve a [`ResolutionRequest`] with optional deferred root test groups and
+/// verified bundled stdlib source flags.
 pub fn resolve_side_table(
     request: ResolutionRequest,
     options: ResolutionOptions<'_, '_>,
 ) -> ResolvedSyntaxProgram {
     resolve(
         request,
-        options.imported_interfaces,
         None,
         &mut Vec::new(),
         false,
@@ -436,7 +426,6 @@ pub fn resolve_side_table_with_deferred_stdlib(
 ) -> (ResolvedSyntaxProgram, Option<DeferredStdlibResolution>) {
     resolve(
         request,
-        options.imported_interfaces,
         None,
         &mut Vec::new(),
         false,
@@ -728,7 +717,6 @@ pub fn resolve_member_types(
     let mut declarations = Vec::new();
     let program = resolve(
         request,
-        &[],
         Some(member),
         &mut declarations,
         false,
@@ -744,179 +732,12 @@ pub fn resolve_member_types(
 }
 
 pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), true, None, None, false).0
-}
-
-fn index_imported_interfaces(
-    imported_interfaces: &[ImportedInterfaceSummary],
-    sink: &mut ResolveSink<'_>,
-    symbol_index: &mut SideTableSymbolIndex,
-) {
-    if imported_interfaces.is_empty() {
-        return;
-    }
-    let total_decls: usize = imported_interfaces
-        .iter()
-        .map(|interface| interface.declarations.len())
-        .sum();
-    let total_machines: usize = imported_interfaces
-        .iter()
-        .map(|interface| interface.machines.len())
-        .sum();
-    sink.side_table
-        .imported_interfaces
-        .reserve(imported_interfaces.len());
-    sink.side_table
-        .imported_symbol_bindings
-        .reserve(total_decls);
-    sink.side_table
-        .imported_machine_summaries
-        .reserve(total_machines);
-
-    for (raw_index, interface) in imported_interfaces.iter().enumerate() {
-        let Ok(interface_index) = u32::try_from(raw_index) else {
-            SideTableSymbolIndex::record_refusal(
-                sink.side_table,
-                ResolveRefusalKind::InvalidImportedInterface,
-                source_text::SourceSpan::default(),
-                None,
-                None,
-            );
-            return;
-        };
-        if interface.program_fingerprint == [0u8; 32]
-            || interface.abi_hash == [0u8; 32]
-            || interface.content_sha256 == [0u8; 32]
-        {
-            SideTableSymbolIndex::record_refusal(
-                sink.side_table,
-                ResolveRefusalKind::InvalidImportedInterface,
-                source_text::SourceSpan::default(),
-                None,
-                None,
-            );
-            continue;
-        }
-        let mut previous_machine_decl_id = 0u64;
-        let mut machines_canonical = true;
-        for machine in &interface.machines {
-            if machine.decl_id == 0
-                || machine.decl_id <= previous_machine_decl_id
-                || machine.content_sha256 == [0u8; 32]
-            {
-                machines_canonical = false;
-                break;
-            }
-            previous_machine_decl_id = machine.decl_id;
-        }
-        if !machines_canonical {
-            SideTableSymbolIndex::record_refusal(
-                sink.side_table,
-                ResolveRefusalKind::InvalidImportedInterface,
-                source_text::SourceSpan::default(),
-                None,
-                None,
-            );
-            continue;
-        }
-
-        let mut previous_decl_id = 0u64;
-        let mut decls_canonical = true;
-        for declaration in &interface.declarations {
-            if declaration.decl_id == 0
-                || declaration.decl_id <= previous_decl_id
-                || declaration.name.is_empty()
-            {
-                decls_canonical = false;
-                break;
-            }
-            previous_decl_id = declaration.decl_id;
-        }
-        if !decls_canonical {
-            SideTableSymbolIndex::record_refusal(
-                sink.side_table,
-                ResolveRefusalKind::InvalidImportedInterface,
-                source_text::SourceSpan::default(),
-                None,
-                None,
-            );
-            continue;
-        }
-
-        sink.side_table.imported_interfaces.push(interface.clone());
-        let mut bound_machines = vec![false; interface.machines.len()];
-        for declaration in &interface.declarations {
-            let symbol_kind = match declaration.kind {
-                ImportedDeclarationKind::Data => symbols::SideTableSymbolKind::Data,
-                ImportedDeclarationKind::Machine => symbols::SideTableSymbolKind::Machine,
-                ImportedDeclarationKind::Trait => symbols::SideTableSymbolKind::Trait,
-                ImportedDeclarationKind::Conformance => symbols::SideTableSymbolKind::Conformance,
-                ImportedDeclarationKind::Domain => symbols::SideTableSymbolKind::Domain,
-                ImportedDeclarationKind::Const => symbols::SideTableSymbolKind::Constant,
-                ImportedDeclarationKind::Proposition => symbols::SideTableSymbolKind::Proposition,
-            };
-            let name_id = symbol_index.intern_str(&declaration.name);
-            let symbol = symbol_index.insert_symbol(
-                symbol_kind,
-                Some(SymbolId::ROOT),
-                name_id,
-                source_text::SourceId(0),
-                true,
-                None,
-            );
-            sink.side_table
-                .imported_symbol_bindings
-                .push(ImportedSymbolBinding {
-                    symbol,
-                    interface_index,
-                    decl_id: declaration.decl_id,
-                    kind: declaration.kind,
-                    abi_hash: declaration.abi_hash,
-                });
-            if declaration.kind == ImportedDeclarationKind::Machine
-                && let Ok(machine_slot) = interface
-                    .machines
-                    .binary_search_by_key(&declaration.decl_id, |summary| summary.decl_id)
-            {
-                bound_machines[machine_slot] = true;
-                sink.side_table
-                    .imported_machine_summaries
-                    .push(ResolvedImportedMachine {
-                        symbol,
-                        interface_index,
-                        summary: interface.machines[machine_slot],
-                    });
-            }
-        }
-        // Preserve any remaining machine summaries whose numeric MachineId overlapped a Data
-        // type_id in `public_decls` so every 64-byte MachineSummary remains addressable.
-        for (machine_slot, machine_summary) in interface.machines.iter().enumerate() {
-            if bound_machines[machine_slot] {
-                continue;
-            }
-            let symbol = symbol_index.insert_symbol(
-                symbols::SideTableSymbolKind::Machine,
-                Some(SymbolId::ROOT),
-                0,
-                source_text::SourceId(0),
-                true,
-                None,
-            );
-            sink.side_table
-                .imported_machine_summaries
-                .push(ResolvedImportedMachine {
-                    symbol,
-                    interface_index,
-                    summary: *machine_summary,
-                });
-        }
-    }
+    resolve(request, None, &mut Vec::new(), true, None, None, false).0
 }
 
 #[allow(clippy::too_many_arguments)]
 fn resolve(
     request: ResolutionRequest,
-    imported_interfaces: &[ImportedInterfaceSummary],
     member: Option<&MemberTypes>,
     declarations: &mut Vec<ItemHandle>,
     index_only: bool,
@@ -947,7 +768,6 @@ fn resolve(
             recursion_depth: 0,
             current_item: None,
         };
-        index_imported_interfaces(imported_interfaces, &mut sink, &mut symbol_index);
         declarations::index_file_aliases(
             ast,
             &mut sink,
@@ -1759,7 +1579,6 @@ mod tests {
                 )],
             },
             ResolutionOptions {
-                imported_interfaces: &[],
                 deferred_test_groups: None,
                 deferred_stdlib_sources: Some(&stdlib_mask),
             },
@@ -2038,7 +1857,6 @@ fn deferred_wave_determinism_twins() {
                             top_level_bindings: Vec::new(),
                         },
                         ResolutionOptions {
-                            imported_interfaces: &[],
                             deferred_test_groups: Some(&groups),
                             deferred_stdlib_sources: Some(&mask),
                         },

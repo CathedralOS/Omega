@@ -465,20 +465,6 @@ impl SideTableCompiledProduct {
             target,
         )
     }
-
-    /// Emits this compiled Product's canonical Stage 07 Section 6 interface bundle
-    /// (`PSISUM\0\0` + 64-byte-aligned `PSIALN\0\0` + `abi_hash` + `content_sha256`)
-    /// directly from the sealed portable Psi module without re-reading source text.
-    pub fn emit_section6_interface_bundle(
-        &self,
-    ) -> Result<
-        checked_program_to_psi::Section6InterfaceBundle,
-        terminal_codec::InterfaceSummaryError,
-    > {
-        checked_program_to_psi::Section6InterfaceBundle::from_terminal_module(
-            self.psi.semantic_module(),
-        )
-    }
 }
 
 pub(in super::super) fn contains_native_borrows(psi: &crate::PublishedPsi) -> bool {

@@ -1,6 +1,6 @@
 // Tier 6A O(1) delta-admission verifier for per-machine modular proof reuse.
 //
-// Combines Section 6 v2 per-machine digests (`interface_summary.omg`), a
+// Combines per-machine proof-ledger digests (`PSIALN\0\0` rev 4), a
 // reverse-caller `CsrTable` (`omega_arena/csr_table.omg`), and O(1)-cleared
 // `EpochMarks` (`omega_arena/epoch_marks.omg`) to classify every machine in
 // linear time as:

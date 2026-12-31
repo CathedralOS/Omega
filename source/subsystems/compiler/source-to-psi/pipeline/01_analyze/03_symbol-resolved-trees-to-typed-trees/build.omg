@@ -53,7 +53,6 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "types/typing_queries" }), @vm_reach[..]);
     _ = builder.tests.group::<|lifetime_tests|::LifetimeGrowthTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::run>();
-    _ = builder.tests.group::<|type_tests|::ImportedInterfaceTypesTests::run>();
     _ = builder.tests.group::<|type_tests|::QuotientCarrierLiftTests::run>();
     _ = builder.tests.group::<|type_tests|::BodyGrowthTests::run>();
     _ = builder.tests.group::<|type_tests|::TypeSyntaxTests::build_prelude>();

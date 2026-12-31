@@ -9,7 +9,6 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_selection.omg as sources;
-use imported_interfaces.omg as imported;
 use boundary_primitives.omg as primitives;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/intrinsics/float_operations.omg as floats;
@@ -139,7 +138,6 @@ public const REFUSAL_INVALID_DOMAIN_ACCESS_POLICY: u8 = 16u8;
 public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
 public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
-public const REFUSAL_INVALID_IMPORTED_INTERFACE: u8 = 20u8;
 public const REFUSAL_PRIVATE_INTERFACE: u8 = 21u8;
 
 // Proof bound for twice the u32 ID space. Allocation follows live rows.
@@ -232,9 +230,6 @@ public data CapacityTable [copy] {
     case IdentifierPath;
     case TypeReferenceNames;
     case FixedIntegerWidth;
-    case ImportedInterfaces;
-    case ImportedBindings;
-    case ImportedMachines;
     case BoundMachineFlags;
     case RootSymbols;
     case OccurrenceSymbols;
@@ -294,9 +289,6 @@ public machine capacity_label(
         CapacityTable::IdentifierPath -> "omega: source name resolution failed (REFUSAL_CAPACITY: identifier_path)",
         CapacityTable::TypeReferenceNames -> "omega: source name resolution failed (REFUSAL_CAPACITY: type_reference_names)",
         CapacityTable::FixedIntegerWidth -> "omega: source name resolution failed (REFUSAL_CAPACITY: fixed_integer_width)",
-        CapacityTable::ImportedInterfaces -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_interfaces)",
-        CapacityTable::ImportedBindings -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_bindings)",
-        CapacityTable::ImportedMachines -> "omega: source name resolution failed (REFUSAL_CAPACITY: imported_machines)",
         CapacityTable::BoundMachineFlags -> "omega: source name resolution failed (REFUSAL_CAPACITY: bound_machine_flags)",
         CapacityTable::RootSymbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: root_symbols)",
         CapacityTable::OccurrenceSymbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: occurrence_symbols)",
@@ -910,12 +902,6 @@ public data ResolvedSyntaxSideTable [linear] {
     occurrence_symbols: |dynamic_buffer|::DynamicBuffer<u32>;
     occurrence_owners: |dynamic_buffer|::DynamicBuffer<u32>;
     occurrence_routes: |dynamic_buffer|::DynamicBuffer<CallRoute>;
-    // Verified upstream modular `.psi` Section 6 (`PSISUM\0\0` + `PSIALN\0\0`)
-    // interface headers, symbol-sorted public declaration bindings, and
-    // symbol-sorted 64-byte machine summaries populated in Stage 02.
-    imported_interfaces: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedInterfaceHeader>;
-    imported_bindings: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedSymbolBinding>;
-    imported_machines: |dynamic_buffer|::DynamicBuffer<|imported|::ResolvedImportedMachine>;
 }
 
 public data ResolvedSyntaxSideTableCreateOutcome {
@@ -5949,63 +5935,6 @@ machine rside_dyn_base_release(
     |dynamic_buffer|::release::<u32>(move occurrence_symbols);
 }
 
-data RsideDynImported [linear] {
-    imported_interfaces: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedInterfaceHeader>;
-    imported_bindings: |dynamic_buffer|::DynamicBuffer<|imported|::ImportedSymbolBinding>;
-    imported_machines: |dynamic_buffer|::DynamicBuffer<|imported|::ResolvedImportedMachine>;
-}
-
-data RsideDynImportedCreateOutcome {
-    case Ok(imported_cols: RsideDynImported);
-    case Failed;
-}
-
-machine rside_dyn_imported_create(
-) -> RsideDynImportedCreateOutcome
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: RsideDynImportedCreateOutcome = match |dynamic_buffer|::allocate::<|imported|::ImportedInterfaceHeader>(0u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> RsideDynImportedCreateOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_interfaces } -> {
-            match |dynamic_buffer|::allocate::<|imported|::ImportedSymbolBinding>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
-                    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move imported_interfaces);
-                    RsideDynImportedCreateOutcome::Failed
-                },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_bindings } -> {
-                    match |dynamic_buffer|::allocate::<|imported|::ResolvedImportedMachine>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<|imported|::ImportedSymbolBinding>(move imported_bindings);
-                            |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move imported_interfaces);
-                            RsideDynImportedCreateOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_machines } ->
-                            RsideDynImportedCreateOutcome::Ok {
-                                imported_cols: RsideDynImported {
-                                    imported_interfaces: move imported_interfaces,
-                                    imported_bindings: move imported_bindings,
-                                    imported_machines: move imported_machines
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine rside_dyn_imported_release(
-    imported_cols: RsideDynImported
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    let { imported_interfaces, imported_bindings, imported_machines } = move imported_cols;
-    |dynamic_buffer|::release::<|imported|::ResolvedImportedMachine>(move imported_machines);
-    |dynamic_buffer|::release::<|imported|::ImportedSymbolBinding>(move imported_bindings);
-    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move imported_interfaces);
-}
-
 data RsideColHalfA [linear] {
     rsidecolgroup0: RsideColGroup0;
     rsidecolgroup1: RsideColGroup1;
@@ -6171,38 +6100,26 @@ machine create_base_groups(
             ResolvedSyntaxSideTableCreateOutcome::Failed
         },
         RsideDynBaseCreateOutcome::Ok { base } -> {
-            match rside_dyn_imported_create() {
-                RsideDynImportedCreateOutcome::Failed -> {
+            match rsidecolhalfa_create() {
+                RsideColHalfACreateOutcome::Failed -> {
                     rside_dyn_base_release(move base);
                     name_pool_release(move names);
                     seeded_snapshot_release(move seeded_snap);
                     ResolvedSyntaxSideTableCreateOutcome::Failed
                 },
-                RsideDynImportedCreateOutcome::Ok { imported_cols } -> {
-                    match rsidecolhalfa_create() {
-                        RsideColHalfACreateOutcome::Failed -> {
-                            rside_dyn_imported_release(move imported_cols);
+                RsideColHalfACreateOutcome::Ok { half as half_a } -> {
+                    match rsidecolhalfb_create() {
+                        RsideColHalfBCreateOutcome::Failed -> {
+                            rsidecolhalfa_release(move half_a);
                             rside_dyn_base_release(move base);
                             name_pool_release(move names);
                             seeded_snapshot_release(move seeded_snap);
                             ResolvedSyntaxSideTableCreateOutcome::Failed
                         },
-                        RsideColHalfACreateOutcome::Ok { half as half_a } -> {
-                            match rsidecolhalfb_create() {
-                                RsideColHalfBCreateOutcome::Failed -> {
-                                    rsidecolhalfa_release(move half_a);
-                                    rside_dyn_imported_release(move imported_cols);
-                                    rside_dyn_base_release(move base);
-                                    name_pool_release(move names);
-                                    seeded_snapshot_release(move seeded_snap);
-                                    ResolvedSyntaxSideTableCreateOutcome::Failed
-                                },
-                                RsideColHalfBCreateOutcome::Ok { half as half_b } ->
-                                    ResolvedSyntaxSideTableCreateOutcome::Ok {
-                                        resolved: assemble_rside(move seeded_snap, move names, move base, move imported_cols, move half_a, move half_b)
-                                    }
+                        RsideColHalfBCreateOutcome::Ok { half as half_b } ->
+                            ResolvedSyntaxSideTableCreateOutcome::Ok {
+                                resolved: assemble_rside(move seeded_snap, move names, move base, move half_a, move half_b)
                             }
-                        }
                     }
                 }
             }
@@ -6215,11 +6132,9 @@ machine assemble_rside(
     seeded_snap: SeededSnapshot,
     names: NamePool,
     base: RsideDynBase,
-    imported_cols: RsideDynImported,
     half_a: RsideColHalfA,
     half_b: RsideColHalfB
 ) -> ResolvedSyntaxSideTable {
-    let { imported_interfaces, imported_bindings, imported_machines } = move imported_cols;
     let {
         occurrence_symbols,
         occurrence_owners,
@@ -6396,9 +6311,6 @@ machine assemble_rside(
         data_lifetime_count: move data_lifetime_count,
         stored_view_owner: move stored_view_owner,
         multiplicity: move multiplicity,
-        imported_interfaces: move imported_interfaces,
-        imported_bindings: move imported_bindings,
-        imported_machines: move imported_machines,
         ..
     }
 }
@@ -6481,14 +6393,8 @@ public machine resolved_syntax_side_table_release(
         data_lifetime_count,
         stored_view_owner,
         multiplicity,
-        imported_interfaces,
-        imported_bindings,
-        imported_machines,
         ..
     } = move resolved;
-    |dynamic_buffer|::release::<|imported|::ResolvedImportedMachine>(move imported_machines);
-    |dynamic_buffer|::release::<|imported|::ImportedSymbolBinding>(move imported_bindings);
-    |dynamic_buffer|::release::<|imported|::ImportedInterfaceHeader>(move imported_interfaces);
     |dynamic_buffer|::release::<u8>(move multiplicity);
     |dynamic_buffer|::release::<u32>(move stored_view_owner);
     |dynamic_buffer|::release::<u32>(move data_lifetime_count);
@@ -10353,9 +10259,6 @@ machine reset_common_state(
         ..
     };
     resolved.occurrence_count = 0;
-    |dynamic_buffer|::clear::<|imported|::ImportedInterfaceHeader>(@mutable resolved.imported_interfaces);
-    |dynamic_buffer|::clear::<|imported|::ImportedSymbolBinding>(@mutable resolved.imported_bindings);
-    |dynamic_buffer|::clear::<|imported|::ResolvedImportedMachine>(@mutable resolved.imported_machines);
     clear_syntax(resolved);
     clear_expressions(resolved);
 }
@@ -10660,9 +10563,6 @@ public machine init_side_table(
     // SYMBOL_NONE is zero. Clear only the proved active prefix when known,
     // falling back to a full column clear when extent is unknown.
     resolved.occurrence_count = 0;
-    |dynamic_buffer|::clear::<|imported|::ImportedInterfaceHeader>(@mutable resolved.imported_interfaces);
-    |dynamic_buffer|::clear::<|imported|::ImportedSymbolBinding>(@mutable resolved.imported_bindings);
-    |dynamic_buffer|::clear::<|imported|::ResolvedImportedMachine>(@mutable resolved.imported_machines);
     resolved.constraint_syms = SymbolSpan { .. };
     match fresh_zeroed && resolved.syntax_extent in SyntaxExtent::Unknown && resolved.expression_extent in ExpressionExtent::Unknown {
         true -> {},
@@ -11848,218 +11748,4 @@ public machine default_entry_name(
     names: @NamePool
 ) -> u32 {
     lookup_name_id(names, "main")
-}
-
-public machine imported_decl_kind_to_symbol_kind(
-    kind: u8
-) -> u8
-    reaches none
-{
-    let outcome: u8 = match kind == |imported|::IMPORTED_DECL_KIND_DATA {
-        true -> KIND_DATA,
-        false ->
-            match kind == |imported|::IMPORTED_DECL_KIND_MACHINE {
-                true -> KIND_MACHINE,
-                false ->
-                    match kind == |imported|::IMPORTED_DECL_KIND_TRAIT {
-                        true -> KIND_TRAIT,
-                        false ->
-                            match kind == |imported|::IMPORTED_DECL_KIND_CONFORMANCE {
-                                true -> KIND_CONFORMANCE,
-                                false ->
-                                    match kind == |imported|::IMPORTED_DECL_KIND_DOMAIN {
-                                        true -> KIND_DOMAIN,
-                                        false ->
-                                            match kind == |imported|::IMPORTED_DECL_KIND_CONST {
-                                                true -> KIND_CONSTANT,
-                                                false ->
-                                                    match kind == |imported|::IMPORTED_DECL_KIND_PROPOSITION {
-                                                        true -> KIND_PROPOSITION,
-                                                        false -> KIND_ROOT
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
-    outcome
-}
-
-public machine imported_interfaces_slice<'owner>(
-    resolved: @'owner ResolvedSyntaxSideTable
-) -> @'owner [|imported|::ImportedInterfaceHeader]
-    reaches none
-    ensures result.length == resolved.imported_interfaces.length
-{
-    |dynamic_buffer|::as_slice::<|imported|::ImportedInterfaceHeader>(@resolved.imported_interfaces)
-}
-
-public machine imported_bindings_slice<'owner>(
-    resolved: @'owner ResolvedSyntaxSideTable
-) -> @'owner [|imported|::ImportedSymbolBinding]
-    reaches none
-    ensures result.length == resolved.imported_bindings.length
-{
-    |dynamic_buffer|::as_slice::<|imported|::ImportedSymbolBinding>(@resolved.imported_bindings)
-}
-
-public machine imported_machines_slice<'owner>(
-    resolved: @'owner ResolvedSyntaxSideTable
-) -> @'owner [|imported|::ResolvedImportedMachine]
-    reaches none
-    ensures result.length == resolved.imported_machines.length
-{
-    |dynamic_buffer|::as_slice::<|imported|::ResolvedImportedMachine>(@resolved.imported_machines)
-}
-
-// O(log K) binary search for an imported Section 6 public declaration binding
-// stored directly on `ResolvedSyntaxSideTable`.
-public machine lookup_imported_symbol(
-    resolved: @ResolvedSyntaxSideTable,
-    target_symbol: u32
-) -> |imported|::ImportedLookupResult
-    reaches none
-    ensures !result.found || result.index < resolved.imported_bindings.length
-{
-    |imported|::lookup_imported_symbol(imported_bindings_slice(resolved), target_symbol)
-}
-
-// O(log K) binary search for an imported 64-byte `ImportedMachineSummary`
-// stored directly on `ResolvedSyntaxSideTable`.
-public machine lookup_imported_machine_summary(
-    resolved: @ResolvedSyntaxSideTable,
-    target_symbol: u32
-) -> |imported|::ImportedLookupResult
-    reaches none
-    ensures !result.found || result.index < resolved.imported_machines.length
-{
-    |imported|::lookup_imported_machine_summary(imported_machines_slice(resolved), target_symbol)
-}
-
-public machine reserve_imported_interface_columns(
-    resolved: @mutable ResolvedSyntaxSideTable,
-    additional_interfaces: u64,
-    additional_bindings: u64,
-    additional_machines: u64
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let needed_interfaces: u64 = resolved.imported_interfaces.length +| additional_interfaces;
-    let needed_bindings: u64 = resolved.imported_bindings.length +| additional_bindings;
-    let needed_machines: u64 = resolved.imported_machines.length +| additional_machines;
-    let interfaces_ok: bool8 = match additional_interfaces == 0u64 {
-        true -> true,
-        false ->
-            match |dynamic_buffer|::ensure_capacity_in_place::<|imported|::ImportedInterfaceHeader>(@mutable resolved.imported_interfaces, needed_interfaces) {
-                true -> true,
-                false -> {
-                    record_capacity(resolved, CapacityTable::ImportedInterfaces, resolved.imported_interfaces.length, needed_interfaces, 0u64, 0u64, 0u32, 0u32);
-                    false
-                }
-            }
-    };
-    let bindings_ok: bool8 = match interfaces_ok {
-        false -> false,
-        true ->
-            match additional_bindings == 0u64 {
-                true -> true,
-                false ->
-                    match |dynamic_buffer|::ensure_capacity_in_place::<|imported|::ImportedSymbolBinding>(@mutable resolved.imported_bindings, needed_bindings) {
-                        true -> true,
-                        false -> {
-                            record_capacity(
-                                resolved,
-                                CapacityTable::ImportedBindings,
-                                resolved.imported_bindings.length,
-                                needed_bindings,
-                                0u64,
-                                0u64,
-                                0u32,
-                                0u32
-                            );
-                            false
-                        }
-                    }
-            }
-    };
-    let machines_ok: bool8 = match bindings_ok {
-        false -> false,
-        true ->
-            match additional_machines == 0u64 {
-                true -> true,
-                false ->
-                    match |dynamic_buffer|::ensure_capacity_in_place::<|imported|::ResolvedImportedMachine>(
-                            @mutable resolved.imported_machines,
-                            needed_machines
-                        ) {
-                        true -> true,
-                        false -> {
-                            record_capacity(
-                                resolved,
-                                CapacityTable::ImportedMachines,
-                                resolved.imported_machines.length,
-                                needed_machines,
-                                0u64,
-                                0u64,
-                                0u32,
-                                0u32
-                            );
-                            false
-                        }
-                    }
-            }
-    };
-    machines_ok
-}
-
-public machine push_imported_interface(
-    resolved: @mutable ResolvedSyntaxSideTable,
-    header: |imported|::ImportedInterfaceHeader
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let live: u64 = resolved.imported_interfaces.length;
-    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<|imported|::ImportedInterfaceHeader>(@mutable resolved.imported_interfaces, header) {
-        true -> true,
-        false -> {
-            record_capacity(resolved, CapacityTable::ImportedInterfaces, live, live +| 1u64, 0u64, 0u64, 0u32, 0u32);
-            false
-        }
-    };
-    outcome
-}
-
-public machine push_imported_binding(
-    resolved: @mutable ResolvedSyntaxSideTable,
-    binding: |imported|::ImportedSymbolBinding
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let live: u64 = resolved.imported_bindings.length;
-    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<|imported|::ImportedSymbolBinding>(@mutable resolved.imported_bindings, binding) {
-        true -> true,
-        false -> {
-            record_capacity(resolved, CapacityTable::ImportedBindings, live, live +| 1u64, 0u64, 0u64, 0u32, 0u32);
-            false
-        }
-    };
-    outcome
-}
-
-public machine push_imported_machine(
-    resolved: @mutable ResolvedSyntaxSideTable,
-    resolved_machine: |imported|::ResolvedImportedMachine
-) -> bool8
-    reaches |virtual_memory|::OsPageMemory
-{
-    let live: u64 = resolved.imported_machines.length;
-    let outcome: bool8 = match |dynamic_buffer|::push_in_place::<|imported|::ResolvedImportedMachine>(@mutable resolved.imported_machines, resolved_machine) {
-        true -> true,
-        false -> {
-            record_capacity(resolved, CapacityTable::ImportedMachines, live, live +| 1u64, 0u64, 0u64, 0u32, 0u32);
-            false
-        }
-    };
-    outcome
 }

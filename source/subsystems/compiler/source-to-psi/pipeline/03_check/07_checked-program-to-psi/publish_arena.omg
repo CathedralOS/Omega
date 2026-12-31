@@ -4354,7 +4354,6 @@ public data AuxArena [linear] {
     pub_aux: AuxPubGroup;
     requests: RequestsCell;
     reopen: |pages|::PageBuffer<|report|::ReopenWorkspace>;
-    reopen_large: |pages|::PageBuffer<|report|::ReopenLargeScratch>;
     state: AuxScalarState;
 }
 
@@ -4393,25 +4392,14 @@ public machine create_auxarena(
                                     AuxArenaOutcome::Failed
                                 },
                                 |pages|::ZeroedAllocation::Ready { storage as v_reopen } ->
-                                    match |pages|::allocate_empty_zeroed::<|report|::ReopenLargeScratch>() {
-                                        |pages|::ZeroedAllocation::Failed -> {
-                                            |pages|::release_plain::<|report|::ReopenWorkspace>(move v_reopen);
-                                            release_requests(move v_requests);
-                                            release_pub_aux(move v_pub_aux);
-                                            release_surf(move v_surf);
-                                            AuxArenaOutcome::Failed
-                                        },
-                                        |pages|::ZeroedAllocation::Ready { storage as v_reopen_large } ->
-                                            AuxArenaOutcome::Ok {
-                                                arena: AuxArena {
-                                                    surf: move v_surf,
-                                                    pub_aux: move v_pub_aux,
-                                                    requests: move v_requests,
-                                                    reopen: move v_reopen,
-                                                    reopen_large: move v_reopen_large,
-                                                    ..
-                                                }
-                                            }
+                                    AuxArenaOutcome::Ok {
+                                        arena: AuxArena {
+                                            surf: move v_surf,
+                                            pub_aux: move v_pub_aux,
+                                            requests: move v_requests,
+                                            reopen: move v_reopen,
+                                            ..
+                                        }
                                     }
                             }
                     }
@@ -4425,8 +4413,7 @@ public machine release_auxarena(
 )
     reaches |vmem|::OsPageMemory
 {
-    let { surf, pub_aux, requests, reopen, reopen_large, .. } = move arena;
-    |pages|::release_plain::<|report|::ReopenLargeScratch>(move reopen_large);
+    let { surf, pub_aux, requests, reopen, .. } = move arena;
     |pages|::release_plain::<|report|::ReopenWorkspace>(move reopen);
     release_requests(move requests);
     release_pub_aux(move pub_aux);
@@ -5489,7 +5476,7 @@ public machine ensure_reopen_buffers(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    ensure_page_single::<|report|::ReopenWorkspace>(@mutable aux.reopen) && ensure_page_single::<|report|::ReopenLargeScratch>(@mutable aux.reopen_large)
+    ensure_page_single::<|report|::ReopenWorkspace>(@mutable aux.reopen)
 }
 
 public machine ensure_wave_scratch(

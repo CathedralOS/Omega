@@ -1178,7 +1178,7 @@ public machine stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table()
 {
     let source_symbol_table: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
     let checked_program: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
-    let published_source_invocation: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation";
+    let provider_choice_inputs: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs";
     let matched: bool8 = |linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(6u64), |paths|::frontend_at(3u64)) && |linear_pipeline|::forbidden_frontend(
         |paths|::psi_stage_at(6u64),
         source_symbol_table
@@ -1187,7 +1187,7 @@ public machine stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table()
         source_symbol_table
     ) && !|linear_pipeline|::forbidden_frontend(|paths|::psi_stage_at(7u64), checked_program) && !|linear_pipeline|::forbidden_frontend(
         |paths|::psi_stage_at(7u64),
-        published_source_invocation
+        provider_choice_inputs
     );
     |x4_tests_helpers|::require_true(matched);
 }

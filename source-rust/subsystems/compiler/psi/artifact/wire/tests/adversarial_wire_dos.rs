@@ -1,6 +1,6 @@
 //! Adversarial Psi wire-decoder resource-exhaustion and malformed-input regression suite.
 //!
-//! Verifies that `PSITERM\0`, `PSICORE\0`, `PSISUM\0\0`, `PSIDBG\0\0`, `PSIOEXE\0`,
+//! Verifies that `PSITERM\0`, `PSICORE\0`, `PSIDBG\0\0`, `PSIOEXE\0`,
 //! and `PSIOP\0\0\0` decoders reject truncated headers, lying `u32::MAX`/`u64::MAX`
 //! length prefixes before allocating, out-of-range/self-referential table indices,
 //! invalid tags, deep prefix level chains, and trailing garbage in bounded time
@@ -8,9 +8,8 @@
 
 use std::time::Instant;
 use terminal_wire::{
-    INTERFACE_SUMMARY_FORMAT_MARKER, INTERFACE_SUMMARY_MAGIC, decode_debug_map,
-    decode_interface_summary, decode_mathematical_proof_evidence, decode_module,
-    decode_operation_evidence, decode_psi_optimization_execution_record,
+    decode_debug_map, decode_mathematical_proof_evidence, decode_module, decode_operation_evidence,
+    decode_psi_optimization_execution_record,
 };
 
 fn assert_wire_rejected<T, E>(label: &str, result: Result<T, E>) {
@@ -26,7 +25,6 @@ fn truncated_headers_and_invalid_magic_are_rejected_across_all_wire_decoders() {
     let magics: &[&[u8]] = &[
         b"PSITERM\0",
         b"PSICORE\0",
-        INTERFACE_SUMMARY_MAGIC,
         b"PSIDBG\0\0",
         b"PSIOEXE\0",
         b"PSIOP\0\0\0",
@@ -42,7 +40,6 @@ fn truncated_headers_and_invalid_magic_are_rejected_across_all_wire_decoders() {
                 "decode_core_trunc",
                 decode_mathematical_proof_evidence(slice),
             );
-            assert_wire_rejected("decode_summary_trunc", decode_interface_summary(slice));
             assert_wire_rejected("decode_debug_trunc", decode_debug_map(&empty_module, slice));
             assert_wire_rejected(
                 "decode_opt_trunc",
@@ -73,22 +70,6 @@ fn lying_u32_max_counts_are_rejected_before_allocation() {
         bytes.extend_from_slice(&sig_count.to_le_bytes());
         bytes.extend_from_slice(&ctx_count.to_le_bytes());
         assert_wire_rejected(label, decode_mathematical_proof_evidence(&bytes));
-    }
-
-    // PSISUM\0\0 with identity_count = 0 or u32::MAX
-    for (label, identity_count) in [
-        ("psisum_zero_identities", 0u32),
-        ("psisum_u32_max_identities", u32::MAX),
-        ("psisum_half_max_identities", 0x7fff_ffff),
-    ] {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(INTERFACE_SUMMARY_MAGIC);
-        bytes.extend_from_slice(&INTERFACE_SUMMARY_FORMAT_MARKER.to_le_bytes());
-        bytes.extend_from_slice(&1u16.to_le_bytes()); // vocabulary marker
-        bytes.extend_from_slice(&[0x11u8; 32]); // semantic fingerprint
-        bytes.extend_from_slice(&[0x22u8; 32]); // abi digest
-        bytes.extend_from_slice(&identity_count.to_le_bytes());
-        assert_wire_rejected(label, decode_interface_summary(&bytes));
     }
 
     // PSIDBG\0\0 with u32::MAX file_count or site_count

@@ -2348,7 +2348,6 @@ machine resolve_refusal_label(
         |symbols|::REFUSAL_INVALID_ROOT_BINDING -> "omega: source name resolution failed (REFUSAL_INVALID_ROOT_BINDING)",
         |symbols|::REFUSAL_INVALID_COMPUTED_MEASURE -> "omega: source name resolution failed (REFUSAL_INVALID_COMPUTED_MEASURE)",
         |symbols|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION -> "omega: source name resolution failed (REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION)",
-        |symbols|::REFUSAL_INVALID_IMPORTED_INTERFACE -> "omega: source name resolution failed (REFUSAL_INVALID_IMPORTED_INTERFACE)",
         |symbols|::REFUSAL_PRIVATE_INTERFACE -> "omega: source name resolution failed (REFUSAL_PRIVATE_INTERFACE)",
         _ -> "omega: source name resolution failed"
     }

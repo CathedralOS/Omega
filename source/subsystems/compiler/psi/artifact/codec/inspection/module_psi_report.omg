@@ -1339,28 +1339,6 @@ machine reopen_publication_body(
     outcome
 }
 
-// Compatibility token retained for callers whose arena holds a
-// `ReopenLargeScratch` handle; reopen storage now scales via `DynamicBuffer`.
-public data ReopenLargeScratch [copy] {
-    reserved: u8;
-}
-
-public machine reopen_publication_in_with_large(
-    bytes: @[u8],
-    expected: @|closed|::TerminalPsiIdentity,
-    entry: u64,
-    machines: u64,
-    services: u64,
-    requirements: u64,
-    candidates: u64,
-    selections: u64,
-    scratch: @mutable ReopenWorkspace,
-    large: @mutable ReopenLargeScratch
-) -> ReopenedPublication {
-    large.reserved = 0u8;
-    reopen_publication_in(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
-}
-
 public machine reopen_publication_in(
     bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,

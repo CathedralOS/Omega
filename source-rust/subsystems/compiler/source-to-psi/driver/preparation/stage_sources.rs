@@ -136,7 +136,6 @@ impl ParsedStageSources {
                     sources: Some(self.files),
                     top_level_bindings: self.imports,
                 },
-                imported_interfaces: Vec::new(),
                 specialization_requests: Vec::new(),
                 compile_time_requests: Vec::new(),
                 entry_specialization: None,

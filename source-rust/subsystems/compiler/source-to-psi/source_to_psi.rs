@@ -18,7 +18,6 @@
 mod driver;
 mod inspection;
 
-pub use checked_program_to_psi::Section6InterfaceBundle;
 pub use driver::compile_build::{
     BuildEntry, BuildSourceCheck, BuildStageSource, PendingBuildImport, ProductDeclarationFrontier,
     ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,

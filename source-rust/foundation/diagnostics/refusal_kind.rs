@@ -322,8 +322,6 @@ pub enum ResolutionRefusalKind {
     InvalidNestedMachine,
     /// A bare bodyless or sealed compiler-catalog machine declaration failed catalog matching.
     InvalidCompilerMachineDeclaration,
-    /// An imported upstream Section 6 interface summary failed fail-closed Stage 02 validation.
-    InvalidImportedInterface,
     /// An outcome-specific `ensures` clause did not name a valid result sum or case on a top-level machine.
     InvalidOutcomeEnsures,
     /// A fixed array extent was not a nonnegative host-sized integer.
@@ -412,7 +410,6 @@ impl ResolutionRefusalKind {
             Self::InvalidCompilerMachineDeclaration => {
                 "resolution:invalid_compiler_machine_declaration"
             }
-            Self::InvalidImportedInterface => "resolution:invalid_imported_interface",
             Self::InvalidOutcomeEnsures => "resolution:invalid_outcome_ensures",
             Self::InvalidArrayExtent => "resolution:invalid_array_extent",
             Self::InvalidSatisfactionTarget => "resolution:invalid_satisfaction_target",

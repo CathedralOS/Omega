@@ -1890,28 +1890,13 @@ public machine prepare_call_expression(
                                                 prepared
                                             ),
                                         false ->
-                                            match |ps_root|::is_verified_imported_section6_machine(resolved, typed, callee_symbol) {
-                                                true ->
-                                                    bind_imported_section6_call(
-                                                        resolved,
-                                                        typed,
-                                                        expr_slot,
-                                                        call_value.arity,
-                                                        callee_symbol,
-                                                        body_symbol_type,
-                                                        span_start,
-                                                        span_end,
-                                                        prepared
-                                                    ),
-                                                false ->
-                                                    |prepared_syntax_side_table|::record_refusal(
-                                                        prepared,
-                                                        |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
-                                                        span_start,
-                                                        span_end,
-                                                        callee_symbol
-                                                    )
-                                            }
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                                span_start,
+                                                span_end,
+                                                callee_symbol
+                                            )
                                     };
                                 }
                             };
@@ -1936,10 +1921,7 @@ public machine prepare_call_expression(
                         true -> target_symbol,
                         false -> callee_symbol
                     };
-                    match |ps_root|::is_verified_imported_section6_machine(resolved, typed, body_symbol) {
-                        true -> {},
-                        false -> |prepare_syntax_worklist_and_constants|::request_body(resolved, body_symbol, prepared)
-                    };
+                    |prepare_syntax_worklist_and_constants|::request_body(resolved, body_symbol, prepared);
 
                     let receiver: u64 = call_value.receiver.arena_index as u64;
                     let written_receiver: u32 = match receiver > 0 && receiver <= resolved.expr_syms.length {
@@ -2226,18 +2208,6 @@ public machine prepare_call_expression(
                                                 span_end,
                                                 prepared
                                             ),
-                                        |ps_root|::is_verified_imported_section6_machine(resolved, typed, body_symbol) ->
-                                            bind_imported_section6_call(
-                                                resolved,
-                                                typed,
-                                                expr_slot,
-                                                call_value.arity,
-                                                body_symbol,
-                                                body_symbol_type,
-                                                span_start,
-                                                span_end,
-                                                prepared
-                                            ),
                                         callable_function_type != |typed_syntax_side_table|::TYPE_NONE ->
                                             |prepare_syntax_const_and_calls|::prepare_value_call(
                                                 resolved,
@@ -2312,51 +2282,6 @@ machine bind_build_prelude_call(
                     mutable row_w_941: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, expr_slot);
                     row_w_941.target = |prepared_syntax_side_table|::CallTarget::Machine { spec: prelude_spec };
                     |prepared_syntax_side_table|::calls_set(prepared, expr_slot, row_w_941);
-                    prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
-                },
-                false ->
-                    |prepared_syntax_side_table|::record_refusal(
-                        prepared,
-                        |prepared_syntax_side_table|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
-                        span_start,
-                        span_end,
-                        callee_sym
-                    )
-            };
-        }
-    };
-}
-
-machine bind_imported_section6_call(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    expr_slot: u64,
-    arity: u32,
-    callee_sym: u32,
-    body_sym_ty: u32,
-    span_start: u64,
-    span_end: u64,
-    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-)
-    requires expr_slot < |typed_syntax_side_table|::PAGE_ROW_LIMIT
-{
-    let expected_arity: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, body_sym_ty);
-    match arity != expected_arity {
-        true ->
-            |prepared_syntax_side_table|::record_refusal(
-                prepared,
-                |prepared_syntax_side_table|::PREP_REFUSAL_CALL_ARITY_MISMATCH,
-                span_start,
-                span_end,
-                callee_sym
-            ),
-        false -> {
-            let imported_spec: u32 = |ps_root|::ensure_imported_section6_machine_spec(resolved, typed, callee_sym, prepared);
-            match imported_spec != |prepared_syntax_side_table|::SPEC_NONE {
-                true -> {
-                    mutable call_row: |prepared_syntax_side_table|::PreparedCall = |prepared_syntax_side_table|::calls_get(prepared, expr_slot);
-                    call_row.target = |prepared_syntax_side_table|::CallTarget::Machine { spec: imported_spec };
-                    |prepared_syntax_side_table|::calls_set(prepared, expr_slot, call_row);
                     prepared.metrics.call_sites_bound_count = |prepare_syntax_templates_and_layouts|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 },
                 false ->

@@ -9,8 +9,8 @@
 
 use {omega_arena}/csr_table.omg;
 use {omega_arena}/epoch_marks.omg;
+use {wire}/codec_bytes.omg;
 use {wire}/hashes/digest_encoder.omg;
-use interface_summary.omg as sec6;
 use delta_admission.omg as delta;
 
 public trait DeltaAdmissionTests {
@@ -30,6 +30,23 @@ machine require_true(
             crash Trap;
         }
     }
+}
+
+machine test_machine_abi_hash(
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    machine_header_bytes: @[u8]
+) -> u64 {
+    |digest_encoder|::dde_init(digest_enc, "delta-admission-test-abi.v1\0");
+    |digest_encoder|::dde_bytes(digest_enc, machine_header_bytes);
+    let full: [u8; 32] = |digest_encoder|::dde_finish(digest_enc);
+    |codec_bytes|::u64_from_le_bytes(full[0u64], full[1u64], full[2u64], full[3u64], full[4u64], full[5u64], full[6u64], full[7u64])
+}
+
+machine test_machine_content_digest(
+    digest_enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    machine_bytes: @[u8]
+) -> [u8; 32] {
+    |digest_encoder|::dde_content(digest_enc, "delta-admission-test-content.v1\0", machine_bytes)
 }
 
 // Graph: 0 (A) calls 1 (B); 3 (D) calls 0 (A); 2 (C) is unrelated.
@@ -66,16 +83,16 @@ public machine test_delta_admission_body_vs_abi_and_fail_closed()
     let body_d: [u8; 4] = [13u8, 0u8, 0u8, 1u8];
 
     let base_abi: [u64; 4] = [
-        |sec6|::compute_machine_row_abi_hash(@mutable enc, @header_a[..], 0u64, 0u64, 0u32, 1u32),
-        |sec6|::compute_machine_row_abi_hash(@mutable enc, @header_b[..], 0u64, 0u64, 0u32, 1u32),
-        |sec6|::compute_machine_row_abi_hash(@mutable enc, @header_c[..], 0u64, 0u64, 0u32, 1u32),
-        |sec6|::compute_machine_row_abi_hash(@mutable enc, @header_d[..], 0u64, 0u64, 0u32, 1u32)
+        test_machine_abi_hash(@mutable enc, @header_a[..]),
+        test_machine_abi_hash(@mutable enc, @header_b[..]),
+        test_machine_abi_hash(@mutable enc, @header_c[..]),
+        test_machine_abi_hash(@mutable enc, @header_d[..])
     ];
     let base_content: [[u8; 32]; 4] = [
-        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_a[..]),
-        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_b[..]),
-        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_c[..]),
-        |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_d[..])
+        test_machine_content_digest(@mutable enc, @body_a[..]),
+        test_machine_content_digest(@mutable enc, @body_b[..]),
+        test_machine_content_digest(@mutable enc, @body_c[..]),
+        test_machine_content_digest(@mutable enc, @body_d[..])
     ];
 
     mutable dirty_marks: [u32; 4] = zero_value::<[u32; 4]>();
@@ -84,7 +101,7 @@ public machine test_delta_admission_body_vs_abi_and_fail_closed()
 
     // Case 1: Body-only edit to B (1). Only B's content digest changes; 0 callers invalidated.
     mutable body_edit_content: [[u8; 32]; 4] = base_content;
-    body_edit_content[1u64] = |sec6|::compute_machine_row_content_sha256(@mutable enc, @body_b_edit[..]);
+    body_edit_content[1u64] = test_machine_content_digest(@mutable enc, @body_b_edit[..]);
     let delta_admit_result: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
         4u32,
         true,
@@ -108,7 +125,7 @@ public machine test_delta_admission_body_vs_abi_and_fail_closed()
 
     // Case 2: Signature/contract edit to B (1). Only B and direct caller A (0) are invalidated; C (2) and D (3) remain reusable.
     mutable sig_edit_abi: [u64; 4] = base_abi;
-    sig_edit_abi[1u64] = |sec6|::compute_machine_row_abi_hash(@mutable enc, @header_b_changed[..], 0u64, 0u64, 0u32, 1u32);
+    sig_edit_abi[1u64] = test_machine_abi_hash(@mutable enc, @header_b_changed[..]);
     let delta_admit_result_2: |delta|::DeltaAdmitResult = |delta|::delta_admit_compute(
         4u32,
         true,

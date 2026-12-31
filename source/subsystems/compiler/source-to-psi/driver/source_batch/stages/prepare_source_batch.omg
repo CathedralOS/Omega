@@ -55,7 +55,6 @@ public machine prepare_file_headers(
     requires roots.count <= roots.items.length
 {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    |stage04_prepare|::seed_imported_interface_specs(resolved, typed, prepared);
     |prepared_syntax_side_table|::begin_page(prepared, roots.tables.expressions.count);
     let empty_symbols: [u32; 0] = [];
     let summary: |typing|::RootSummary = |typing|::scan_root_summary(roots, roots.count);
@@ -1141,7 +1140,6 @@ public machine prepare_typed_file(
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    |stage04_prepare|::seed_imported_interface_specs(resolved, typed, prepared);
     |prepared_syntax_side_table|::begin_page(prepared, roots.tables.expressions.count);
     match roots.count <= roots.items.length {
         false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -1627,7 +1625,6 @@ public machine prepare_forwarding_call(
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-            |stage04_prepare|::seed_imported_interface_specs(resolved, typed, prepared);
             // The caller's typed rows can extend past any of these pages.
             |typing|::clear_typed_page(typed);
             let empty: [|adapter_requests|::Request; 0] = [];
@@ -1784,7 +1781,6 @@ public machine prepare_with_scratch(
     restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    |stage04_prepare|::seed_imported_interface_specs(resolved, typed, prepared);
     let outcome: ModuleResult = match {
         !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) -> ModuleResult::TypingFailed,
         !|prepared_syntax_side_table|::is_ok(prepared) -> ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal },

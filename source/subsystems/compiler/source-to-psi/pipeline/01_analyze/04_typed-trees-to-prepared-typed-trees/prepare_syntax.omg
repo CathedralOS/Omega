@@ -31,7 +31,6 @@ use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {symbol_table}/imported_interfaces.omg as imported;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
@@ -179,125 +178,6 @@ public machine is_synthetic_build_prelude_machine(
         }
     };
     outcome
-}
-
-public machine is_verified_imported_section6_machine(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    symbol: u32
-) -> bool8 {
-    let slot: u64 = (symbol -| 1u32) as u64;
-    let basic_ok: bool8 = resolved.imported_bindings.length > 0u64 && resolved.imported_machines.length > 0u64 && symbol != |resolved_syntax_side_table|::SYMBOL_NONE
-        && slot < (resolved.symbol_count as u64) && slot < |resolved_syntax_side_table|::SYMBOL_HANDLE_LIMIT && slot < typed.sym_types.length
-        && |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_MACHINE && |typed_syntax_side_table|::type_kind(
-        @typed.pool,
-        |typed_syntax_side_table|::sym_types_get(typed, slot)
-    ) == |typed_syntax_side_table|::TY_KIND_MACHINE;
-    let outcome: bool8 = match basic_ok {
-        false -> false,
-        true -> {
-            let binding_hit: |imported|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_symbol(resolved, symbol);
-            let machine_hit: |imported|::ImportedLookupResult = |resolved_syntax_side_table|::lookup_imported_machine_summary(resolved, symbol);
-            let interfaces: @[|imported|::ImportedInterfaceHeader] = |resolved_syntax_side_table|::imported_interfaces_slice(resolved);
-            let bindings: @[|imported|::ImportedSymbolBinding] = |resolved_syntax_side_table|::imported_bindings_slice(resolved);
-            let machines: @[|imported|::ResolvedImportedMachine] = |resolved_syntax_side_table|::imported_machines_slice(resolved);
-            match binding_hit.found && machine_hit.found && binding_hit.index < bindings.length && machine_hit.index < machines.length {
-                false -> false,
-                true -> {
-                    let binding: |imported|::ImportedSymbolBinding = bindings[binding_hit.index];
-                    let machine_entry: |imported|::ResolvedImportedMachine = machines[machine_hit.index];
-                    let iface_slot: u64 = binding.interface_index as u64;
-                    match iface_slot < interfaces.length {
-                        false -> false,
-                        true -> {
-                            let header: |imported|::ImportedInterfaceHeader = interfaces[iface_slot];
-                            let header_ok: bool8 = !|imported|::bytes32_is_zero(header.program_fingerprint) && !|imported|::bytes32_is_zero(header.abi_hash)
-                                && !|imported|::bytes32_is_zero(header.content_sha256);
-                            let summary: |imported|::ImportedMachineSummary = machine_entry.summary;
-                            header_ok && binding.symbol == symbol && machine_entry.symbol == symbol && binding.kind == |imported|::IMPORTED_DECL_KIND_MACHINE
-                                && machine_entry.interface_index == binding.interface_index && binding.decl_id != 0u64 && summary.decl_id == binding.decl_id
-                                && binding.abi_hash != 0u64 && summary.abi_hash == binding.abi_hash && !|imported|::bytes32_is_zero(summary.content_sha256)
-                                && summary.ret_lo <= summary.ret_hi && (summary.flags & 4294967232u32) == 0u32 && (summary.crashes_mask & 4294967292u32) == 0u32
-                        }
-                    }
-                }
-            }
-        }
-    };
-    outcome
-}
-
-public machine ensure_imported_section6_machine_spec(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    symbol: u32,
-    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-) -> u32 {
-    let outcome: u32 = match is_verified_imported_section6_machine(resolved, typed, symbol) {
-        false -> |prepared_syntax_side_table|::SPEC_NONE,
-        true -> {
-            let existing: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, symbol);
-            match existing != |prepared_syntax_side_table|::SPEC_NONE {
-                true -> {
-                    mark_imported_body_prepared(resolved, symbol, prepared);
-                    existing
-                },
-                false -> {
-                    let slot: u64 = (symbol -| 1u32) as u64;
-                    let function_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, slot);
-                    let arity: u32 = |typed_syntax_side_table|::type_data_b(@typed.pool, function_type);
-                    |prepared_syntax_side_table|::set_sym_flag_bits(
-                        prepared,
-                        symbol,
-                        |prepared_syntax_side_table|::SYM_FLAG_PARAM_COUNT_KNOWN | |prepared_syntax_side_table|::SYM_FLAG_BODYLESS
-                    );
-                    |prepared_syntax_side_table|::set_sym_param_count(prepared, symbol, arity);
-                    let spec: u32 = |prepared_syntax_side_table|::register_monomorphic_spec(
-                        prepared,
-                        symbol,
-                        |resolved_syntax_side_table|::NO_ROOT_DECLARATION,
-                        false
-                    );
-                    let empty: [u32; 0] = [];
-                    |prepared_syntax_side_table|::set_spec_hash(prepared, spec, compute_specialization_key_hash(symbol, @empty[..]));
-                    mark_imported_body_prepared(resolved, symbol, prepared);
-                    spec
-                }
-            }
-        }
-    };
-    outcome
-
-    machine mark_imported_body_prepared(
-        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-        symbol: u32,
-        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-    ) {
-        let body: u64 = symbol as u64;
-        match |prepared_syntax_side_table|::needs_call(resolved, symbol) && body > 0u64 && body <= prepared.bodies.length {
-            false -> {},
-            true -> {
-                let current: |prepared_syntax_side_table|::BodyDemand = |prepared_syntax_side_table|::bodies_get(prepared, body - 1u64);
-                match current {
-                    |prepared_syntax_side_table|::BodyDemand::Pending -> {
-                        |prepared_syntax_side_table|::bodies_set(prepared, body - 1u64, |prepared_syntax_side_table|::BodyDemand::Prepared);
-                        prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_BODIES;
-                        match prepared.pending_bodies > 0u64 {
-                            true -> {
-                                prepared.pending_bodies = prepared.pending_bodies - 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    |prepared_syntax_side_table|::BodyDemand::Unselected -> {
-                        |prepared_syntax_side_table|::bodies_set(prepared, body - 1u64, |prepared_syntax_side_table|::BodyDemand::Prepared);
-                        prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_BODIES;
-                    },
-                    |prepared_syntax_side_table|::BodyDemand::Prepared -> {}
-                };
-            }
-        };
-    }
 }
 
 public machine ensure_build_prelude_spec(
@@ -1106,14 +986,6 @@ public machine seed_build_prelude_specs(
     prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     |prepare_syntax_templates_and_layouts|::seed_build_prelude_specs(resolved, typed, prepared)
-}
-
-public machine seed_imported_interface_specs(
-    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
-    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
-    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
-) {
-    |prepare_syntax_templates_and_layouts|::seed_imported_interface_specs(resolved, typed, prepared)
 }
 
 public machine compute_specialization_key_hash(

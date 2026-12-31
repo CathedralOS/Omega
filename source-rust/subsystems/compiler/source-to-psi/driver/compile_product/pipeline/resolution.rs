@@ -43,7 +43,6 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
     resolution: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
     source: &crate::StageSource<'_>,
     test_bindings: &[crate::registered_tests::TestBinding],
-    imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
     allow_deferred_stdlib: bool,
     timings: &mut crate::CompileTimings,
     stats: &mut crate::driver::frontend_stats::FrontendStageStats,
@@ -68,7 +67,6 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
         .stage02_resolve_with_deferred_stdlib(
             resolution,
             syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
-                imported_interfaces,
                 deferred_test_groups: Some(&groups),
                 deferred_stdlib_sources: stdlib_mask.as_deref(),
             },
@@ -169,7 +167,6 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
                         top_level_bindings: source.parsed.imports.clone(),
                     },
                     syntax_trees_to_symbol_resolved_trees::ResolutionOptions {
-                        imported_interfaces,
                         deferred_test_groups: Some(&groups),
                         deferred_stdlib_sources: stdlib_mask.as_deref(),
                     },

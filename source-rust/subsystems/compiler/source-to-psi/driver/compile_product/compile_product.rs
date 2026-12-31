@@ -1,6 +1,5 @@
 // Orchestrates end-to-end Product compilation over frozen `SyntaxTrees` and
 // Stage 02–04 additive side-tables (`compile_product_via_side_tables`,
-// `compile_product_via_side_tables_with_imported_interfaces`,
 // `compile_test_cohort`, and `compile_product_for_review`).
 // `prepare_product_from_side_tables` admits Build policy, provider selections,
 // dependency defaults, native supplies, root/callback bindings, and layout
@@ -460,7 +459,6 @@ pub fn compile_product_via_side_tables(
         None,
         &[],
         None,
-        &[],
         DependencyAdmission::BesidePublication {
             retain_reaches: true,
         },
@@ -494,9 +492,6 @@ pub fn compile_product_via_side_tables_with_proof_session(
     )
 }
 
-/// Compile a settled [`crate::StageSource`] with pre-verified upstream Section 6 `.psi`
-/// [`symbol_resolved_trees::side_table::ImportedInterfaceSummary`] records indexed directly
-/// into Stage 02 in O(interface size) without lexing, parsing, or checking upstream bodies.
 /// Owned variant that releases `source.parsed.syntax` directly into Stage 02
 /// on single-target compilations so parsed syntax trees do not remain resident
 /// across Stages 05–07.
@@ -518,7 +513,6 @@ pub(crate) fn compile_product_via_side_tables_with_proof_session_mut(
         None,
         &[],
         None,
-        &[],
         DependencyAdmission::BesidePublication {
             retain_reaches: true,
         },
@@ -528,27 +522,6 @@ pub(crate) fn compile_product_via_side_tables_with_proof_session_mut(
         parsed.syntax = syntax;
     }
     result
-}
-
-pub fn compile_product_via_side_tables_with_imported_interfaces(
-    source: &crate::StageSource<'_>,
-    imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    timings: &mut crate::CompileTimings,
-) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
-    compile_product_for_extent_target(
-        source,
-        None,
-        ProductEntry::BuildBindings,
-        declaration_usage,
-        timings,
-        None,
-        &[],
-        None,
-        imported_interfaces,
-        DependencyAdmission::OnRequest,
-        true,
-    )
 }
 
 pub(crate) fn compile_product_via_side_tables_with_entry_mut(
@@ -572,7 +545,6 @@ pub(crate) fn compile_product_via_side_tables_with_entry_mut(
         None,
         &[],
         None,
-        &[],
         DependencyAdmission::BesidePublication {
             retain_reaches: false,
         },
@@ -686,7 +658,6 @@ fn compile_product(
         review_declarations,
         test_bindings,
         None,
-        &[],
         admission,
         compact_remainder,
     )

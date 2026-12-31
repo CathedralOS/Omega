@@ -3,7 +3,6 @@
 // Directory map:
 // - `resolved_syntax_side_table.omg` — frozen syntax-tree side-table for resolved symbols and declarations
 // - `source_selection.omg`           — source root and package selection records
-// - `imported_interfaces.omg`        — imported package interface records
 // - `boundary_primitives.omg`        — bundled core boundary primitive bindings
 // - `storage.omg`                    — symbol storage arena and table carriers
 // - `tests/`                         — package test groups
