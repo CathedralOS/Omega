@@ -301,3 +301,6 @@ mod tests;
 
 mod authorization;
 pub use authorization::{AccessAuthorization, AuthorizedFieldAccess};
+
+mod device_access;
+pub use device_access::{CpuStorageAccessKind, DeviceAccessLedger, ExternalLoanTransferError};

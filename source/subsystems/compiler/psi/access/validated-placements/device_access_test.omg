@@ -1,0 +1,236 @@
+// Positive and negative twin tests for DMA external loans, confinement
+// receipts, CPU exclusion, and scoped ordering events.
+
+use device_access.omg as da;
+
+public trait DeviceAccessTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_grant(
+    direction: u8
+) -> |da|::ExternalLoanGrant {
+    |da|::ExternalLoanGrant {
+        loan: 10u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: direction,
+        space: 40u64,
+        provenance: 50u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        required_rights_mask: 3u64,
+        required_completion: 80u64,
+        atomic_protocol_admitted: false
+    }
+}
+
+machine sample_confinement(
+    direction: u8
+) -> |da|::ConfinementReceipt {
+    |da|::ConfinementReceipt {
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: direction,
+        space: 40u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        attenuated_rights_mask: 3u64
+    }
+}
+
+machine sample_event(
+    role: u8
+) -> |da|::OrderingEvent {
+    |da|::OrderingEvent {
+        event: 1u64,
+        role: role,
+        loan: 10u64,
+        device: 30u64,
+        runtime_scope: 100u64,
+        mapping: 200u64,
+        space: 40u64,
+        offset: 4096u64,
+        length: 512u64
+    }
+}
+
+// Positive twin: full DMA lifecycle from transfer -> publication -> notification
+// -> completion -> acquisition -> restored Stable CPU custody.
+public machine test_full_dma_transfer_lifecycle_passes()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let grant: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_WRITES);
+    let confinement: |da|::ConfinementReceipt = sample_confinement(|da|::DIR_DEVICE_WRITES);
+    assert_true(|da|::validate_external_loan_transfer(grant, confinement) == |da|::DA_OK);
+
+    let pub_event: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    let notify_event: |da|::OrderingEvent = sample_event(|da|::ROLE_NOTIFICATION);
+    let disjoint_writes: [|da|::InterveningWrite; 1] = [|da|::InterveningWrite { space: 40u64, mapping: 200u64, offset: 8192u64, length: 64u64 }];
+    assert_true(|da|::validate_publication_before_notification(pub_event, notify_event, @disjoint_writes[..], 1u64) == |da|::DA_OK);
+
+    let comp_event: |da|::OrderingEvent = sample_event(|da|::ROLE_COMPLETION);
+    let acq_event: |da|::OrderingEvent = sample_event(|da|::ROLE_ACQUISITION);
+    assert_true(|da|::validate_acquisition_consumes_completion(comp_event, acq_event, true) == |da|::DA_OK);
+
+    let completion: |da|::ExternalLoanCompletion = |da|::ExternalLoanCompletion {
+        loan: 10u64,
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        provenance: 50u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        completion_fact: 80u64,
+        device_succeeded: false,
+        borrower_released: true,
+        ordering_obligations_proved: true
+    };
+    let restored: |da|::RestoredCpuCustody = |da|::complete_external_loan(grant, confinement, completion);
+    assert_true(restored.status == |da|::DA_OK);
+    assert_true(restored.loan == 10u64);
+    assert_true(!restored.device_succeeded);
+}
+
+// Negative twin 1: overbroad or mismatched ConfinementReceipt rejects transfer.
+public machine test_overbroad_or_mismatched_confinement_rejects()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let grant: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_WRITES);
+    let overbroad: |da|::ConfinementReceipt = |da|::ConfinementReceipt {
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 8192u64,
+        attenuated_rights_mask: 3u64
+    };
+    assert_true(|da|::validate_external_loan_transfer(grant, overbroad) == |da|::DA_ERR_RANGE_UNCONFINED);
+
+    let stale_era: |da|::ConfinementReceipt = |da|::ConfinementReceipt {
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        mapping_era: 61u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        attenuated_rights_mask: 3u64
+    };
+    assert_true(|da|::validate_external_loan_transfer(grant, stale_era) == |da|::DA_ERR_STALE_CONFINEMENT);
+
+    let wrong_rights: |da|::ConfinementReceipt = |da|::ConfinementReceipt {
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        offset: 4096u64,
+        length: 4096u64,
+        attenuated_rights_mask: 1u64
+    };
+    assert_true(|da|::validate_external_loan_transfer(grant, wrong_rights) == |da|::DA_ERR_RIGHTS_INSUFFICIENT);
+}
+
+// Negative twin 2: active DMA loan excludes conflicting CPU reads/writes.
+public machine test_active_dma_loan_excludes_conflicting_cpu_access()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let exclusive_loan: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_WRITES);
+    assert_true(|da|::validate_cpu_access_against_active_loan(exclusive_loan, 40u64, 60u64, 70u64, 4096u64, 64u64, false, false) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|da|::validate_cpu_access_against_active_loan(exclusive_loan, 40u64, 60u64, 70u64, 4096u64, 64u64, true, false) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+    assert_true(|da|::validate_cpu_access_against_active_loan(exclusive_loan, 40u64, 60u64, 70u64, 8192u64, 64u64, true, false) == |da|::DA_OK);
+
+    let shared_loan: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_READS);
+    assert_true(|da|::validate_cpu_access_against_active_loan(shared_loan, 40u64, 60u64, 70u64, 4096u64, 64u64, false, false) == |da|::DA_OK);
+    assert_true(|da|::validate_cpu_access_against_active_loan(shared_loan, 40u64, 60u64, 70u64, 4096u64, 64u64, true, false) == |da|::DA_ERR_CPU_ACCESS_EXCLUDED);
+}
+
+// Negative twin 3: device success without proven borrower release rejects.
+public machine test_completion_without_borrower_release_rejects()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let grant: |da|::ExternalLoanGrant = sample_grant(|da|::DIR_DEVICE_WRITES);
+    let confinement: |da|::ConfinementReceipt = sample_confinement(|da|::DIR_DEVICE_WRITES);
+    let unreleased: |da|::ExternalLoanCompletion = |da|::ExternalLoanCompletion {
+        loan: 10u64,
+        receipt: 90u64,
+        borrower: 20u64,
+        device: 30u64,
+        direction: |da|::DIR_DEVICE_WRITES,
+        space: 40u64,
+        provenance: 50u64,
+        mapping_era: 60u64,
+        lineage: 70u64,
+        completion_fact: 80u64,
+        device_succeeded: true,
+        borrower_released: false,
+        ordering_obligations_proved: true
+    };
+    let result: |da|::RestoredCpuCustody = |da|::complete_external_loan(grant, confinement, unreleased);
+    assert_true(result.status == |da|::DA_ERR_BORROWER_NOT_RELEASED);
+
+    let comp_event: |da|::OrderingEvent = sample_event(|da|::ROLE_COMPLETION);
+    let acq_event: |da|::OrderingEvent = sample_event(|da|::ROLE_ACQUISITION);
+    assert_true(|da|::validate_acquisition_consumes_completion(comp_event, acq_event, false) == |da|::DA_ERR_BORROWER_NOT_RELEASED);
+}
+
+// Negative twin 4: intersecting write between Publication and Notification rejects.
+public machine test_intersecting_write_invalidates_publication()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let pub_event: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    let notify_event: |da|::OrderingEvent = sample_event(|da|::ROLE_NOTIFICATION);
+    let overlapping: [|da|::InterveningWrite; 1] = [|da|::InterveningWrite { space: 40u64, mapping: 200u64, offset: 4200u64, length: 16u64 }];
+    assert_true(|da|::validate_publication_before_notification(pub_event, notify_event, @overlapping[..], 1u64) == |da|::DA_ERR_PUBLICATION_INVALIDATED);
+}
+
+// Negative twin 5: equal payload with wrong OrderingRole fails digest and role check.
+public machine test_equal_payload_wrong_ordering_role_fails_digest_and_role_check()
+    satisfies DeviceAccessTests::run
+    crashes? Trap
+{
+    let pub_event: |da|::OrderingEvent = sample_event(|da|::ROLE_PUBLICATION);
+    let notify_event: |da|::OrderingEvent = sample_event(|da|::ROLE_NOTIFICATION);
+    let pub_digest: |da|::OrderingEventDigest = |da|::ordering_event_canonical_digest(pub_event);
+    let notify_digest: |da|::OrderingEventDigest = |da|::ordering_event_canonical_digest(notify_event);
+
+    assert_true(!|da|::ordering_event_digest_equal(pub_digest, notify_digest));
+    assert_true(|da|::verify_ordering_event_role_digest(pub_event, |da|::ROLE_PUBLICATION, pub_digest) == |da|::DA_OK);
+    assert_true(|da|::verify_ordering_event_role_digest(notify_event, |da|::ROLE_PUBLICATION, pub_digest) == |da|::DA_ERR_WRONG_ORDERING_ROLE);
+    assert_true(|da|::verify_ordering_event_role_digest(notify_event, |da|::ROLE_NOTIFICATION, pub_digest) == |da|::DA_ERR_DIGEST_MISMATCH);
+}

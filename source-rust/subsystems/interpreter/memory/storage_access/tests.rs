@@ -911,3 +911,327 @@ mod resource_profiles {
         );
     }
 }
+
+mod device_access_tests {
+    use super::{extent_id, extent_rights};
+    use crate::storage_access::{CpuStorageAccessKind, DeviceAccessLedger};
+    use access_admission::{
+        ConfinementReceipt, ExternalLoanCompletion, ExternalLoanDirection, ExternalLoanGrant,
+        OrderingEvent, OrderingRole,
+    };
+    use access_vocabulary::extent_contracts::{
+        AddressSpaceId, DeviceInstanceId, ExtentLineageId, ExtentProvenanceId, ExternalBorrowerId,
+        ExternalCompletionFactId, ExternalLoanId, ExternalReachReceiptId, MappingEraId, MappingId,
+        OrderingEventId, RuntimeScopeId,
+    };
+
+    fn sample_dma_grant_and_confinement(
+        direction: ExternalLoanDirection,
+    ) -> (ExternalLoanGrant, ConfinementReceipt) {
+        let rights = extent_rights(&[1, 2]);
+        let grant = ExternalLoanGrant {
+            loan: extent_id(10, ExternalLoanId::from_normalized_identity),
+            borrower: extent_id(20, ExternalBorrowerId::from_normalized_identity),
+            device: extent_id(30, DeviceInstanceId::from_normalized_identity),
+            direction,
+            space: extent_id(40, AddressSpaceId::from_normalized_identity),
+            provenance: extent_id(50, ExtentProvenanceId::from_normalized_identity),
+            mapping_era: extent_id(60, MappingEraId::from_normalized_identity),
+            lineage: extent_id(70, ExtentLineageId::from_normalized_identity),
+            offset: 4096,
+            length: 4096,
+            required_rights: rights.clone(),
+            required_completion: extent_id(80, ExternalCompletionFactId::from_normalized_identity),
+            atomic_protocol_admitted: false,
+        };
+        let confinement = ConfinementReceipt {
+            receipt: extent_id(90, ExternalReachReceiptId::from_normalized_identity),
+            borrower: grant.borrower,
+            device: grant.device,
+            direction: grant.direction,
+            space: grant.space,
+            mapping_era: grant.mapping_era,
+            lineage: grant.lineage,
+            offset: grant.offset,
+            length: grant.length,
+            attenuated_rights: rights,
+        };
+        (grant, confinement)
+    }
+
+    fn sample_ordering_event(event_id: u64, role: OrderingRole) -> OrderingEvent {
+        OrderingEvent {
+            event: extent_id(event_id, OrderingEventId::from_normalized_identity),
+            role,
+            loan: extent_id(10, ExternalLoanId::from_normalized_identity),
+            device: extent_id(30, DeviceInstanceId::from_normalized_identity),
+            runtime_scope: extent_id(100, RuntimeScopeId::from_normalized_identity),
+            mapping: extent_id(200, MappingId::from_normalized_identity),
+            space: extent_id(40, AddressSpaceId::from_normalized_identity),
+            offset: 4096,
+            length: 512,
+        }
+    }
+
+    #[test]
+    fn full_dma_transfer_lifecycle_restores_stable_cpu_access() {
+        let mut ledger = DeviceAccessLedger::new();
+        let (grant, confinement) =
+            sample_dma_grant_and_confinement(ExternalLoanDirection::DeviceWrites);
+        let space = grant.space;
+        let era = grant.mapping_era;
+        let lineage = grant.lineage;
+        let mapping = extent_id(200, MappingId::from_normalized_identity);
+
+        // Publication before starting the exclusive DMA loan, followed by a
+        // disjoint CPU write, keeps the publication valid for Notification.
+        let publication = sample_ordering_event(1, OrderingRole::Publication);
+        let pub_digest = ledger
+            .record_publication(publication)
+            .expect("record publication");
+        DeviceAccessLedger::verify_ordering_event_role_digest(
+            &publication,
+            OrderingRole::Publication,
+            pub_digest,
+        )
+        .expect("publication role and digest match");
+
+        ledger
+            .record_cpu_write(space, era, lineage, mapping, 8192, 64)
+            .expect("disjoint write succeeds");
+
+        let loan_id = ledger
+            .start_external_loan(grant.clone(), confinement.clone())
+            .expect("exact confinement starts DMA loan");
+        assert_eq!(ledger.active_loan_count(), 1);
+        assert!(ledger.has_active_loan(loan_id));
+
+        let notification = sample_ordering_event(2, OrderingRole::Notification);
+        let notify_digest = ledger
+            .record_notification(publication.event, notification)
+            .expect("notification consumes valid publication");
+        assert_ne!(pub_digest, notify_digest);
+
+        let completion_event = sample_ordering_event(3, OrderingRole::Completion);
+        let _ = ledger
+            .record_completion_event(completion_event)
+            .expect("record completion event");
+        let acquisition = sample_ordering_event(4, OrderingRole::Acquisition);
+        let _ = ledger
+            .record_acquisition(completion_event.event, acquisition, true)
+            .expect("acquisition consumes completion with proven release");
+
+        // Device failure with proven borrower release still restores Stable CPU custody.
+        let restored = ledger
+            .complete_external_loan(ExternalLoanCompletion {
+                loan: grant.loan,
+                receipt: confinement.receipt,
+                borrower: grant.borrower,
+                device: grant.device,
+                direction: grant.direction,
+                space: grant.space,
+                provenance: grant.provenance,
+                mapping_era: grant.mapping_era,
+                lineage: grant.lineage,
+                completion_fact: grant.required_completion,
+                device_succeeded: false,
+                borrower_released: true,
+                ordering_obligations_proved: true,
+            })
+            .expect("proven release restores CPU custody");
+        assert_eq!(restored.loan, loan_id);
+        assert!(!restored.device_succeeded);
+        assert_eq!(ledger.active_loan_count(), 0);
+
+        // CPU Stable reads and writes are restored on the formerly lent range.
+        ledger
+            .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Read)
+            .expect("CPU read restored");
+        ledger
+            .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Write)
+            .expect("CPU write restored");
+    }
+
+    #[test]
+    fn overbroad_or_mismatched_confinement_rejects_without_consuming_grant() {
+        let mut ledger = DeviceAccessLedger::new();
+        let (grant, confinement) =
+            sample_dma_grant_and_confinement(ExternalLoanDirection::DeviceWrites);
+
+        let mut overbroad = confinement.clone();
+        overbroad.length = 8192;
+        let error = ledger
+            .start_external_loan(grant, overbroad)
+            .expect_err("overbroad confinement must reject");
+        assert_eq!(ledger.active_loan_count(), 0);
+
+        // Grant is returned intact and can be retried with a matching receipt.
+        let (returned_grant, _bad_receipt, diagnostic) = error.into_parts();
+        assert!(diagnostic.0.contains("overbroad"));
+
+        let mut stale = confinement.clone();
+        stale.mapping_era = extent_id(61, MappingEraId::from_normalized_identity);
+        let stale_error = ledger
+            .start_external_loan(returned_grant, stale)
+            .expect_err("stale mapping era must reject");
+        assert_eq!(ledger.active_loan_count(), 0);
+        let (returned_grant_again, _, _) = stale_error.into_parts();
+
+        ledger
+            .start_external_loan(returned_grant_again, confinement)
+            .expect("unconsumed grant succeeds once exact confinement is supplied");
+        assert_eq!(ledger.active_loan_count(), 1);
+    }
+
+    #[test]
+    fn active_dma_loan_excludes_conflicting_cpu_reads_and_writes() {
+        let mut exclusive_ledger = DeviceAccessLedger::new();
+        let (exclusive_grant, exclusive_confinement) =
+            sample_dma_grant_and_confinement(ExternalLoanDirection::DeviceWrites);
+        let space = exclusive_grant.space;
+        let era = exclusive_grant.mapping_era;
+        let lineage = exclusive_grant.lineage;
+        exclusive_ledger
+            .start_external_loan(exclusive_grant, exclusive_confinement)
+            .expect("start exclusive loan");
+
+        assert!(
+            exclusive_ledger
+                .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Read)
+                .is_err(),
+            "exclusive DMA loan excludes CPU reads"
+        );
+        assert!(
+            exclusive_ledger
+                .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Write)
+                .is_err(),
+            "exclusive DMA loan excludes CPU writes"
+        );
+        exclusive_ledger
+            .authorize_cpu_access(space, era, lineage, 8192, 64, CpuStorageAccessKind::Write)
+            .expect("disjoint range remains accessible");
+
+        let mut shared_ledger = DeviceAccessLedger::new();
+        let (shared_grant, shared_confinement) =
+            sample_dma_grant_and_confinement(ExternalLoanDirection::DeviceReads);
+        shared_ledger
+            .start_external_loan(shared_grant, shared_confinement)
+            .expect("start shared loan");
+
+        shared_ledger
+            .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Read)
+            .expect("shared DMA loan allows CPU reads");
+        assert!(
+            shared_ledger
+                .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Write)
+                .is_err(),
+            "shared DMA loan excludes CPU writes"
+        );
+    }
+
+    #[test]
+    fn device_success_without_proven_release_never_restores_cpu_access() {
+        let mut ledger = DeviceAccessLedger::new();
+        let (grant, confinement) =
+            sample_dma_grant_and_confinement(ExternalLoanDirection::DeviceWrites);
+        let space = grant.space;
+        let era = grant.mapping_era;
+        let lineage = grant.lineage;
+        ledger
+            .start_external_loan(grant.clone(), confinement.clone())
+            .expect("start exclusive loan");
+
+        let err = ledger
+            .complete_external_loan(ExternalLoanCompletion {
+                loan: grant.loan,
+                receipt: confinement.receipt,
+                borrower: grant.borrower,
+                device: grant.device,
+                direction: grant.direction,
+                space: grant.space,
+                provenance: grant.provenance,
+                mapping_era: grant.mapping_era,
+                lineage: grant.lineage,
+                completion_fact: grant.required_completion,
+                device_succeeded: true,
+                borrower_released: false,
+                ordering_obligations_proved: true,
+            })
+            .expect_err("device success without borrower release must reject");
+        assert!(err.0.contains("borrower release"));
+        assert_eq!(ledger.active_loan_count(), 1);
+        assert!(
+            ledger
+                .authorize_cpu_access(space, era, lineage, 4096, 64, CpuStorageAccessKind::Read)
+                .is_err(),
+            "CPU access must remain excluded after rejected completion"
+        );
+    }
+
+    #[test]
+    fn intersecting_write_invalidates_publication_before_notification() {
+        let mut ledger = DeviceAccessLedger::new();
+        let space = extent_id(40, AddressSpaceId::from_normalized_identity);
+        let era = extent_id(60, MappingEraId::from_normalized_identity);
+        let lineage = extent_id(70, ExtentLineageId::from_normalized_identity);
+        let mapping = extent_id(200, MappingId::from_normalized_identity);
+
+        let publication = sample_ordering_event(1, OrderingRole::Publication);
+        ledger
+            .record_publication(publication)
+            .expect("record publication");
+
+        // Intersecting CPU write into [4200..4216) overlaps publication [4096..4608).
+        ledger
+            .record_cpu_write(space, era, lineage, mapping, 4200, 16)
+            .expect("CPU write allowed before DMA loan starts");
+
+        let notification = sample_ordering_event(2, OrderingRole::Notification);
+        let err = ledger
+            .record_notification(publication.event, notification)
+            .expect_err("intersecting write must invalidate publication");
+        assert!(err.0.contains("invalidated Publication"));
+    }
+
+    #[test]
+    fn equal_payload_with_wrong_ordering_role_fails_digest_and_role_check() {
+        let publication = sample_ordering_event(1, OrderingRole::Publication);
+        let spoofed_notification = OrderingEvent {
+            role: OrderingRole::Notification,
+            ..publication
+        };
+        let pub_digest = publication.canonical_identity_digest();
+        let notify_digest = spoofed_notification.canonical_identity_digest();
+        assert_ne!(
+            pub_digest, notify_digest,
+            "OrderingRole discriminant must enter canonical identity digest"
+        );
+        assert!(
+            DeviceAccessLedger::verify_ordering_event_role_digest(
+                &spoofed_notification,
+                OrderingRole::Publication,
+                pub_digest,
+            )
+            .is_err()
+        );
+        assert!(
+            DeviceAccessLedger::verify_ordering_event_role_digest(
+                &spoofed_notification,
+                OrderingRole::Notification,
+                pub_digest,
+            )
+            .is_err()
+        );
+
+        let mut ledger = DeviceAccessLedger::new();
+        ledger
+            .record_publication(publication)
+            .expect("record publication");
+        assert!(
+            ledger
+                .record_notification(publication.event, publication)
+                .is_err(),
+            "Publication cannot substitute for Notification"
+        );
+    }
+}

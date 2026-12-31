@@ -1,0 +1,466 @@
+// DMA external loans, confinement receipts, and scoped Terminal Psi ordering
+// events (`wiki/spec/resources/device_access.md`).
+// Mirrors `source-rust/subsystems/compiler/psi/access/validated-placements/device_access.rs`.
+
+public const DA_OK: u8 = 0u8;
+public const DA_ERR_EMPTY_RANGE: u8 = 1u8;
+public const DA_ERR_RANGE_OVERFLOW: u8 = 2u8;
+public const DA_ERR_ATOMIC_PROTOCOL_REQUIRED: u8 = 3u8;
+public const DA_ERR_BORROWER_OR_DEVICE_MISMATCH: u8 = 4u8;
+public const DA_ERR_DIRECTION_MISMATCH: u8 = 5u8;
+public const DA_ERR_SPACE_MISMATCH: u8 = 6u8;
+public const DA_ERR_STALE_CONFINEMENT: u8 = 7u8;
+public const DA_ERR_RANGE_UNCONFINED: u8 = 8u8;
+public const DA_ERR_RIGHTS_INSUFFICIENT: u8 = 9u8;
+public const DA_ERR_COMPLETION_MISMATCH: u8 = 10u8;
+public const DA_ERR_BORROWER_NOT_RELEASED: u8 = 11u8;
+public const DA_ERR_ORDERING_NOT_PROVED: u8 = 12u8;
+public const DA_ERR_WRONG_ORDERING_ROLE: u8 = 13u8;
+public const DA_ERR_ORDERING_SCOPE_MISMATCH: u8 = 14u8;
+public const DA_ERR_PUBLICATION_INVALIDATED: u8 = 15u8;
+public const DA_ERR_CPU_ACCESS_EXCLUDED: u8 = 16u8;
+public const DA_ERR_DIGEST_MISMATCH: u8 = 17u8;
+
+// ExternalLoanDirection tags (aligned with `loans_and_claims.omg` and Rust `ExternalLoanDirection`).
+public const DIR_DEVICE_READS: u8 = 0u8;
+public const DIR_DEVICE_WRITES: u8 = 1u8;
+public const DIR_BIDIRECTIONAL_SHARED: u8 = 2u8;
+
+// OrderingRole discriminants (1..=5, matching Rust `OrderingRole`).
+public const ROLE_PUBLICATION: u8 = 1u8;
+public const ROLE_CACHE_MAINTENANCE: u8 = 2u8;
+public const ROLE_NOTIFICATION: u8 = 3u8;
+public const ROLE_COMPLETION: u8 = 4u8;
+public const ROLE_ACQUISITION: u8 = 5u8;
+
+public data ExternalLoanGrant [copy] {
+    loan: u64;
+    borrower: u64;
+    device: u64;
+    direction: u8;
+    space: u64;
+    provenance: u64;
+    mapping_era: u64;
+    lineage: u64;
+    offset: u64;
+    length: u64;
+    required_rights_mask: u64;
+    required_completion: u64;
+    atomic_protocol_admitted: bool8;
+}
+
+public data ConfinementReceipt [copy] {
+    receipt: u64;
+    borrower: u64;
+    device: u64;
+    direction: u8;
+    space: u64;
+    mapping_era: u64;
+    lineage: u64;
+    offset: u64;
+    length: u64;
+    attenuated_rights_mask: u64;
+}
+
+public data ExternalLoanCompletion [copy] {
+    loan: u64;
+    receipt: u64;
+    borrower: u64;
+    device: u64;
+    direction: u8;
+    space: u64;
+    provenance: u64;
+    mapping_era: u64;
+    lineage: u64;
+    completion_fact: u64;
+    device_succeeded: bool8;
+    borrower_released: bool8;
+    ordering_obligations_proved: bool8;
+}
+
+public data RestoredCpuCustody [copy] {
+    status: u8;
+    loan: u64;
+    device_succeeded: bool8;
+}
+
+public data OrderingEvent [copy] {
+    event: u64;
+    role: u8;
+    loan: u64;
+    device: u64;
+    runtime_scope: u64;
+    mapping: u64;
+    space: u64;
+    offset: u64;
+    length: u64;
+}
+
+public data InterveningWrite [copy] {
+    space: u64;
+    mapping: u64;
+    offset: u64;
+    length: u64;
+}
+
+public data OrderingEventDigest [copy] {
+    low: u64;
+    high: u64;
+}
+
+public machine direction_is_valid(
+    direction: u8
+) -> bool8 {
+    direction == DIR_DEVICE_READS || direction == DIR_DEVICE_WRITES || direction == DIR_BIDIRECTIONAL_SHARED
+}
+
+public machine direction_excludes_cpu_writes(
+    direction: u8
+) -> bool8 {
+    direction == DIR_DEVICE_READS || direction == DIR_DEVICE_WRITES
+}
+
+public machine direction_excludes_cpu_reads(
+    direction: u8
+) -> bool8 {
+    direction == DIR_DEVICE_WRITES
+}
+
+public machine direction_requires_atomic_protocol(
+    direction: u8
+) -> bool8 {
+    direction == DIR_BIDIRECTIONAL_SHARED
+}
+
+public machine ordering_role_is_valid(
+    role: u8
+) -> bool8 {
+    role == ROLE_PUBLICATION || role == ROLE_CACHE_MAINTENANCE || role == ROLE_NOTIFICATION || role == ROLE_COMPLETION || role == ROLE_ACQUISITION
+}
+
+machine validate_nonempty_range(
+    offset: u64,
+    length: u64
+) -> u8 {
+    let max_u64: u64 = 18446744073709551615u64;
+    let outcome: u8 = match length == 0u64 {
+        true -> DA_ERR_EMPTY_RANGE,
+        false ->
+            match offset > max_u64 - length {
+                true -> DA_ERR_RANGE_OVERFLOW,
+                false -> DA_OK
+            }
+    };
+    outcome
+}
+
+machine rights_cover(
+    attenuated_mask: u64,
+    required_mask: u64
+) -> bool8 {
+    (attenuated_mask & required_mask) == required_mask
+}
+
+// Mirrors `validate_external_loan_transfer`.
+public machine validate_external_loan_transfer(
+    grant: ExternalLoanGrant,
+    confinement: ConfinementReceipt
+) -> u8 {
+    let grant_range: u8 = validate_nonempty_range(grant.offset, grant.length);
+    let outcome: u8 = match grant_range != DA_OK {
+        true -> grant_range,
+        false -> {
+            let conf_range: u8 = validate_nonempty_range(confinement.offset, confinement.length);
+            match conf_range != DA_OK {
+                true -> conf_range,
+                false ->
+                    match !direction_is_valid(grant.direction) || !direction_is_valid(confinement.direction) {
+                        true -> DA_ERR_DIRECTION_MISMATCH,
+                        false ->
+                            match direction_requires_atomic_protocol(grant.direction) && !grant.atomic_protocol_admitted {
+                                true -> DA_ERR_ATOMIC_PROTOCOL_REQUIRED,
+                                false ->
+                                    match grant.borrower != confinement.borrower || grant.device != confinement.device {
+                                        true -> DA_ERR_BORROWER_OR_DEVICE_MISMATCH,
+                                        false ->
+                                            match grant.direction != confinement.direction {
+                                                true -> DA_ERR_DIRECTION_MISMATCH,
+                                                false ->
+                                                    match grant.space != confinement.space {
+                                                        true -> DA_ERR_SPACE_MISMATCH,
+                                                        false ->
+                                                            match grant.mapping_era != confinement.mapping_era || grant.lineage != confinement.lineage {
+                                                                true -> DA_ERR_STALE_CONFINEMENT,
+                                                                false ->
+                                                                    match confinement.offset != grant.offset || confinement.length != grant.length {
+                                                                        true -> DA_ERR_RANGE_UNCONFINED,
+                                                                        false ->
+                                                                            match !rights_cover(confinement.attenuated_rights_mask, grant.required_rights_mask) {
+                                                                                true -> DA_ERR_RIGHTS_INSUFFICIENT,
+                                                                                false -> DA_OK
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `complete_external_loan`.
+public machine complete_external_loan(
+    grant: ExternalLoanGrant,
+    confinement: ConfinementReceipt,
+    completion: ExternalLoanCompletion
+) -> RestoredCpuCustody {
+    let transfer_status: u8 = validate_external_loan_transfer(grant, confinement);
+    let outcome: RestoredCpuCustody = match transfer_status != DA_OK {
+        true -> RestoredCpuCustody { status: transfer_status, loan: 0u64, device_succeeded: false },
+        false -> {
+            let bindings_match: bool8 = completion.loan == grant.loan && completion.receipt == confinement.receipt && completion.borrower == grant.borrower
+                && completion.device == grant.device && completion.direction == grant.direction && completion.space == grant.space && completion.provenance == grant.provenance
+                && completion.mapping_era == grant.mapping_era && completion.lineage == grant.lineage && completion.completion_fact == grant.required_completion;
+            match !bindings_match {
+                true -> RestoredCpuCustody {
+                        status: DA_ERR_COMPLETION_MISMATCH,
+                        loan: 0u64,
+                        device_succeeded: false
+                    },
+                false ->
+                    match !completion.borrower_released {
+                        true -> RestoredCpuCustody {
+                                status: DA_ERR_BORROWER_NOT_RELEASED,
+                                loan: 0u64,
+                                device_succeeded: false
+                            },
+                        false ->
+                            match !completion.ordering_obligations_proved {
+                                true -> RestoredCpuCustody {
+                                        status: DA_ERR_ORDERING_NOT_PROVED,
+                                        loan: 0u64,
+                                        device_succeeded: false
+                                    },
+                                false -> RestoredCpuCustody {
+                                        status: DA_OK,
+                                        loan: grant.loan,
+                                        device_succeeded: completion.device_succeeded
+                                    }
+                            }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Validates CPU read/write/atomic access against an active DMA external loan.
+public machine validate_cpu_access_against_active_loan(
+    grant: ExternalLoanGrant,
+    space: u64,
+    mapping_era: u64,
+    lineage: u64,
+    offset: u64,
+    length: u64,
+    is_write: bool8,
+    is_atomic: bool8
+) -> u8 {
+    let max_u64: u64 = 18446744073709551615u64;
+    let outcome: u8 = match length == 0u64 {
+        true -> DA_ERR_EMPTY_RANGE,
+        false ->
+            match offset > max_u64 - length {
+                true -> DA_ERR_RANGE_OVERFLOW,
+                false ->
+                    match grant.length == 0u64 {
+                        true -> DA_ERR_EMPTY_RANGE,
+                        false ->
+                            match grant.offset > max_u64 - grant.length {
+                                true -> DA_ERR_RANGE_OVERFLOW,
+                                false ->
+                                    match !direction_is_valid(grant.direction) {
+                                        true -> DA_ERR_DIRECTION_MISMATCH,
+                                        false ->
+                                            match grant.space != space || grant.mapping_era != mapping_era || grant.lineage != lineage {
+                                                true -> DA_OK,
+                                                false -> {
+                                                    let grant_end: u64 = grant.offset + grant.length;
+                                                    let access_end: u64 = offset + length;
+                                                    let intersects: bool8 = offset < grant_end && grant.offset < access_end;
+                                                    match !intersects {
+                                                        true -> DA_OK,
+                                                        false -> {
+                                                            let non_atomic_blocked: bool8 = !is_atomic && direction_requires_atomic_protocol(grant.direction);
+                                                            let write_blocked: bool8 = is_write && direction_excludes_cpu_writes(grant.direction);
+                                                            let read_blocked: bool8 = !is_write && direction_excludes_cpu_reads(grant.direction);
+                                                            match non_atomic_blocked || write_blocked || read_blocked {
+                                                                true -> DA_ERR_CPU_ACCESS_EXCLUDED,
+                                                                false -> DA_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine mix_word_64(
+    state: u64,
+    word: u64,
+    multiplier: u64
+) -> u64 {
+    let mixed: u64 = (state ^ word) *% multiplier;
+    mixed ^ (mixed >> 33u64)
+}
+
+// Canonical 128-bit domain-separated identity digest including the
+// `OrderingRole` discriminant so equal payloads for different roles never
+// collide or substitute for one another.
+public machine ordering_event_canonical_digest(
+    ev: OrderingEvent
+) -> OrderingEventDigest {
+    let prime_low: u64 = 1099511628211u64;
+    let prime_high: u64 = 11400714819323198485u64;
+    let role_word: u64 = ev.role as u64;
+
+    let low0: u64 = 14695981039346656037u64;
+    let low1: u64 = mix_word_64(low0, role_word, prime_low);
+    let low2: u64 = mix_word_64(low1, ev.event, prime_low);
+    let low3: u64 = mix_word_64(low2, ev.loan, prime_low);
+    let low4: u64 = mix_word_64(low3, ev.device, prime_low);
+    let low5: u64 = mix_word_64(low4, ev.runtime_scope, prime_low);
+    let low6: u64 = mix_word_64(low5, ev.mapping, prime_low);
+    let low7: u64 = mix_word_64(low6, ev.space, prime_low);
+    let low8: u64 = mix_word_64(low7, ev.offset, prime_low);
+    let low9: u64 = mix_word_64(low8, ev.length, prime_low);
+
+    let high0: u64 = 7809847782465536322u64;
+    let high1: u64 = mix_word_64(high0, role_word ^ 255u64, prime_high);
+    let high2: u64 = mix_word_64(high1, ev.length, prime_high);
+    let high3: u64 = mix_word_64(high2, ev.offset, prime_high);
+    let high4: u64 = mix_word_64(high3, ev.space, prime_high);
+    let high5: u64 = mix_word_64(high4, ev.mapping, prime_high);
+    let high6: u64 = mix_word_64(high5, ev.runtime_scope, prime_high);
+    let high7: u64 = mix_word_64(high6, ev.device, prime_high);
+    let high8: u64 = mix_word_64(high7, ev.loan, prime_high);
+    let high9: u64 = mix_word_64(high8, ev.event, prime_high);
+
+    OrderingEventDigest { low: low9, high: high9 }
+}
+
+public machine ordering_event_digest_equal(
+    left: OrderingEventDigest,
+    right: OrderingEventDigest
+) -> bool8 {
+    left.low == right.low && left.high == right.high
+}
+
+public machine verify_ordering_event_role_digest(
+    ev: OrderingEvent,
+    expected_role: u8,
+    expected_digest: OrderingEventDigest
+) -> u8 {
+    let outcome: u8 = match !ordering_role_is_valid(ev.role) || ev.role != expected_role {
+        true -> DA_ERR_WRONG_ORDERING_ROLE,
+        false ->
+            match !ordering_event_digest_equal(ordering_event_canonical_digest(ev), expected_digest) {
+                true -> DA_ERR_DIGEST_MISMATCH,
+                false -> DA_OK
+            }
+    };
+    outcome
+}
+
+machine check_intervening_writes_loop(
+    publication: OrderingEvent,
+    pub_end: u64,
+    writes: @[InterveningWrite],
+    write_count: u64,
+    index: u64
+) -> u8
+    requires write_count <= writes.length
+    requires index <= write_count
+    terminates by write_count - index
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let outcome: u8 = match index >= write_count {
+        true -> DA_OK,
+        false -> {
+            let entry: InterveningWrite = writes[index];
+            match entry.space != publication.space || entry.mapping != publication.mapping || entry.length == 0u64 {
+                true -> check_intervening_writes_loop(publication, pub_end, writes, write_count, index + 1u64),
+                false ->
+                    match entry.offset > max_u64 - entry.length {
+                        true -> DA_ERR_RANGE_OVERFLOW,
+                        false -> {
+                            let write_end: u64 = entry.offset + entry.length;
+                            match entry.offset < pub_end && publication.offset < write_end {
+                                true -> DA_ERR_PUBLICATION_INVALIDATED,
+                                false -> check_intervening_writes_loop(publication, pub_end, writes, write_count, index + 1u64)
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `validate_publication_before_notification`.
+public machine validate_publication_before_notification(
+    publication: OrderingEvent,
+    notification: OrderingEvent,
+    writes: @[InterveningWrite],
+    write_count: u64
+) -> u8
+    requires write_count <= writes.length
+{
+    let max_u64: u64 = 18446744073709551615u64;
+    let outcome: u8 = match publication.role != ROLE_PUBLICATION || notification.role != ROLE_NOTIFICATION {
+        true -> DA_ERR_WRONG_ORDERING_ROLE,
+        false ->
+            match publication.loan != notification.loan || publication.device != notification.device || publication.runtime_scope != notification.runtime_scope {
+                true -> DA_ERR_ORDERING_SCOPE_MISMATCH,
+                false ->
+                    match publication.length == 0u64 {
+                        true -> DA_ERR_EMPTY_RANGE,
+                        false ->
+                            match publication.offset > max_u64 - publication.length {
+                                true -> DA_ERR_RANGE_OVERFLOW,
+                                false -> check_intervening_writes_loop(publication, publication.offset + publication.length, writes, write_count, 0u64)
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors `validate_acquisition_consumes_completion`.
+public machine validate_acquisition_consumes_completion(
+    completion: OrderingEvent,
+    acquisition: OrderingEvent,
+    borrower_released: bool8
+) -> u8 {
+    let outcome: u8 = match completion.role != ROLE_COMPLETION || acquisition.role != ROLE_ACQUISITION {
+        true -> DA_ERR_WRONG_ORDERING_ROLE,
+        false ->
+            match completion.loan != acquisition.loan || completion.device != acquisition.device || completion.runtime_scope != acquisition.runtime_scope {
+                true -> DA_ERR_ORDERING_SCOPE_MISMATCH,
+                false ->
+                    match !borrower_released {
+                        true -> DA_ERR_BORROWER_NOT_RELEASED,
+                        false -> DA_OK
+                    }
+            }
+    };
+    outcome
+}

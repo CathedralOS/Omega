@@ -1,0 +1,8 @@
+use device_access_test.omg as datest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_access_validated_placements" };
+    _ = builder.tests.group::<|datest|::DeviceAccessTests::run>();
+}
