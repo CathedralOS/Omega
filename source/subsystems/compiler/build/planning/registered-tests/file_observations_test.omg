@@ -519,6 +519,78 @@ public machine test_registered_tests_use_the_per_test_psi_allowance()
     expect(|execution_scheduling|::resolve_test_work_budget(true, 1500000000u64) == 1500000000u64);
 }
 
+public machine test_exhausted_psi_work_is_incomplete_even_when_native_passes()
+    satisfies FileObservationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let exhausted_psi: |execution_scheduling|::PsiExecutionClassification = |execution_scheduling|::classify_psi_execution_status(
+        |execution_scheduling|::PSI_STATUS_SPONSOR_EXHAUSTED,
+        0i32,
+        0u8
+    );
+    expect(exhausted_psi.engine_status == |result_assessment|::ENGINE_INCOMPLETE);
+
+    // Exhausted Psi work with a passing native run fails comparison as incomplete
+    // (comparison unavailable), never as a native/Psi disagreement (`4f785a8a3d8fb`).
+    let compare_exhausted: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        exhausted_psi.engine_status,
+        true,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
+        false,
+        |result_assessment|::OBS_CMP_AGREES
+    );
+    expect(compare_exhausted.failed && !compare_exhausted.psi_passed && compare_exhausted.native_passed && !compare_exhausted.has_unavailable
+        && compare_exhausted.compare_verdict == |result_assessment|::OBS_CMP_MISSING_OBSERVATION);
+    |support|::assert_format_compare_simple_verdict(
+        compare_exhausted.compare_verdict,
+        0u64,
+        "native/Psi comparison unavailable because both observations are required"
+    );
+
+    // Exhausted Psi work also fails in AVAILABLE mode, unlike pre-start unavailability.
+    let available_exhausted: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        exhausted_psi.engine_status,
+        true,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_AVAILABLE,
+        false,
+        |result_assessment|::OBS_CMP_AGREES
+    );
+    expect(available_exhausted.failed && !available_exhausted.psi_passed && available_exhausted.native_passed && !available_exhausted.has_unavailable);
+
+    // Positive twin: completed Psi unit return with passing native agrees in COMPARE mode.
+    let completed_psi: |execution_scheduling|::PsiExecutionClassification = |execution_scheduling|::classify_psi_execution_status(
+        |execution_scheduling|::PSI_STATUS_COMPLETE_UNIT,
+        0i32,
+        0u8
+    );
+    let compare_completed: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        completed_psi.engine_status,
+        true,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
+        true,
+        |result_assessment|::OBS_CMP_AGREES
+    );
+    expect(!compare_completed.failed && compare_completed.psi_passed && compare_completed.native_passed && !compare_completed.has_unavailable
+        && compare_completed.compare_verdict == |result_assessment|::OBS_CMP_AGREES);
+
+    // Symmetric native limit twin: timed-out native with passing Psi fails as incomplete.
+    let timed_out_native_status: u8 = |execution_scheduling|::classify_native_capture_error(|execution_scheduling|::CAPTURE_ERR_TIMED_OUT, false);
+    let compare_native_incomplete: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        completed_psi.engine_status,
+        true,
+        timed_out_native_status,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
+        false,
+        |result_assessment|::OBS_CMP_AGREES
+    );
+    expect(compare_native_incomplete.failed && compare_native_incomplete.psi_passed && !compare_native_incomplete.native_passed && !compare_native_incomplete.has_unavailable
+        && compare_native_incomplete.compare_verdict == |result_assessment|::OBS_CMP_MISSING_OBSERVATION);
+}
+
 public machine test_execution_scheduling_capture_and_psi_adapters()
     satisfies FileObservationsTests::run
     reaches |virtual_memory|::OsPageMemory
