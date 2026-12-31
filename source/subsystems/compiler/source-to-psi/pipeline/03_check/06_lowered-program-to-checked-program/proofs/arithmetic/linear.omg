@@ -161,12 +161,17 @@ public data UnsignedSubCheckResult [copy] {
     no_overflow: bool8;
 }
 
+public const SUBSTITUTION_ALL: u8 = 0u8;
+public const SUBSTITUTION_LINEAR: u8 = 1u8;
+public const SUBSTITUTION_LIFTED_ORDER: u8 = 2u8;
+
 public data ValueEqualityDef [copy] {
     fact_index: u64;
     subject_id: u64;
     is_value_subject: bool8;
     is_integer_subject: bool8;
     is_linear_rhs: bool8;
+    is_structural_read_rhs: bool8;
     is_self_equal: bool8;
     dep_count: u64;
     dep_start: u64;
@@ -5376,12 +5381,24 @@ machine reaches_subject_worklist_step(
     outcome
 }
 
+public machine substitution_admits_definition(
+    substitution_mode: u8,
+    definition: ValueEqualityDef
+) -> bool8 {
+    transition {
+        substitution_mode == SUBSTITUTION_ALL -> true,
+        substitution_mode == SUBSTITUTION_LINEAR -> definition.is_linear_rhs,
+        substitution_mode == SUBSTITUTION_LIFTED_ORDER -> definition.is_structural_read_rhs || definition.is_linear_rhs,
+        _ -> false
+    }
+}
+
 machine filter_acyclic_slice_step(
     dependencies: @[u64],
     definitions: @[ValueEqualityDef],
     definition_count: u64,
     definition_index: u64,
-    linear_only: bool8,
+    substitution_mode: u8,
     kept_def_indices: @mutable [u64],
     kept_fact_indices: @mutable [u64],
     worklist: @mutable [u64],
@@ -5395,131 +5412,69 @@ machine filter_acyclic_slice_step(
     ensures result.kept_count <= kept_fact_indices.length
     terminates by definition_count - definition_index
 {
-    let outcome: AcyclicFilterResult = match definition_index < definition_count {
-        false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
-        true -> {
-            let candidate: ValueEqualityDef = definitions[definition_index];
-            let already_defined: bool8 = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
-            let eligible: bool8 = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && !(linear_only && candidate.is_value_subject
-                && !candidate.is_linear_rhs);
-            let candidate_deps: @[u64] = match candidate.dep_start <= dependencies.length {
-                true -> @dependencies[candidate.dep_start..],
-                false -> @dependencies[0u64..0u64]
-            };
-            match candidate.dep_start <= dependencies.length && candidate.dep_count <= candidate_deps.length {
-                false -> AcyclicFilterResult { succeeded: false, kept_count: kept_count },
-                true ->
-                    match eligible {
-                        false ->
-                            filter_acyclic_slice_step(
-                                dependencies,
-                                definitions,
-                                definition_count,
-                                definition_index + 1u64,
-                                linear_only,
-                                kept_def_indices,
-                                kept_fact_indices,
-                                worklist,
-                                seen,
-                                kept_count
-                            ),
+    let outcome: AcyclicFilterResult = match substitution_mode > SUBSTITUTION_LIFTED_ORDER {
+        true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+        false ->
+            match definition_index < definition_count {
+                false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
+                true -> {
+                    let candidate: ValueEqualityDef = definitions[definition_index];
+                    let already_defined: bool8 = find_kept_subject_step(definitions, @kept_def_indices[..], kept_count, candidate.subject_id, 0u64) != INVALID_INDEX;
+                    let eligible: bool8 = candidate.is_integer_subject && !candidate.is_self_equal && !already_defined && (!candidate.is_value_subject
+                        || substitution_admits_definition(substitution_mode, candidate));
+                    let candidate_deps: @[u64] = match candidate.dep_start <= dependencies.length {
+                        true -> @dependencies[candidate.dep_start..],
+                        false -> @dependencies[0u64..0u64]
+                    };
+                    match candidate.dep_start <= dependencies.length && candidate.dep_count <= candidate_deps.length {
+                        false -> AcyclicFilterResult { succeeded: false, kept_count: kept_count },
                         true ->
-                            match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
-                                false -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                            match eligible {
+                                false ->
+                                    filter_acyclic_slice_step(
+                                        dependencies,
+                                        definitions,
+                                        definition_count,
+                                        definition_index + 1u64,
+                                        substitution_mode,
+                                        kept_def_indices,
+                                        kept_fact_indices,
+                                        worklist,
+                                        seen,
+                                        kept_count
+                                    ),
                                 true ->
-                                    match candidate.dep_count == 0u64 {
-                                        true -> {
-                                            kept_def_indices[kept_count] = definition_index;
-                                            kept_fact_indices[kept_count] = candidate.fact_index;
-                                            filter_acyclic_slice_step(
-                                                dependencies,
-                                                definitions,
-                                                definition_count,
-                                                definition_index + 1u64,
-                                                linear_only,
-                                                kept_def_indices,
-                                                kept_fact_indices,
-                                                worklist,
-                                                seen,
-                                                kept_count + 1u64
-                                            )
-                                        },
-                                        false ->
-                                            match kept_count == 0u64 {
-                                                true ->
-                                                    match dependencies_contain_step(candidate_deps, candidate.dep_count, candidate.subject_id, 0u64) {
-                                                        true ->
-                                                            filter_acyclic_slice_step(
-                                                                dependencies,
-                                                                definitions,
-                                                                definition_count,
-                                                                definition_index + 1u64,
-                                                                linear_only,
-                                                                kept_def_indices,
-                                                                kept_fact_indices,
-                                                                worklist,
-                                                                seen,
-                                                                kept_count
-                                                            ),
-                                                        false -> {
-                                                            kept_def_indices[kept_count] = definition_index;
-                                                            kept_fact_indices[kept_count] = candidate.fact_index;
-                                                            filter_acyclic_slice_step(
-                                                                dependencies,
-                                                                definitions,
-                                                                definition_count,
-                                                                definition_index + 1u64,
-                                                                linear_only,
-                                                                kept_def_indices,
-                                                                kept_fact_indices,
-                                                                worklist,
-                                                                seen,
-                                                                kept_count + 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false -> {
-                                                    let seeded: EnqueueDepsResult = enqueue_deps_step(
-                                                        candidate_deps,
-                                                        candidate.dep_count,
-                                                        0u64,
-                                                        candidate.subject_id,
+                                    match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
+                                        false -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                        true ->
+                                            match candidate.dep_count == 0u64 {
+                                                true -> {
+                                                    kept_def_indices[kept_count] = definition_index;
+                                                    kept_fact_indices[kept_count] = candidate.fact_index;
+                                                    filter_acyclic_slice_step(
+                                                        dependencies,
+                                                        definitions,
+                                                        definition_count,
+                                                        definition_index + 1u64,
+                                                        substitution_mode,
+                                                        kept_def_indices,
+                                                        kept_fact_indices,
                                                         worklist,
-                                                        0u64,
                                                         seen,
-                                                        0u64
-                                                    );
-                                                    let reach: ReachabilityOutcome = match seeded.overflowed {
-                                                        true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
-                                                        false ->
-                                                            match seeded.reaches_subject {
-                                                                true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
-                                                                false ->
-                                                                    reaches_subject_worklist_step(
-                                                                        dependencies,
-                                                                        definitions,
-                                                                        @kept_def_indices[..],
-                                                                        kept_count,
-                                                                        candidate.subject_id,
-                                                                        worklist,
-                                                                        seeded.next_worklist_count,
-                                                                        seen,
-                                                                        seeded.next_seen_count,
-                                                                        seen.length
-                                                                    )
-                                                            }
-                                                    };
-                                                    match reach.overflowed {
-                                                        true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
-                                                        false ->
-                                                            match reach.reaches_subject {
+                                                        kept_count + 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    match kept_count == 0u64 {
+                                                        true ->
+                                                            match dependencies_contain_step(candidate_deps, candidate.dep_count, candidate.subject_id, 0u64) {
                                                                 true ->
                                                                     filter_acyclic_slice_step(
                                                                         dependencies,
                                                                         definitions,
                                                                         definition_count,
                                                                         definition_index + 1u64,
-                                                                        linear_only,
+                                                                        substitution_mode,
                                                                         kept_def_indices,
                                                                         kept_fact_indices,
                                                                         worklist,
@@ -5534,7 +5489,7 @@ machine filter_acyclic_slice_step(
                                                                         definitions,
                                                                         definition_count,
                                                                         definition_index + 1u64,
-                                                                        linear_only,
+                                                                        substitution_mode,
                                                                         kept_def_indices,
                                                                         kept_fact_indices,
                                                                         worklist,
@@ -5542,17 +5497,101 @@ machine filter_acyclic_slice_step(
                                                                         kept_count + 1u64
                                                                     )
                                                                 }
+                                                            },
+                                                        false -> {
+                                                            let seeded: EnqueueDepsResult = enqueue_deps_step(
+                                                                candidate_deps,
+                                                                candidate.dep_count,
+                                                                0u64,
+                                                                candidate.subject_id,
+                                                                worklist,
+                                                                0u64,
+                                                                seen,
+                                                                0u64
+                                                            );
+                                                            let reach: ReachabilityOutcome = match seeded.overflowed {
+                                                                true -> ReachabilityOutcome { reaches_subject: false, overflowed: true },
+                                                                false ->
+                                                                    match seeded.reaches_subject {
+                                                                        true -> ReachabilityOutcome { reaches_subject: true, overflowed: false },
+                                                                        false ->
+                                                                            reaches_subject_worklist_step(
+                                                                                dependencies,
+                                                                                definitions,
+                                                                                @kept_def_indices[..],
+                                                                                kept_count,
+                                                                                candidate.subject_id,
+                                                                                worklist,
+                                                                                seeded.next_worklist_count,
+                                                                                seen,
+                                                                                seeded.next_seen_count,
+                                                                                seen.length
+                                                                            )
+                                                                    }
+                                                            };
+                                                            match reach.overflowed {
+                                                                true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
+                                                                false ->
+                                                                    match reach.reaches_subject {
+                                                                        true ->
+                                                                            filter_acyclic_slice_step(
+                                                                                dependencies,
+                                                                                definitions,
+                                                                                definition_count,
+                                                                                definition_index + 1u64,
+                                                                                substitution_mode,
+                                                                                kept_def_indices,
+                                                                                kept_fact_indices,
+                                                                                worklist,
+                                                                                seen,
+                                                                                kept_count
+                                                                            ),
+                                                                        false -> {
+                                                                            kept_def_indices[kept_count] = definition_index;
+                                                                            kept_fact_indices[kept_count] = candidate.fact_index;
+                                                                            filter_acyclic_slice_step(
+                                                                                dependencies,
+                                                                                definitions,
+                                                                                definition_count,
+                                                                                definition_index + 1u64,
+                                                                                substitution_mode,
+                                                                                kept_def_indices,
+                                                                                kept_fact_indices,
+                                                                                worklist,
+                                                                                seen,
+                                                                                kept_count + 1u64
+                                                                            )
+                                                                        }
+                                                                    }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             }
                                     }
                             }
                     }
+                }
             }
-        }
     };
     outcome
+}
+
+// Unbounded slice entry mirroring `Prover::acyclic_value_equalities` with an
+// explicit `Substitution` policy (`All`, `Linear`, or `LiftedOrder`).
+public machine filter_acyclic_value_equalities_with_mode_slice(
+    dependencies: @[u64],
+    definitions: @[ValueEqualityDef],
+    definition_count: u64,
+    substitution_mode: u8,
+    kept_def_indices: @mutable [u64],
+    worklist: @mutable [u64],
+    seen: @mutable [u64],
+    kept_fact_indices: @mutable [u64]
+) -> AcyclicFilterResult
+    requires definition_count <= definitions.length
+    ensures result.kept_count <= kept_fact_indices.length
+{
+    filter_acyclic_slice_step(dependencies, definitions, definition_count, 0u64, substitution_mode, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
 // Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: fails
@@ -5570,7 +5609,11 @@ public machine filter_acyclic_value_equalities_slice(
     requires definition_count <= definitions.length
     ensures result.kept_count <= kept_fact_indices.length
 {
-    filter_acyclic_slice_step(dependencies, definitions, definition_count, 0u64, linear_only, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
+    let mode: u8 = match linear_only {
+        true -> SUBSTITUTION_LINEAR,
+        false -> SUBSTITUTION_ALL
+    };
+    filter_acyclic_value_equalities_with_mode_slice(dependencies, definitions, definition_count, mode, kept_def_indices, worklist, seen, kept_fact_indices)
 }
 
 // ============================================================================

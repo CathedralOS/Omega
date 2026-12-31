@@ -5141,6 +5141,889 @@ public machine substitute_call_clause(
     outcome
 }
 
+// ---------------------------------------------------------------------------
+// `#30543`: Goal-only indexed-store observation alternatives (`GoalValues` and
+// selector-order trichotomy splitting).
+// ---------------------------------------------------------------------------
+
+// Mirrors `clauses.rs::GoalValues`: an overapproximation valid for goals only.
+// For a single final runtime-indexed store, `has_selectors == true` with
+// `values_len == 2`, where `values[0]` is the stored scalar and `values[1]`
+// is the proved pre-store scalar, ordered by `(written_selector, selected_selector)`.
+public data GoalObservationBinding [copy] {
+    formal_value_id: u32;
+    expected_scalar_type_id: u32;
+    values_start: u32;
+    values_len: u32;
+    has_selectors: bool8;
+    written_selector_term_id: u32;
+    selected_selector_term_id: u32;
+}
+
+public data GoalObservationBuildOutcome [copy] {
+    ok: bool8;
+    binding: GoalObservationBinding;
+}
+
+// Mirrors `GoalValues::after_store`: collapses to a single deterministic choice
+// without selectors when `stored_term_id == previous_term_id`.
+public machine goal_observation_after_store(
+    formal_value_id: u32,
+    expected_scalar_type_id: u32,
+    written_selector_term_id: u32,
+    selected_selector_term_id: u32,
+    stored_term_id: u32,
+    previous_term_id: u32,
+    values_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+) -> GoalObservationBuildOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_binding: GoalObservationBinding = GoalObservationBinding {
+        formal_value_id: 0u32,
+        expected_scalar_type_id: |sa|::SYMBOLIC_NONE,
+        values_start: 0u32,
+        values_len: 0u32,
+        has_selectors: false,
+        written_selector_term_id: |sa|::SYMBOLIC_NONE,
+        selected_selector_term_id: |sa|::SYMBOLIC_NONE
+    };
+    let start: u64 = values_out.length;
+    let valid: bool8 = formal_value_id != |sa|::SYMBOLIC_NONE && expected_scalar_type_id != |sa|::SYMBOLIC_NONE && stored_term_id != |sa|::SYMBOLIC_NONE
+        && previous_term_id != |sa|::SYMBOLIC_NONE && start <= 2147483644u64;
+    let outcome: GoalObservationBuildOutcome = match valid {
+        false -> GoalObservationBuildOutcome { ok: false, binding: empty_binding },
+        true ->
+            match stored_term_id == previous_term_id {
+                true ->
+                    match |dynamic_buffer|::push_in_place::<u32>(values_out, stored_term_id) {
+                        false -> GoalObservationBuildOutcome { ok: false, binding: empty_binding },
+                        true ->
+                            GoalObservationBuildOutcome {
+                                ok: true,
+                                binding: GoalObservationBinding {
+                                    formal_value_id: formal_value_id,
+                                    expected_scalar_type_id: expected_scalar_type_id,
+                                    values_start: start as u32,
+                                    values_len: 1u32,
+                                    has_selectors: false,
+                                    written_selector_term_id: |sa|::SYMBOLIC_NONE,
+                                    selected_selector_term_id: |sa|::SYMBOLIC_NONE
+                                }
+                            }
+                    },
+                false ->
+                    match written_selector_term_id != |sa|::SYMBOLIC_NONE && selected_selector_term_id != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(
+                            values_out,
+                            stored_term_id
+                        ) && |dynamic_buffer|::push_in_place::<u32>(values_out, previous_term_id) {
+                        false -> {
+                            |dynamic_buffer|::truncate::<u32>(values_out, start);
+                            GoalObservationBuildOutcome { ok: false, binding: empty_binding }
+                        },
+                        true ->
+                            GoalObservationBuildOutcome {
+                                ok: true,
+                                binding: GoalObservationBinding {
+                                    formal_value_id: formal_value_id,
+                                    expected_scalar_type_id: expected_scalar_type_id,
+                                    values_start: start as u32,
+                                    values_len: 2u32,
+                                    has_selectors: true,
+                                    written_selector_term_id: written_selector_term_id,
+                                    selected_selector_term_id: selected_selector_term_id
+                                }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+// Mirrors `clauses/sufficient_goal.rs::substitute_observed_goal` (`#30543`):
+// - Allows at most one uncertain storage observation per goal atom (never forms
+//   a Cartesian product across two unrelated uncertain observations).
+// - When the single uncertain observation carries matching integer selectors
+//   `(written, selected)` and exactly two typed alternatives `[stored, previous]`,
+//   emits the exact trichotomy conjunction:
+//     `(written == selected => stored_goal) && (written < selected => prev_goal) && (selected < written => prev_goal)`.
+// - When the single uncertain observation has no selectors, deduplicates choices
+//   and emitted goals cleanly.
+// - Never mutates `bindings` net of return (restores any temporary value override).
+public machine substitute_goal_with_observations(
+    arena: @mutable |sa|::SymbolicPropArena,
+    bindings: @mutable SubstBindings,
+    clause_prop_id: u32,
+    observation_bindings: @[GoalObservationBinding],
+    observation_values: @[u32]
+) -> SubstPropOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prop_count: u64 = |sa|::symbolic_arena_prop_len(@$arena);
+    let outcome: SubstPropOutcome = match clause_prop_id == |sa|::SYMBOLIC_NONE || (clause_prop_id as u64) > prop_count {
+        true -> SubstPropOutcome { status: SUBST_REFUSED_FOREIGN, prop_id: |sa|::SYMBOLIC_NONE },
+        false ->
+            match observation_bindings.length == 0u64 {
+                true -> substitute_goal(arena, @$bindings, clause_prop_id),
+                false -> run_goal_observation_subst(arena, bindings, clause_prop_id, observation_bindings, observation_values)
+            }
+    };
+    outcome
+
+    machine find_observation_by_formal(
+        rows: @[GoalObservationBinding],
+        formal_value_id: u32,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found: u64 = match entry_index < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[entry_index].formal_value_id == formal_value_id {
+                    true -> entry_index,
+                    false -> find_observation_by_formal(rows, formal_value_id, entry_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine find_value_binding_slot(
+        rows: @[ValueBindingRow],
+        formal_value_id: u32,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= rows.length
+        reaches none
+        terminates by rows.length - entry_index
+    {
+        let found: u64 = match entry_index < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[entry_index].formal_value_id == formal_value_id {
+                    true -> entry_index,
+                    false -> find_value_binding_slot(rows, formal_value_id, entry_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine buffer_contains_u32(
+        items: @[u32],
+        target: u32,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= items.length
+        reaches none
+        terminates by items.length - entry_index
+    {
+        let found: bool8 = match entry_index < items.length {
+            false -> false,
+            true ->
+                match items[entry_index] == target {
+                    true -> true,
+                    false -> buffer_contains_u32(items, target, entry_index + 1u64)
+                }
+        };
+        found
+    }
+
+    machine validate_observation_alternatives(
+        arena: @|sa|::SymbolicPropArena,
+        row: GoalObservationBinding,
+        expected_scalar_type_id: u32,
+        values: @[u32],
+        offset: u64,
+        remaining: u32
+    ) -> bool8
+        reaches none
+        terminates by remaining
+    {
+        let start: u64 = row.values_start as u64;
+        let ok: bool8 = match remaining == 0u32 {
+            true -> true,
+            false ->
+                match start <= values.length && offset < values.length - start {
+                    false -> false,
+                    true -> {
+                        let candidate_term: u32 = values[start + offset];
+                        let expected_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, expected_scalar_type_id);
+                        let declared_ty: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(arena, row.expected_scalar_type_id);
+                        let candidate_ty: |sa|::ScalarTypeLookup = scalar_term_type_row(arena, candidate_term);
+                        match expected_ty.found && declared_ty.found && candidate_ty.found && scalar_type_rows_equal(expected_ty.row, declared_ty.row)
+                                && scalar_type_rows_equal(declared_ty.row, candidate_ty.row) {
+                            true -> validate_observation_alternatives(arena, row, expected_scalar_type_id, values, offset +| 1u64, remaining - 1u32),
+                            false -> false
+                        }
+                    }
+                }
+        };
+        ok
+    }
+
+    machine push_scalar_children(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::ScalarTermNode,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let pushed: bool8 = match {
+            node.kind == |st|::SCALAR_KIND_DECL_APP -> {
+                let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                match cold_lookup.found {
+                    false -> false,
+                    true ->
+                        push_cold_u32_range(
+                            |dynamic_buffer|::as_slice::<u32>(@arena.scalars.cold_children),
+                            cold_lookup.row.span_start as u64,
+                            cold_lookup.row.span_len as u64,
+                            0u64,
+                            scalar_work
+                        )
+                }
+            },
+            node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
+                let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                match cold_lookup.found {
+                    false -> false,
+                    true ->
+                        push_read_step_indices(
+                            |dynamic_buffer|::as_slice::<|sa|::ReadStepRow>(@arena.scalars.read_steps),
+                            cold_lookup.row.span_start as u64,
+                            cold_lookup.row.span_len as u64,
+                            0u64,
+                            scalar_work
+                        )
+                }
+            },
+            node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE -> {
+                let cold_lookup: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
+                match cold_lookup.found {
+                    false -> false,
+                    true -> |dynamic_buffer|::push_in_place::<u32>(scalar_work, cold_lookup.row.secondary_id)
+                }
+            },
+            node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT || node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS ->
+                |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a),
+            node.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || (node.kind >= |st|::SCALAR_KIND_INTEGER_EQUAL && node.kind <= |st|::SCALAR_KIND_INTEGER_BITWISE_AND) || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR || (node.kind >= |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT && node.kind <= |st|::SCALAR_KIND_SATURATING_REMAINDER) || (node.kind >= |st|::SCALAR_KIND_WRAPPING_ADD && node.kind <= |st|::SCALAR_KIND_SATURATING_MULTIPLY) ->
+                |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.b),
+            node.kind == |st|::SCALAR_KIND_BOOLEAN || node.kind == |st|::SCALAR_KIND_INTEGER || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || node.kind == |st|::SCALAR_KIND_WIDE_INTEGER || node.kind == |st|::SCALAR_KIND_APPLICATION || node.kind == |st|::SCALAR_KIND_VALUE || node.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT ->
+                true,
+            _ -> false
+        };
+        pushed
+
+        machine push_cold_u32_range(
+            pool: @[u32],
+            start: u64,
+            count: u64,
+            offset: u64,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - offset
+        {
+            let ok: bool8 = match offset < count {
+                false -> true,
+                true ->
+                    match start <= pool.length && offset < pool.length - start && |dynamic_buffer|::push_in_place::<u32>(out_buf, pool[start + offset]) {
+                        true -> push_cold_u32_range(pool, start, count, offset + 1u64, out_buf),
+                        false -> false
+                    }
+            };
+            ok
+        }
+
+        machine push_read_step_indices(
+            steps: @[|sa|::ReadStepRow],
+            start: u64,
+            count: u64,
+            offset: u64,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - offset
+        {
+            let ok: bool8 = match offset < count {
+                false -> true,
+                true ->
+                    match start <= steps.length && offset < steps.length - start {
+                        false -> false,
+                        true -> {
+                            let step: |sa|::ReadStepRow = steps[start + offset];
+                            let step_ok: bool8 = match step.proj_kind == |st|::PROJ_INDEX {
+                                true -> |dynamic_buffer|::push_in_place::<u32>(out_buf, step.index_term_id),
+                                false -> true
+                            };
+                            match step_ok {
+                                true -> push_read_step_indices(steps, start, count, offset + 1u64, out_buf),
+                                false -> false
+                            }
+                        }
+                    }
+            };
+            ok
+        }
+    }
+
+    machine drain_math_work(
+        arena: @|sa|::SymbolicPropArena,
+        math_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining_steps: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_steps
+    {
+        let status: u8 = match math_work.length == 0u64 {
+            true -> SUBST_OK,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> SUBST_UNSUPPORTED,
+                    false -> {
+                        let top: u64 = math_work.length - 1u64;
+                        let math_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$math_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(math_work, top);
+                        let lookup: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+                        match lookup.found {
+                            false -> SUBST_REFUSED_FOREIGN,
+                            true -> {
+                                let pushed: bool8 = match {
+                                    lookup.node.kind == |st|::MATH_KIND_EMBED -> |dynamic_buffer|::push_in_place::<u32>(scalar_work, lookup.node.a),
+                                    lookup.node.kind == |st|::MATH_KIND_ADD || lookup.node.kind == |st|::MATH_KIND_SUBTRACT || lookup.node.kind == |st|::MATH_KIND_MULTIPLY || lookup.node.kind == |st|::MATH_KIND_SHIFT_LEFT || lookup.node.kind == |st|::MATH_KIND_QUOTIENT || lookup.node.kind == |st|::MATH_KIND_REMAINDER ->
+                                        |dynamic_buffer|::push_in_place::<u32>(math_work, lookup.node.a) && |dynamic_buffer|::push_in_place::<u32>(
+                                            math_work,
+                                            lookup.node.b
+                                        ),
+                                    lookup.node.kind == |st|::MATH_KIND_LITERAL || lookup.node.kind == |st|::MATH_KIND_VALUE -> true,
+                                    _ -> false
+                                };
+                                match pushed {
+                                    true -> drain_math_work(arena, math_work, scalar_work, remaining_steps - 1u64),
+                                    false -> SUBST_ALLOC_FAILED
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        status
+    }
+
+    machine drain_prop_work(
+        arena: @|sa|::SymbolicPropArena,
+        prop_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        math_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining_steps: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_steps
+    {
+        let status: u8 = match prop_work.length == 0u64 {
+            true -> SUBST_OK,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> SUBST_UNSUPPORTED,
+                    false -> {
+                        let top: u64 = prop_work.length - 1u64;
+                        let prop_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$prop_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(prop_work, top);
+                        let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+                        match lookup.found {
+                            false -> SUBST_REFUSED_FOREIGN,
+                            true -> {
+                                let node: |sa|::PropositionNode = lookup.node;
+                                let pushed: bool8 = match {
+                                    node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                                        push_members_into(arena, node, 0u32, prop_work),
+                                    node.kind == |sa|::PROP_NODE_IMPLICATION ->
+                                        |dynamic_buffer|::push_in_place::<u32>(prop_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(prop_work, node.b),
+                                    node.kind == |sa|::PROP_NODE_IS_MERE || node.kind == |sa|::PROP_NODE_SQUASH || node.kind == |sa|::PROP_NODE_BOXED ->
+                                        |dynamic_buffer|::push_in_place::<u32>(prop_work, node.a),
+                                    node.kind == |sa|::PROP_NODE_UNIVERSAL -> {
+                                        let univ: |sa|::UniversalLookup = |sa|::symbolic_arena_get_universal(arena, node.a);
+                                        univ.found && |dynamic_buffer|::push_in_place::<u32>(prop_work, univ.row.body_prop_id)
+                                    },
+                                    node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || node.kind == |sa|::PROP_NODE_FLOAT_SCALARS || node.kind == |sa|::PROP_NODE_PORT_WRITTEN || node.kind == |sa|::PROP_NODE_MODEL_SPECIFIC_WRITTEN ->
+                                        |dynamic_buffer|::push_in_place::<u32>(scalar_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(
+                                            scalar_work,
+                                            node.b
+                                        ),
+                                    node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                                        |dynamic_buffer|::push_in_place::<u32>(math_work, node.a) && |dynamic_buffer|::push_in_place::<u32>(math_work, node.b),
+                                    node.kind == |sa|::PROP_NODE_CONVERSION -> {
+                                        let conv: |sa|::FloatConversionLookup = |sa|::symbolic_arena_get_conversion(arena, node.a);
+                                        conv.found && |dynamic_buffer|::push_in_place::<u32>(scalar_work, conv.row.source_term_id) && |dynamic_buffer|::push_in_place::<u32>(
+                                            scalar_work,
+                                            conv.row.result_term_id
+                                        )
+                                    },
+                                    node.kind == |sa|::PROP_NODE_FLOAT_INTEGER_EXACT || node.kind == |sa|::PROP_NODE_INTEGER_FLOAT_EXACT -> {
+                                        let exact: |sa|::FloatIntExactLookup = |sa|::symbolic_arena_get_float_int_exact(arena, node.a);
+                                        exact.found && |dynamic_buffer|::push_in_place::<u32>(scalar_work, exact.row.source_term_id)
+                                    },
+                                    node.kind == |sa|::PROP_NODE_TRUTH || node.kind == |sa|::PROP_NODE_FALSEHOOD || node.kind == |sa|::PROP_NODE_CPU_SUPPORTS || node.kind == |sa|::PROP_NODE_ATOM || node.kind == |sa|::PROP_NODE_FLOAT_FIELDS || node.kind == |sa|::PROP_NODE_CASE || node.kind == |sa|::PROP_NODE_CONTENT || node.kind == |sa|::PROP_NODE_IDENTITY ->
+                                        true,
+                                    _ -> false
+                                };
+                                match pushed {
+                                    true -> drain_prop_work(arena, prop_work, math_work, scalar_work, remaining_steps - 1u64),
+                                    false -> SUBST_ALLOC_FAILED
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        status
+
+        machine push_members_into(
+            p_arena: @|sa|::SymbolicPropArena,
+            p_node: |sa|::PropositionNode,
+            offset: u32,
+            out_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= p_node.b
+            reaches |virtual_memory|::OsPageMemory
+            terminates by p_node.b - offset
+        {
+            let ok: bool8 = match offset < p_node.b {
+                false -> true,
+                true -> {
+                    let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(p_arena, p_node, offset);
+                    match member.found && |dynamic_buffer|::push_in_place::<u32>(out_buf, member.handle) {
+                        true -> push_members_into(p_arena, p_node, offset + 1u32, out_buf),
+                        false -> false
+                    }
+                }
+            };
+            ok
+        }
+    }
+
+    machine scan_scalar_observations(
+        arena: @|sa|::SymbolicPropArena,
+        observation_bindings: @[GoalObservationBinding],
+        observation_values: @[u32],
+        scalar_work: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        matched_indices: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        remaining_steps: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_steps
+    {
+        let status: u8 = match scalar_work.length == 0u64 {
+            true -> SUBST_OK,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> SUBST_UNSUPPORTED,
+                    false -> {
+                        let top: u64 = scalar_work.length - 1u64;
+                        let term_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$scalar_work)[top];
+                        |dynamic_buffer|::truncate::<u32>(scalar_work, top);
+                        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+                        match lookup.found {
+                            false -> SUBST_REFUSED_FOREIGN,
+                            true ->
+                                match lookup.node.kind == |st|::SCALAR_KIND_VALUE {
+                                    true -> {
+                                        let obs_idx: u64 = find_observation_by_formal(observation_bindings, lookup.node.a, 0u64);
+                                        match obs_idx < observation_bindings.length {
+                                            false ->
+                                                scan_scalar_observations(
+                                                    arena,
+                                                    observation_bindings,
+                                                    observation_values,
+                                                    scalar_work,
+                                                    matched_indices,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            true -> {
+                                                let row: GoalObservationBinding = observation_bindings[obs_idx];
+                                                match row.values_len > 0u32 && obs_idx <= 4294967295u64 && validate_observation_alternatives(
+                                                        arena,
+                                                        row,
+                                                        lookup.node.b,
+                                                        observation_values,
+                                                        0u64,
+                                                        row.values_len
+                                                    ) {
+                                                    false -> SUBST_UNPROVED,
+                                                    true -> {
+                                                        let idx_u32: u32 = obs_idx as u32;
+                                                        let already: bool8 = buffer_contains_u32(
+                                                            |dynamic_buffer|::as_slice::<u32>(@$matched_indices),
+                                                            idx_u32,
+                                                            0u64
+                                                        );
+                                                        let pushed: bool8 = match already {
+                                                            true -> true,
+                                                            false -> |dynamic_buffer|::push_in_place::<u32>(matched_indices, idx_u32)
+                                                        };
+                                                        match pushed {
+                                                            true ->
+                                                                scan_scalar_observations(
+                                                                    arena,
+                                                                    observation_bindings,
+                                                                    observation_values,
+                                                                    scalar_work,
+                                                                    matched_indices,
+                                                                    remaining_steps - 1u64
+                                                                ),
+                                                            false -> SUBST_ALLOC_FAILED
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false ->
+                                        match push_scalar_children(arena, lookup.node, scalar_work) {
+                                            true ->
+                                                scan_scalar_observations(
+                                                    arena,
+                                                    observation_bindings,
+                                                    observation_values,
+                                                    scalar_work,
+                                                    matched_indices,
+                                                    remaining_steps - 1u64
+                                                ),
+                                            false -> SUBST_ALLOC_FAILED
+                                        }
+                                }
+                        }
+                    }
+                }
+        };
+        status
+    }
+
+    machine substitute_with_temporary_value(
+        arena: @mutable |sa|::SymbolicPropArena,
+        bindings: @mutable SubstBindings,
+        clause_prop_id: u32,
+        formal_value_id: u32,
+        expected_scalar_type_id: u32,
+        replacement_term_id: u32,
+        use_goal_mode: bool8
+    ) -> SubstPropOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let existing_slot: u64 = find_value_binding_slot(|dynamic_buffer|::as_slice::<ValueBindingRow>(@bindings.value_bindings), formal_value_id, 0u64);
+        let original_len: u64 = bindings.value_bindings.length;
+        let replacement_row: ValueBindingRow = ValueBindingRow {
+            formal_value_id: formal_value_id,
+            expected_scalar_type_id: expected_scalar_type_id,
+            replacement_term_id: replacement_term_id
+        };
+        let outcome: SubstPropOutcome = match existing_slot < original_len {
+            true -> {
+                let saved_row: ValueBindingRow = |dynamic_buffer|::as_slice::<ValueBindingRow>(@bindings.value_bindings)[existing_slot];
+                let mut_slice: @mutable [ValueBindingRow] = |dynamic_buffer|::as_mut_slice::<ValueBindingRow>(@mutable bindings.value_bindings);
+                mut_slice[existing_slot] = replacement_row;
+                let sub: SubstPropOutcome = match use_goal_mode {
+                    true -> substitute_goal(arena, @$bindings, clause_prop_id),
+                    false -> substitute_clause(arena, @$bindings, clause_prop_id)
+                };
+                let restore_slice: @mutable [ValueBindingRow] = |dynamic_buffer|::as_mut_slice::<ValueBindingRow>(@mutable bindings.value_bindings);
+                restore_slice[existing_slot] = saved_row;
+                sub
+            },
+            false ->
+                match |dynamic_buffer|::push_in_place::<ValueBindingRow>(@mutable bindings.value_bindings, replacement_row) {
+                    false -> SubstPropOutcome { status: SUBST_ALLOC_FAILED, prop_id: |sa|::SYMBOLIC_NONE },
+                    true -> {
+                        let sub: SubstPropOutcome = match use_goal_mode {
+                            true -> substitute_goal(arena, @$bindings, clause_prop_id),
+                            false -> substitute_clause(arena, @$bindings, clause_prop_id)
+                        };
+                        |dynamic_buffer|::truncate::<ValueBindingRow>(@mutable bindings.value_bindings, original_len);
+                        sub
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine substitute_plain_choices_loop(
+        arena: @mutable |sa|::SymbolicPropArena,
+        bindings: @mutable SubstBindings,
+        clause_prop_id: u32,
+        row: GoalObservationBinding,
+        observation_values: @[u32],
+        offset: u64,
+        remaining: u32,
+        goals_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let start: u64 = row.values_start as u64;
+        let status: u8 = match remaining == 0u32 {
+            true -> SUBST_OK,
+            false ->
+                match start <= observation_values.length && offset < observation_values.length - start {
+                    false -> SUBST_UNPROVED,
+                    true -> {
+                        let choice_term: u32 = observation_values[start + offset];
+                        let sub: SubstPropOutcome = substitute_with_temporary_value(
+                            arena,
+                            bindings,
+                            clause_prop_id,
+                            row.formal_value_id,
+                            row.expected_scalar_type_id,
+                            choice_term,
+                            false
+                        );
+                        match sub.status == SUBST_OK {
+                            false -> sub.status,
+                            true -> {
+                                let already: bool8 = buffer_contains_u32(|dynamic_buffer|::as_slice::<u32>(@$goals_out), sub.prop_id, 0u64);
+                                let pushed: bool8 = match already {
+                                    true -> true,
+                                    false -> |dynamic_buffer|::push_in_place::<u32>(goals_out, sub.prop_id)
+                                };
+                                match pushed {
+                                    true ->
+                                        substitute_plain_choices_loop(
+                                            arena,
+                                            bindings,
+                                            clause_prop_id,
+                                            row,
+                                            observation_values,
+                                            offset +| 1u64,
+                                            remaining - 1u32,
+                                            goals_out
+                                        ),
+                                    false -> SUBST_ALLOC_FAILED
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        status
+    }
+
+    machine run_goal_observation_subst(
+        arena: @mutable |sa|::SymbolicPropArena,
+        bindings: @mutable SubstBindings,
+        clause_prop_id: u32,
+        observation_bindings: @[GoalObservationBinding],
+        observation_values: @[u32]
+    ) -> SubstPropOutcome
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fail_alloc: SubstPropOutcome = SubstPropOutcome { status: SUBST_ALLOC_FAILED, prop_id: |sa|::SYMBOLIC_NONE };
+        let outcome: SubstPropOutcome = match subst_alloc_quad::<u32, u32, u32, u32>() {
+            SubstBufQuadOutcome::Failed -> fail_alloc,
+            SubstBufQuadOutcome::Ok { quad as scratch_quad } -> {
+                let {
+                    first as prop_work_in,
+                    second as math_work_in,
+                    third as scalar_work_in,
+                    fourth as matched_in
+                } = move scratch_quad;
+                mutable prop_work: |dynamic_buffer|::DynamicBuffer<u32> = move prop_work_in;
+                mutable math_work: |dynamic_buffer|::DynamicBuffer<u32> = move math_work_in;
+                mutable scalar_work: |dynamic_buffer|::DynamicBuffer<u32> = move scalar_work_in;
+                mutable matched_indices: |dynamic_buffer|::DynamicBuffer<u32> = move matched_in;
+
+                let prop_budget: u64 = (|sa|::symbolic_arena_prop_len(@$arena) *| 8u64) +| 64u64;
+                let math_budget: u64 = (|sa|::symbolic_arena_math_len(@$arena) *| 8u64) +| 64u64;
+                let scalar_budget: u64 = (|sa|::symbolic_arena_scalar_len(@$arena) *| 8u64) +| 64u64;
+                let scan_status: u8 = match |dynamic_buffer|::push_in_place::<u32>(@mutable prop_work, clause_prop_id) {
+                    false -> SUBST_ALLOC_FAILED,
+                    true -> {
+                        let ps: u8 = drain_prop_work(@$arena, @mutable prop_work, @mutable math_work, @mutable scalar_work, prop_budget);
+                        match ps == SUBST_OK {
+                            false -> ps,
+                            true -> {
+                                let ms: u8 = drain_math_work(@$arena, @mutable math_work, @mutable scalar_work, math_budget);
+                                match ms == SUBST_OK {
+                                    false -> ms,
+                                    true ->
+                                        scan_scalar_observations(
+                                            @$arena,
+                                            observation_bindings,
+                                            observation_values,
+                                            @mutable scalar_work,
+                                            @mutable matched_indices,
+                                            scalar_budget
+                                        )
+                                }
+                            }
+                        }
+                    }
+                };
+
+                let res: SubstPropOutcome = match scan_status != SUBST_OK {
+                    true -> SubstPropOutcome { status: scan_status, prop_id: |sa|::SYMBOLIC_NONE },
+                    false -> {
+                        let matched_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@matched_indices);
+                        match {
+                            matched_slice.length == 0u64 -> substitute_goal(arena, @$bindings, clause_prop_id),
+                            matched_slice.length != 1u64 -> SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE },
+                            _ -> {
+                                let obs_index: u64 = matched_slice[0u64] as u64;
+                                match obs_index < observation_bindings.length {
+                                    false -> SubstPropOutcome { status: SUBST_REFUSED_FOREIGN, prop_id: |sa|::SYMBOLIC_NONE },
+                                    true -> {
+                                        let row: GoalObservationBinding = observation_bindings[obs_index];
+                                        let start: u64 = row.values_start as u64;
+                                        let count: u64 = row.values_len as u64;
+                                        match {
+                                            count == 0u64 || start > observation_values.length || count > observation_values.length - start ->
+                                                SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE },
+                                            row.has_selectors -> {
+                                                let written_ty: |sa|::ScalarTypeLookup = scalar_term_type_row(@$arena, row.written_selector_term_id);
+                                                let selected_ty: |sa|::ScalarTypeLookup = scalar_term_type_row(@$arena, row.selected_selector_term_id);
+                                                let selectors_ok: bool8 = count == 2u64 && start < observation_values.length && 1u64 < observation_values.length - start
+                                                    && written_ty.found && selected_ty.found && written_ty.row.kind == |scalars|::SCALAR_TYPE_INTEGER
+                                                    && scalar_type_rows_equal(written_ty.row, selected_ty.row);
+                                                match selectors_ok {
+                                                    false -> SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE },
+                                                    true -> {
+                                                        let stored_term: u32 = observation_values[start];
+                                                        let previous_term: u32 = observation_values[start + 1u64];
+                                                        let stored_sub: SubstPropOutcome = substitute_with_temporary_value(
+                                                            arena,
+                                                            bindings,
+                                                            clause_prop_id,
+                                                            row.formal_value_id,
+                                                            row.expected_scalar_type_id,
+                                                            stored_term,
+                                                            false
+                                                        );
+                                                        match stored_sub.status != SUBST_OK {
+                                                            true -> stored_sub,
+                                                            false -> {
+                                                                let prev_sub: SubstPropOutcome = substitute_with_temporary_value(
+                                                                    arena,
+                                                                    bindings,
+                                                                    clause_prop_id,
+                                                                    row.formal_value_id,
+                                                                    row.expected_scalar_type_id,
+                                                                    previous_term,
+                                                                    false
+                                                                );
+                                                                match prev_sub.status != SUBST_OK {
+                                                                    true -> prev_sub,
+                                                                    false -> {
+                                                                        let eq_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                            arena,
+                                                                            |sa|::PROP_NODE_EQUAL,
+                                                                            row.written_selector_term_id,
+                                                                            row.selected_selector_term_id
+                                                                        );
+                                                                        let lt_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                            arena,
+                                                                            |sa|::PROP_NODE_LESS_THAN,
+                                                                            row.written_selector_term_id,
+                                                                            row.selected_selector_term_id
+                                                                        );
+                                                                        let gt_prem: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                            arena,
+                                                                            |sa|::PROP_NODE_LESS_THAN,
+                                                                            row.selected_selector_term_id,
+                                                                            row.written_selector_term_id
+                                                                        );
+                                                                        let arm_eq: u32 = |sa|::symbolic_arena_intern_implication(
+                                                                            arena,
+                                                                            eq_prem,
+                                                                            stored_sub.prop_id
+                                                                        );
+                                                                        let arm_lt: u32 = |sa|::symbolic_arena_intern_implication(
+                                                                            arena,
+                                                                            lt_prem,
+                                                                            prev_sub.prop_id
+                                                                        );
+                                                                        let arm_gt: u32 = |sa|::symbolic_arena_intern_implication(
+                                                                            arena,
+                                                                            gt_prem,
+                                                                            prev_sub.prop_id
+                                                                        );
+                                                                        let arms: [u32; 3] = [arm_eq, arm_lt, arm_gt];
+                                                                        let combined: u32 = |sa|::symbolic_arena_intern_conjunction(arena, @arms[..]);
+                                                                        match eq_prem != |sa|::SYMBOLIC_NONE && lt_prem != |sa|::SYMBOLIC_NONE
+                                                                                && gt_prem != |sa|::SYMBOLIC_NONE && arm_eq != |sa|::SYMBOLIC_NONE
+                                                                                && arm_lt != |sa|::SYMBOLIC_NONE && arm_gt != |sa|::SYMBOLIC_NONE
+                                                                                && combined != |sa|::SYMBOLIC_NONE {
+                                                                            true -> SubstPropOutcome { status: SUBST_OK, prop_id: combined },
+                                                                            false -> fail_alloc
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            count == 1u64 && start < observation_values.length ->
+                                                substitute_with_temporary_value(
+                                                    arena,
+                                                    bindings,
+                                                    clause_prop_id,
+                                                    row.formal_value_id,
+                                                    row.expected_scalar_type_id,
+                                                    observation_values[start],
+                                                    true
+                                                ),
+                                            _ -> {
+                                                |dynamic_buffer|::clear::<u32>(@mutable prop_work);
+                                                let loop_status: u8 = substitute_plain_choices_loop(
+                                                    arena,
+                                                    bindings,
+                                                    clause_prop_id,
+                                                    row,
+                                                    observation_values,
+                                                    0u64,
+                                                    row.values_len,
+                                                    @mutable prop_work
+                                                );
+                                                match loop_status != SUBST_OK {
+                                                    true -> SubstPropOutcome { status: loop_status, prop_id: |sa|::SYMBOLIC_NONE },
+                                                    false -> {
+                                                        let goals_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prop_work);
+                                                        match {
+                                                            goals_slice.length == 0u64 ->
+                                                                SubstPropOutcome { status: SUBST_UNPROVED, prop_id: |sa|::SYMBOLIC_NONE },
+                                                            goals_slice.length == 1u64 -> SubstPropOutcome { status: SUBST_OK, prop_id: goals_slice[0u64] },
+                                                            _ -> {
+                                                                let conj: u32 = |sa|::symbolic_arena_intern_conjunction(arena, goals_slice);
+                                                                match conj != |sa|::SYMBOLIC_NONE {
+                                                                    true -> SubstPropOutcome { status: SUBST_OK, prop_id: conj },
+                                                                    false -> fail_alloc
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+
+                |dynamic_buffer|::release::<u32>(move matched_indices);
+                |dynamic_buffer|::release::<u32>(move scalar_work);
+                |dynamic_buffer|::release::<u32>(move math_work);
+                |dynamic_buffer|::release::<u32>(move prop_work);
+                res
+            }
+        };
+        outcome
+    }
+}
+
 // Convenience helpers matching `substitution.rs::push_knowledge` + `knowledge_proposition`.
 public machine push_symbolic_knowledge(
     tables: @mutable |sym_tables|::WaveCheckTables,

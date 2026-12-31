@@ -3872,3 +3872,187 @@ public machine a_copied_indexed_record_field_recovers_its_entry_input_equation_u
     );
     require_true(overwritten_res.valid && overwritten_res.equation == 0u32);
 }
+
+public machine indexed_store_runtime_selector_split_orders_stored_and_previous_values(
+    fixture: @mutable Storage,
+    defaults: @Defaults
+)
+    satisfies SymbolicReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    require_true(example_cfg(@mutable fixture.program, @mutable fixture.cfg));
+    let graph: |flow|::Graph = |flow|::Graph { program: @fixture.program, cfg: @fixture.cfg };
+    let scalar: |sa|::ScalarTypeRow = |terms|::unsigned(64u16);
+    let written_sel_term: u32 = |terms|::value(@mutable fixture.wave.body_props, 1u32, scalar);
+    let read_sel_term: u32 = |terms|::value(@mutable fixture.wave.body_props, 2u32, scalar);
+    let stored_val_term: u32 = |terms|::value(@mutable fixture.wave.body_props, 3u32, scalar);
+    let prev_val_term: u32 = |terms|::value(@mutable fixture.wave.body_props, 4u32, scalar);
+    let narrow_sel_term: u32 = |terms|::value(@mutable fixture.wave.body_props, 5u32, |terms|::unsigned(16u16));
+    let rows: [|values|::ValueRow; 5] = [
+        origin(|values|::ORIGIN_MACHINE_PARAMETER, 1u64),
+        origin(|values|::ORIGIN_MACHINE_PARAMETER, 2u64),
+        origin(|values|::ORIGIN_MACHINE_PARAMETER, 3u64),
+        origin(|values|::ORIGIN_STORAGE_CONTENT, 0u64),
+        origin(|values|::ORIGIN_MACHINE_PARAMETER, 5u64)
+    ];
+    let definitions: [|flow|::Definition; 5] = [
+        definition(written_sel_term, 0u32, 1u32, 0u64),
+        definition(read_sel_term, 0u32, 1u32, 0u64),
+        definition(stored_val_term, 0u32, 1u32, 0u64),
+        definition(prev_val_term, 0u32, 1u32, 0u64),
+        definition(narrow_sel_term, 0u32, 1u32, 0u64)
+    ];
+    let no_knowledge: [|values|::KnowledgeRow; 0] = [];
+    let no_premises: [u32; 0] = [];
+    let inputs: |flow|::Inputs = |flow|::Inputs {
+        graph: graph,
+        premises: @no_premises[..],
+        values: @rows[..],
+        definitions: @definitions[..],
+        knowledge: @no_knowledge[..]
+    };
+
+    let base: u32 = |places|::place_table_intern_root(@mutable fixture.wave.places, 1u32);
+    let observed_place: u32 = |places|::place_table_intern_projection(
+        @mutable fixture.wave.places,
+        base,
+        |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: 2u64 }
+    );
+    let mismatched_sel_place: u32 = |places|::place_table_intern_projection(
+        @mutable fixture.wave.places,
+        base,
+        |places|::PlaceSegment { kind: |places|::SEG_RUNTIME_INDEX, value: 5u64 }
+    );
+    let type_id: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable fixture.wave.body_props, scalar);
+    mutable array: |layout|::Cell = |layout|::cell(|layout|::SHAPE_FIXED_ARRAY, 1u32, 0u32);
+    array.length = 16u64;
+    array.known_length = true;
+    let leaf: |layout|::Cell = |layout|::cell(|layout|::SHAPE_SCALAR, 0u32, type_id);
+    let cells: [|layout|::Cell; 3] = [array, leaf, leaf];
+    let roots: [|layout|::Root; 1] = [|layout|::Root { place: 1u64, kind: |layout|::ROOT_PARAMETER, producer_or_block: 0u64, access: |layout|::ACCESS_MUTABLE_BORROW }];
+    let qualifications: [|decl|::Qualification; 0] = [];
+    let paths: [|layout|::PathStep; 0] = [];
+    let schema: |decl|::Schema = |decl|::Schema {
+        roots: @roots[..],
+        cells: @cells[..],
+        qualifications: @qualifications[..],
+        paths: @paths[..]
+    };
+    let types: [|shapes|::StructuralTypeDecl; 0] = [];
+    let pre_entry: [|held|::StorageFact; 1] = [|held|::value_write(0u64, observed_place, 4u32, prev_val_term)];
+    let mismatched_pre_entry: [|held|::StorageFact; 1] = [|held|::value_write(0u64, mismatched_sel_place, 4u32, prev_val_term)];
+    let storage: |held|::Storage = |held|::Storage { places: @fixture.wave.places, facts: @pre_entry[..] };
+    let mismatched_storage: |held|::Storage = |held|::Storage {
+        places: @fixture.wave.places,
+        facts: @mismatched_pre_entry[..]
+    };
+    let written_path: |log|::PlacePathSpan = logged_index(@mutable fixture.journal, 1u64, 1u64);
+    let observed_span: |log|::BackingSpan = |log|::direct_backing(logged_index(@mutable fixture.journal, 1u64, 2u64), false);
+    let mismatched_span: |log|::BackingSpan = |log|::direct_backing(logged_index(@mutable fixture.journal, 1u64, 5u64), false);
+
+    // Store at op 1 writes `stored_val_term` (value 3) at `array[written_sel_term (1)]`;
+    // store at op 2 writes `prev_val_term` (value 4) at `array[written_sel_term (1)]` (equal to pre-store!).
+    require_true(|log|::store_log_push_row(@mutable fixture.journal, written(written_path, 1u32, 1u32, 1u32, |log|::STORED_KIND_VALUE, 3u64)));
+    require_true(|log|::store_log_push_row(@mutable fixture.journal, written(written_path, 1u32, 2u32, 2u32, |log|::STORED_KIND_VALUE, 4u64)));
+    require_true(|log|::store_log_index_reaching_writes(@mutable fixture.journal, 2u64));
+    let resolved: [|selectors|::Index; 0] = [];
+
+    match |db|::allocate::<u32>(0u64) {
+        |db|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |db|::CreateOutcome::Ok { buffer as choices_init } -> {
+            mutable choices: |db|::DynamicBuffer<u32> = move choices_init;
+
+            // Positive 1: Single final runtime-indexed store yields `[stored, previous]` with `(written_sel, read_sel)`.
+            let split_res: |goal|::GoalObservationResult = |goal|::observation_goal_values(
+                @mutable fixture.wave.body_props,
+                @inputs,
+                @storage,
+                @fixture.journal,
+                @schema,
+                @types[..],
+                @resolved[..],
+                observed_span,
+                |flow|::point(1u32, 1u64),
+                scalar,
+                @mutable choices
+            );
+            let vals: @[u32] = |db|::as_slice::<u32>(@choices);
+            require_true(split_res.ok && split_res.has_selectors && split_res.written_selector == written_sel_term && split_res.selected_selector == read_sel_term);
+            require_true(vals.length == 2u64 && vals[0u64] == stored_val_term && vals[1u64] == prev_val_term);
+
+            // Negative 1: Missing pre-store observation must fail closed.
+            let empty_storage: |held|::Storage = |held|::Storage { places: @fixture.wave.places, facts: @pre_entry[0u64..0u64] };
+            let missing_pre: |goal|::GoalObservationResult = |goal|::observation_goal_values(
+                @mutable fixture.wave.body_props,
+                @inputs,
+                @empty_storage,
+                @fixture.journal,
+                @schema,
+                @types[..],
+                @resolved[..],
+                observed_span,
+                |flow|::point(1u32, 1u64),
+                scalar,
+                @mutable choices
+            );
+            require_true(!missing_pre.ok && choices.length == 0u64);
+
+            // Negative 2: Mismatched selector types (u64 written vs u16 read) must fail closed.
+            let bad_type: |goal|::GoalObservationResult = |goal|::observation_goal_values(
+                @mutable fixture.wave.body_props,
+                @inputs,
+                @mismatched_storage,
+                @fixture.journal,
+                @schema,
+                @types[..],
+                @resolved[..],
+                mismatched_span,
+                |flow|::point(1u32, 1u64),
+                scalar,
+                @mutable choices
+            );
+            require_true(!bad_type.ok && choices.length == 0u64);
+
+            // Negative 3: Two overlapping stores (position 2 has intervening store at position 1) must fail closed
+            // because pre-store observation at position 1 is not directly held.
+            let two_stores: |goal|::GoalObservationResult = |goal|::observation_goal_values(
+                @mutable fixture.wave.body_props,
+                @inputs,
+                @storage,
+                @fixture.journal,
+                @schema,
+                @types[..],
+                @resolved[..],
+                observed_span,
+                |flow|::point(1u32, 2u64),
+                scalar,
+                @mutable choices
+            );
+            require_true(!two_stores.ok && choices.length == 0u64);
+
+            // Positive 2: When `stored == previous` at a single store, collapse to single value with `has_selectors == false`.
+            let same_entry: [|held|::StorageFact; 1] = [|held|::value_write(0u64, observed_place, 3u32, stored_val_term)];
+            let same_storage: |held|::Storage = |held|::Storage { places: @fixture.wave.places, facts: @same_entry[..] };
+            let collapsed: |goal|::GoalObservationResult = |goal|::observation_goal_values(
+                @mutable fixture.wave.body_props,
+                @inputs,
+                @same_storage,
+                @fixture.journal,
+                @schema,
+                @types[..],
+                @resolved[..],
+                observed_span,
+                |flow|::point(1u32, 1u64),
+                scalar,
+                @mutable choices
+            );
+            let single: @[u32] = |db|::as_slice::<u32>(@choices);
+            require_true(collapsed.ok && !collapsed.has_selectors && single.length == 1u64 && single[0u64] == stored_val_term);
+
+            |db|::release::<u32>(move choices);
+        }
+    };
+}

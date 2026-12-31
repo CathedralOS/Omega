@@ -1061,3 +1061,51 @@ public machine test_lazy_single_entry_reaching_key_table()
     );
     assert_true(!upgrade_overflow.ok && !upgrade_overflow.inserted);
 }
+
+public machine test_canonical_entry_snapshot_representative_and_requested_loop_cells()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+{
+    // #30543: Two spellings of one indexed cell (local selector 10 vs forwarded
+    // invocation selector 11) must resolve to the same minimum ValueId (50) at
+    // block 2 when proved equal and stable.
+    let segments: [|provenance|::BackingSegment; 3] = [
+        |provenance|::BackingSegment { kind: |provenance|::SEG_RUNTIME_INDEX, value: 10u64 },
+        |provenance|::BackingSegment { kind: |provenance|::SEG_RUNTIME_INDEX, value: 11u64 },
+        |provenance|::BackingSegment { kind: |provenance|::SEG_RUNTIME_INDEX, value: 12u64 }
+    ];
+    let local_path: |provenance|::BackingPath = |provenance|::BackingPath { root_id: 7u64, seg_offset: 0u64, seg_len: 1u64 };
+    let formal_path: |provenance|::BackingPath = |provenance|::BackingPath { root_id: 7u64, seg_offset: 1u64, seg_len: 1u64 };
+    let other_path: |provenance|::BackingPath = |provenance|::BackingPath { root_id: 7u64, seg_offset: 2u64, seg_len: 1u64 };
+    let observations: [|provenance|::EntryObservation; 2] = [
+        |provenance|::EntryObservation { path: local_path, value_id: 90u64 },
+        |provenance|::EntryObservation { path: formal_path, value_id: 50u64 }
+    ];
+    let stabilities: [|provenance|::SelectorStability; 2] = [
+        make_selector_stability(10u64, 2u64, 2u64),
+        make_selector_stability(11u64, 2u64, 2u64)
+    ];
+    let equal_rel: [|provenance|::IndexRelationFact; 1] = [make_index_relation(2u64, 10u64, 11u64, |provenance|::INDEX_REL_EQUAL)];
+    let no_rel: [|provenance|::IndexRelationFact; 0] = [];
+    let no_stab: [|provenance|::SelectorStability; 0] = [];
+
+    // Positive: both local_path and formal_path select minimum representative 50.
+    assert_true(|provenance|::canonical_entry_snapshot_value(@segments[..], @observations[..], local_path, 2u64, @stabilities[..], @equal_rel[..]) == 50u64);
+    assert_true(|provenance|::canonical_entry_snapshot_value(@segments[..], @observations[..], formal_path, 2u64, @stabilities[..], @equal_rel[..]) == 50u64);
+
+    // Negative: without equality or without stability, local_path keeps its own exact value 90 and other_path returns NO_ID.
+    assert_true(|provenance|::canonical_entry_snapshot_value(@segments[..], @observations[..], local_path, 2u64, @stabilities[..], @no_rel[..]) == 90u64);
+    assert_true(|provenance|::canonical_entry_snapshot_value(@segments[..], @observations[..], local_path, 2u64, @no_stab[..], @equal_rel[..]) == 90u64);
+    assert_true(|provenance|::canonical_entry_snapshot_value(@segments[..], @observations[..], other_path, 2u64, @stabilities[..], @equal_rel[..]) == |lattice_and_solver|::NO_ID);
+
+    // #30547: When ensures requests entry cell (root 7, selector 11), propose
+    // only selector 11 on root 7, skip filled sibling selector 12, and keep
+    // unrelated root 9 unaffected.
+    let requested: [|provenance|::RequestedEntryCell; 1] = [|provenance|::RequestedEntryCell { root_id: 7u64, selector_value_id: 11u64 }];
+    let unrelated_root_path: |provenance|::BackingPath = |provenance|::BackingPath { root_id: 9u64, seg_offset: 2u64, seg_len: 1u64 };
+    assert_true(|provenance|::should_propose_entry_preservation_cell(@segments[..], formal_path, @requested[..]));
+    assert_true(!|provenance|::should_propose_entry_preservation_cell(@segments[..], other_path, @requested[..]));
+    assert_true(|provenance|::should_propose_entry_preservation_cell(@segments[..], unrelated_root_path, @requested[..]));
+    let invalid_path: |provenance|::BackingPath = |provenance|::BackingPath { root_id: 7u64, seg_offset: 5u64, seg_len: 1u64 };
+    assert_true(!|provenance|::should_propose_entry_preservation_cell(@segments[..], invalid_path, @requested[..]));
+}

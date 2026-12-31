@@ -369,6 +369,152 @@ public machine test_symbolic_arena_arithmetic_and_ordering_adapters()
             let sat_no_guard: |rng|::SaturatingCancelResult = |adapter|::symbolic_check_saturating_cancellation(@arena, p_cancel, false, false, true);
             require_true(sat_ok.proved && sat_ok.rule_kind == |rng|::SAT_CANCEL_SUB_THEN_ADD && !sat_no_guard.proved);
 
+            // 4. Embedded exact subtraction over a StructuralRead cancels identical reads,
+            //    distinguishes different indices, and refuses top-level scalar lowering (#30568):
+            let lit_0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 0u64, false);
+            let lit_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_int, 1u64, false);
+            let step_0: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: lit_0 }];
+            let step_1: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: lit_1 }];
+            let read_0: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 70u64, u64_sc, @step_0[..]);
+            let read_1: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(@mutable arena, |st|::PLACE_VERSION_CURRENT, 70u64, u64_sc, @step_1[..]);
+            let exact_diff: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, x_val, read_0, u64_int);
+            let embed_diff: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, exact_diff);
+            let embed_read_0: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, read_0);
+            let embed_read_1: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, read_1);
+            let embed_scalar: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, x_val);
+            let sum_same: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, embed_diff, embed_read_0);
+            let sum_other: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable arena, |st|::MATH_KIND_ADD, embed_diff, embed_read_1);
+
+            let same_low: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                @arena,
+                true,
+                sum_same,
+                @mutable wl[..],
+                @mutable lnodes[..],
+                0u64
+            );
+            require_true(same_low.ok);
+            let scalar_low: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                @arena,
+                true,
+                embed_scalar,
+                @mutable wl[..],
+                @mutable lnodes[..],
+                same_low.next_node_count
+            );
+            require_true(scalar_low.ok);
+            let other_low: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                @arena,
+                true,
+                sum_other,
+                @mutable wl[..],
+                @mutable lnodes[..],
+                0u64
+            );
+            require_true(other_low.ok);
+            // Negative twin: top-level scalar linear lowering must NOT expand StructuralRead.
+            let scalar_top_refused: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                @arena,
+                false,
+                exact_diff,
+                @mutable wl[..],
+                @mutable lnodes[..],
+                0u64
+            );
+            require_true(!scalar_top_refused.ok);
+
+            // Verify matching read cancels to `scalar`, while mismatched read does not.
+            match |dynamic_buffer|::allocate::<|lin|::LinearTerm>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> require_true(false),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as terms_buf } -> {
+                    mutable term_store: |dynamic_buffer|::DynamicBuffer<|lin|::LinearTerm> = move terms_buf;
+                    mutable atoms_scratch: [|lin|::AtomDescriptor; 16];
+                    mutable frames_scratch: [|lin|::ExprWorkFrame; 32];
+                    let same_res: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                        @arena,
+                        true,
+                        sum_same,
+                        @mutable wl[..],
+                        @mutable lnodes[..],
+                        0u64
+                    );
+                    let scalar_res: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                        @arena,
+                        true,
+                        embed_scalar,
+                        @mutable wl[..],
+                        @mutable lnodes[..],
+                        same_res.next_node_count
+                    );
+                    require_true(same_res.ok && scalar_res.ok);
+                    let same_form: |lin|::ExprNormalizeResult = |lin|::linear_form_from_expr_slice(
+                        @mutable term_store,
+                        @lnodes[..],
+                        scalar_res.next_node_count,
+                        same_res.root_node,
+                        @mutable atoms_scratch[..],
+                        0u64,
+                        @mutable frames_scratch[..],
+                        128u64
+                    );
+                    let scalar_form: |lin|::ExprNormalizeResult = |lin|::linear_form_from_expr_slice(
+                        @mutable term_store,
+                        @lnodes[..],
+                        scalar_res.next_node_count,
+                        scalar_res.root_node,
+                        @mutable atoms_scratch[..],
+                        same_form.next_atom_count,
+                        @mutable frames_scratch[..],
+                        128u64
+                    );
+                    require_true(same_form.succeeded && scalar_form.succeeded);
+                    let zero_diff: |lin|::LinearFormResult = |lin|::linear_form_subtract(@mutable term_store, @same_form.form, @scalar_form.form);
+                    require_true(zero_diff.succeeded && zero_diff.form.term_count == 0u64 && zero_diff.form.constant == 0i64);
+
+                    let other_res: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                        @arena,
+                        true,
+                        sum_other,
+                        @mutable wl[..],
+                        @mutable lnodes[..],
+                        0u64
+                    );
+                    let scalar_res_2: |adapter|::LinearLowerResult = |adapter|::symbolic_lower_linear_term(
+                        @arena,
+                        true,
+                        embed_scalar,
+                        @mutable wl[..],
+                        @mutable lnodes[..],
+                        other_res.next_node_count
+                    );
+                    require_true(other_res.ok && scalar_res_2.ok);
+                    let other_form: |lin|::ExprNormalizeResult = |lin|::linear_form_from_expr_slice(
+                        @mutable term_store,
+                        @lnodes[..],
+                        scalar_res_2.next_node_count,
+                        other_res.root_node,
+                        @mutable atoms_scratch[..],
+                        0u64,
+                        @mutable frames_scratch[..],
+                        128u64
+                    );
+                    let scalar_form_2: |lin|::ExprNormalizeResult = |lin|::linear_form_from_expr_slice(
+                        @mutable term_store,
+                        @lnodes[..],
+                        scalar_res_2.next_node_count,
+                        scalar_res_2.root_node,
+                        @mutable atoms_scratch[..],
+                        other_form.next_atom_count,
+                        @mutable frames_scratch[..],
+                        128u64
+                    );
+                    require_true(other_form.succeeded && scalar_form_2.succeeded);
+                    let nonzero_diff: |lin|::LinearFormResult = |lin|::linear_form_subtract(@mutable term_store, @other_form.form, @scalar_form_2.form);
+                    require_true(nonzero_diff.succeeded && nonzero_diff.form.term_count == 2u64);
+                    |dynamic_buffer|::release::<|lin|::LinearTerm>(move term_store);
+                }
+            };
+
             |sa|::symbolic_arena_release(move arena);
         }
     };

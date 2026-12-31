@@ -88,11 +88,26 @@ public data Correspondence [copy] {
     valid: bool8;
     selector: u64;
     position: u64;
+    observed_is_runtime: bool8;
+    observed_selector: u64;
+}
+
+public data GoalObservationResult [copy] {
+    ok: bool8;
+    has_selectors: bool8;
+    written_selector: u32;
+    selected_selector: u32;
 }
 
 machine refused(
 ) -> Correspondence {
-    Correspondence { valid: false, selector: 0u64, position: 0u64 }
+    Correspondence {
+        valid: false,
+        selector: 0u64,
+        position: 0u64,
+        observed_is_runtime: false,
+        observed_selector: 0u64
+    }
 }
 
 machine correspond(
@@ -114,7 +129,17 @@ machine correspond(
                     Correspondence {
                         valid: true,
                         selector: written.value,
-                        position: observed.value
+                        position: observed.value,
+                        observed_is_runtime: false,
+                        observed_selector: 0u64
+                    },
+                known.selector == 0u64 && written.kind == |log|::LOG_SEG_RUNTIME_INDEX && written.value != 0u64 && observed.kind == |log|::LOG_SEG_RUNTIME_INDEX && observed.value != 0u64 ->
+                    Correspondence {
+                        valid: true,
+                        selector: written.value,
+                        position: 0u64,
+                        observed_is_runtime: true,
+                        observed_selector: observed.value
                     },
                 _ -> refused()
             }
@@ -136,7 +161,13 @@ public machine correspondence(
 ) -> Correspondence {
     let valid: bool8 = written.root_place == selected.root_place && written.seg_len == selected.seg_len && |history|::valid_path(parts, written)
         && |history|::valid_path(parts, selected);
-    let initial: Correspondence = Correspondence { valid: valid, selector: 0u64, position: 0u64 };
+    let initial: Correspondence = Correspondence {
+        valid: valid,
+        selector: 0u64,
+        position: 0u64,
+        observed_is_runtime: false,
+        observed_selector: 0u64
+    };
     transition valid {
         true -> correspond(parts, written.seg_start as u64, selected.seg_start as u64, selected.seg_len as u64, initial),
         false -> refused()
@@ -256,7 +287,7 @@ machine indexed_value(
                 false -> REJECT
             }
         },
-        !relation.valid -> REJECT,
+        !relation.valid || relation.observed_is_runtime -> REJECT,
         selector != 0u64 && fixed.valid && fixed.position != relation.position -> PRESTATE,
         !|terms|::append_unique(out, term) -> REJECT,
         selector == 0u64 || (fixed.valid && stable) -> STOP,
@@ -302,6 +333,103 @@ machine write_alternatives(
     action
 }
 
+machine goal_failed(
+) -> GoalObservationResult {
+    GoalObservationResult {
+        ok: false,
+        has_selectors: false,
+        written_selector: 0u32,
+        selected_selector: 0u32
+    }
+}
+
+machine goal_plain(
+) -> GoalObservationResult {
+    GoalObservationResult {
+        ok: true,
+        has_selectors: false,
+        written_selector: 0u32,
+        selected_selector: 0u32
+    }
+}
+
+// Mirrors `goal_observations.rs` (`#30543`): when the last local scalar store
+// and this read differ only at a single final runtime index, split into
+// `[stored, previous]` ordered by `(written_selector, read_selector)` after
+// checking compatible integer selector types and observing the pre-store cell.
+machine try_final_runtime_store_split(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    storage: @|held|::Storage,
+    journal: @|log|::StoreLog,
+    row: |log|::LoggedStore,
+    selected: |log|::BackingSpan,
+    exact: u32,
+    scalar: |sa|::ScalarTypeRow,
+    block_slot: u64,
+    position: u64,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> GoalObservationResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let parts: @[|log|::LoggedSegment] = |db|::as_slice::<|log|::LoggedSegment>(@journal.segments);
+    let relation: Correspondence = correspondence(parts, row.backing.place, selected.place);
+    let written_end: u64 = (row.backing.place.seg_start as u64) + (row.backing.place.seg_len as u64);
+    let selected_end: u64 = (selected.place.seg_start as u64) + (selected.place.seg_len as u64);
+    let final_selectors_match: bool8 = relation.valid && relation.observed_is_runtime && out.length == 0u64 && row.backing.alt_len == 0u32 && !row.backing.is_native_address
+        && row.stored_kind == |log|::STORED_KIND_VALUE && position > 0u64 && row.backing.place.seg_len > 0u32 && selected.place.seg_len > 0u32
+        && written_end > 0u64 && written_end <= parts.length && selected_end > 0u64 && selected_end <= parts.length && parts[written_end - 1u64].kind == |log|::LOG_SEG_RUNTIME_INDEX
+        && parts[written_end - 1u64].value == relation.selector && parts[selected_end - 1u64].kind == |log|::LOG_SEG_RUNTIME_INDEX && parts[selected_end - 1u64].value == relation.observed_selector
+        && consistent(@$arena, inputs, parts, row);
+    let outcome: GoalObservationResult = match final_selectors_match {
+        false -> goal_failed(),
+        true -> {
+            let stored_term: u32 = |flow|::value(@$arena, inputs, |terms|::handle(row.value_or_case_or_erased));
+            let written_sel_term: u32 = |flow|::value(@$arena, inputs, |terms|::handle(relation.selector));
+            let read_sel_term: u32 = |flow|::value(@$arena, inputs, |terms|::handle(relation.observed_selector));
+            let written_sel_type: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, written_sel_term);
+            let read_sel_type: |sa|::ScalarTypeLookup = |terms|::term_type(@$arena, read_sel_term);
+            let types_ok: bool8 = |terms|::matches_type(@$arena, stored_term, scalar) && written_sel_type.found && read_sel_type.found && read_sel_type.row.kind == |terms|::INTEGER
+                && |terms|::same_type(written_sel_type.row, read_sel_type.row);
+            match types_ok {
+                false -> goal_failed(),
+                true -> {
+                    let pre_pos: u64 = position - 1u64;
+                    let pre_hit: |history|::Hit = |history|::find_local_overlapping_write_rev(journal, block_slot, pre_pos, selected);
+                    let pre_held: |held|::Observation = |held|::observe(storage, pre_pos, exact, |held|::query(|held|::CONTENTS, 0u64));
+                    let previous_term: u32 = |held|::reached_scalar_term(arena, pre_held.fact);
+                    let pre_blocked: bool8 = pre_held.found && (pre_held.fact.reached.kind == |reach|::REACHED_UNESTABLISHED || pre_held.fact.reached.kind == |reach|::REACHED_CLOSED);
+                    let pre_ok: bool8 = pre_hit.valid && !pre_blocked && pre_held.found && pre_held.fact.point >= (pre_hit.position as u64) && (pre_hit.operation == 0u32
+                        || pre_held.fact.point >(pre_hit.position as u64)) && |terms|::matches_type(@$arena, previous_term, scalar);
+                    match pre_ok {
+                        false -> goal_failed(),
+                        true ->
+                            match stored_term == previous_term {
+                                true ->
+                                    match |db|::push_in_place::<u32>(out, stored_term) {
+                                        true -> goal_plain(),
+                                        false -> goal_failed()
+                                    },
+                                false ->
+                                    match |db|::push_in_place::<u32>(out, stored_term) && |db|::push_in_place::<u32>(out, previous_term) {
+                                        true ->
+                                            GoalObservationResult {
+                                                ok: true,
+                                                has_selectors: true,
+                                                written_selector: written_sel_term,
+                                                selected_selector: read_sel_term
+                                            },
+                                        false -> goal_failed()
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine alternatives(
     arena: @mutable |sa|::SymbolicPropArena,
     inputs: @|flow|::Inputs,
@@ -317,7 +445,7 @@ machine alternatives(
     block_slot: u64,
     up_to: u64,
     out: @mutable |db|::DynamicBuffer<u32>
-) -> bool8
+) -> GoalObservationResult
     terminates by up_to
     reaches |virtual_memory|::OsPageMemory
 {
@@ -328,7 +456,13 @@ machine alternatives(
     let position: u64 = hit.position as u64;
     let direct: bool8 = held.found && held.fact.point >= position && |terms|::matches_type(@$arena, stored, scalar);
     let blocked: bool8 = held.found && held.fact.point >= position && (held.fact.reached.kind == |reach|::REACHED_UNESTABLISHED || held.fact.reached.kind == |reach|::REACHED_CLOSED);
+    let split_result: GoalObservationResult = match !hit.valid || blocked || direct || hit.operation == 0u32 || position == 0u64 || position > up_to
+            || hit.row >= rows.length {
+        true -> goal_failed(),
+        false -> try_final_runtime_store_split(arena, inputs, storage, journal, rows[hit.row], selected, exact, scalar, block_slot, position, out)
+    };
     let action: u8 = match {
+        split_result.ok -> STOP,
         !hit.valid || blocked -> REJECT,
         direct && (hit.operation == 0u32 || held.fact.point > position) ->
             match |terms|::append_unique(out, stored) {
@@ -361,10 +495,53 @@ machine alternatives(
         _ -> REJECT
     };
     transition {
-        action == STOP -> true,
+        split_result.ok -> split_result,
+        action == STOP -> goal_plain(),
         action == PRESTATE && position != 0u64 && position <= up_to ->
             alternatives(arena, inputs, program, storage, journal, roots, types, indices, selected, exact, scalar, block_slot, position - 1u64, out),
-        _ -> false
+        _ -> goal_failed()
+    }
+}
+
+public machine observation_goal_values(
+    arena: @mutable |sa|::SymbolicPropArena,
+    inputs: @|flow|::Inputs,
+    storage: @|held|::Storage,
+    journal: @|log|::StoreLog,
+    schema: @|decl|::Schema,
+    types: @[|shapes|::StructuralTypeDecl],
+    indices: @[|selectors|::Index],
+    selected: |log|::BackingSpan,
+    at: |flow|::Point,
+    scalar: |sa|::ScalarTypeRow,
+    out: @mutable |db|::DynamicBuffer<u32>
+) -> GoalObservationResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |db|::clear::<u32>(out);
+    let slot: u64 = |flow|::slot(inputs.graph.cfg, at.block_id);
+    let exact: u32 = |history|::exact(storage.places, journal, selected.place);
+    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
+    let valid: bool8 = |flow|::valid(@inputs.graph, at) && selected.alt_len == 0u32 && !selected.is_native_address && |history|::valid_backing(
+        journal,
+        selected
+    ) && |terms|::valid_type(scalar);
+    let typed: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, cell.scalar_type);
+    let ready: bool8 = valid && typed.found && |terms|::same_type(typed.row, scalar);
+    let result: GoalObservationResult = match ready {
+        false -> goal_failed(),
+        true ->
+            alternatives(arena, inputs, inputs.graph.program, storage, journal, schema.roots, types, indices, selected, exact, scalar, slot, at.position, out)
+    };
+    let success: bool8 = result.ok && out.length > 0u64;
+    let keep: u64 = match success {
+        true -> out.length,
+        false -> 0u64
+    };
+    |db|::truncate::<u32>(out, keep);
+    transition success {
+        true -> result,
+        false -> goal_failed()
     }
 }
 
@@ -383,39 +560,14 @@ public machine observation_alternatives(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    |db|::clear::<u32>(out);
-    let slot: u64 = |flow|::slot(inputs.graph.cfg, at.block_id);
-    let exact: u32 = |history|::exact(storage.places, journal, selected.place);
-    let cell: |layout|::Cell = |layout|::at(schema.cells, exact);
-    let valid: bool8 = |flow|::valid(@inputs.graph, at) && selected.alt_len == 0u32 && !selected.is_native_address && |history|::valid_backing(
-        journal,
-        selected
-    ) && |terms|::valid_type(scalar);
-    let typed: |sa|::ScalarTypeLookup = |sa|::symbolic_arena_get_scalar_type(@$arena, cell.scalar_type);
-    let ready: bool8 = valid && typed.found && |terms|::same_type(typed.row, scalar);
-    let complete: bool8 = ready && alternatives(
-        arena,
-        inputs,
-        inputs.graph.program,
-        storage,
-        journal,
-        schema.roots,
-        types,
-        indices,
-        selected,
-        exact,
-        scalar,
-        slot,
-        at.position,
-        out
-    );
-    let success: bool8 = complete && out.length > 0u64;
-    let keep: u64 = match success {
+    let result: GoalObservationResult = observation_goal_values(arena, inputs, storage, journal, schema, types, indices, selected, at, scalar, out);
+    let plain_ok: bool8 = result.ok && !result.has_selectors;
+    let keep: u64 = match plain_ok {
         true -> out.length,
         false -> 0u64
     };
     |db|::truncate::<u32>(out, keep);
-    success
+    plain_ok
 }
 
 // The selector and the written value are separate SSA operands. Check

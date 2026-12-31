@@ -12,8 +12,11 @@ use {stage06_proof_ordering}/premise_order.omg as ord_po;
 use linear.omg as lin;
 use ranges.omg as rng;
 
+public const STRUCTURAL_READ_ATOM_TAG: u64 = 4294967296u64;
+
 public data LinearLowerFrame [copy] {
     is_math: bool8;
+    allow_structural_read: bool8;
     term_id: u32;
     stage: u8;
     left_node: u64;
@@ -258,12 +261,14 @@ machine lower_linear_step(
                                                         true -> {
                                                             stack[top_idx] = LinearLowerFrame {
                                                                 is_math: true,
+                                                                allow_structural_read: true,
                                                                 term_id: f.term_id,
                                                                 stage: 2u8,
                                                                 left_node: 0u64
                                                             };
                                                             stack[sp] = LinearLowerFrame {
                                                                 is_math: false,
+                                                                allow_structural_read: true,
                                                                 term_id: mlk.node.a,
                                                                 stage: 0u8,
                                                                 left_node: 0u64
@@ -277,12 +282,14 @@ machine lower_linear_step(
                                                         true -> {
                                                             stack[top_idx] = LinearLowerFrame {
                                                                 is_math: true,
+                                                                allow_structural_read: f.allow_structural_read,
                                                                 term_id: f.term_id,
                                                                 stage: 1u8,
                                                                 left_node: 0u64
                                                             };
                                                             stack[sp] = LinearLowerFrame {
                                                                 is_math: true,
+                                                                allow_structural_read: f.allow_structural_read,
                                                                 term_id: mlk.node.a,
                                                                 stage: 0u8,
                                                                 left_node: 0u64
@@ -298,12 +305,14 @@ machine lower_linear_step(
                                                 true -> {
                                                     stack[top_idx] = LinearLowerFrame {
                                                         is_math: true,
+                                                        allow_structural_read: f.allow_structural_read,
                                                         term_id: f.term_id,
                                                         stage: 2u8,
                                                         left_node: last_node
                                                     };
                                                     stack[sp] = LinearLowerFrame {
                                                         is_math: true,
+                                                        allow_structural_read: f.allow_structural_read,
                                                         term_id: mlk.node.b,
                                                         stage: 0u8,
                                                         left_node: 0u64
@@ -396,18 +405,49 @@ machine lower_linear_step(
                                                             lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
                                                         }
                                                     },
+                                                slk.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ && f.allow_structural_read -> {
+                                                    let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
+                                                    let ck: u8 = match cold.found && cold.row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                                                        true -> map_scalar_carrier_to_linear(arena, cold.row.secondary_id),
+                                                        false -> |lin|::CARRIER_NON_LINEAR
+                                                    };
+                                                    let bw: u64 = match cold.found && cold.row.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                                                        true -> scalar_type_bits_u64(arena, cold.row.secondary_id),
+                                                        false -> 0u64
+                                                    };
+                                                    match ck == |lin|::CARRIER_NON_LINEAR || node_count >= out_nodes.length {
+                                                        true -> fail,
+                                                        false -> {
+                                                            out_nodes[node_count] = |lin|::LinearExprNode {
+                                                                kind: |lin|::LINEAR_EXPR_ATOM,
+                                                                carrier_kind: ck,
+                                                                target_carrier_kind: ck,
+                                                                source_bit_width: bw,
+                                                                target_bit_width: bw,
+                                                                literal_value: 0i64,
+                                                                atom_symbol: STRUCTURAL_READ_ATOM_TAG | (f.term_id as u64),
+                                                                left_child: 0u64,
+                                                                right_child: 0u64,
+                                                                is_scalar: true
+                                                            };
+                                                            lower_linear_step(arena, fuel - 1u64, stack, top_idx, node_count, out_nodes, node_count + 1u64)
+                                                        }
+                                                    }
+                                                },
                                                 slk.node.kind == |st|::SCALAR_KIND_EXACT_ADD || slk.node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || slk.node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY ->
                                                     match sp < stack.length {
                                                         false -> fail,
                                                         true -> {
                                                             stack[top_idx] = LinearLowerFrame {
                                                                 is_math: false,
+                                                                allow_structural_read: f.allow_structural_read,
                                                                 term_id: f.term_id,
                                                                 stage: 1u8,
                                                                 left_node: 0u64
                                                             };
                                                             stack[sp] = LinearLowerFrame {
                                                                 is_math: false,
+                                                                allow_structural_read: f.allow_structural_read,
                                                                 term_id: slk.node.a,
                                                                 stage: 0u8,
                                                                 left_node: 0u64
@@ -423,12 +463,14 @@ machine lower_linear_step(
                                                 true -> {
                                                     stack[top_idx] = LinearLowerFrame {
                                                         is_math: false,
+                                                        allow_structural_read: f.allow_structural_read,
                                                         term_id: f.term_id,
                                                         stage: 2u8,
                                                         left_node: last_node
                                                     };
                                                     stack[sp] = LinearLowerFrame {
                                                         is_math: false,
+                                                        allow_structural_read: f.allow_structural_read,
                                                         term_id: slk.node.b,
                                                         stage: 0u8,
                                                         left_node: 0u64
@@ -490,6 +532,7 @@ public machine symbolic_lower_linear_term(
         false -> {
             worklist[0u64] = LinearLowerFrame {
                 is_math: is_math,
+                allow_structural_read: false,
                 term_id: term_id,
                 stage: 0u8,
                 left_node: 0u64
