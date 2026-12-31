@@ -1713,3 +1713,101 @@ fn modular_proofs_omission_requires_one_flag_and_an_output() {
         );
     }
 }
+
+#[test]
+fn emitted_artifact_preserves_routed_inline_subfield_across_opaque_call_with_borrowed_sibling() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let project = TemporaryDirectory::create("psi-routed-subfield-sibling-borrow", false).unwrap();
+    let artifact = project.path().join("entry.psi");
+    std::fs::write(
+        project.path().join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "entry" };
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|process_authority|::StandardOutput>(builder)
+    ];
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("main.omg"),
+        r#"use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+use {system}/console/console.omg;
+
+data Pair {
+    low: u64;
+    high: u64;
+}
+
+domain Pair::Ordered requires self.low <= self.high access |layout|::IssuedBy<|reflect|::callable(make_ordered)>;
+
+data Entry [linear] {
+    label: @[u8];
+    bounds: Pair in Ordered;
+}
+
+machine make_ordered(low: u64, high: u64) -> Pair in Ordered
+    requires low <= high
+{
+    Pair { low: low, high: high } as + Ordered
+}
+
+machine make_entry(label: @[u8]) -> Entry {
+    Entry { label: label, bounds: make_ordered(1u64, 4u64) }
+}
+
+machine print_entry(entry: @Entry)
+    reaches |process_authority|::StandardOutput
+{
+    |console|::Console::write_line(entry.label);
+}
+
+machine consume_entry(entry: Entry) -> u64 {
+    let Entry { label as _, bounds } = move entry;
+    let diff: u64 = bounds.high - bounds.low;
+    let _plain: Pair = move bounds as - Ordered;
+    diff
+}
+
+public machine main()
+    reaches |process_authority|::StandardOutput
+{
+    let first: Entry = make_entry("first");
+    let second: Entry = make_entry("second");
+    print_entry(@first);
+    print_entry(@second);
+    _ = consume_entry(move first);
+    _ = consume_entry(move second);
+}
+"#,
+    )
+    .unwrap();
+    let emit = omega(project.path())
+        .env("OMEGA_LIBRARY_ROOT", repo_root.join("source/library"))
+        .args(["--target", "linux_x86_64", "--emit-psi"])
+        .arg(&artifact)
+        .arg("build.omg")
+        .output()
+        .unwrap();
+    assert!(emit.status.success(), "{emit:?}");
+    let inspect = omega(project.path())
+        .env("OMEGA_LIBRARY_ROOT", repo_root.join("source/library"))
+        .args(["psi", "inspect", "--artifact"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(inspect.status.success(), "{inspect:?}");
+}
