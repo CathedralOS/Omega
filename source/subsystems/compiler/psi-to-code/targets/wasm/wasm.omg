@@ -1174,6 +1174,39 @@ public machine wasm_lower_resident_custody_transition(
     |ops_boundary_and_records|::lower_resident_custody_transition(req)
 }
 
+public machine wasm_lower_core_resident_op(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: |ops_boundary_and_records|::CoreResidentLowerRequest
+) -> |ops_boundary_and_records|::ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ops_boundary_and_records|::lower_core_resident_op(out_ops, start_cursor, request)
+}
+
+public machine wasm_lower_core_resident_pinned_field_mut(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: |ops_boundary_and_records|::CoreResidentPinnedFieldMutRequest
+) -> |ops_boundary_and_records|::ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ops_boundary_and_records|::lower_core_resident_pinned_field_mut(out_ops, start_cursor, request)
+}
+
+public machine wasm_lower_core_each_op(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: |ops_boundary_and_records|::CoreEachLowerRequest
+) -> |ops_boundary_and_records|::ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    |ops_boundary_and_records|::lower_core_each_op(out_ops, start_cursor, request)
+}
+
 public machine wasm_emit_projection_steps(
     out_ops: @mutable [|atomics_and_memory64|::WasmOp],
     start_cursor: u64,

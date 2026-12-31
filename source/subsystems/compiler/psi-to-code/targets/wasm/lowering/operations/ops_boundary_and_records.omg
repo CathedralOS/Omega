@@ -551,17 +551,73 @@ public machine emit_resident_slice(
     outcome
 }
 
-// Canonical CoreResidentOperation wire tags (`structural_signature_wire.rs:213-216`).
+// Canonical CoreResidentOperation wire tags (`structural_signature_wire.rs:197-216`).
+public const CORE_RESIDENT_OP_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_OP_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_OP_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_OP_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_OP_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_OP_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_OP_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_OP_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE_MUT: u8 = 11u8;
 public const CORE_RESIDENT_OP_ADOPT_ZEROED: u8 = 12u8;
 public const CORE_RESIDENT_OP_ZERO_INITIALIZE: u8 = 13u8;
 public const CORE_RESIDENT_OP_RETIRE_PLAIN: u8 = 14u8;
 public const CORE_RESIDENT_OP_RELOCATE: u8 = 15u8;
+
+// Canonical CoreEachOperation wire tags (`structural_signature_wire.rs:218-245`).
+public const CORE_EACH_OP_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_OP_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_OP_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_OP_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_OP_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_OP_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_OP_EMPTY: u8 = 6u8;
+public const CORE_EACH_OP_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_OP_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_OP_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_OP_SPLIT: u8 = 10u8;
+public const CORE_EACH_OP_MERGE: u8 = 11u8;
+public const CORE_EACH_OP_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_OP_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_OP_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_OP_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_OP_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_OP_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_OP_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_OP_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_OP_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_OP_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_OP_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
 
 public const CUSTODY_OK: u8 = 0u8;
 public const CUSTODY_ERR_UNSUPPORTED_OP: u8 = 1u8;
 public const CUSTODY_ERR_NON_STRUCTURAL_RESULT: u8 = 2u8;
 public const CUSTODY_ERR_UNKNOWN_LAYOUT: u8 = 3u8;
 public const CUSTODY_ERR_NON_ZERO_SIZE: u8 = 4u8;
+
+public const RESIDENT_LOWER_OK: u8 = 0u8;
+public const RESIDENT_ERR_UNKNOWN_OP: u8 = 1u8;
+public const RESIDENT_ERR_BAD_ARITY: u8 = 2u8;
+public const RESIDENT_ERR_BAD_OPERAND_TYPE: u8 = 3u8;
+public const RESIDENT_ERR_BAD_RESULT: u8 = 4u8;
+public const RESIDENT_ERR_ACCESS_MISMATCH: u8 = 5u8;
+public const RESIDENT_ERR_NON_ZERO_SIZE: u8 = 6u8;
+public const RESIDENT_ERR_BAD_POINTER_FIELD: u8 = 7u8;
+public const RESIDENT_ERR_MISSING_DECLARATION: u8 = 8u8;
+public const RESIDENT_ERR_OUT_OF_CAPACITY: u8 = 9u8;
+public const RESIDENT_ERR_OFFSET_OVERFLOW: u8 = 10u8;
 
 public data ResidentCustodyRequest [copy] {
     operation: u8;
@@ -580,8 +636,266 @@ public data ResidentCustodyResult [copy] {
     emitted_op_count: u64;
 }
 
+public data CoreResidentLowerRequest [copy] {
+    operation: u8;
+    is_memory64: bool8;
+    scalar_argument_count: u64;
+    structural_argument_count: u64;
+    has_structural_result: bool8;
+    has_scalar_result: bool8;
+    has_known_result_layout: bool8;
+    result_byte_size: u64;
+    result_place: u64;
+    result_structural_type: u64;
+    result_pointer_local: u32;
+    result_is_reference: bool8;
+    result_is_slice_view: bool8;
+    result_access: u8;
+    reference_address_byte_offset: u64;
+    first_operand_is_address: bool8;
+    first_operand_local: u32;
+    second_operand_is_address: bool8;
+    second_operand_is_u64: bool8;
+    second_operand_local: u32;
+    third_operand_is_u64: bool8;
+    third_operand_local: u32;
+    value_scalar_kind: u8;
+    value_scalar_bits: u16;
+    value_structural_access: u8;
+    value_structural_local: u32;
+    value_structural_offset: u64;
+    value_byte_size: u64;
+    target_field_offset: u64;
+    target_field_size: u64;
+    scratch_i64_local: u32;
+    narrowed_length_local: u32;
+}
+
+public data CoreResidentPinnedFieldMutRequest [copy] {
+    has_boundary_declaration: bool8;
+    has_field_layout: bool8;
+    is_memory64: bool8;
+    scalar_argument_count: u64;
+    structural_argument_count: u64;
+    pinned_argument_access: u8;
+    pinned_argument_local: u32;
+    pinned_projection_offset: u64;
+    pinned_address_field_offset: u64;
+    pinned_address_field_size: u64;
+    field_byte_offset: u64;
+    has_structural_result: bool8;
+    result_is_reference: bool8;
+    result_access: u8;
+    result_place: u64;
+    result_structural_type: u64;
+    result_pointer_local: u32;
+    reference_address_byte_offset: u64;
+}
+
+public data CoreEachLowerRequest [copy] {
+    operation: u8;
+    is_memory64: bool8;
+    structural_argument_count: u64;
+    each_argument_access: u8;
+    each_argument_local: u32;
+    each_projection_offset: u64;
+    has_structural_result: bool8;
+    has_scalar_result: bool8;
+    has_known_result_layout: bool8;
+    result_byte_size: u64;
+    result_is_reference: bool8;
+    result_access: u8;
+    result_place: u64;
+    result_structural_type: u64;
+    result_pointer_local: u32;
+    reference_address_byte_offset: u64;
+}
+
+public data ResidentLowerResult [copy] {
+    status: u8;
+    count: u64;
+    registered_place: bool8;
+    place: u64;
+    structural_type: u64;
+}
+
+machine wasm_op_addr_store(
+    offset: u64,
+    is_memory64: bool8
+) -> |atomics_and_memory64|::WasmOp {
+    transition is_memory64 {
+        true -> |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_I64_STORE, 0u32, offset),
+        false -> |atomics_and_memory64|::wasm_op_mem(|atomics_and_memory64|::OP_I32_STORE, 0u32, offset)
+    }
+}
+
+machine wasm_op_memory_copy(
+) -> |atomics_and_memory64|::WasmOp {
+    |atomics_and_memory64|::WasmOp {
+        kind: |atomics_and_memory64|::OP_MEMORY_COPY,
+        prefix: |atomics_and_memory64|::PREFIX_MISC_FC,
+        subopcode: |atomics_and_memory64|::SUBOP_MEMORY_COPY,
+        imm_len: 2u8,
+        ..
+    }
+}
+
+machine wasm_op_memory_fill(
+) -> |atomics_and_memory64|::WasmOp {
+    |atomics_and_memory64|::WasmOp {
+        kind: |atomics_and_memory64|::OP_PREFIXED,
+        prefix: |atomics_and_memory64|::PREFIX_MISC_FC,
+        subopcode: |atomics_and_memory64|::SUBOP_MEMORY_FILL,
+        imm_len: 1u8,
+        ..
+    }
+}
+
+machine target_pointer_size(
+    is_memory64: bool8
+) -> u64 {
+    transition is_memory64 {
+        true -> 8u64,
+        false -> 4u64
+    }
+}
+
+machine offset_fits_target(
+    offset: u64,
+    is_memory64: bool8
+) -> bool8 {
+    transition is_memory64 {
+        true -> true,
+        false -> offset <= 0xFFFFFFFFu64
+    }
+}
+
+machine resident_lower_err(
+    status: u8,
+    cursor: u64
+) -> ResidentLowerResult
+    ensures result.count == cursor
+{
+    ResidentLowerResult { status: status, count: cursor, .. }
+}
+
+machine resident_lower_ok(
+    cursor: u64,
+    registered_place: bool8,
+    place: u64,
+    structural_type: u64
+) -> ResidentLowerResult
+    ensures result.count == cursor
+{
+    ResidentLowerResult {
+        status: RESIDENT_LOWER_OK,
+        count: cursor,
+        registered_place: registered_place,
+        place: place,
+        structural_type: structural_type
+    }
+}
+
+machine emit_store_projected_address(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    destination_local: u32,
+    destination_offset: u64,
+    source_local: u32,
+    source_offset: u64,
+    is_memory64: bool8
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let needed: u64 = match source_offset == 0u64 {
+        true -> 3u64,
+        false -> 5u64
+    };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match out_ops.length - start_cursor < needed {
+        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: start_cursor },
+        false -> {
+            let after_destination: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                start_cursor,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, destination_local)
+            );
+            let after_source: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                after_destination.count,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, source_local)
+            );
+            let after_offset: |atomics_and_memory64|::EmitStreamResult = match source_offset == 0u64 {
+                true -> after_source,
+                false -> {
+                    let after_const: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_source.count,
+                        wasm_op_addr_const(source_offset, is_memory64)
+                    );
+                    push_op(out_ops, after_const.count, wasm_op_addr_add(is_memory64))
+                }
+            };
+            push_op(out_ops, after_offset.count, wasm_op_addr_store(destination_offset, is_memory64))
+        }
+    };
+    outcome
+}
+
+machine emit_pinned_projection_ops(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    destination_local: u32,
+    reference_address_offset: u64,
+    pinned_local: u32,
+    combined_load_offset: u64,
+    field_byte_offset: u64,
+    is_memory64: bool8
+) -> |atomics_and_memory64|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let needed: u64 = match field_byte_offset == 0u64 {
+        true -> 4u64,
+        false -> 6u64
+    };
+    let outcome: |atomics_and_memory64|::EmitStreamResult = match out_ops.length - start_cursor < needed {
+        true -> |atomics_and_memory64|::EmitStreamResult { ok: false, count: start_cursor },
+        false -> {
+            let after_destination: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                start_cursor,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, destination_local)
+            );
+            let after_pinned: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                after_destination.count,
+                |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, pinned_local)
+            );
+            let after_load: |atomics_and_memory64|::EmitStreamResult = push_op(
+                out_ops,
+                after_pinned.count,
+                wasm_op_addr_load(combined_load_offset, is_memory64)
+            );
+            let after_field_offset: |atomics_and_memory64|::EmitStreamResult = match field_byte_offset == 0u64 {
+                true -> after_load,
+                false -> {
+                    let after_const: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_load.count,
+                        wasm_op_addr_const(field_byte_offset, is_memory64)
+                    );
+                    push_op(out_ops, after_const.count, wasm_op_addr_add(is_memory64))
+                }
+            };
+            push_op(out_ops, after_field_offset.count, wasm_op_addr_store(reference_address_offset, is_memory64))
+        }
+    };
+    outcome
+}
+
 // Lowers erased page-buffer custody transitions (`AdoptZeroed` / `RetirePlain`),
-// mirroring `ops_ext.rs:194-213`. Requires a structural result with a known
+// mirroring `ops_resident_each.rs`. Requires a structural result with a known
 // zero-byte layout, registers `(place, structural_type)`, and emits zero runtime ops.
 public machine lower_resident_custody_transition(
     req: ResidentCustodyRequest
@@ -601,4 +915,431 @@ public machine lower_resident_custody_transition(
                 emitted_op_count: 0u64
             }
     }
+}
+
+/// Lowers all 16 `CoreResidentOperation` tags (`0..=15`) for wasm32 and wasm64,
+/// rejecting unknown tags fail-closed. Mirrors `ops_resident_each.rs::lower_core_resident` 1:1.
+public machine lower_core_resident_op(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: CoreResidentLowerRequest
+) -> ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let pointer_width: u64 = target_pointer_size(request.is_memory64);
+    let outcome: ResidentLowerResult = match {
+        request.operation == CORE_RESIDENT_OP_INITIALIZE || request.operation == CORE_RESIDENT_OP_INITIALIZE_PINNED ->
+            match {
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_byte_size != 0u64 -> resident_lower_err(RESIDENT_ERR_NON_ZERO_SIZE, start_cursor),
+                !request.first_operand_is_address -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                request.scalar_argument_count == 4u64 -> {
+                    let stored: |atomics_and_memory64|::EmitStreamResult = |lact|::emit_store_scalar_to_mem(
+                        out_ops,
+                        start_cursor,
+                        request.first_operand_local,
+                        0u64,
+                        request.second_operand_local,
+                        request.value_scalar_kind,
+                        request.value_scalar_bits,
+                        request.is_memory64
+                    );
+                    match stored.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(stored.count, true, request.result_place, request.result_structural_type)
+                    }
+                },
+                request.scalar_argument_count == 3u64 ->
+                    match {
+                        request.structural_argument_count < 2u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                        request.value_structural_access != STRUCTURAL_ACCESS_OWNED -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                        request.value_byte_size == 0u64 -> resident_lower_ok(start_cursor, true, request.result_place, request.result_structural_type),
+                        !offset_fits_target(request.value_byte_size, request.is_memory64) || !offset_fits_target(request.value_structural_offset, request.is_memory64) ->
+                            resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                        _ -> {
+                            let copied: |atomics_and_memory64|::EmitStreamResult = |lact|::emit_copy_bytes(
+                                out_ops,
+                                start_cursor,
+                                request.first_operand_local,
+                                0u64,
+                                request.value_structural_local,
+                                request.value_structural_offset,
+                                request.value_byte_size,
+                                request.is_memory64
+                            );
+                            match copied.ok {
+                                false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                                true -> resident_lower_ok(copied.count, true, request.result_place, request.result_structural_type)
+                            }
+                        }
+                    },
+                _ -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor)
+            },
+        request.operation == CORE_RESIDENT_OP_MOVE_OUT || request.operation == CORE_RESIDENT_OP_DESTROY_TAKE ->
+            match {
+                request.scalar_argument_count != 3u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.value_byte_size == 0u64 -> resident_lower_ok(start_cursor, true, request.result_place, request.result_structural_type),
+                !offset_fits_target(request.target_field_offset, request.is_memory64) || !offset_fits_target(request.value_byte_size, request.is_memory64) ->
+                    resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                _ -> {
+                    let copied: |atomics_and_memory64|::EmitStreamResult = |lact|::emit_copy_bytes(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.target_field_offset,
+                        request.first_operand_local,
+                        0u64,
+                        request.value_byte_size,
+                        request.is_memory64
+                    );
+                    match copied.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(copied.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            },
+        request.operation == CORE_RESIDENT_OP_BORROW_SHARED || request.operation == CORE_RESIDENT_OP_BORROW_MUT -> {
+            let expected_access: u8 = match request.operation == CORE_RESIDENT_OP_BORROW_SHARED {
+                true -> STRUCTURAL_ACCESS_SHARED_BORROW,
+                false -> STRUCTURAL_ACCESS_MUTABLE_BORROW
+            };
+            match {
+                request.scalar_argument_count != 2u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.result_is_reference -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_access != expected_access -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                _ -> {
+                    let stored: |atomics_and_memory64|::EmitStreamResult = |lact|::emit_store_addr_field(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.reference_address_byte_offset,
+                        request.first_operand_local,
+                        request.is_memory64
+                    );
+                    match stored.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(stored.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        },
+        request.operation == CORE_RESIDENT_OP_BORROW_PINNED_MUT ->
+            match {
+                request.scalar_argument_count != 2u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.target_field_size != pointer_width -> resident_lower_err(RESIDENT_ERR_BAD_POINTER_FIELD, start_cursor),
+                !offset_fits_target(request.target_field_offset, request.is_memory64) -> resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                _ -> {
+                    let stored: |atomics_and_memory64|::EmitStreamResult = |lact|::emit_store_addr_field(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.target_field_offset,
+                        request.first_operand_local,
+                        request.is_memory64
+                    );
+                    match stored.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(stored.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            },
+        request.operation == CORE_RESIDENT_OP_PINNED_AS_REF ->
+            match {
+                request.scalar_argument_count != 0u64 || request.structural_argument_count != 1u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                request.target_field_size != pointer_width -> resident_lower_err(RESIDENT_ERR_BAD_POINTER_FIELD, start_cursor),
+                !request.has_structural_result || !request.result_is_reference -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_access != STRUCTURAL_ACCESS_SHARED_BORROW -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                request.value_structural_offset > 0xFFFFFFFFFFFFFFFFu64 - request.target_field_offset ->
+                    resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                _ -> {
+                    let combined_offset: u64 = request.value_structural_offset + request.target_field_offset;
+                    match offset_fits_target(combined_offset, request.is_memory64) {
+                        false -> resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                        true -> {
+                            let projected: |atomics_and_memory64|::EmitStreamResult = emit_pinned_projection_ops(
+                                out_ops,
+                                start_cursor,
+                                request.result_pointer_local,
+                                request.reference_address_byte_offset,
+                                request.value_structural_local,
+                                combined_offset,
+                                0u64,
+                                request.is_memory64
+                            );
+                            match projected.ok {
+                                false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                                true -> resident_lower_ok(projected.count, true, request.result_place, request.result_structural_type)
+                            }
+                        }
+                    }
+                }
+            },
+        request.operation == CORE_RESIDENT_OP_STACK_BACKING_OPEN ->
+            match {
+                request.scalar_argument_count != 0u64 || request.structural_argument_count != 1u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                request.value_structural_access != STRUCTURAL_ACCESS_MUTABLE_BORROW -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.target_field_size != pointer_width -> resident_lower_err(RESIDENT_ERR_BAD_POINTER_FIELD, start_cursor),
+                !offset_fits_target(request.target_field_offset, request.is_memory64) || !offset_fits_target(request.value_structural_offset, request.is_memory64) ->
+                    resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                _ -> {
+                    let stored: |atomics_and_memory64|::EmitStreamResult = emit_store_projected_address(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.target_field_offset,
+                        request.value_structural_local,
+                        request.value_structural_offset,
+                        request.is_memory64
+                    );
+                    match stored.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(stored.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            },
+        request.operation == CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
+            match {
+                request.has_structural_result || request.has_scalar_result -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.scalar_argument_count != 2u64 || request.structural_argument_count != 1u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                _ -> resident_lower_ok(start_cursor, false, 0u64, 0u64)
+            },
+        request.operation == CORE_RESIDENT_OP_BORROW_SLICE || request.operation == CORE_RESIDENT_OP_BORROW_SLICE_MUT -> {
+            let expected_access: u8 = match request.operation == CORE_RESIDENT_OP_BORROW_SLICE {
+                true -> STRUCTURAL_ACCESS_SHARED_BORROW,
+                false -> STRUCTURAL_ACCESS_MUTABLE_BORROW
+            };
+            match {
+                request.scalar_argument_count != 5u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address || !request.second_operand_is_u64 -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.result_is_slice_view -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_access != expected_access -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                _ -> {
+                    let slice_spec: ResidentSlice = ResidentSlice {
+                        descriptor: request.result_pointer_local,
+                        base: request.first_operand_local,
+                        count: request.second_operand_local,
+                        scratch_i64: request.scratch_i64_local,
+                        elements: request.narrowed_length_local,
+                        is_memory64: request.is_memory64
+                    };
+                    let emitted: |atomics_and_memory64|::EmitStreamResult = emit_resident_slice(out_ops, start_cursor, slice_spec);
+                    match emitted.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(emitted.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        },
+        request.operation == CORE_RESIDENT_OP_ADOPT_ZEROED || request.operation == CORE_RESIDENT_OP_RETIRE_PLAIN ->
+            match {
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_byte_size != 0u64 -> resident_lower_err(RESIDENT_ERR_NON_ZERO_SIZE, start_cursor),
+                _ -> resident_lower_ok(start_cursor, true, request.result_place, request.result_structural_type)
+            },
+        request.operation == CORE_RESIDENT_OP_ZERO_INITIALIZE -> {
+            let needed: u64 = match request.is_memory64 {
+                true -> 4u64,
+                false -> 12u64
+            };
+            match {
+                request.scalar_argument_count != 6u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address || !request.second_operand_is_u64 -> resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_byte_size != 0u64 -> resident_lower_err(RESIDENT_ERR_NON_ZERO_SIZE, start_cursor),
+                out_ops.length - start_cursor < needed -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                _ -> {
+                    let after_base: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        start_cursor,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, request.first_operand_local)
+                    );
+                    let after_zero: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_base.count,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_I32_CONST, 0u32)
+                    );
+                    let after_len: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_zero.count,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, request.second_operand_local)
+                    );
+                    let after_narrow: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::emit_checked_u64_to_addr(
+                        request.is_memory64,
+                        request.scratch_i64_local,
+                        out_ops,
+                        after_len.count
+                    );
+                    let after_fill: |atomics_and_memory64|::EmitStreamResult = push_op(out_ops, after_narrow.count, wasm_op_memory_fill());
+                    match after_base.ok && after_zero.ok && after_len.ok && after_narrow.ok && after_fill.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(after_fill.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        },
+        request.operation == CORE_RESIDENT_OP_RELOCATE -> {
+            let needed: u64 = match request.is_memory64 {
+                true -> 4u64,
+                false -> 12u64
+            };
+            match {
+                request.scalar_argument_count != 8u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                !request.first_operand_is_address || !request.second_operand_is_address || !request.third_operand_is_u64 ->
+                    resident_lower_err(RESIDENT_ERR_BAD_OPERAND_TYPE, start_cursor),
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_byte_size != 0u64 -> resident_lower_err(RESIDENT_ERR_NON_ZERO_SIZE, start_cursor),
+                out_ops.length - start_cursor < needed -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                _ -> {
+                    let after_dst: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        start_cursor,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, request.second_operand_local)
+                    );
+                    let after_src: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_dst.count,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, request.first_operand_local)
+                    );
+                    let after_len: |atomics_and_memory64|::EmitStreamResult = push_op(
+                        out_ops,
+                        after_src.count,
+                        |atomics_and_memory64|::wasm_op_u32(|atomics_and_memory64|::OP_LOCAL_GET, request.third_operand_local)
+                    );
+                    let after_narrow: |atomics_and_memory64|::EmitStreamResult = |atomics_and_memory64|::emit_checked_u64_to_addr(
+                        request.is_memory64,
+                        request.scratch_i64_local,
+                        out_ops,
+                        after_len.count
+                    );
+                    let after_copy: |atomics_and_memory64|::EmitStreamResult = push_op(out_ops, after_narrow.count, wasm_op_memory_copy());
+                    match after_dst.ok && after_src.ok && after_len.ok && after_narrow.ok && after_copy.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(after_copy.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        },
+        _ -> resident_lower_err(RESIDENT_ERR_UNKNOWN_OP, start_cursor)
+    };
+    outcome
+}
+
+/// Lowers `CoreResidentPinnedFieldMut` using boundary-declared field geometry.
+/// Mirrors `ops_resident_each.rs::lower_core_resident_pinned_field_mut` 1:1.
+public machine lower_core_resident_pinned_field_mut(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: CoreResidentPinnedFieldMutRequest
+) -> ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let pointer_width: u64 = target_pointer_size(request.is_memory64);
+    let outcome: ResidentLowerResult = match {
+        !request.has_boundary_declaration || !request.has_field_layout -> resident_lower_err(RESIDENT_ERR_MISSING_DECLARATION, start_cursor),
+        request.scalar_argument_count != 0u64 || request.structural_argument_count == 0u64 || request.structural_argument_count > 2u64 ->
+            resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+        request.pinned_argument_access != STRUCTURAL_ACCESS_MUTABLE_BORROW -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+        request.pinned_address_field_size != pointer_width -> resident_lower_err(RESIDENT_ERR_BAD_POINTER_FIELD, start_cursor),
+        !request.has_structural_result || !request.result_is_reference -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+        request.result_access != STRUCTURAL_ACCESS_MUTABLE_BORROW -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+        request.pinned_projection_offset > 0xFFFFFFFFFFFFFFFFu64 - request.pinned_address_field_offset || !offset_fits_target(request.field_byte_offset, request.is_memory64) ->
+            resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+        _ -> {
+            let combined_offset: u64 = request.pinned_projection_offset + request.pinned_address_field_offset;
+            match offset_fits_target(combined_offset, request.is_memory64) {
+                false -> resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                true -> {
+                    let projected: |atomics_and_memory64|::EmitStreamResult = emit_pinned_projection_ops(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.reference_address_byte_offset,
+                        request.pinned_argument_local,
+                        combined_offset,
+                        request.field_byte_offset,
+                        request.is_memory64
+                    );
+                    match projected.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(projected.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine is_core_each_zero_byte_custody_op(
+    operation: u8
+) -> bool8 {
+    operation == CORE_EACH_OP_EMPTY_QUANTITY || operation == CORE_EACH_OP_FROM_ONE_QUANTITY || operation == CORE_EACH_OP_INTO_ONE_QUANTITY || operation == CORE_EACH_OP_SPLIT_QUANTITY
+        || operation == CORE_EACH_OP_MERGE_QUANTITY || operation == CORE_EACH_OP_EMPTY || operation == CORE_EACH_OP_FROM_ONE || operation == CORE_EACH_OP_INTO_ONE
+        || operation == CORE_EACH_OP_SPLIT || operation == CORE_EACH_OP_MERGE || operation == CORE_EACH_OP_SHIFT_LEFT || operation == CORE_EACH_OP_SHIFT_RIGHT
+        || operation == CORE_EACH_OP_SPARSE_EMPTY || operation == CORE_EACH_OP_SPARSE_FROM_ONE || operation == CORE_EACH_OP_SPARSE_FROM_RANGE
+        || operation == CORE_EACH_OP_SPARSE_INTO_RANGE || operation == CORE_EACH_OP_SPARSE_MERGE || operation == CORE_EACH_OP_SPARSE_SPLIT_ONE
+}
+
+/// Lowers all 25 `CoreEachOperation` tags (`0..=24`) for wasm32 and wasm64,
+/// rejecting unknown tags fail-closed. Mirrors `ops_resident_each.rs::lower_core_each` 1:1.
+public machine lower_core_each_op(
+    out_ops: @mutable [|atomics_and_memory64|::WasmOp],
+    start_cursor: u64,
+    request: CoreEachLowerRequest
+) -> ResidentLowerResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let outcome: ResidentLowerResult = match {
+        request.operation == CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || request.operation == CORE_EACH_OP_RETIRE_EMPTY || request.operation == CORE_EACH_OP_SPARSE_RETIRE_EMPTY ->
+            match {
+                request.has_structural_result || request.has_scalar_result -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.structural_argument_count != 1u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                _ -> resident_lower_ok(start_cursor, false, 0u64, 0u64)
+            },
+        request.operation == CORE_EACH_OP_BORROW_ONE || request.operation == CORE_EACH_OP_BORROW_ONE_MUT || request.operation == CORE_EACH_OP_SPARSE_BORROW_ONE || request.operation == CORE_EACH_OP_SPARSE_BORROW_ONE_MUT -> {
+            let expected_access: u8 = match request.operation == CORE_EACH_OP_BORROW_ONE_MUT || request.operation == CORE_EACH_OP_SPARSE_BORROW_ONE_MUT {
+                true -> STRUCTURAL_ACCESS_MUTABLE_BORROW,
+                false -> STRUCTURAL_ACCESS_SHARED_BORROW
+            };
+            match {
+                request.structural_argument_count != 1u64 -> resident_lower_err(RESIDENT_ERR_BAD_ARITY, start_cursor),
+                request.each_argument_access != expected_access -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                !request.has_structural_result || !request.result_is_reference -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_access != expected_access -> resident_lower_err(RESIDENT_ERR_ACCESS_MISMATCH, start_cursor),
+                !offset_fits_target(request.each_projection_offset, request.is_memory64) -> resident_lower_err(RESIDENT_ERR_OFFSET_OVERFLOW, start_cursor),
+                _ -> {
+                    let stored: |atomics_and_memory64|::EmitStreamResult = emit_store_projected_address(
+                        out_ops,
+                        start_cursor,
+                        request.result_pointer_local,
+                        request.reference_address_byte_offset,
+                        request.each_argument_local,
+                        request.each_projection_offset,
+                        request.is_memory64
+                    );
+                    match stored.ok {
+                        false -> resident_lower_err(RESIDENT_ERR_OUT_OF_CAPACITY, start_cursor),
+                        true -> resident_lower_ok(stored.count, true, request.result_place, request.result_structural_type)
+                    }
+                }
+            }
+        },
+        is_core_each_zero_byte_custody_op(request.operation) ->
+            match {
+                !request.has_structural_result || !request.has_known_result_layout -> resident_lower_err(RESIDENT_ERR_BAD_RESULT, start_cursor),
+                request.result_byte_size != 0u64 -> resident_lower_err(RESIDENT_ERR_NON_ZERO_SIZE, start_cursor),
+                _ -> resident_lower_ok(start_cursor, true, request.result_place, request.result_structural_type)
+            },
+        _ -> resident_lower_err(RESIDENT_ERR_UNKNOWN_OP, start_cursor)
+    };
+    outcome
 }

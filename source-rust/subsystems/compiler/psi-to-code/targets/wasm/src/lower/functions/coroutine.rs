@@ -4,7 +4,7 @@ use crate::wasm::id_table::FlatIdMap;
 
 use abstract_operations::{
     AbstractBoundaryResult, AbstractCallTarget, AbstractFunction, AbstractFunctionResult,
-    AbstractOperation, AbstractStructuralCallResult,
+    AbstractOperation, AbstractOperationPlan, AbstractStructuralCallResult,
 };
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{
@@ -43,7 +43,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
     meta: &CompiledFunctionMeta,
     step_func_idx: u32,
     step_type_index: u32,
-    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
+    body_plan: &AbstractOperationPlan,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
