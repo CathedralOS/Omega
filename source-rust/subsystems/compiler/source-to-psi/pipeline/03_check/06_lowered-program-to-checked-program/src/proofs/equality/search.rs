@@ -151,7 +151,7 @@ pub(crate) fn prove_licensed(
     // The box of a strict statement is introduced from a proof of that
     // statement, and a squash is proved strictly (`squashed`).
     let head = weak_head_normalize(env.arena, env.context.signature(), goal, env.conversion)?;
-    if matches!(env.arena.get(head), Term::Id { .. }) {
+    if let Term::Id { ty, left, right } = env.arena.get(head) {
         // Check a supplied equality before enumerating instances of every
         // universally quantified hypothesis. A named lemma can already prove
         // the goal by evaluation of its arguments or transparent definitions.
@@ -166,6 +166,15 @@ pub(crate) fn prove_licensed(
                 Err(CoreError::StepCeiling) => break,
                 Err(_) => {}
             }
+        }
+        // If both sides are already definitionally convertible in a small
+        // kernel budget, `Refl` is both exact and minimal (avoiding bloated
+        // rewrite terms over lifted quotient expressions).
+        let mut refl_budget = Budget::new(env.conversion.remaining().min(4096));
+        if proof_admission::convertible(env.arena, env.context, left, right, ty, &mut refl_budget)
+            .unwrap_or(false)
+        {
+            return Ok(env.arena.insert(Term::Refl { ty, value: left }));
         }
     }
     match env.arena.get(head) {
@@ -251,15 +260,21 @@ pub(crate) fn prove_licensed(
             found => return found,
         }
     }
+    let saved_budget = env.conversion.remaining();
     let result = prove_as(env, head, citations, licenses, search_steps);
     // A named mathematical function is transparent to the kernel even
-    // when the rewrite search retains its application. Reflexivity is
+    // when the rewrite search retains its application or exhausts its
+    // normalization budget unfolding shared subterms. Reflexivity is
     // enough whenever the kernel computes both endpoints to the same term.
-    if matches!(result, Err(SearchError::NoProof))
+    if matches!(result, Err(SearchError::NoProof | SearchError::Budget(_)))
         && let Term::Id { ty, left, right } = env.arena.get(head)
-        && proof_admission::convertible(env.arena, env.context, left, right, ty, env.conversion)?
     {
-        return Ok(env.arena.insert(Term::Refl { ty, value: left }));
+        let mut refl_budget = Budget::new(saved_budget);
+        if proof_admission::convertible(env.arena, env.context, left, right, ty, &mut refl_budget)
+            .unwrap_or(false)
+        {
+            return Ok(env.arena.insert(Term::Refl { ty, value: left }));
+        }
     }
     result
 }

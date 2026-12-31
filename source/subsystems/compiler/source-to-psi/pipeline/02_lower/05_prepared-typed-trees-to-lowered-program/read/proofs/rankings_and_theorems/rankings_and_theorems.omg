@@ -237,3 +237,15 @@ public machine verify_quotient_point_equation(
 ) -> u8 {
     |quotient_relations|::verify_quotient_point_equation(input)
 }
+
+public machine should_retain_quotient_law(
+    input: |quotient_relations|::QuotientLawRetentionInput
+) -> bool8 {
+    |quotient_relations|::should_retain_quotient_law(input)
+}
+
+public machine admit_quotient_representative_theorem(
+    input: |quotient_relations|::QuotientRepTheoremInput
+) -> u8 {
+    |quotient_relations|::admit_quotient_representative_theorem(input)
+}

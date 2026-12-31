@@ -86,16 +86,24 @@ impl Definitions {
     }
 
     /// The compilation's mathematical signature, as stage 05 described each
-    /// entry. Nothing is read off the shape of a term.
-    pub(crate) fn of_signature(entries: &[SignatureEntry]) -> Self {
+    /// entry. Nothing is read off the shape of a term, except that quotient
+    /// lift/projection wrappers are marked `KernelEncoding` so Pass 1
+    /// (`as_written`) exposes `QUOTIENT_LIFT` redexes for `lift_points`
+    /// without unfolding representative record constructors.
+    pub(crate) fn of_signature(
+        arena: &TermArena,
+        declarations: &[proof_admission::Declaration],
+        entries: &[SignatureEntry],
+        quotients: Option<proof_admission::QuotientScheme>,
+    ) -> Self {
         let shape = |data: u32| match entries.get(data as usize).map(|entry| &entry.kind) {
             Some(SignatureEntryKind::Data { shape, .. }) => Some(shape),
             _ => None,
         };
         let mut has_abbreviation = false;
-        let defs = entries
-            .iter()
-            .map(|entry| match &entry.kind {
+        let mut defs: Vec<Definition> = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let def = match &entry.kind {
                 SignatureEntryKind::Encoding { data }
                     if shape(*data).is_some_and(|shape| shape.is_mutual())
                         || matches!(
@@ -136,11 +144,41 @@ impl Definitions {
                     None => Definition::Opaque,
                 },
                 SignatureEntryKind::Function { cases: None, .. } => {
-                    has_abbreviation = true;
-                    Definition::Abbreviation
+                    let is_quotient_wrapper = quotients.is_some_and(|scheme| {
+                        declarations
+                            .get(index)
+                            .and_then(|decl| decl.body)
+                            .is_some_and(|mut body| {
+                                while let Term::Lambda { body: inner, .. } = arena.get(body) {
+                                    body = inner;
+                                }
+                                let (head, _) = spine(arena, body);
+                                matches!(
+                                    arena.get(head),
+                                    Term::Constant { declaration, .. }
+                                        if declaration == scheme.lift
+                                            || declaration == scheme.project
+                                            || (matches!(
+                                                defs.get(declaration as usize),
+                                                Some(Definition::KernelEncoding)
+                                            ) && entries
+                                                .get(declaration as usize)
+                                                .is_some_and(|target| {
+                                                    target.name.ends_with("::lift_level_0")
+                                                }))
+                                )
+                            })
+                    });
+                    if is_quotient_wrapper {
+                        Definition::KernelEncoding
+                    } else {
+                        has_abbreviation = true;
+                        Definition::Abbreviation
+                    }
                 }
-            })
-            .collect();
+            };
+            defs.push(def);
+        }
         Self(
             defs,
             entries

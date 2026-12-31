@@ -1858,3 +1858,74 @@ public machine test_quotient_relation_preservation_and_lift_correspondence()
     assert_true(|rankings_and_theorems|::verify_quotient_point_equation(good_point) == |quotient_relations|::LIFT_OK);
     assert_true(|rankings_and_theorems|::verify_quotient_point_equation(bad_point) == |quotient_relations|::LIFT_ERR_POINT_EQUATION_MISMATCH);
 }
+
+public machine test_quotient_law_retention_and_rep_theorem_admission()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    let primary_quotient_law: |quotient_relations|::QuotientLawRetentionInput = |quotient_relations|::QuotientLawRetentionInput {
+        is_imported_proof_machine: false,
+        is_entry_specialization: false,
+        is_quotient_proof_machine: true,
+        is_selected_law: false,
+        is_primary_source: true,
+        handled_by_quotient_induct: true
+    };
+    assert_true(|rankings_and_theorems|::should_retain_quotient_law(primary_quotient_law));
+
+    let imported_quotient_law: |quotient_relations|::QuotientLawRetentionInput = |quotient_relations|::QuotientLawRetentionInput {
+        is_imported_proof_machine: true,
+        is_entry_specialization: false,
+        is_quotient_proof_machine: true,
+        is_selected_law: false,
+        is_primary_source: false,
+        handled_by_quotient_induct: true
+    };
+    assert_true(!|rankings_and_theorems|::should_retain_quotient_law(imported_quotient_law));
+
+    let unselected_non_primary_law: |quotient_relations|::QuotientLawRetentionInput = |quotient_relations|::QuotientLawRetentionInput {
+        is_imported_proof_machine: false,
+        is_entry_specialization: false,
+        is_quotient_proof_machine: true,
+        is_selected_law: false,
+        is_primary_source: false,
+        handled_by_quotient_induct: true
+    };
+    assert_true(!|rankings_and_theorems|::should_retain_quotient_law(unselected_non_primary_law));
+
+    let valid_rep_theorem: |quotient_relations|::QuotientRepTheoremInput = |quotient_relations|::QuotientRepTheoremInput {
+        is_pure: true,
+        is_boundary: false,
+        is_bodyless: false,
+        is_cyclic: false,
+        has_unsupported_body_statement: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(valid_rep_theorem) == |quotient_relations|::REP_THEOREM_DIRECT_CHECKED);
+
+    let bodyless_rep_theorem: |quotient_relations|::QuotientRepTheoremInput = |quotient_relations|::QuotientRepTheoremInput {
+        is_pure: true,
+        is_boundary: false,
+        is_bodyless: true,
+        is_cyclic: false,
+        has_unsupported_body_statement: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(bodyless_rep_theorem) == |quotient_relations|::REP_THEOREM_ERR_NOT_PURE_BODYFUL);
+
+    let cyclic_rep_theorem: |quotient_relations|::QuotientRepTheoremInput = |quotient_relations|::QuotientRepTheoremInput {
+        is_pure: true,
+        is_boundary: false,
+        is_bodyless: false,
+        is_cyclic: true,
+        has_unsupported_body_statement: false
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(cyclic_rep_theorem) == |quotient_relations|::REP_THEOREM_ERR_CYCLIC_CITATION);
+
+    let unsupported_stmt_rep_theorem: |quotient_relations|::QuotientRepTheoremInput = |quotient_relations|::QuotientRepTheoremInput {
+        is_pure: true,
+        is_boundary: false,
+        is_bodyless: false,
+        is_cyclic: false,
+        has_unsupported_body_statement: true
+    };
+    assert_true(|rankings_and_theorems|::admit_quotient_representative_theorem(unsupported_stmt_rep_theorem) == |quotient_relations|::REP_THEOREM_ERR_UNSUPPORTED_STATEMENT);
+}

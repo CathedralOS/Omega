@@ -27,7 +27,7 @@ pub(crate) use citations::projected_representatives;
 use judgment::{Judged, carriers};
 pub use judgment::{LawJudgment, SignatureJudgment, UnprovedLaw};
 
-use citations::{Cited, licenses};
+use citations::{Cited, licenses, projected_representative, quotient_family};
 use family::{Extras, arrow_binders, judged, law_frame, prove_family, prove_integers, rename};
 use judgment::{
     Failure, SEARCH_COMPUTING, SEARCH_STEPS, Uncited, constant, failure, kernel, variable,
