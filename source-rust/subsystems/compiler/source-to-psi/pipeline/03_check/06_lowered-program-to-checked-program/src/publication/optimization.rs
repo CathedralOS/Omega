@@ -2037,10 +2037,38 @@ fn erased_terms_reference_any(
     false
 }
 
+/// Returns `true` when any scalar term in `index_arguments` references a value
+/// in `values`. (`IndexArguments::operations` holds only `ClauseDeclaration`
+/// identities with no local SSA `ValueId`s.)
+fn index_arguments_reference_any(
+    index_arguments: Option<&terminal_check_tables::IndexArguments>,
+    values: &IdSet<ValueId>,
+) -> bool {
+    let Some(index_arguments) = index_arguments else {
+        return false;
+    };
+    let mut referenced = false;
+    for (_, term) in &index_arguments.scalars {
+        term.visit_value_ids(|value_id| {
+            if values.contains(value_id) {
+                referenced = true;
+                false
+            } else {
+                true
+            }
+        });
+        if referenced {
+            return true;
+        }
+    }
+    false
+}
+
 /// Checks whether every value in `replaced` is completely unreferenced by all
 /// operations, terminators, obligations, contracts, erased terms, and checking
 /// tables of `after`. Fails closed whenever any replaced value is referenced
-/// or when `tables.index_arguments` or `tables.quotient_soundness` is present.
+/// (including by `tables.index_arguments.scalars`) or when
+/// `tables.quotient_soundness` is non-empty.
 fn replaced_values_completely_unused(
     after: &TerminalMachine,
     tables: &MachineTables,
@@ -2051,7 +2079,9 @@ fn replaced_values_completely_unused(
     if replaced.is_empty() && folded_operations.is_empty() {
         return true;
     }
-    if tables.index_arguments.is_some() || !tables.quotient_soundness.is_empty() {
+    if !tables.quotient_soundness.is_empty()
+        || index_arguments_reference_any(tables.index_arguments.as_deref(), replaced)
+    {
         return false;
     }
     for (_, row) in tables.obligations.iter() {
@@ -2398,6 +2428,14 @@ fn collect_extra_protected_values(
         proposition.visit_value_ids(|value_id| {
             extra.insert(value_id);
         });
+    }
+    if let Some(index_arguments) = tables.index_arguments.as_deref() {
+        for (_, term) in &index_arguments.scalars {
+            term.visit_value_ids(|value_id| {
+                extra.insert(value_id);
+                true
+            });
+        }
     }
     for call in after.module_invocations() {
         for term in call.inputs.erased_arguments {
@@ -3525,8 +3563,7 @@ fn classify_changes_detailed(
 
     let protected = protected_cache.get(after, tables);
     let extra_protected = collect_extra_protected_values(after, tables);
-    let recheck_none_blocked_by_tables =
-        tables.index_arguments.is_some() || !tables.quotient_soundness.is_empty();
+    let recheck_none_blocked_by_tables = !tables.quotient_soundness.is_empty();
     let needs_verifier = !substituted_operands.is_empty()
         || !storage_substituted_operands.is_empty()
         || !candidate_elisions.is_empty()
@@ -4095,21 +4132,89 @@ mod tests {
         }
         assert_eq!(classify(&dead, &changed_edge), Recheck::Body);
         let mut eliminated = dead.clone();
+        let mut folded_value_id = None;
         for block in &mut eliminated.blocks {
             for operation in &mut block.operations {
                 if matches!(operation.kind, OperationKind::BooleanNot { .. }) {
+                    if let terminal_psi::OperationResult::Scalar(result) = operation.result {
+                        folded_value_id = Some(result.id);
+                    }
                     operation.kind = OperationKind::BooleanConstant { value: false };
                 }
             }
         }
+        let folded_value_id = folded_value_id.expect("BooleanNot produces a scalar result");
         assert_eq!(classify(&dead, &eliminated), Recheck::None);
-        let mut proof_inputs = tables.clone();
-        proof_inputs.index_arguments = Some(Default::default());
+        // Empty or unrelated `index_arguments` must not block `Recheck::None`.
+        let mut unrelated_index_inputs = tables.clone();
+        unrelated_index_inputs.index_arguments =
+            Some(std::sync::Arc::new(terminal_check_tables::IndexArguments {
+                scalars: vec![(
+                    symbols::SymbolHandle::from_arena_index(0),
+                    semantic_vocabulary::ScalarTerm::Value {
+                        id: returned,
+                        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    },
+                )],
+                operations: Vec::new(),
+            }));
         assert_eq!(
             classify_changes(
                 dead.clone(),
                 &eliminated,
-                &proof_inputs,
+                &unrelated_index_inputs,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::None
+        );
+        // Negative soundness twin: referencing the folded `ValueId` in
+        // `index_arguments.scalars` MUST fail closed and force `Recheck::Proofs`.
+        let mut referencing_index_inputs = tables.clone();
+        referencing_index_inputs.index_arguments =
+            Some(std::sync::Arc::new(terminal_check_tables::IndexArguments {
+                scalars: vec![(
+                    symbols::SymbolHandle::from_arena_index(0),
+                    semantic_vocabulary::ScalarTerm::Value {
+                        id: folded_value_id,
+                        scalar_type: semantic_vocabulary::ScalarType::BooleanBits(
+                            semantic_vocabulary::BooleanWidth::BYTE,
+                        ),
+                    },
+                )],
+                operations: Vec::new(),
+            }));
+        assert_eq!(
+            classify_changes(
+                dead.clone(),
+                &eliminated,
+                &referencing_index_inputs,
+                &lowered.module.types.scalar_qualifications,
+            ),
+            Recheck::Proofs
+        );
+        // `quotient_soundness` remains unconditionally fail-closed.
+        let mut quotient_inputs = tables.clone();
+        quotient_inputs
+            .quotient_soundness
+            .push(terminal_check_tables::QuotientSoundness {
+                classes: semantic_vocabulary::ClauseIdentity {
+                    values: Vec::new(),
+                    left: 0,
+                    right: 0,
+                },
+                related: semantic_vocabulary::ClauseIdentity {
+                    values: Vec::new(),
+                    left: 0,
+                    right: 0,
+                },
+            });
+        assert_eq!(
+            classify_changes(
+                dead.clone(),
+                &eliminated,
+                &quotient_inputs,
                 &lowered.module.types.scalar_qualifications,
             ),
             Recheck::Proofs
