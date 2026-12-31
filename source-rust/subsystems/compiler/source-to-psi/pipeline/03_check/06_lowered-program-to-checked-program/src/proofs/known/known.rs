@@ -230,8 +230,11 @@ pub(crate) struct TransportInputs {
     pub(crate) selected: Vec<usize>, // Sorted indices into `equations` transitively referenced by the current proposition.
     pub(crate) matched: bool, // False when no equation matched and index `0` was pushed only to satisfy the transport rule.
     pending: Vec<usize>, // DFS worklist of equation indices whose RHS terms still need scanning.
-    applications: Vec<(ScalarApplicationId, ScalarType, usize)>, // Sorted `(app, type) -> equation index` cache.
-    indexed_equations: usize, // High-water prefix of `equations` already scanned into `applications`.
+    /// Sorted `(subject_hash, equation_index)` cache for non-`Value` equation
+    /// subjects (`ScalarTerm::Application` and `ScalarTerm::StructuralRead`).
+    /// Lookups verify exact subject equality against `facts[equations[index]]`.
+    special_equations: Vec<(u64, usize)>,
+    indexed_equations: usize, // High-water prefix of `equations` already scanned into `special_equations`.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -365,7 +368,7 @@ impl KnownScratch {
             used: cleared(transport.used),
             selected: cleared(transport.selected),
             pending: cleared(transport.pending),
-            applications: cleared(transport.applications),
+            special_equations: cleared(transport.special_equations),
             ..Default::default()
         };
     }

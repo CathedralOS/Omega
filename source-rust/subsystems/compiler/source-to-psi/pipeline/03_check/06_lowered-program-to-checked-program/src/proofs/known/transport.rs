@@ -2,11 +2,13 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use proof_admission::check_value_equality_denotation;
-use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
+use semantic_vocabulary::{
+    Proposition, PropositionContext, ScalarReadProjection, ScalarTerm, ScalarType, ValueId,
+};
 
 use super::flattening::{
-    flatten_owned, flatten_shared, integer_equality, is_branch_fact, needs_closed_normalization,
-    prove_closed_premise,
+    flatten_owned, flatten_shared, hash_scalar_term, integer_equality, is_branch_fact,
+    needs_closed_normalization, prove_closed_premise,
 };
 use super::{
     BranchPreparation, Fact, FactProp, FactUserIndex, Known, KnownScratch, Origin, ProofCell,
@@ -95,31 +97,27 @@ impl<'source> Known<'source> {
             selected: inputs,
             matched,
             pending,
-            applications,
+            special_equations,
             indexed_equations,
         } = scratch;
-        // Applications are immutable values with module-owned identities.
-        // Index their checked equations once, including the carrier so a
-        // different typed occurrence cannot borrow the same substitution.
-        // Arrival equations extend the ordinary list. Reusing this lookup
-        // for its shorter prefix must not expose an appended equation.
-        let first_application = applications.len();
+        // Index non-`Value` equation subjects (`Application` and
+        // `StructuralRead`) once by 64-bit term hash, verifying exact LHS
+        // equality on lookup. Arrival equations extend the ordinary list;
+        // checking `index < eq_len` keeps the shorter prefix isolated.
+        let first_special = special_equations.len();
         for index in *indexed_equations..equations.len() {
             if let Proposition::Equal(
-                ScalarTerm::Application {
-                    application,
-                    scalar_type,
-                },
+                lhs @ (ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }),
                 _,
             ) = facts[equations[index]].proposition()
             {
-                applications.push((*application, *scalar_type, index));
+                special_equations.push((hash_scalar_term(lhs), index));
             }
         }
         *indexed_equations = (*indexed_equations).max(equations.len());
-        if applications.len() != first_application {
-            applications.sort_unstable();
-            applications.dedup_by(|later, earlier| (later.0, later.1) == (earlier.0, earlier.1));
+        if special_equations.len() != first_special {
+            special_equations.sort_unstable();
+            special_equations.dedup();
         }
         // Reset only the preceding traversal's selected definitions. New
         // equations append, so the invocation-owned marks only grow.
@@ -128,11 +126,33 @@ impl<'source> Known<'source> {
         }
         used.resize(equations.len(), false);
         pending.clear();
-        let has_applications = !applications.is_empty();
+        let has_special = !special_equations.is_empty();
         let eq_len = equations.len();
         if let Some(undefined) = undefined.as_deref_mut() {
             undefined.clear();
         }
+        let lookup_special = |term: &ScalarTerm,
+                              used: &mut [bool],
+                              inputs: &mut Vec<usize>,
+                              pending: &mut Vec<usize>| {
+            let term_hash = hash_scalar_term(term);
+            let start = special_equations.partition_point(|&(hash, _)| hash < term_hash);
+            for &(entry_hash, index) in &special_equations[start..] {
+                if entry_hash != term_hash {
+                    break;
+                }
+                if index < eq_len
+                    && let Proposition::Equal(lhs, _) = facts[equations[index]].proposition()
+                    && lhs == term
+                {
+                    if !std::mem::replace(&mut used[index], true) {
+                        inputs.push(index);
+                        pending.push(index);
+                    }
+                    break;
+                }
+            }
+        };
         proposition.visit_scalar_terms(|term| match *term {
             ScalarTerm::Value { id, .. } => match defined.get(id) {
                 Some(Some(index)) => {
@@ -147,19 +167,8 @@ impl<'source> Known<'source> {
                     }
                 }
             },
-            ScalarTerm::Application {
-                application,
-                scalar_type,
-            } if has_applications => {
-                if let Ok(position) = applications
-                    .binary_search_by_key(&(application, scalar_type), |row| (row.0, row.1))
-                {
-                    let index = applications[position].2;
-                    if index < eq_len && !std::mem::replace(&mut used[index], true) {
-                        inputs.push(index);
-                        pending.push(index);
-                    }
-                }
+            ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. } if has_special => {
+                lookup_special(term, used, inputs, pending);
             }
             ScalarTerm::DeclarationApplication { .. }
             | ScalarTerm::Application { .. }
@@ -221,19 +230,10 @@ impl<'source> Known<'source> {
                             }
                         }
                     },
-                    ScalarTerm::Application {
-                        application,
-                        scalar_type,
-                    } if has_applications => {
-                        if let Ok(position) = applications
-                            .binary_search_by_key(&(application, scalar_type), |row| (row.0, row.1))
-                        {
-                            let index = applications[position].2;
-                            if index < eq_len && !std::mem::replace(&mut used[index], true) {
-                                inputs.push(index);
-                                pending.push(index);
-                            }
-                        }
+                    ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }
+                        if has_special =>
+                    {
+                        lookup_special(term, used, inputs, pending);
                     }
                     ScalarTerm::DeclarationApplication { .. }
                     | ScalarTerm::Application { .. }
@@ -293,6 +293,327 @@ impl<'source> Known<'source> {
         }
     }
 
+    /// Select definitions referenced by the runtime index operands inside a
+    /// `StructuralRead` path, without visiting the outer read or its LHS.
+    pub(crate) fn transport_inputs_for_read_path(
+        facts: &[Fact],
+        equations: &[usize],
+        path: &[ScalarReadProjection],
+        defined: &ValueRows<Option<usize>>,
+        scratch: &mut TransportInputs,
+    ) {
+        let TransportInputs {
+            used,
+            selected: inputs,
+            matched,
+            pending,
+            special_equations,
+            indexed_equations,
+        } = scratch;
+        let first_special = special_equations.len();
+        for index in *indexed_equations..equations.len() {
+            if let Proposition::Equal(
+                lhs @ (ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }),
+                _,
+            ) = facts[equations[index]].proposition()
+            {
+                special_equations.push((hash_scalar_term(lhs), index));
+            }
+        }
+        *indexed_equations = (*indexed_equations).max(equations.len());
+        if special_equations.len() != first_special {
+            special_equations.sort_unstable();
+            special_equations.dedup();
+        }
+        for index in inputs.drain(..) {
+            used[index] = false;
+        }
+        used.resize(equations.len(), false);
+        pending.clear();
+        let has_special = !special_equations.is_empty();
+        let equation_count = equations.len();
+        let lookup_special = |term: &ScalarTerm,
+                              used: &mut [bool],
+                              inputs: &mut Vec<usize>,
+                              pending: &mut Vec<usize>| {
+            let term_hash = hash_scalar_term(term);
+            let start = special_equations.partition_point(|&(hash, _)| hash < term_hash);
+            for &(entry_hash, index) in &special_equations[start..] {
+                if entry_hash != term_hash {
+                    break;
+                }
+                if index < equation_count
+                    && let Proposition::Equal(lhs, _) = facts[equations[index]].proposition()
+                    && lhs == term
+                {
+                    if !std::mem::replace(&mut used[index], true) {
+                        inputs.push(index);
+                        pending.push(index);
+                    }
+                    break;
+                }
+            }
+        };
+        let visit_scalar = |term: &ScalarTerm,
+                            used: &mut [bool],
+                            inputs: &mut Vec<usize>,
+                            pending: &mut Vec<usize>| match *term {
+            ScalarTerm::Value { id, .. } => {
+                if let Some(Some(index)) = defined.get(id)
+                    && !std::mem::replace(&mut used[*index], true)
+                {
+                    inputs.push(*index);
+                    pending.push(*index);
+                }
+            }
+            ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. } if has_special => {
+                lookup_special(term, used, inputs, pending);
+            }
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::StructuralRead { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => {}
+        };
+        for segment in path {
+            if let ScalarReadProjection::Index(index_term) = segment {
+                index_term.visit_terms(|term| visit_scalar(term, used, inputs, pending));
+            }
+        }
+        while let Some(equation_index) = pending.pop() {
+            if let Proposition::Equal(_, definition) =
+                facts[equations[equation_index]].proposition()
+            {
+                definition.visit_terms(|term| visit_scalar(term, used, inputs, pending));
+            }
+        }
+        if inputs.len() > 1 && !inputs.is_sorted() {
+            inputs.sort_unstable();
+        }
+        *matched = !inputs.is_empty();
+    }
+
+    /// Look up an already-registered equation whose LHS equals `target`
+    /// (`Application` or `StructuralRead`), returning its index into `equations`.
+    pub(crate) fn lookup_special_equation(
+        facts: &[Fact],
+        equations: &[usize],
+        target: &ScalarTerm,
+        scratch: &mut TransportInputs,
+    ) -> Option<usize> {
+        let first_special = scratch.special_equations.len();
+        for index in scratch.indexed_equations..equations.len() {
+            if let Proposition::Equal(
+                lhs @ (ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }),
+                _,
+            ) = facts[equations[index]].proposition()
+            {
+                scratch
+                    .special_equations
+                    .push((hash_scalar_term(lhs), index));
+            }
+        }
+        scratch.indexed_equations = scratch.indexed_equations.max(equations.len());
+        if scratch.special_equations.len() != first_special {
+            scratch.special_equations.sort_unstable();
+            scratch.special_equations.dedup();
+        }
+        if scratch.special_equations.is_empty() {
+            return None;
+        }
+        let equation_count = equations.len();
+        let term_hash = hash_scalar_term(target);
+        let start = scratch
+            .special_equations
+            .partition_point(|&(hash, _)| hash < term_hash);
+        for &(entry_hash, index) in &scratch.special_equations[start..] {
+            if entry_hash != term_hash {
+                break;
+            }
+            if index < equation_count
+                && let Proposition::Equal(lhs, _) = facts[equations[index]].proposition()
+                && lhs == target
+            {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn has_structural_read_equations(
+        facts: &[Fact],
+        equations: &[usize],
+        scratch: &mut TransportInputs,
+    ) -> bool {
+        let first_special = scratch.special_equations.len();
+        for index in scratch.indexed_equations..equations.len() {
+            if let Proposition::Equal(
+                lhs @ (ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }),
+                _,
+            ) = facts[equations[index]].proposition()
+            {
+                scratch
+                    .special_equations
+                    .push((hash_scalar_term(lhs), index));
+            }
+        }
+        scratch.indexed_equations = scratch.indexed_equations.max(equations.len());
+        if scratch.special_equations.len() != first_special {
+            scratch.special_equations.sort_unstable();
+            scratch.special_equations.dedup();
+        }
+        let equation_count = equations.len();
+        scratch.special_equations.iter().any(|&(_, index)| {
+            index < equation_count
+                && matches!(
+                    facts[equations[index]].proposition(),
+                    Proposition::Equal(ScalarTerm::StructuralRead { .. }, _)
+                )
+        })
+    }
+
+    pub(crate) fn premise_matches_special_equation(
+        facts: &[Fact],
+        equations: &[usize],
+        proposition: &Proposition,
+        scratch: &mut TransportInputs,
+    ) -> bool {
+        let first_special = scratch.special_equations.len();
+        for index in scratch.indexed_equations..equations.len() {
+            if let Proposition::Equal(
+                lhs @ (ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }),
+                _,
+            ) = facts[equations[index]].proposition()
+            {
+                scratch
+                    .special_equations
+                    .push((hash_scalar_term(lhs), index));
+            }
+        }
+        scratch.indexed_equations = scratch.indexed_equations.max(equations.len());
+        if scratch.special_equations.len() != first_special {
+            scratch.special_equations.sort_unstable();
+            scratch.special_equations.dedup();
+        }
+        if scratch.special_equations.is_empty() {
+            return false;
+        }
+        let equation_count = equations.len();
+        let mut found = false;
+        proposition.visit_scalar_terms(|term| {
+            if found {
+                return;
+            }
+            if matches!(
+                term,
+                ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }
+            ) {
+                let term_hash = hash_scalar_term(term);
+                let start = scratch
+                    .special_equations
+                    .partition_point(|&(hash, _)| hash < term_hash);
+                for &(entry_hash, index) in &scratch.special_equations[start..] {
+                    if entry_hash != term_hash {
+                        break;
+                    }
+                    if index < equation_count
+                        && let Proposition::Equal(lhs, _) = facts[equations[index]].proposition()
+                        && lhs == term
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        });
+        found
+    }
+
+    fn has_matching_structural_read(
+        facts: &[Fact],
+        equations: &[usize],
+        proposition: &Proposition,
+        scratch: &TransportInputs,
+    ) -> bool {
+        if scratch.special_equations.is_empty() {
+            return false;
+        }
+        let equation_count = equations.len();
+        let mut found = false;
+        proposition.visit_scalar_terms(|term| {
+            if found {
+                return;
+            }
+            if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                let term_hash = hash_scalar_term(term);
+                let start = scratch
+                    .special_equations
+                    .partition_point(|&(hash, _)| hash < term_hash);
+                for &(entry_hash, index) in &scratch.special_equations[start..] {
+                    if entry_hash != term_hash {
+                        break;
+                    }
+                    if index < equation_count
+                        && let Proposition::Equal(lhs, _) = facts[equations[index]].proposition()
+                        && lhs == term
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+        });
+        found
+    }
+
+    fn count_structural_reads(proposition: &Proposition) -> usize {
+        let mut count = 0usize;
+        proposition.visit_scalar_terms(|term| {
+            if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                count += 1;
+            }
+        });
+        count
+    }
+
     pub(super) fn normalize(
         &mut self,
         context: &PropositionContext,
@@ -311,6 +632,21 @@ impl<'source> Known<'source> {
         queued.resize(self.facts.len(), false);
         let pending = &mut scratch.pending_queue;
         pending.clear();
+        let mut structural_read_eq_facts: Vec<usize> = Vec::new();
+        let mut has_app_equations = false;
+        for &eq_fact in &self.equations {
+            if let Proposition::Equal(lhs, _) = self.facts[eq_fact].proposition() {
+                if matches!(lhs, ScalarTerm::StructuralRead { .. }) {
+                    structural_read_eq_facts.push(eq_fact);
+                } else if matches!(lhs, ScalarTerm::Application { .. }) {
+                    has_app_equations = true;
+                }
+            }
+        }
+        let has_structural_read_equations = !structural_read_eq_facts.is_empty();
+        if structural_read_eq_facts.len() > 1 {
+            structural_read_eq_facts.sort_unstable();
+        }
         // Work items remain original premises. Derived facts retain evidence
         // but do not start a second traversal of the same predicate. Skip any
         // equation that is already the registered definition of its own left
@@ -323,6 +659,15 @@ impl<'source> Known<'source> {
             if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()
                 && let Some(Some(eq_idx)) = defined.get(*id)
                 && self.facts[self.equations[*eq_idx]].proposition() == fact.proposition()
+            {
+                continue;
+            }
+            if has_structural_read_equations
+                && matches!(
+                    fact.proposition(),
+                    Proposition::Equal(ScalarTerm::StructuralRead { .. }, _)
+                )
+                && structural_read_eq_facts.binary_search(&index).is_ok()
             {
                 continue;
             }
@@ -351,12 +696,6 @@ impl<'source> Known<'source> {
                 }
             }
         };
-        let has_app_equations = self.equations.iter().any(|&eq_fact| {
-            matches!(
-                self.facts[eq_fact].proposition(),
-                Proposition::Equal(ScalarTerm::Application { .. }, _)
-            )
-        });
         if let Some(scope) = branch.as_deref_mut() {
             scope.record_initial_definitions(
                 &self.facts,
@@ -378,6 +717,10 @@ impl<'source> Known<'source> {
         let fast_child_equations = &mut scratch.fast_child_equations;
         let mut transport = std::mem::take(&mut self.transport);
         transport.used.resize(self.equations.len(), false);
+        if has_structural_read_equations {
+            let _ =
+                Self::has_structural_read_equations(&self.facts, &self.equations, &mut transport);
+        }
         let undefined_ids = &mut scratch.undefined_ids;
         undefined_ids.clear();
         while let Some(index) = pending.pop_front() {
@@ -526,6 +869,36 @@ impl<'source> Known<'source> {
                                     if !std::mem::replace(&mut queued[user], true) {
                                         pending.push_back(user);
                                     }
+                                }
+                            }
+                            if has_structural_read_equations
+                                && self.facts[derived].axiom.is_none()
+                                && !matches!(
+                                    self.facts[derived].proposition(),
+                                    Proposition::Conjunction(_)
+                                )
+                                && Self::has_matching_structural_read(
+                                    &self.facts,
+                                    &self.equations,
+                                    self.facts[derived].proposition(),
+                                    &transport,
+                                )
+                                && (!Self::has_matching_structural_read(
+                                    &self.facts,
+                                    &self.equations,
+                                    self.facts[index].proposition(),
+                                    &transport,
+                                ) || Self::count_structural_reads(
+                                    self.facts[derived].proposition(),
+                                ) < Self::count_structural_reads(
+                                    self.facts[index].proposition(),
+                                ))
+                            {
+                                if queued.len() <= derived {
+                                    queued.resize(self.facts.len(), false);
+                                }
+                                if !std::mem::replace(&mut queued[derived], true) {
+                                    pending.push_back(derived);
                                 }
                             }
                         }
@@ -804,6 +1177,33 @@ impl<'source> Known<'source> {
                         if !std::mem::replace(&mut queued[user], true) {
                             pending.push_back(user);
                         }
+                    }
+                }
+                if has_structural_read_equations
+                    && self.facts[derived].axiom.is_none()
+                    && !matches!(
+                        self.facts[derived].proposition(),
+                        Proposition::Conjunction(_)
+                    )
+                    && Self::has_matching_structural_read(
+                        &self.facts,
+                        &self.equations,
+                        self.facts[derived].proposition(),
+                        &transport,
+                    )
+                    && (!Self::has_matching_structural_read(
+                        &self.facts,
+                        &self.equations,
+                        self.facts[index].proposition(),
+                        &transport,
+                    ) || Self::count_structural_reads(self.facts[derived].proposition())
+                        < Self::count_structural_reads(self.facts[index].proposition()))
+                {
+                    if queued.len() <= derived {
+                        queued.resize(self.facts.len(), false);
+                    }
+                    if !std::mem::replace(&mut queued[derived], true) {
+                        pending.push_back(derived);
                     }
                 }
             }
@@ -1391,14 +1791,42 @@ impl<'source> Known<'source> {
                 &mut in_worklist,
             );
         }
+        let has_special_equations = equations.iter().any(|&eq_fact| {
+            matches!(
+                facts[eq_fact].proposition(),
+                Proposition::Equal(
+                    ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. },
+                    _
+                )
+            )
+        });
+        let prop_matches_equations =
+            |prop: &Proposition, definitions: &ValueRows<Option<usize>>| {
+                if needs_closed_normalization(prop)
+                    || prop.any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
+                {
+                    return true;
+                }
+                if !has_special_equations {
+                    return false;
+                }
+                let mut has_special = false;
+                prop.visit_scalar_terms(|term| {
+                    if matches!(
+                        term,
+                        ScalarTerm::Application { .. } | ScalarTerm::StructuralRead { .. }
+                    ) {
+                        has_special = true;
+                    }
+                });
+                has_special
+            };
         for (fact_idx, fact) in facts.iter().enumerate().skip(tail_start) {
             if fact.axiom.is_some() {
                 continue;
             }
             let prop = fact.proposition();
-            if needs_closed_normalization(prop)
-                || prop.any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
-            {
+            if prop_matches_equations(prop, definitions) {
                 enqueue_fact(fact_idx, &mut worklist, &mut in_worklist);
             }
         }
@@ -1607,19 +2035,13 @@ impl<'source> Known<'source> {
                     );
                 } else {
                     let derived_prop = facts[derived_index].proposition();
-                    if needs_closed_normalization(derived_prop)
-                        || derived_prop
-                            .any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
-                    {
+                    if prop_matches_equations(derived_prop, definitions) {
                         enqueue_fact(derived_index, &mut worklist, &mut in_worklist);
                     }
                 }
                 if let Some(push_idx) = int_eq_index {
                     let int_prop = facts[push_idx].proposition();
-                    if needs_closed_normalization(int_prop)
-                        || int_prop
-                            .any_value_id(|vid| definitions.get(vid).copied().flatten().is_some())
-                    {
+                    if prop_matches_equations(int_prop, definitions) {
                         enqueue_fact(push_idx, &mut worklist, &mut in_worklist);
                     }
                 }

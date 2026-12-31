@@ -98,43 +98,31 @@ fn resolve_unique_live_address_field<'module>(
     Ok(field)
 }
 
-fn parameter_has_root_qualification(
-    parameter: &terminal_psi::StructuralParameterDeclaration,
-    domain: semantic_vocabulary::StructuralDomainId,
-) -> bool {
-    parameter.qualifications.contains(&domain)
-        || parameter
-            .additional_input_qualifications
-            .iter()
-            .any(|qualification| qualification.path.is_empty() && qualification.domain == domain)
-}
-
 fn parameter_has_backing_grant(
     module: &TerminalModule,
     parameter: &terminal_psi::StructuralParameterDeclaration,
     carrier: semantic_vocabulary::StructuralTypeId,
     granted: semantic_vocabulary::StructuralDomainId,
 ) -> bool {
-    if let Some((region_identity, _)) =
+    let Some((region_identity, _)) =
         terminal_semantics::backing_range_region_field(module, carrier)
-    {
-        let region_path = [terminal_psi::StructuralPathSegment::Field(region_identity)];
-        let (projected, _) = terminal_psi::StructuralPathQualification::select(
-            &parameter.qualifications,
-            &parameter.projected_qualifications,
-            &region_path,
-        );
-        projected.contains(&granted)
-            || parameter
-                .additional_input_qualifications
-                .iter()
-                .any(|qualification| {
-                    qualification.path.as_ref() == region_path.as_slice()
-                        && qualification.domain == granted
-                })
-    } else {
-        parameter_has_root_qualification(parameter, granted)
-    }
+    else {
+        return false;
+    };
+    let region_path = [terminal_psi::StructuralPathSegment::Field(region_identity)];
+    let (projected, _) = terminal_psi::StructuralPathQualification::select(
+        &parameter.qualifications,
+        &parameter.projected_qualifications,
+        &region_path,
+    );
+    projected.contains(&granted)
+        || parameter
+            .additional_input_qualifications
+            .iter()
+            .any(|qualification| {
+                qualification.path.as_ref() == region_path.as_slice()
+                    && qualification.domain == granted
+            })
 }
 
 /// Resolve a function-pointer field through a placed `AccessView` carrier
@@ -1410,8 +1398,8 @@ fn wrapper_closure_only_views_input_extent(
                         }
                     }
                     terminal_psi::OperationKind::EstablishRecord { .. }
-                    | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
-                    | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
+                    | terminal_psi::OperationKind::EstablishZeroedStructural {}
+                    | terminal_psi::OperationKind::EstablishStructuralLocal {}
                     | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
                     | terminal_psi::OperationKind::EstablishStructuralCase { .. }
                     | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
@@ -1427,7 +1415,10 @@ fn wrapper_closure_only_views_input_extent(
                             return false;
                         }
                     }
-                    terminal_psi::OperationKind::CpuSupports { .. }
+                    terminal_psi::OperationKind::EstablishReference { storage: None, .. }
+                    | terminal_psi::OperationKind::ReleaseReference { .. }
+                    | terminal_psi::OperationKind::UpgradeMutability { .. }
+                    | terminal_psi::OperationKind::CpuSupports { .. }
                     | terminal_psi::OperationKind::ActivateTaskRegister { .. }
                     | terminal_psi::OperationKind::PackedIntegerUnary { .. }
                     | terminal_psi::OperationKind::PackedIntegerBinary { .. }
@@ -1441,14 +1432,11 @@ fn wrapper_closure_only_views_input_extent(
                     | terminal_psi::OperationKind::ReadScalarApplication { .. }
                     | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
                     | terminal_psi::OperationKind::MachineAddress { .. }
-                    | terminal_psi::OperationKind::UpgradeMutability { .. }
                     | terminal_psi::OperationKind::StorageAddress { .. }
                     | terminal_psi::OperationKind::StorageAlignment { .. }
                     | terminal_psi::OperationKind::FixedArrayLength { .. }
                     | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
                     | terminal_psi::OperationKind::FxState { .. }
-                    | terminal_psi::OperationKind::EstablishReference { .. }
-                    | terminal_psi::OperationKind::ReleaseReference { .. }
                     | terminal_psi::OperationKind::EstablishScalarArray { .. }
                     | terminal_psi::OperationKind::EstablishActivationClaim { .. }
                     | terminal_psi::OperationKind::ReleaseActivationClaim { .. }

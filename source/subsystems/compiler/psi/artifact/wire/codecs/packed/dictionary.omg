@@ -294,15 +294,6 @@ public machine remember_epoch(
     insert(table, slots.short, entry) && insert(table, slots.long, entry)
 }
 
-public machine remember(
-    input: @[u8],
-    position: u64,
-    table: @mutable [u32],
-    buckets: u64
-) -> bool8 {
-    remember_epoch(input, position, table, buckets, 0u32)
-}
-
 public machine select_copy_epoch(
     input: @[u8],
     position: u64,
@@ -339,14 +330,4 @@ public machine select_copy_epoch(
         }
     };
     outcome
-}
-
-public machine select_copy(
-    input: @[u8],
-    position: u64,
-    recent: Recent,
-    table: @mutable [u32],
-    buckets: u64
-) -> CopyRun {
-    select_copy_epoch(input, position, recent, table, buckets, 0u32)
 }

@@ -424,6 +424,7 @@ pub fn emit_retained_native_body_for_audit(
             physical_entry: None,
             hosted_entry: None,
             private_functions: &[],
+            foreign_export_entries: &[],
             retain_composition_source: true,
         },
     )

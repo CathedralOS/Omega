@@ -159,7 +159,7 @@ enum BoolRule {
     Operand(ValueId, TermId),
     Join {
         survivor: PropId,
-        result: ValueId,
+        result: TermId,
         truth: bool,
     },
 }
@@ -183,7 +183,7 @@ struct GuardEdge {
 enum GuardBinding {
     Comparison,
     Unequal(TermId, u32),
-    Join(ValueId),
+    Join(TermId),
 }
 
 #[derive(Clone, Copy)]
@@ -744,21 +744,23 @@ impl DominatorTrailState {
             | ScalarTermView::Other => {}
         }
     }
-    fn join_alias(arena: &MachinePropositions, part: PropId, result: ValueId) -> Option<ValueId> {
+    fn join_alias(arena: &MachinePropositions, part: PropId, result: TermId) -> Option<ValueId> {
         let FactView::Equal(subject, rhs) = arena.view(part)? else {
             return None;
         };
-        let ScalarTermView::Value(id, ScalarType::BooleanBits(_)) = arena.scalar_view(subject)?
-        else {
+        if subject != result {
             return None;
-        };
+        }
         let ScalarTermView::Value(other, ScalarType::BooleanBits(_)) = arena.scalar_view(rhs)?
         else {
             return None;
         };
-        (id == result).then_some(other)
+        Some(other)
     }
-    fn join_observation(arena: &MachinePropositions, part: PropId) -> Option<(ValueId, bool)> {
+    fn join_observation(
+        arena: &MachinePropositions,
+        part: PropId,
+    ) -> Option<(TermId, ValueId, bool)> {
         let FactView::Equal(subject, rhs) = arena.view(part)? else {
             return None;
         };
@@ -769,13 +771,13 @@ impl DominatorTrailState {
         let ScalarTermView::Boolean(value) = arena.scalar_view(rhs)? else {
             return None;
         };
-        Some((id, value))
+        Some((subject, id, value))
     }
     fn propagate_join(
         &mut self,
         arena: &MachinePropositions,
         survivor: PropId,
-        result: ValueId,
+        result: TermId,
         source: u32,
         truth: bool,
         observation: u32,
@@ -793,7 +795,7 @@ impl DominatorTrailState {
         for &part in parts {
             if let Some(other) = Self::join_alias(arena, part, result) {
                 self.set_bool_value(other, truth, tagged);
-            } else if let Some((condition, expected)) = Self::join_observation(arena, part) {
+            } else if let Some((_, condition, expected)) = Self::join_observation(arena, part) {
                 self.set_bool_value(condition, expected, tagged);
             }
         }
@@ -1004,14 +1006,14 @@ impl DominatorTrailState {
                     return;
                 }
                 for &part in parts {
-                    if let Some((result, opposite)) = Self::join_observation(arena, part)
+                    if let Some((result, value, opposite)) = Self::join_observation(arena, part)
                         && remaining
                             .iter()
                             .any(|&alias| Self::join_alias(arena, alias, result).is_some())
                     {
                         let truth = !opposite;
                         self.watch_bool(
-                            result,
+                            value,
                             BoolRule::Join {
                                 survivor,
                                 result,
@@ -1019,7 +1021,7 @@ impl DominatorTrailState {
                             },
                             source,
                         );
-                        if let Some((observed, observation)) = self.get_bool_value(result)
+                        if let Some((observed, observation)) = self.get_bool_value(value)
                             && observed == truth
                         {
                             self.propagate_join(
@@ -1910,7 +1912,10 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                     Evidence::Exact(source) => self.cite(source)?,
                     Evidence::Boolean(source) => {
                         let Proposition::Equal(
-                            subject @ ScalarTerm::Value { .. },
+                            subject @ ScalarTerm::Value {
+                                scalar_type: ScalarType::BooleanBits(_),
+                                ..
+                            },
                             ScalarTerm::Boolean(truth),
                         ) = premise.as_ref()
                         else {
@@ -1971,29 +1976,12 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
             return None;
         };
         let truth = !edge.is_negated;
-        let subject = arms.iter().find_map(|arm| {
-            let Proposition::Conjunction(parts) = arm else {
-                return None;
-            };
-            parts.iter().find_map(|part| {
-                let Proposition::Equal(
-                    subject @ ScalarTerm::Value {
-                        id,
-                        scalar_type: ScalarType::BooleanBits(_),
-                    },
-                    ScalarTerm::Boolean(value),
-                ) = part
-                else {
-                    return None;
-                };
-                (*id == result && *value != truth).then_some(subject)
-            })
-        })?;
+        let subject = self.arena.scalar_view(result)?.leaf()?;
         let observed = Proposition::Equal(subject.clone(), ScalarTerm::Boolean(truth));
         // The online stream takes the premise first. Bind it once so both
         // branches refer to the observation one scope outside their arm.
         self.emit(target.clone(), Rule::ImplicationElimination)?;
-        self.emit_bool_value(subject, truth, edge.observation_source)?;
+        self.emit_bool_value(&subject, truth, edge.observation_source)?;
         self.emit(
             Proposition::Implication {
                 premise: Box::new(observed.clone()),
@@ -2068,7 +2056,10 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
                 return self.join_value(arms, guard, &target);
             }
             if let Proposition::Equal(
-                outer @ ScalarTerm::Value { .. },
+                outer @ ScalarTerm::Value {
+                    scalar_type: ScalarType::BooleanBits(_),
+                    ..
+                },
                 ScalarTerm::BooleanEqual { left, right },
             ) = def_prop
             {
@@ -2235,8 +2226,13 @@ impl<'a, Resolve: Fn(u32) -> &'a Proposition + Copy> Generator<'_, Resolve> {
     // The observation makes the comparison false. Transporting an equality
     // through its definition makes it true. The caller supplies that equality.
     fn refute_equality(&mut self, edge: GuardEdge) -> Option<()> {
-        let Proposition::Equal(flag @ ScalarTerm::Value { .. }, ScalarTerm::IntegerEqual { .. }) =
-            self.state.premise(edge.definition_source, self.resolve)?
+        let Proposition::Equal(
+            flag @ ScalarTerm::Value {
+                scalar_type: ScalarType::BooleanBits(_),
+                ..
+            },
+            ScalarTerm::IntegerEqual { .. },
+        ) = self.state.premise(edge.definition_source, self.resolve)?
         else {
             return None;
         };
@@ -5535,13 +5531,15 @@ mod tests {
     }
     #[test]
     fn chained_boolean_joins_emit_linear_kernel_proofs() {
-        for truth in [false, true] {
-            let context = PropositionContext::from_value_types((1..=33).map(|index| {
-                (
-                    ValueId::new(index).unwrap(),
-                    ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                )
-            }))
+        let byte = ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE);
+        let wide = ScalarType::boolean_storage_type(13).unwrap();
+        for (boolean, truth) in [(byte, false), (byte, true), (wide, false), (wide, true)] {
+            let flag = |index| ScalarTerm::value(ValueId::new(index).unwrap(), boolean);
+            let observed =
+                |index, truth| Proposition::Equal(flag(index), ScalarTerm::Boolean(truth));
+            let context = PropositionContext::from_value_types(
+                (1..=33).map(|index| (ValueId::new(index).unwrap(), boolean)),
+            )
             .unwrap();
             let mut arena = MachinePropositions::default();
             let mut trail = DominatorTrailState::default();

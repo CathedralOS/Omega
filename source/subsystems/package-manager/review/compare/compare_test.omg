@@ -250,6 +250,52 @@ public machine test_merge_rows_context_change_and_decision_flags(
     assert_true(bad_context_result.status == |limits|::CMP_ERR_INVALID_INPUT && bad_context_result.written == 0u64);
 }
 
+public machine test_package_context_and_row_prefix_reuse(
+    buffers: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    let fixture: [u8; 2064] = comparison_bytes();
+    |fingerprints|::init_comparison_context(@mutable buffers.enc, 82u16, true, "old", "new");
+    let context: [u8; 32] = |digest_encoder|::dde_finish(@buffers.enc);
+    let package: [u8; 32] = make_digest(10u8);
+    let first: [u8; 32] = |fingerprints|::package_change_fingerprint(@mutable buffers.enc, @context, @package, true, true, false);
+    fill_changes(@mutable buffers.changes[..], 0u64);
+    assert_true(|fingerprints|::stamp_row_change_fingerprints(@fixture[..], @mutable buffers.enc, @first, @mutable buffers.changes[..], 16u64));
+    let prefix: [u8; 32] = buffers.changes[0u64].fingerprint;
+    let last: [u8; 32] = buffers.changes[15u64].fingerprint;
+    let second: [u8; 32] = |fingerprints|::package_change_fingerprint(@mutable buffers.enc, @context, @package, true, true, false);
+    assert_true(|replacements|::digest32_cmp(@first, @second) == 0i8);
+    buffers.changes[0u64].fingerprint = make_digest(99u8);
+    buffers.changes[15u64].change_kind = 99u8;
+    assert_true(|fingerprints|::stamp_row_change_fingerprints(@fixture[..], @mutable buffers.enc, @second, @mutable buffers.changes[..], 15u64));
+    assert_true(|replacements|::digest32_cmp(@prefix, @buffers.changes[0u64].fingerprint) == 0i8);
+    assert_true(!|fingerprints|::stamp_row_change_fingerprints(@fixture[..], @mutable buffers.enc, @second, @mutable buffers.changes[..], 16u64));
+    assert_true(|replacements|::digest32_cmp(@last, @buffers.changes[15u64].fingerprint) == 0i8);
+
+    machine fill_changes(
+        rows: @mutable [|merge|::PolicyRowChangeRecord],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            true -> {
+                rows[index] = |merge|::PolicyRowChangeRecord {
+                    has_candidate: true,
+                    candidate: make_row(1u8, 97u8, 10u8, true, true, false),
+                    change_kind: |merge|::CHANGE_ADDED,
+                    ..
+                };
+                fill_changes(rows, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+}
+
 public machine test_source_replacements_and_blake3_fingerprints(
     buffers: @mutable ReviewCompareBufs
 )
@@ -263,6 +309,41 @@ public machine test_source_replacements_and_blake3_fingerprints(
     let root_old: [u8; 32] = make_digest(1u8);
     let root_new: [u8; 32] = make_digest(2u8);
     let requester_package_digest: [u8; 32] = make_digest(10u8);
+
+    // Hold the digests and alias fixed so only the replacement site changes.
+    let root_site: [u8; 32] = |fingerprints|::source_replacement_fingerprint(
+        @mutable buffers.enc,
+        @context_fingerprint,
+        |fingerprints|::SITE_ROOT,
+        @requester_package_digest,
+        |merge|::PURPOSE_PRODUCT,
+        "alias",
+        @root_old,
+        @root_new
+    );
+    let product_site: [u8; 32] = |fingerprints|::source_replacement_fingerprint(
+        @mutable buffers.enc,
+        @context_fingerprint,
+        |fingerprints|::SITE_DEPENDENCY,
+        @requester_package_digest,
+        |merge|::PURPOSE_PRODUCT,
+        "alias",
+        @root_old,
+        @root_new
+    );
+    let build_site: [u8; 32] = |fingerprints|::source_replacement_fingerprint(
+        @mutable buffers.enc,
+        @context_fingerprint,
+        |fingerprints|::SITE_DEPENDENCY,
+        @requester_package_digest,
+        |merge|::PURPOSE_BUILD,
+        "alias",
+        @root_old,
+        @root_new
+    );
+    assert_true(|replacements|::digest32_cmp(@root_site, @product_site) != 0i8);
+    assert_true(|replacements|::digest32_cmp(@root_site, @build_site) != 0i8);
+    assert_true(|replacements|::digest32_cmp(@product_site, @build_site) != 0i8);
 
     // Unsorted dependencies: alias "beta" unchanged, alias "alpha" replaced (20 -> 21).
     buffers.old_deps[0u64] = make_dependency_selection(requester_package_digest, |merge|::PURPOSE_PRODUCT, 784u64, 1u64, make_digest(30u8));
@@ -349,6 +430,17 @@ public machine test_source_replacements_and_blake3_fingerprints(
         merge_result.written
     ));
     assert_true(|replacements|::digest32_cmp(@buffers.changes[0u64].fingerprint, @buffers.changes[1u64].fingerprint) != 0i8);
+    let valid_change: |merge|::PolicyRowChangeRecord = buffers.changes[0u64];
+    buffers.changes[0u64].change_kind = 99u8;
+    assert_true(!|fingerprints|::stamp_row_change_fingerprints(
+        @fixture[..],
+        @mutable buffers.enc,
+        @first_package_fingerprint,
+        @mutable buffers.changes[..],
+        1u64
+    ));
+    assert_true(|replacements|::digest32_cmp(@valid_change.fingerprint, @buffers.changes[0u64].fingerprint) == 0i8);
+    buffers.changes[0u64] = valid_change;
 
     // A difference after the old 64-byte record boundary must survive both
     // the row comparison and the domain-separated fingerprint.

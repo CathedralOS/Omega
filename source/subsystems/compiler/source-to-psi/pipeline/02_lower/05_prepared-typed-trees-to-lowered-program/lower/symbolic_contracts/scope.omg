@@ -6,6 +6,7 @@
 // in growable `DynamicBuffer<T>` scratch recycled across clauses.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
@@ -864,8 +865,12 @@ public machine typed_to_scalar_type_row(
 {
     let base: u32 = unwrap_policy_type(pool, type_id);
     let kind: u8 = |typed_side|::type_kind(pool, base);
+    let bool_bits: u64 = match base == |typed_side|::TYPE_BOOL {
+        true -> 8u64,
+        false -> |typed_side|::boolean_width(pool, base)
+    };
     let outcome: ScalarTypeRowOutcome = match {
-        base == |typed_side|::TYPE_BOOL || kind == |typed_side|::TY_KIND_BOOL ->
+        bool_bits > 0u64 && bool_bits <= (|scalar_desc|::FIXED_INTEGER_WIDTH_UPPER_BOUND as u64) ->
             ScalarTypeRowOutcome {
                 ok: true,
                 row: |sa|::ScalarTypeRow {
@@ -873,7 +878,7 @@ public machine typed_to_scalar_type_row(
                     int_carrier: 0u8,
                     int_sign: 0u8,
                     float_format: 0u8,
-                    int_bits: 0u16,
+                    int_bits: bool_bits as u16,
                     callable_contract_id: 0u64
                 }
             },

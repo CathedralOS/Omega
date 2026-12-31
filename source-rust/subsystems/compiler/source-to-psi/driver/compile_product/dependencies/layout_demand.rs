@@ -1687,7 +1687,7 @@ fn visit_layout_children(
                 visit(inner);
             }
         }
-        TypeKind::Tuple => {
+        TypeKind::Tuple | TypeKind::Machine => {
             for &argument in typed
                 .typed
                 .type_pool
@@ -1696,6 +1696,11 @@ fn visit_layout_children(
                 if let Some(arg_type) = TypeId::new(argument) {
                     visit(arg_type);
                 }
+            }
+            if row.kind == TypeKind::Machine
+                && let Some(result_type) = TypeId::new(row.data_third)
+            {
+                visit(result_type);
             }
         }
         TypeKind::GenericInstance => {
@@ -1722,7 +1727,6 @@ fn visit_layout_children(
         | TypeKind::UntypedInt
         | TypeKind::UntypedFloat
         | TypeKind::GenericParam
-        | TypeKind::Machine
         | TypeKind::MathematicalSort
         | TypeKind::MathematicalInteger
         | TypeKind::PolicyInteger

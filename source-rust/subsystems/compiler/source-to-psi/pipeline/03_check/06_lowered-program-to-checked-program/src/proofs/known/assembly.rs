@@ -1,15 +1,16 @@
 use std::sync::Arc;
 
+use proof_admission::check_value_equality_denotation;
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 
 use super::flattening::{
-    application_would_create_cycle, flatten, flatten_shared, holds_by_reflexivity,
-    integer_equality, is_branch_fact, needs_closed_normalization, prove_closed_premise,
-    would_create_cycle,
+    application_would_create_cycle, flatten, flatten_shared, hash_scalar_term,
+    holds_by_reflexivity, integer_equality, is_branch_fact, needs_closed_normalization,
+    prove_closed_premise, structural_read_would_create_cycle, would_create_cycle,
 };
 use super::{
     BranchPreparation, DefinitionSubject, Fact, FactHashIndex, FactProp, Known, KnownScratch,
-    Origin, ProofCell, ProofValues, ValueFamily, ValueRows,
+    Origin, ProofCell, ProofValues, TransportInputs, ValueFamily, ValueRows,
 };
 
 impl<'source> Known<'source> {
@@ -381,6 +382,7 @@ impl<'source> Known<'source> {
         // An application's equation is selected only after the value
         // definitions are known, so it cannot close a cycle through them.
         scratch.application_equations.clear();
+        let mut structural_read_axioms: Vec<usize> = Vec::new();
         for (index, fact) in facts.iter().enumerate() {
             match fact.proposition() {
                 Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition) => {
@@ -408,12 +410,30 @@ impl<'source> Known<'source> {
                                 true
                             }
                         }
+                        // Integer `StructuralRead` axioms are oriented toward a
+                        // canonical `ScalarTerm::Value` after value definitions
+                        // settle so exact arithmetic, range bounds, and subslice
+                        // extents keep transparent scalar values while repeated
+                        // reads and `StructuralRead` join facts still unify.
+                        ScalarTerm::StructuralRead { .. } => {
+                            if subject.scalar_type()
+                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                            {
+                                true
+                            } else {
+                                if fact.axiom.is_some()
+                                    && matches!(subject.scalar_type(), ScalarType::Integer(_))
+                                {
+                                    structural_read_axioms.push(index);
+                                }
+                                false
+                            }
+                        }
                         // Exact operation definitions retain their selected
                         // integer meaning. A compound scalar equality learned
                         // from an arrival remains a proof premise for bounds.
                         ScalarTerm::DeclarationApplication { .. }
                         | ScalarTerm::Application { .. }
-                        | ScalarTerm::StructuralRead { .. }
                         | ScalarTerm::BooleanField { .. }
                         | ScalarTerm::IntegerField { .. }
                         | ScalarTerm::IeeeFloatField { .. }
@@ -698,6 +718,13 @@ impl<'source> Known<'source> {
             }
             result.equations.push(index);
         }
+        if !structural_read_axioms.is_empty() {
+            result.canonicalize_integer_structural_reads(
+                context,
+                &structural_read_axioms,
+                &mut defined,
+            );
+        }
         result.integer_equalities(0, &defined);
         if let Some(scope) = branch.as_deref_mut() {
             scope.begin(assumption_count, declared_count);
@@ -715,6 +742,424 @@ impl<'source> Known<'source> {
         result.arrival_definitions(&defined);
         result.definitions = defined;
         result
+    }
+
+    /// Orient integer `StructuralRead` axioms (`v == StructuralRead(...)`)
+    /// toward a canonical `ScalarTerm::Value`:
+    /// - The first read `v_canon == sr` registers `sr == v_canon` in `equations`
+    ///   (via `EqualitySymmetry`) so incoming `StructuralRead` join premises
+    ///   normalize to the transparent scalar `v_canon`.
+    /// - Every subsequent read `v_other == sr` derives `v_other == v_canon`
+    ///   and registers `v_other -> v_canon` in `defined`.
+    ///
+    /// Processing axioms in topological dependency order handles nested
+    /// runtime-indexed reads (`nodes[node.child].slot`) cleanly.
+    fn canonicalize_integer_structural_reads(
+        &mut self,
+        context: &PropositionContext,
+        axioms: &[usize],
+        defined: &mut ValueRows<Option<usize>>,
+    ) {
+        let mut pending: Vec<(usize, ValueId)> = Vec::with_capacity(axioms.len());
+        for &fact_index in axioms {
+            if let Proposition::Equal(
+                ScalarTerm::Value {
+                    id,
+                    scalar_type: ScalarType::Integer(_),
+                },
+                ScalarTerm::StructuralRead {
+                    scalar_type: ScalarType::Integer(_),
+                    ..
+                },
+            ) = self.facts[fact_index].proposition()
+            {
+                pending.push((fact_index, *id));
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let mut canonical: Vec<(u64, usize, ValueId)> = Vec::with_capacity(pending.len());
+        let mut transport = TransportInputs::new(self.equations.len());
+        let mut next_pending: Vec<(usize, ValueId)> = Vec::with_capacity(pending.len());
+        while !pending.is_empty() {
+            next_pending.clear();
+            let mut made_progress = false;
+            for &(fact_index, subject_id) in &pending {
+                let depends_on_pending = if let Proposition::Equal(_, structural_read) =
+                    self.facts[fact_index].proposition()
+                {
+                    let mut blocked = false;
+                    structural_read.visit_value_ids(|value_id| {
+                        if value_id != subject_id
+                            && pending.iter().any(|&(_, other_id)| other_id == value_id)
+                        {
+                            blocked = true;
+                            return false;
+                        }
+                        true
+                    });
+                    blocked
+                } else {
+                    false
+                };
+                if depends_on_pending {
+                    next_pending.push((fact_index, subject_id));
+                    continue;
+                }
+                made_progress = true;
+                self.register_canonical_structural_read(
+                    context,
+                    fact_index,
+                    subject_id,
+                    defined,
+                    &mut canonical,
+                    &mut transport,
+                );
+            }
+            if !made_progress {
+                for &(fact_index, subject_id) in &next_pending {
+                    self.register_canonical_structural_read(
+                        context,
+                        fact_index,
+                        subject_id,
+                        defined,
+                        &mut canonical,
+                        &mut transport,
+                    );
+                }
+                break;
+            }
+            std::mem::swap(&mut pending, &mut next_pending);
+        }
+    }
+
+    fn register_canonical_structural_read(
+        &mut self,
+        context: &PropositionContext,
+        fact_index: usize,
+        subject_id: ValueId,
+        defined: &mut ValueRows<Option<usize>>,
+        canonical: &mut Vec<(u64, usize, ValueId)>,
+        transport: &mut TransportInputs,
+    ) {
+        fn extract_read_equation(
+            proposition: &Proposition,
+            target_id: ValueId,
+        ) -> Option<(&ScalarTerm, &ScalarTerm, bool)> {
+            match proposition {
+                Proposition::Equal(
+                    value @ ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(_),
+                    },
+                    read @ ScalarTerm::StructuralRead {
+                        scalar_type: ScalarType::Integer(_),
+                        ..
+                    },
+                ) if *id == target_id => Some((value, read, false)),
+                Proposition::Equal(
+                    read @ ScalarTerm::StructuralRead {
+                        scalar_type: ScalarType::Integer(_),
+                        ..
+                    },
+                    value @ ScalarTerm::Value {
+                        id,
+                        scalar_type: ScalarType::Integer(_),
+                    },
+                ) if *id == target_id => Some((value, read, true)),
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
+            }
+        }
+        let Some((raw_subject_term, raw_read_ref, raw_already_oriented)) =
+            extract_read_equation(self.facts[fact_index].proposition(), subject_id)
+        else {
+            return;
+        };
+        let raw_subject_term = raw_subject_term.clone();
+        let raw_read = raw_read_ref.clone();
+        let mut current_fact_index = fact_index;
+        // Normalize index operands inside `StructuralRead.path` through already
+        // settled definitions without rewriting `subject_id` itself.
+        for _ in 0..4 {
+            let Some((_, ScalarTerm::StructuralRead { path, .. }, _)) =
+                extract_read_equation(self.facts[current_fact_index].proposition(), subject_id)
+            else {
+                return;
+            };
+            let path_clone = path.clone();
+            Self::transport_inputs_for_read_path(
+                &self.facts,
+                &self.equations,
+                &path_clone,
+                defined,
+                transport,
+            );
+            if !transport.matched {
+                break;
+            }
+            let touches_subject = transport.selected.iter().any(|&equation_index| {
+                matches!(
+                    self.facts[self.equations[equation_index]].proposition(),
+                    Proposition::Equal(ScalarTerm::Value { id, .. }, _) if *id == subject_id
+                )
+            });
+            if touches_subject {
+                break;
+            }
+            let Ok(denoted) = check_value_equality_denotation(
+                context,
+                self.facts[current_fact_index].proposition(),
+                transport.selected.iter().map(|&equation_index| {
+                    self.facts[self.equations[equation_index]].proposition()
+                }),
+            ) else {
+                break;
+            };
+            if denoted == *self.facts[current_fact_index].proposition() {
+                break;
+            }
+            let Some((_, next_read, _)) = extract_read_equation(&denoted, subject_id) else {
+                break;
+            };
+            let Some((_, previous_read, _)) =
+                extract_read_equation(self.facts[current_fact_index].proposition(), subject_id)
+            else {
+                break;
+            };
+            if next_read == previous_read {
+                break;
+            }
+            let equation_facts: Vec<usize> = transport
+                .selected
+                .iter()
+                .map(|&equation_index| self.equations[equation_index])
+                .collect();
+            let next_fact_index = self.facts.len();
+            self.facts.push(Fact {
+                proof_cell: ProofCell::new(),
+                proposition: FactProp::Shared(Arc::new(denoted)),
+                origin: Origin::Transport {
+                    premise: current_fact_index,
+                    equalities: equation_facts,
+                },
+                axiom: None,
+            });
+            current_fact_index = next_fact_index;
+        }
+        let Some((subject_term, normalized_read, already_oriented)) =
+            extract_read_equation(self.facts[current_fact_index].proposition(), subject_id)
+        else {
+            return;
+        };
+        let scalar_type = subject_term.scalar_type();
+        let subject_term = subject_term.clone();
+        let normalized_read = normalized_read.clone();
+        let read_hash = hash_scalar_term(&normalized_read);
+        let raw_read_hash = hash_scalar_term(&raw_read);
+        if let Some(&(_, symmetric_fact_index, canonical_value)) =
+            canonical.iter().find(|&&(entry_hash, symmetric_index, _)| {
+                entry_hash == read_hash
+                    && matches!(
+                        self.facts[symmetric_index].proposition(),
+                        Proposition::Equal(lhs, _) if lhs == &normalized_read
+                    )
+            })
+        {
+            if subject_id != canonical_value
+                && let Ok(alias_proposition) = check_value_equality_denotation(
+                    context,
+                    self.facts[current_fact_index].proposition(),
+                    std::iter::once(self.facts[symmetric_fact_index].proposition()),
+                )
+                && let Proposition::Equal(
+                    ScalarTerm::Value { id: left_value, .. },
+                    ScalarTerm::Value {
+                        id: right_value, ..
+                    },
+                ) = &alias_proposition
+                && ((*left_value == subject_id && *right_value == canonical_value)
+                    || (*left_value == canonical_value && *right_value == subject_id))
+            {
+                let needs_symmetry = *left_value == canonical_value;
+                let transported_index = self.facts.len();
+                self.facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(alias_proposition)),
+                    origin: Origin::Transport {
+                        premise: current_fact_index,
+                        equalities: vec![symmetric_fact_index],
+                    },
+                    axiom: None,
+                });
+                let canonical_term = ScalarTerm::value(canonical_value, scalar_type);
+                let alias_fact_index = if needs_symmetry {
+                    let oriented_index = self.facts.len();
+                    self.facts.push(Fact {
+                        proof_cell: ProofCell::new(),
+                        proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                            subject_term,
+                            canonical_term.clone(),
+                        ))),
+                        origin: Origin::EqualitySymmetry {
+                            premise: transported_index,
+                        },
+                        axiom: None,
+                    });
+                    oriented_index
+                } else {
+                    transported_index
+                };
+                if defined.get(subject_id) == Some(&None)
+                    && !would_create_cycle(
+                        &self.facts,
+                        &self.equations,
+                        defined,
+                        subject_id,
+                        &canonical_term,
+                    )
+                    && let Some(slot) = defined.get_mut(subject_id)
+                {
+                    *slot = Some(self.equations.len());
+                    self.equations.push(alias_fact_index);
+                }
+            }
+            // If this repeated read arrived through a different un-normalized
+            // index expression (e.g. a dominating alias `edge`), also register
+            // `raw_read -> subject_term` so join goals mentioning `raw_read`
+            // directly resolve in one step through `subject_id -> canonical_value`.
+            if raw_read != normalized_read
+                && !canonical.iter().any(|&(entry_hash, symmetric_index, _)| {
+                    entry_hash == raw_read_hash
+                        && matches!(
+                            self.facts[symmetric_index].proposition(),
+                            Proposition::Equal(lhs, _) if lhs == &raw_read
+                        )
+                })
+                && !structural_read_would_create_cycle(
+                    &self.facts,
+                    &self.equations,
+                    defined,
+                    &raw_read,
+                    subject_id,
+                )
+            {
+                let raw_symmetric_index = if raw_already_oriented {
+                    fact_index
+                } else {
+                    let oriented_index = self.facts.len();
+                    self.facts.push(Fact {
+                        proof_cell: ProofCell::new(),
+                        proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                            raw_read,
+                            raw_subject_term,
+                        ))),
+                        origin: Origin::EqualitySymmetry {
+                            premise: fact_index,
+                        },
+                        axiom: None,
+                    });
+                    oriented_index
+                };
+                self.equations.push(raw_symmetric_index);
+                canonical.push((raw_read_hash, raw_symmetric_index, canonical_value));
+            }
+            return;
+        }
+        if structural_read_would_create_cycle(
+            &self.facts,
+            &self.equations,
+            defined,
+            &normalized_read,
+            subject_id,
+        ) {
+            return;
+        }
+        let symmetric_fact_index = if already_oriented {
+            current_fact_index
+        } else {
+            let oriented_index = self.facts.len();
+            self.facts.push(Fact {
+                proof_cell: ProofCell::new(),
+                proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                    normalized_read.clone(),
+                    subject_term,
+                ))),
+                origin: Origin::EqualitySymmetry {
+                    premise: current_fact_index,
+                },
+                axiom: None,
+            });
+            oriented_index
+        };
+        self.equations.push(symmetric_fact_index);
+        canonical.push((read_hash, symmetric_fact_index, subject_id));
+        // Also register the un-normalized raw `StructuralRead` form when path
+        // indices expanded through dominating definitions (e.g. `v_zero -> 0`
+        // or `edge -> (cursor - start) * 2`), because join arrival goals and
+        // join invariants may preserve the dominating index name verbatim.
+        if raw_read != normalized_read
+            && !canonical.iter().any(|&(entry_hash, symmetric_index, _)| {
+                entry_hash == raw_read_hash
+                    && matches!(
+                        self.facts[symmetric_index].proposition(),
+                        Proposition::Equal(lhs, _) if lhs == &raw_read
+                    )
+            })
+            && !structural_read_would_create_cycle(
+                &self.facts,
+                &self.equations,
+                defined,
+                &raw_read,
+                subject_id,
+            )
+        {
+            let raw_symmetric_index = if raw_already_oriented {
+                fact_index
+            } else {
+                let oriented_index = self.facts.len();
+                self.facts.push(Fact {
+                    proof_cell: ProofCell::new(),
+                    proposition: FactProp::Shared(Arc::new(Proposition::Equal(
+                        raw_read,
+                        raw_subject_term,
+                    ))),
+                    origin: Origin::EqualitySymmetry {
+                        premise: fact_index,
+                    },
+                    axiom: None,
+                });
+                oriented_index
+            };
+            self.equations.push(raw_symmetric_index);
+            canonical.push((raw_read_hash, raw_symmetric_index, subject_id));
+        }
     }
 
     /// Prepare `arrival_equations`: a checked premise `v == t`, `t` compound
@@ -884,6 +1329,12 @@ impl<'source> Known<'source> {
         {
             let value_id = *value_id;
             if defined.get(value_id) != Some(&None)
+                || self.equations.iter().any(|&eq_fact| {
+                    matches!(
+                        self.facts[eq_fact].proposition(),
+                        Proposition::Equal(lhs, _) if lhs == structural_read
+                    )
+                })
                 || super::flattening::would_create_cycle(
                     &self.facts,
                     &self.equations,
@@ -911,6 +1362,12 @@ impl<'source> Known<'source> {
         {
             let value_id = *value_id;
             if defined.get(value_id) != Some(&None)
+                || self.equations.iter().any(|&eq_fact| {
+                    matches!(
+                        self.facts[eq_fact].proposition(),
+                        Proposition::Equal(lhs, _) if lhs == structural_read
+                    )
+                })
                 || super::flattening::would_create_cycle(
                     &self.facts,
                     &self.equations,

@@ -275,7 +275,7 @@ fn calls_share_slabs_and_rewrites_preserve_published_arguments() {
             evidence_arguments: Default::default(),
             operational_acknowledgement: Default::default(),
         });
-        let call = table.insert_spanned(ExpressionNode::Call(row), Default::default());
+        let call = table.insert(ExpressionNode::Call(row));
         assert_eq!(
             table.dense_expression_index().slot_index(call),
             Some(index + 1)

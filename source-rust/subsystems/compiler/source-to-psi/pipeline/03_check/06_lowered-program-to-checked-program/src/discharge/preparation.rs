@@ -382,21 +382,6 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 type_index,
                 plan.clone(),
             ),
-            // Standalone proof-reuse checks have no shared structure or module summaries.
-            #[cfg(any(test, feature = "test-support"))]
-            None if !from_owned && formed.structures.is_none() && shared.is_none() => {
-                places::Storage::new(
-                    id,
-                    lowered,
-                    module,
-                    formed.nominal_calls(),
-                    graph,
-                    tables,
-                    types,
-                    type_index,
-                    &mut references,
-                )?
-            }
             None => places::Storage::from_boundaries(
                 id,
                 lowered,

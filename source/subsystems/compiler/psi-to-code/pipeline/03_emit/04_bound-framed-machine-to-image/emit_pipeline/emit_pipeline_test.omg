@@ -4136,6 +4136,24 @@ public machine test_emit_alpha_batched_relocatable_link(
     require_ok(direct_ok.admitted && direct_ok.status == |emitter|::EMIT_OK && direct_ok.object_format == |target_profile_mod|::FMT_ALPHA_TAPE
         && direct_ok.architecture == |target_profile_mod|::ARCH_ALPHA && direct_ok.image_byte_length >= 31u64);
 
+    let missing_function: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
+        "",
+        @bufs.bound,
+        @bufs.import_entries[..],
+        @bufs.import_names[..],
+        @bufs.import_params[..],
+        @bufs.bf_functions[..0u64],
+        @bufs.bf_parameter_moves[..],
+        @bufs.bf_blocks[..],
+        @bufs.bf_instructions[..],
+        @bufs.bf_terminators[..],
+        @bufs.bf_trapping[..],
+        @bufs.bf_arg_rows[..],
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!missing_function.admitted && missing_function.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+
     let wrong_profile: |emitter|::EmittedNativeImage = |emitter|::emit_alpha_image(
         "",
         @bufs.bound,

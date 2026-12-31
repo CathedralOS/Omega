@@ -35,14 +35,14 @@ pub enum IntegerCarrier {
     Unbounded,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IntegerType {
     kind: IntegerKind,
 }
 
 // Store the sign alongside the width so it fits beside the discriminant even
 // for a two-ID symbolic width. An address has no choice of sign.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 enum IntegerKind {
     Fixed(IntegerSign, IntegerWidth),
     Address(u16),
@@ -81,79 +81,30 @@ pub struct WidthParameter {
     pub value: ValueId,   // Static `u64` width binder within `owner`.
 }
 
-impl PartialOrd for IntegerType {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for IntegerType {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // Keep contract table ordering stable when adding integer kinds.
-        (self.carrier(), self.sign(), self.width()).cmp(&(
-            other.carrier(),
-            other.sign(),
-            other.width(),
-        ))
-    }
-}
-
-// @Volatile: existing compiler records store `carrier`, `sign`, then optional
-// `width` (omitted for `Unbounded`). Keep in sync with `Hash` and wire codecs.
+// Store the actual kind. Decode through the checked constructors so that
+// malformed widths cannot enter the compiler through a record.
 impl record_storage::Record for IntegerType {
     fn write(
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        output.record(|output| {
-            self.carrier().write(output)?;
-            self.sign().write(output)?;
-            if let Some(width) = self.width() {
-                width.write(output)?;
-            }
-            Ok(())
-        })
+        self.kind.write(output)
     }
 
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        input.record(|input| {
-            let carrier = IntegerCarrier::read(input)?;
-            let sign = IntegerSign::read(input)?;
-            Ok(match carrier {
-                IntegerCarrier::Unbounded => Self::unbounded(sign),
-                IntegerCarrier::Fixed => match IntegerWidth::read(input)? {
-                    IntegerWidth::Bits(bits) => Self::new(sign, bits)
-                        .map_err(|_| input.error("invalid fixed integer width"))?,
-                    IntegerWidth::Parameter(parameter) => Self::parameterized(sign, parameter),
-                },
-                IntegerCarrier::Address => {
-                    let IntegerWidth::Bits(bits) = IntegerWidth::read(input)? else {
-                        return Err(input.error("address width must be concrete"));
-                    };
-                    if sign != IntegerSign::Unsigned {
-                        return Err(input.error("address must be unsigned"));
-                    }
-                    Self::address(bits).map_err(|_| input.error("invalid address width"))?
-                }
-            })
-        })
-    }
-}
-
-impl std::hash::Hash for IntegerType {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.carrier().hash(state);
-        self.sign().hash(state);
-        match self.width() {
-            // Preserve the hash stream of existing fixed and address types.
-            Some(IntegerWidth::Bits(bits)) => bits.hash(state),
-            Some(IntegerWidth::Parameter(parameter)) => {
-                u16::MAX.hash(state);
-                parameter.hash(state);
+        match IntegerKind::read(input)? {
+            IntegerKind::Fixed(sign, IntegerWidth::Bits(bits)) => {
+                Self::new(sign, bits).map_err(|_| input.error("invalid fixed integer width"))
             }
-            None => {}
+            IntegerKind::Fixed(sign, IntegerWidth::Parameter(parameter)) => {
+                Ok(Self::parameterized(sign, parameter))
+            }
+            IntegerKind::Address(bits) => {
+                Self::address(bits).map_err(|_| input.error("invalid address width"))
+            }
+            IntegerKind::Unbounded(sign) => Ok(Self::unbounded(sign)),
         }
     }
 }
@@ -172,8 +123,7 @@ pub enum IntegerWidth {
 
 impl IntegerWidth {
     /// The width in a canonical identity encoding, passed to `write`. A
-    /// closed width is its two little-endian bytes, as it was before a
-    /// width could be a parameter. A parameter width is `0xFFFF`, which
+    /// closed width is its two little-endian bytes. A parameter width is `0xFFFF`, which
     /// no closed width is, then its value's identity.
     pub fn write_identity(self, mut write: impl FnMut(&[u8])) {
         match self {

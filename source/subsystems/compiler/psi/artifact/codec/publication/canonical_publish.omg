@@ -461,10 +461,10 @@ public machine valid_operation_variant(
     let store: bool8 = tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
     let range_store: bool8 = tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE;
     |bwire|::is_assigned_operation_tag(tag) && ((call && row.call_kind >= |bwire|::DIRECT_CALL_KIND_SCALAR && row.call_kind <= |bwire|::DIRECT_CALL_KIND_STRUCTURAL_WITH_SCALARS)
-        || (!call && row.call_kind == 0u8)) && (store || (row.disposition == 0u8 && !row.streaming)) && (!store || |storage_ops|::select_store_structural_field_opcode(
+        || (!call && row.call_kind == 0u8)) && (store || (row.disposition == 0u8 && !row.streaming)) && (!store || |storage_ops|::validate_store_structural_field(
         row.disposition,
         row.streaming
-    ).code == |storage_ops|::OK) && (!row.has_storage || tag == |storage_ops|::OP_ESTABLISH_REFERENCE) && (!row.has_range_obligation || range_store)
+    ) == |storage_ops|::OK) && (!row.has_storage || tag == |storage_ops|::OP_ESTABLISH_REFERENCE) && (!row.has_range_obligation || range_store)
         && (!row.atomic_restricted || tag == |bwire|::OP_ATOMIC_ACCESS) && (!row.has_element_count || tag == |bwire|::OP_BORROW_AT) && (!row.has_landing
         || tag == |bwire|::OP_SCALAR_REPR_VIEW_PLAIN) && (!row.has_predicate || tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN) && (!row.has_service
         || tag == |bwire|::OP_REGISTER_ACCESS_SERVICE)

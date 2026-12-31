@@ -1,0 +1,39 @@
+public data Position [copy] {
+    index: u64;
+}
+
+public data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine inspect(
+    bytes: @[u8],
+    out: @mutable [u8],
+    index: u64
+) -> u64
+    requires bytes.length == out.length && index <= bytes.length
+    reaches none
+{
+    index
+}
+
+public machine probe(
+    spans: @[Span],
+    position: Position,
+    bytes: @[u8],
+    out: @mutable [u8]
+) -> u64
+    requires position.index < spans.length
+    reaches none
+{
+    let span: @Span = @spans[position.index];
+    let start: u64 = span.start;
+    let count: u64 = span.count;
+    let size: u64 = match {
+        start > bytes.length || count > bytes.length - start -> 0,
+        count > out.length -> 0,
+        _ -> inspect(@bytes[start..start + count], @mutable out[..count], 0)
+    };
+    size
+}

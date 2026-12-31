@@ -89,7 +89,7 @@ machine publish(
                     let app: u64 = applications[slot] as u64;
                     let service_id: u64 = boundary.owning_service;
                     match {
-                        app == 0 || app > typed.boundary_count || app > typed.boundary_applications.length -> false,
+                        app < 1u64 || app > typed.boundary_count || app > typed.boundary_applications.length -> false,
                         boundary.id != id || !boundary.has_owning_service || service_id == 0 || service_id > input.service_count || service_id > input.services.length ->
                             false,
                         boundary.source.service in |codec|::ServiceDeclaration::Native ->

@@ -151,13 +151,16 @@ fn each_reachable_edge_must_supply_the_same_call_operand() {
         assert_eq!(function.block(id(1)).unwrap(), &entry);
         assert_eq!(function.block(id(19)).unwrap().parameters, header);
         assert_eq!(body.terminator, backedge);
-        assert_eq!(
-            slab.rows(function.block_index(body.id).unwrap())
-                .iter()
-                .map(|row| row.instruction(&Default::default()))
-                .collect::<Vec<_>>(),
-            [call([id(expected), id(5), id(expected)])]
-        );
+        let rows = slab.rows(function.block_index(body.id).unwrap());
+        assert_eq!(rows.len(), 1);
+        let row = rows.at(0);
+        let expected_call = call([id(expected), id(5), id(expected)]);
+        assert_eq!(row.operation, expected_call.operation);
+        assert_eq!(row.result, expected_call.result);
+        assert_eq!(row.kind().as_ref(), &expected_call.kind);
+        assert_eq!(row.work, expected_call.work.as_ref());
+        assert_eq!(row.effect, expected_call.effect);
+        assert_eq!(row.ownership, expected_call.ownership.as_ref());
         assert_eq!(body.parameters.is_empty(), left == right);
 
         let Terminator::Jump { successor, .. } = &function.block(id(23)).unwrap().terminator else {

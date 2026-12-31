@@ -443,6 +443,24 @@ impl crate::Bindings for AtJoin<'_, '_> {
                     value_type,
                 );
             }
+            let has_index_segment = path
+                .iter()
+                .any(|step| matches!(step, semantic_vocabulary::ScalarReadProjection::Index(_)));
+            if has_index_segment
+                && version == semantic_vocabulary::ContentPlaceVersion::Current
+                && let Some(entry_observation) = self.inputs.storage.entry_read(
+                    self.inputs.tables,
+                    &Lineage {
+                        root,
+                        segments: Vec::new(),
+                    },
+                    path,
+                    value_type,
+                    EntryContents::MaybeWritten,
+                )
+            {
+                return Ok(entry_observation);
+            }
             if let Some(fixed) = super::fixed_read_segments(path) {
                 return crate::Bindings::field(self, version, root, &fixed, value_type);
             }

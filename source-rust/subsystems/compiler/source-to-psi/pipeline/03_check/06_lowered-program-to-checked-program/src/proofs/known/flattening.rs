@@ -74,7 +74,7 @@ impl TransportInputs {
             selected: Vec::new(),
             matched: false,
             pending: Vec::new(),
-            applications: Vec::new(),
+            special_equations: Vec::new(),
             indexed_equations: 0,
         }
     }
@@ -598,8 +598,15 @@ impl<'scratch> FactHashIndex<'scratch> {
     }
 }
 
+#[inline]
+pub(super) fn hash_scalar_term(term: &ScalarTerm) -> u64 {
+    use std::hash::BuildHasher;
+    arena::BuildIndexHasher.hash_one(term)
+}
+
 /// Returns true when assigning `subject -> definition` in `defined` would form
-/// a directed cycle through existing definitions.
+/// a directed cycle through existing definitions (including any canonical
+/// `StructuralRead -> Value` equations in `equations`).
 pub(super) fn would_create_cycle(
     facts: &[Fact<'_>],
     equations: &[usize],
@@ -607,27 +614,172 @@ pub(super) fn would_create_cycle(
     subject: ValueId,
     definition: &ScalarTerm,
 ) -> bool {
-    let mut pending = Vec::new();
-    let mut visited = Vec::new();
-    definition.visit_value_ids(|value| {
-        pending.push(value);
+    let mut pending_values = Vec::new();
+    let mut visited_values = Vec::new();
+    let mut pending_terms: Vec<&ScalarTerm> = vec![definition];
+    while let Some(term) = pending_terms.pop() {
+        term.visit_terms(|subterm| match subterm {
+            ScalarTerm::Value { id, .. } => pending_values.push(*id),
+            ScalarTerm::StructuralRead { .. } => {
+                for &eq_fact in equations {
+                    if let Proposition::Equal(lhs, rhs) = facts[eq_fact].proposition()
+                        && lhs == subterm
+                    {
+                        rhs.visit_value_ids(|value| {
+                            pending_values.push(value);
+                            true
+                        });
+                    }
+                }
+            }
+            ScalarTerm::DeclarationApplication { .. }
+            | ScalarTerm::Application { .. }
+            | ScalarTerm::IeeeFloatLiteral(_)
+            | ScalarTerm::BooleanField { .. }
+            | ScalarTerm::IntegerField { .. }
+            | ScalarTerm::IeeeFloatField { .. }
+            | ScalarTerm::ViewExtent { .. }
+            | ScalarTerm::Boolean(_)
+            | ScalarTerm::BooleanNot { .. }
+            | ScalarTerm::BooleanEqual { .. }
+            | ScalarTerm::IntegerEqual { .. }
+            | ScalarTerm::IntegerLessThan { .. }
+            | ScalarTerm::IntegerLessOrEqual { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseNot { .. }
+            | ScalarTerm::IntegerWiden { .. }
+            | ScalarTerm::IntegerExactCast { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::IntegerBitwiseXor { .. }
+            | ScalarTerm::WrappingIntegerShiftLeft { .. }
+            | ScalarTerm::WrappingIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerShiftLeft { .. }
+            | ScalarTerm::ExactIntegerShiftRight { .. }
+            | ScalarTerm::ExactIntegerAdd { .. }
+            | ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerRemainder { .. }
+            | ScalarTerm::Integer { .. }
+            | ScalarTerm::WrappingIntegerAdd { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. }
+            | ScalarTerm::WrappingIntegerMultiply { .. }
+            | ScalarTerm::SaturatingIntegerMultiply { .. }
+            | ScalarTerm::ByteSequencePredicate { .. }
+            | ScalarTerm::WideInteger { .. }
+            | ScalarTerm::IeeeFloatBits { .. } => {}
+        });
+        while let Some(value) = pending_values.pop() {
+            if value == subject {
+                return true;
+            }
+            if visited_values.contains(&value) {
+                continue;
+            }
+            visited_values.push(value);
+            if let Some(Some(eq_index)) = defined.get(value)
+                && let Proposition::Equal(_, rhs) = facts[equations[*eq_index]].proposition()
+            {
+                pending_terms.push(rhs);
+            }
+        }
+    }
+    false
+}
+
+/// Returns true when registering `subject (StructuralRead) -> target_value`
+/// could form a substitution cycle through `defined` or `equations`.
+pub(super) fn structural_read_would_create_cycle(
+    facts: &[Fact<'_>],
+    equations: &[usize],
+    defined: &ValueRows<Option<usize>>,
+    subject: &ScalarTerm,
+    target_value: ValueId,
+) -> bool {
+    let mut subject_mentions_target = false;
+    subject.visit_value_ids(|id| {
+        if id == target_value {
+            subject_mentions_target = true;
+            return false;
+        }
         true
     });
-    while let Some(value) = pending.pop() {
-        if value == subject {
-            return true;
-        }
-        if visited.contains(&value) {
+    if subject_mentions_target {
+        return true;
+    }
+    if !matches!(defined.get(target_value), Some(Some(_))) {
+        return false;
+    }
+    let mut pending_values = vec![target_value];
+    let mut visited_values = Vec::new();
+    let mut pending_apps = Vec::new();
+    let mut visited_apps = Vec::new();
+    while let Some(value) = pending_values.pop() {
+        if visited_values.contains(&value) {
             continue;
         }
-        visited.push(value);
+        visited_values.push(value);
         if let Some(Some(eq_index)) = defined.get(value)
             && let Proposition::Equal(_, rhs) = facts[equations[*eq_index]].proposition()
         {
-            rhs.visit_value_ids(|next| {
-                pending.push(next);
-                true
+            let mut reaches_subject = false;
+            rhs.visit_terms(|term| {
+                if term == subject {
+                    reaches_subject = true;
+                } else if let ScalarTerm::Value { id, .. } = term {
+                    pending_values.push(*id);
+                } else if let ScalarTerm::Application {
+                    application,
+                    scalar_type,
+                } = term
+                {
+                    pending_apps.push((*application, *scalar_type));
+                }
             });
+            if reaches_subject {
+                return true;
+            }
+        }
+        while let Some(app_key) = pending_apps.pop() {
+            if visited_apps.contains(&app_key) {
+                continue;
+            }
+            visited_apps.push(app_key);
+            for &eq_fact in equations {
+                if let Proposition::Equal(
+                    ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    },
+                    rhs,
+                ) = facts[eq_fact].proposition()
+                    && (*application, *scalar_type) == app_key
+                {
+                    let mut reaches_subject = false;
+                    rhs.visit_terms(|term| {
+                        if term == subject {
+                            reaches_subject = true;
+                        } else if let ScalarTerm::Value { id, .. } = term {
+                            pending_values.push(*id);
+                        } else if let ScalarTerm::Application {
+                            application,
+                            scalar_type,
+                        } = term
+                        {
+                            pending_apps.push((*application, *scalar_type));
+                        }
+                    });
+                    if reaches_subject {
+                        return true;
+                    }
+                }
+            }
         }
     }
     false
