@@ -30,6 +30,90 @@ pub(super) fn machine_conformance_keys(
     keys
 }
 
+pub(super) fn collect_conformance_function_keys<'syntax>(
+    context: &SideTableContext<'syntax>,
+    carrier: &Inductive<'syntax>,
+    signature: &mut MathematicalSignature,
+    active_keys: &[ConformanceKey],
+    function_conformance_keys: &mut Vec<(u32, ConformanceKey)>,
+) {
+    let syntax = context.syntax;
+    for &symbol in &context.resolved.satisfying_machines {
+        let Some(candidate) = context
+            .item_for_symbol(symbol.raw())
+            .and_then(|handle| syntax.items.item(handle).as_machine())
+        else {
+            continue;
+        };
+        let keys = machine_conformance_keys(context, candidate, carrier.symbol);
+        if !keys.iter().any(|key| active_keys.contains(key)) {
+            continue;
+        }
+        if let Some(declaration) = declare_carrier_function(
+            context,
+            carrier,
+            signature,
+            symbol.raw(),
+            candidate,
+            &mut Vec::new(),
+        ) {
+            for key in keys {
+                if active_keys.contains(&key)
+                    && !function_conformance_keys
+                        .iter()
+                        .any(|(decl, existing)| *decl == declaration && *existing == key)
+                {
+                    function_conformance_keys.push((declaration, key));
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn register_law_operand_licenses(
+    signature: &mut MathematicalSignature,
+    law_keys: &[ConformanceKey],
+    function_conformance_keys: &[(u32, ConformanceKey)],
+    position: u32,
+    proposition: TermHandle,
+) {
+    if law_keys.is_empty() {
+        return;
+    }
+    let Some((operation, op_law)) = operand_law(&signature.arena, proposition) else {
+        return;
+    };
+    let over = match op_law {
+        OperandLaw::Distributes { over, .. } => Some(over),
+        OperandLaw::Commutes | OperandLaw::Associates { .. } => None,
+    };
+    let licensed = law_keys.iter().any(|law_key| {
+        let op_ok = function_conformance_keys
+            .iter()
+            .any(|(decl, key)| *decl == operation && key == law_key);
+        let over_ok = match over {
+            None => true,
+            Some(inner) => function_conformance_keys
+                .iter()
+                .any(|(decl, key)| *decl == inner && key == law_key),
+        };
+        op_ok && over_ok
+    });
+    if licensed
+        && !signature
+            .licenses
+            .iter()
+            .any(|existing| existing.statement == position)
+    {
+        signature.licenses.push(OperandLicense {
+            operation,
+            statement: position,
+            law: op_law,
+        });
+        signature.licenses.sort_by_key(|license| license.statement);
+    }
+}
+
 pub(super) fn ensure_conformance_licenses<'syntax>(
     context: &SideTableContext<'syntax>,
     carrier: &Inductive<'syntax>,
@@ -61,58 +145,32 @@ pub(super) fn ensure_conformance_licenses<'syntax>(
 
     // Collect all operations in the same conformance(s) so `Distributes { over, .. }`
     // can also verify that `over` satisfies the same conformance.
-    for &symbol in &context.resolved.satisfying_machines {
-        let Some(candidate) = context
-            .item_for_symbol(symbol.raw())
-            .and_then(|handle| syntax.items.item(handle).as_machine())
-        else {
-            continue;
-        };
-        let keys = machine_conformance_keys(context, candidate, carrier.symbol);
-        if !keys.iter().any(|key| active_keys.contains(key)) {
-            continue;
-        }
-        if let Some(declaration) = declare_carrier_function(
-            context,
-            carrier,
-            signature,
-            symbol.raw(),
-            candidate,
-            &mut Vec::new(),
-        ) {
-            for key in keys {
-                if active_keys.contains(&key)
-                    && !function_conformance_keys
-                        .iter()
-                        .any(|(decl, existing)| *decl == declaration && *existing == key)
-                {
-                    function_conformance_keys.push((declaration, key));
-                }
-            }
-        }
-    }
+    collect_conformance_function_keys(
+        context,
+        carrier,
+        signature,
+        &active_keys,
+        &mut function_conformance_keys,
+    );
 
     // Lower every law machine satisfying those conformances in two tiers:
     // pass 0 lowers laws with <= 2 parameters or single-operation laws
     // (commutativity / associativity / identities), and pass 1 lowers
-    // multi-operation laws (distributivity) — skipping pass 1 when the caller
+    // multi-operation laws (distributivity) — skipping pass 1 when any caller
     // in `in_progress` is itself a pass-0 law so `add_comm` / `add_assoc` are
     // licensed before `mul_distributes`.
-    let caller_is_base_law = in_progress.first().is_some_and(|&caller_sym| {
+    let caller_is_base_law = in_progress.iter().any(|&caller_sym| {
         context
             .item_for_symbol(caller_sym)
             .and_then(|item_handle| match syntax.items.item(item_handle) {
-                Item::Machine(machine) => entry(syntax, machine),
+                Item::Machine(machine) => Some(machine),
                 _ => None,
             })
-            .is_some_and(|st| {
-                let name = context
-                    .item_for_symbol(caller_sym)
-                    .and_then(|item_handle| match syntax.items.item(item_handle) {
-                        Item::Machine(machine) => Some(machine.name.as_str(syntax)),
-                        _ => None,
-                    })
-                    .unwrap_or_default();
+            .is_some_and(|machine| {
+                let Some(st) = entry(syntax, machine) else {
+                    return false;
+                };
+                let name = machine.name.as_str(syntax);
                 !name.contains("distribut")
                     && syntax.items.state_parameters(st.parameters).len() <= 3
             })
@@ -171,6 +229,45 @@ pub(super) fn lower_proof_law_machine<'syntax>(
     in_progress: &mut Vec<u32>,
 ) -> Option<u32> {
     if let Some(existing) = find_existing_law_statement(signature, law_symbol) {
+        let law_keys = machine_conformance_keys(context, machine, carrier.symbol);
+        if !law_keys.is_empty() {
+            let mut effective_keys = function_conformance_keys.to_vec();
+            let missing_keys: Vec<ConformanceKey> = law_keys
+                .iter()
+                .filter(|key| !effective_keys.iter().any(|(_, existing)| existing == *key))
+                .cloned()
+                .collect();
+            if !missing_keys.is_empty() {
+                collect_conformance_function_keys(
+                    context,
+                    carrier,
+                    signature,
+                    &missing_keys,
+                    &mut effective_keys,
+                );
+            }
+            let handle = SymbolHandle::from_parts(law_symbol, 1);
+            let existing_statements: Vec<(u32, TermHandle)> = signature
+                .laws
+                .iter()
+                .filter(|law| law.machine == handle)
+                .filter_map(|law| {
+                    signature
+                        .declarations
+                        .get(law.statement as usize)
+                        .map(|decl| (law.statement, decl.ty))
+                })
+                .collect();
+            for (position, proposition) in existing_statements {
+                register_law_operand_licenses(
+                    signature,
+                    &law_keys,
+                    &effective_keys,
+                    position,
+                    proposition,
+                );
+            }
+        }
         return Some(existing);
     }
     if in_progress.contains(&law_symbol) || !machine.type_parameters.is_empty() || machine.boundary
@@ -261,6 +358,82 @@ pub(super) fn lower_proof_law_machine<'syntax>(
     }
     let count = reader.binders.len();
     let formal_names: Vec<String> = reader.binders.into_iter().map(str::to_owned).collect();
+    let declared_functions = reader.declared_functions;
+    let law_keys = machine_conformance_keys(context, machine, carrier.symbol);
+    let mut effective_conformance_keys = function_conformance_keys.to_vec();
+    let mut needed_keys: Vec<ConformanceKey> = law_keys.clone();
+    for &(function_symbol, _) in &declared_functions {
+        let Some(item_handle) = context.item_for_symbol(function_symbol) else {
+            continue;
+        };
+        let Item::Machine(function_machine) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        for key in machine_conformance_keys(context, function_machine, carrier.symbol) {
+            if !needed_keys.contains(&key) {
+                needed_keys.push(key);
+            }
+        }
+    }
+    let missing_keys: Vec<ConformanceKey> = needed_keys
+        .into_iter()
+        .filter(|key| {
+            !effective_conformance_keys
+                .iter()
+                .any(|(_, existing)| existing == key)
+        })
+        .collect();
+    if !missing_keys.is_empty() {
+        let machine_name = machine.name.as_str(syntax);
+        let is_base_conformance_law = !law_keys.is_empty()
+            && !machine_name.contains("distribut")
+            && !machine_name.contains("mul_assoc");
+        if is_base_conformance_law {
+            collect_conformance_function_keys(
+                context,
+                carrier,
+                signature,
+                &missing_keys,
+                &mut effective_conformance_keys,
+            );
+        } else {
+            let ensured = ensure_conformance_licenses(
+                context,
+                carrier,
+                signature,
+                &declared_functions,
+                in_progress,
+            );
+            for (decl, key) in ensured {
+                if !effective_conformance_keys
+                    .iter()
+                    .any(|(existing_decl, existing_key)| {
+                        *existing_decl == decl && *existing_key == key
+                    })
+                {
+                    effective_conformance_keys.push((decl, key));
+                }
+            }
+            let remaining_keys: Vec<ConformanceKey> = law_keys
+                .iter()
+                .filter(|key| {
+                    !effective_conformance_keys
+                        .iter()
+                        .any(|(_, existing)| existing == *key)
+                })
+                .cloned()
+                .collect();
+            if !remaining_keys.is_empty() {
+                collect_conformance_function_keys(
+                    context,
+                    carrier,
+                    signature,
+                    &remaining_keys,
+                    &mut effective_conformance_keys,
+                );
+            }
+        }
+    }
 
     let proof = match lower_law_proof(
         FuelLoweringEnv { context, carrier },
@@ -272,7 +445,7 @@ pub(super) fn lower_proof_law_machine<'syntax>(
             parameters: &parameters,
             formals_count: count,
         },
-        function_conformance_keys,
+        &effective_conformance_keys,
         in_progress,
         &mut FuelContext::default(),
     ) {
@@ -292,7 +465,6 @@ pub(super) fn lower_proof_law_machine<'syntax>(
         .iter()
         .map(|fact| carrier.equation(signature, fact, count))
         .collect();
-    let law_keys = machine_conformance_keys(context, machine, carrier.symbol);
     let mut first_statement = None;
     for (clause_index, (equation, expr_handle)) in conclusions.iter().enumerate() {
         let goal = carrier.equation(signature, equation, count);
@@ -327,35 +499,13 @@ pub(super) fn lower_proof_law_machine<'syntax>(
             text: render_expr_text(syntax, *expr_handle).into_boxed_str(),
             source: Some(machine.name.source_span()),
         });
-        if let Some((operation, op_law)) = operand_law(&signature.arena, proposition) {
-            let over = match op_law {
-                OperandLaw::Distributes { over, .. } => Some(over),
-                OperandLaw::Commutes | OperandLaw::Associates { .. } => None,
-            };
-            let licensed = law_keys.iter().any(|law_key| {
-                let op_ok = function_conformance_keys
-                    .iter()
-                    .any(|(decl, key)| *decl == operation && key == law_key);
-                let over_ok = over.is_none_or(|inner| {
-                    function_conformance_keys
-                        .iter()
-                        .any(|(decl, key)| *decl == inner && key == law_key)
-                });
-                op_ok && over_ok
-            });
-            if licensed
-                && !signature
-                    .licenses
-                    .iter()
-                    .any(|existing| existing.statement == position)
-            {
-                signature.licenses.push(OperandLicense {
-                    operation,
-                    statement: position,
-                    law: op_law,
-                });
-            }
-        }
+        register_law_operand_licenses(
+            signature,
+            &law_keys,
+            &effective_conformance_keys,
+            position,
+            proposition,
+        );
     }
     in_progress.pop();
     first_statement

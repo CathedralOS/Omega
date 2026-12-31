@@ -872,3 +872,91 @@ public let either_eliminator<
         "{report}"
     );
 }
+
+#[test]
+fn on_demand_conformance_laws_keep_operand_licenses_before_distributivity() {
+    // Regression: when a record-carrier law (`rat_mul_one_right`) lowers
+    // `nat::mul_comm` -> `nat::add_comm` / `nat::add_assoc` on demand before
+    // a later law triggers `CommutativeSemiring<Nat>` licensing, `add_comm` and
+    // `add_assoc` must still be registered in `signature.licenses` so
+    // `core/math/nat.omg`'s `mul_distributes` and `mul_distributes_right` check.
+    const SOURCE_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg as nat;
+
+public data SignedRat {
+    pos: |nat|::Nat;
+}
+
+public machine rat_one() -> SignedRat {
+    (SignedRat { pos: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } })
+}
+
+public machine rat_mul(
+    left: SignedRat,
+    right: SignedRat
+) -> SignedRat {
+    (SignedRat { pos: |nat|::mul(left.pos, right.pos) })
+}
+
+public machine rat_mul_one_right(
+    value: SignedRat
+)
+    ensures |proof|::Identity::<SignedRat>(rat_mul(value, rat_one()), value)
+{
+    nat_mul_one_right(value.pos);
+}
+
+public machine nat_mul_one_right(
+    count: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::mul(count, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        count
+    )
+{
+    |nat|::mul_comm(count, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    |nat|::add_zero_right(count);
+}
+
+public machine nat_add_succ_right(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    terminates by left
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(left, |nat|::Nat::Succ { prev: right }),
+        |nat|::Nat::Succ { prev: |nat|::add(left, right) }
+    )
+{
+    transition left {
+        |nat|::Nat::Zero -> base_case(),
+        |nat|::Nat::Succ { prev } -> step_case(prev, right)
+    }
+
+    machine base_case() {
+    }
+
+    machine step_case(
+        previous: |nat|::Nat,
+        rhs: |nat|::Nat
+    ) {
+        nat_add_succ_right(previous, rhs);
+    }
+}
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE_PASS, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative twin: drop the `nat_mul_one_right(value.pos)` citation so the
+    // record-carrier law itself is refused rather than silently licensed.
+    let source_fail = SOURCE_PASS.replacen("    nat_mul_one_right(value.pos);\n", "", 1);
+    let (output, report) = invoke(&source_fail, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("cannot prove ensures contract for `rat_mul_one_right`"),
+        "{report}"
+    );
+}

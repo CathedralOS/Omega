@@ -2115,12 +2115,90 @@ public machine test_lower_math_signature_population_and_twins()
         );
         clauses.used = 1u32;
 
+        let plain_comm_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            0u32,
+            "plain_comm",
+            |resolved_side|::KIND_MACHINE,
+            12u32,
+            |typed_side|::TYPE_NONE
+        );
+        let plain_px_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            plain_comm_sym,
+            "x",
+            |resolved_side|::KIND_PARAMETER,
+            0u32,
+            |typed_side|::TYPE_I64
+        );
+        let plain_py_sym: u32 = register_test_symbol(
+            resolved,
+            typed,
+            prepared,
+            plain_comm_sym,
+            "y",
+            |resolved_side|::KIND_PARAMETER,
+            1u32,
+            |typed_side|::TYPE_I64
+        );
+        let phx1: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, plain_px_sym, |typed_side|::TYPE_I64);
+        let phy1: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, plain_py_sym, |typed_side|::TYPE_I64);
+        let h_plain_xy: |reloc|::PageHandle = push_call_2_expr(tables, resolved, typed, prepared, add_sym, phx1, phy1, |typed_side|::TYPE_I64);
+        let phy2: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, plain_py_sym, |typed_side|::TYPE_I64);
+        let phx2: |reloc|::PageHandle = push_name_expr(tables, resolved, typed, prepared, plain_px_sym, |typed_side|::TYPE_I64);
+        let h_plain_yx: |reloc|::PageHandle = push_call_2_expr(tables, resolved, typed, prepared, add_sym, phy2, phx2, |typed_side|::TYPE_I64);
+        let h_plain_eq: |reloc|::PageHandle = push_binary_expr(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            h_plain_xy,
+            |exprs|::BinaryOperator::Equal,
+            h_plain_yx,
+            0u8,
+            |typed_side|::TYPE_BOOL
+        );
+        |machine_decl|::clause_facts_set(clauses, 1u64, |machine_decl|::ProofFact::Expression { value: h_plain_eq });
+        clauses.fact_count = 2u32;
+        |machine_decl|::clause_items_set(
+            clauses,
+            1u64,
+            |machine_decl|::OperationalClause {
+                kind: |machine_decl|::ClauseKind::Ensures,
+                keyword: |reloc|::SyntaxSourceSpan { .. },
+                binding: |idents|::ident_missing(),
+                facts: |reloc|::PageHandleSpan { start: make_expr_handle(2u32), count: 1u32 }
+            }
+        );
+        clauses.used = 2u32;
+        let plain_comm_machine: |machine_decl|::Machine = |machine_decl|::Machine {
+            parameters: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+            clauses: |reloc|::PageHandleSpan { start: make_expr_handle(2u32), count: 1u32 },
+            bodyless: true,
+            ..
+        };
         let comm_machine: |machine_decl|::Machine = |machine_decl|::Machine {
             parameters: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
             clauses: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 },
             bodyless: true,
             ..
         };
+        let r_unlicensed: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_machine_law(
+            @$tables,
+            @$clauses,
+            @$params,
+            @$resolved,
+            plain_comm_machine,
+            plain_comm_sym,
+            0u32,
+            false,
+            @mutable program.symbolic_catalog
+        );
+        let ok_unlicensed: bool8 = r_unlicensed.ok && program.symbolic_catalog.math_signature.licenses.length == 0u64;
         let r_law: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_math_machine_law(
             @$tables,
             @$clauses,
@@ -2132,7 +2210,7 @@ public machine test_lower_math_signature_population_and_twins()
             true,
             @mutable program.symbolic_catalog
         );
-        let ok_law_and_lic: bool8 = r_law.ok && program.symbolic_catalog.math_signature.laws.length >= 1u64 && program.symbolic_catalog.math_signature.licenses.length == 1u64
+        let ok_law_and_lic: bool8 = ok_unlicensed && r_law.ok && program.symbolic_catalog.math_signature.laws.length >= 2u64 && program.symbolic_catalog.math_signature.licenses.length == 1u64
             && |dynamic_buffer|::as_slice::<|sym_tables|::MathLicenseRow>(@program.symbolic_catalog.math_signature.licenses)[0u64].law_kind == |sym_tables|::MATH_LICENSE_COMMUTES;
 
         // 4. Identity table positive + fail-closed negative twin (out-of-range law index).

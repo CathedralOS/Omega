@@ -1663,38 +1663,13 @@ pub(super) fn append_law(
             },
             source: Some(machine.name.source_span()),
         });
-        if !law_keys.is_empty()
-            && let Some((operation, op_law)) = operand_law(&signature.arena, proposition)
-        {
-            let over = match op_law {
-                OperandLaw::Distributes { over, .. } => Some(over),
-                OperandLaw::Commutes | OperandLaw::Associates { .. } => None,
-            };
-            let licensed = law_keys.iter().any(|law_key| {
-                let op_ok = function_conformance_keys
-                    .iter()
-                    .any(|(decl, key)| *decl == operation && key == law_key);
-                let over_ok = over.is_none_or(|inner| {
-                    function_conformance_keys
-                        .iter()
-                        .any(|(decl, key)| *decl == inner && key == law_key)
-                });
-                op_ok && over_ok
-            });
-            if licensed
-                && !signature
-                    .licenses
-                    .iter()
-                    .any(|existing| existing.statement == position)
-            {
-                signature.licenses.push(OperandLicense {
-                    operation,
-                    statement: position,
-                    law: op_law,
-                });
-                signature.licenses.sort_by_key(|license| license.statement);
-            }
-        }
+        register_law_operand_licenses(
+            signature,
+            &law_keys,
+            &function_conformance_keys,
+            position,
+            proposition,
+        );
     }
     Ok(())
 }
