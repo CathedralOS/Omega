@@ -1,0 +1,114 @@
+use aggregate_array_and_zeroed_inputs.omg;
+
+public trait AggregateArrayAndZeroedInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data AggregateArrayAndZeroedInputsTestFn = machine() crashes? Trap;
+
+public machine run_aggregate_array_and_zeroed_inputs_test<const Test: AggregateArrayAndZeroedInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data ZeroedRecordItem [copy] {
+    first: u64;
+    second: u32;
+}
+
+data ZeroedViewHolder<'view> [copy] {
+    count: u32;
+    numbers: @'view [u64];
+    items: @'view [ZeroedRecordItem];
+}
+
+public machine test_zeroed_typed_view_store_planning()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    // Positive: record scalar field + borrowed immutable typed view (ptr, len) + owned sequence (len).
+    let leaves: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 3] = [
+        |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+            kind: |aggregate_array_and_zeroed_inputs|::LEAF_RECORD_FIELD,
+            base_offset: 0u64,
+            width_bytes: 4u64,
+            ..
+        },
+        |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+            kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW,
+            has_descriptor_offset: true,
+            descriptor_offset: 8u64,
+            length_offset: 16u64,
+            ..
+        },
+        |aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec {
+            kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW,
+            has_descriptor_offset: false,
+            length_offset: 24u64,
+            ..
+        }
+    ];
+    mutable stores: [|aggregate_array_and_zeroed_inputs|::ZeroedStoreOp; 4];
+    let plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+    assert_true(plan.valid && plan.store_count == 4u64);
+    assert_true(stores[0u64].byte_offset == 0u64 && stores[0u64].width_bytes == 4u64);
+    assert_true(stores[1u64].byte_offset == 8u64 && stores[1u64].width_bytes == 8u64);
+    assert_true(stores[2u64].byte_offset == 16u64 && stores[2u64].width_bytes == 8u64);
+    assert_true(stores[3u64].byte_offset == 24u64 && stores[3u64].width_bytes == 8u64);
+
+    // Negative: typed view with pointer slots fails closed.
+    let with_pointer_slots: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 1] = [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec { kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW, has_pointer_slots: true, has_descriptor_offset: true, descriptor_offset: 0u64, length_offset: 8u64,.. }];
+    let pointer_slot_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @with_pointer_slots[..],
+        @mutable stores[..]
+    );
+    assert_true(!pointer_slot_plan.valid && pointer_slot_plan.store_count == 0u64);
+
+    // Negative: typed view with runtime element indices fails closed.
+    let with_runtime_elements: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 1] = [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec { kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW, has_runtime_elements: true, has_descriptor_offset: true, descriptor_offset: 0u64, length_offset: 8u64,.. }];
+    let runtime_element_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @with_runtime_elements[..],
+        @mutable stores[..]
+    );
+    assert_true(!runtime_element_plan.valid && runtime_element_plan.store_count == 0u64);
+
+    // Negative: borrowed typed view needing 2 stores fails closed when output buffer holds only 1.
+    let single_borrowed_view: [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec; 1] = [|aggregate_array_and_zeroed_inputs|::ZeroedLeafSpec { kind: |aggregate_array_and_zeroed_inputs|::LEAF_EMPTY_TYPED_VIEW, has_descriptor_offset: true, descriptor_offset: 0u64, length_offset: 8u64,.. }];
+    mutable short_stores: [|aggregate_array_and_zeroed_inputs|::ZeroedStoreOp; 1];
+    let short_plan: |aggregate_array_and_zeroed_inputs|::ZeroedStorePlan = |aggregate_array_and_zeroed_inputs|::plan_zeroed_stores(
+        @single_borrowed_view[..],
+        @mutable short_stores[..]
+    );
+    assert_true(!short_plan.valid && short_plan.store_count == 0u64);
+}
+
+public machine test_zeroed_record_with_typed_immutable_views_end_to_end()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    let empty_holder: ZeroedViewHolder;
+    assert_true(empty_holder.count == 0u32);
+    assert_true(empty_holder.numbers.length == 0u64);
+    assert_true(empty_holder.items.length == 0u64);
+
+    mutable updated_holder: ZeroedViewHolder;
+    updated_holder.count = 7u32;
+    assert_true(updated_holder.count == 7u32);
+    assert_true(updated_holder.numbers.length == 0u64);
+    assert_true(updated_holder.items.length == 0u64);
+}

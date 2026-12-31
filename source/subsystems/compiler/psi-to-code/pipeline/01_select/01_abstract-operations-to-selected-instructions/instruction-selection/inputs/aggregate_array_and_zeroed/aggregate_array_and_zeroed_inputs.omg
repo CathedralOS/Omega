@@ -255,8 +255,7 @@ machine validate_zeroed_stores_loop(
             let leaf: ZeroedLeafSpec = leaves[index];
             match {
                 leaf.kind == LEAF_EMPTY_SCALAR_ARRAY -> validate_zeroed_stores_loop(leaves, index + 1u64, capacity, accumulator),
-                leaf.kind == LEAF_EMPTY_TYPED_VIEW -> invalid,
-                leaf.kind == LEAF_EMPTY_BYTE_VIEW ->
+                leaf.kind == LEAF_EMPTY_BYTE_VIEW || leaf.kind == LEAF_EMPTY_TYPED_VIEW ->
                     match leaf.has_pointer_slots || leaf.has_runtime_elements {
                         true -> invalid,
                         false -> {
@@ -394,8 +393,7 @@ machine plan_zeroed_stores_loop(
             let leaf: ZeroedLeafSpec = leaves[index];
             match {
                 leaf.kind == LEAF_EMPTY_SCALAR_ARRAY -> plan_zeroed_stores_loop(leaves, index + 1u64, output_stores, output_length),
-                leaf.kind == LEAF_EMPTY_TYPED_VIEW -> invalid,
-                leaf.kind == LEAF_EMPTY_BYTE_VIEW ->
+                leaf.kind == LEAF_EMPTY_BYTE_VIEW || leaf.kind == LEAF_EMPTY_TYPED_VIEW ->
                     match leaf.has_pointer_slots || leaf.has_runtime_elements {
                         true -> invalid,
                         false ->

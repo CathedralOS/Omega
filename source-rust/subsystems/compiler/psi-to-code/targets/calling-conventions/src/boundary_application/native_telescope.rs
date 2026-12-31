@@ -13,18 +13,17 @@ pub struct NativeParameterTelescope {
 }
 
 impl BoundaryNativeParameterShape {
-    // @Incomplete: 32-bit targets (e.g. wasm32) cannot pass direct callbacks
-    // until non-8/8 function-pointer shapes are admitted here.
     pub fn function_pointer(target: NativeTarget) -> Result<Self, String> {
-        if target.pointer_size != 8 || target.pointer_alignment != 8 {
+        if !matches!(target.pointer_size, 4 | 8) || target.pointer_alignment != target.pointer_size
+        {
             return Err(format!(
-                "direct callback parameters currently require an admitted 8/8 target function-pointer shape, got {}/{}",
+                "direct callback parameters require an admitted 4/4 or 8/8 target function-pointer shape, got {}/{}",
                 target.pointer_size, target.pointer_alignment
             ));
         }
         Ok(Self::TargetFunctionPointer {
-            byte_size: 8,
-            alignment: 8,
+            byte_size: target.pointer_size as u16,
+            alignment: target.pointer_alignment as u16,
         })
     }
 }
@@ -352,12 +351,223 @@ mod tests {
                 .err()
                 .unwrap();
         assert!(ordinal.contains("contiguous position 1"));
-        let mut invalid = target();
-        invalid.pointer_size = 4;
-        let pointer = NativeParameterTelescope::close([], [callback(1, 0)], invalid)
-            .err()
-            .unwrap();
-        assert!(pointer.contains("8/8 target function-pointer shape"));
+        for (pointer_size, pointer_alignment) in [(0, 0), (4, 8), (8, 4), (2, 2), (16, 16)] {
+            let mut invalid = target();
+            invalid.pointer_size = pointer_size;
+            invalid.pointer_alignment = pointer_alignment;
+            let pointer = NativeParameterTelescope::close([], [callback(1, 0)], invalid)
+                .err()
+                .expect("invalid pointer geometry must fail closed");
+            assert!(
+                pointer.contains("4/4 or 8/8 target function-pointer shape"),
+                "unexpected error for {pointer_size}/{pointer_alignment}: {pointer}"
+            );
+        }
+    }
+
+    #[test]
+    fn wasm32_and_64bit_targets_admit_exact_function_pointer_shapes() {
+        for (target_profile, expected_width) in [
+            (NativeTarget::wasm32_wasi(), 4u16),
+            (NativeTarget::wasm32_freestanding(), 4u16),
+            (NativeTarget::wasm32_wasi_p2(), 4u16),
+            (NativeTarget::wasm64_wasi(), 8u16),
+            (NativeTarget::linux_x64(), 8u16),
+            (NativeTarget::macos_arm64(), 8u16),
+            (NativeTarget::windows_x64(), 8u16),
+        ] {
+            assert_eq!(
+                BoundaryNativeParameterShape::function_pointer(target_profile).unwrap(),
+                BoundaryNativeParameterShape::TargetFunctionPointer {
+                    byte_size: expected_width,
+                    alignment: expected_width,
+                }
+            );
+            let closed = NativeParameterTelescope::close(
+                [semantic(1, 0, 0)],
+                [callback(2, 1)],
+                target_profile,
+            )
+            .expect("valid target pointer geometry must close direct callback telescope");
+            assert_eq!(
+                closed.parameters[1].shape,
+                BoundaryNativeParameterShape::TargetFunctionPointer {
+                    byte_size: expected_width,
+                    alignment: expected_width,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn wasm32_direct_callback_application_validates_and_rejects_mismatched_pointer_width() {
+        use crate::{
+            BoundaryCallingApplication, BoundaryCallingApplicationCandidate,
+            BoundarySignatureGeometry, BoundaryValueClass, BoundaryValueShape, CallSignature,
+            CallbackBinderRequirement, CallbackMaterialization, CallbackMaterializationContext,
+            CallingPolicy, ValueClass, ValueShape,
+        };
+        use arena::Arena;
+
+        let wasm32_target = NativeTarget::wasm32_wasi();
+        let binder = StaticMachineBinderId::new(11).unwrap();
+        let requirement_identity = "wasm::Callback::invoke";
+        let requirement = crate::callback_requirement_id(requirement_identity);
+        let semantic_id = NativeParameterId::new(1).unwrap();
+        let callback_id = NativeParameterId::new(2).unwrap();
+
+        let closed = NativeParameterTelescope::close(
+            [BoundaryNativeParameterGeometry {
+                identity: semantic_id,
+                native_ordinal: 0,
+                shape: BoundaryNativeParameterShape::Semantic(0),
+                origin: BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal: 0 },
+            }],
+            [CallingDirectCallback {
+                identity: callback_id,
+                native_ordinal: 1,
+                binder,
+                requirement,
+            }],
+            wasm32_target,
+        )
+        .unwrap();
+        let demands: Vec<_> = closed.direct_demands().collect();
+        let context = CallbackMaterializationContext {
+            binders: vec![CallbackBinderRequirement {
+                binder,
+                requirement,
+            }],
+            demands,
+        };
+
+        let signature = CallSignature {
+            parameters: vec![
+                ValueShape {
+                    class: ValueClass::Integer,
+                    byte_size: 4,
+                    alignment: 4,
+                },
+                ValueShape {
+                    class: ValueClass::Integer,
+                    byte_size: 4,
+                    alignment: 4,
+                },
+            ],
+            result: None,
+        };
+        let mut plan =
+            crate::evaluate_ordinary_boundary_entry_plan(CallingPolicy::Wasm32Core, &signature)
+                .unwrap()
+                .plan()
+                .clone();
+        plan.call
+            .callback_materializations
+            .push(CallbackMaterialization {
+                binder,
+                destination: NativePlace::Parameter(callback_id),
+            });
+        let validated_plan = crate::validate_boundary_entry_plan_with_callback_materializations(
+            plan.clone(),
+            &signature,
+            &context,
+        )
+        .unwrap();
+
+        let mut native_parameters = Arena::new();
+        let native_parameter_rows = native_parameters.insert_many(closed.parameters.clone());
+        let mut callback_bindings = Arena::new();
+        let callback_binding_rows =
+            callback_bindings.insert_many([crate::BoundaryCallbackBinding {
+                binder,
+                requirement,
+                static_machine_ordinal: 0,
+                requirement_identity: "wasm::Callback::invoke".into(),
+                invokes_synchronously: true,
+            }]);
+        let mut application = BoundaryCallingApplication {
+            calling_owner_application: None,
+            abi: semantic_vocabulary::CallingAbiIdentity {
+                requirement_identity: "wasm::Registrar::register".into(),
+                declaring_application: "wasm::Registrar".into(),
+                operands: Vec::new(),
+            },
+            requirement_identity: "wasm::Registrar::register".into(),
+            target: wasm32_target,
+            report_fingerprint: 7,
+            commitment: [0; 32],
+            plan: validated_plan,
+            dispatch_only_formal: None,
+            signature: BoundarySignatureGeometry {
+                shapes: vec![BoundaryValueShape {
+                    class: BoundaryValueClass::Integer,
+                    byte_size: 4,
+                    alignment: 4,
+                }],
+                fields: Vec::new(),
+                parameters: vec![0],
+                result: None,
+                native_parameters,
+                native_parameter_rows,
+                callback_layouts: Arena::new(),
+                callback_layout_rows: Default::default(),
+                callback_bindings,
+                callback_binding_rows,
+            },
+            opaque_applications: Vec::new(),
+            callback_context: context.clone(),
+            callback_context_closed: true,
+        };
+        application.commitment = application.recomputed_commitment().unwrap();
+
+        let candidate = BoundaryCallingApplicationCandidate {
+            calling_owner_application: application.calling_owner_application.clone(),
+            abi: application.abi.clone(),
+            requirement_identity: application.requirement_identity.clone(),
+            target: application.target,
+            report_fingerprint: application.report_fingerprint,
+            commitment: application.commitment,
+            plan: plan.clone(),
+            dispatch_only_formal: None,
+            signature: application.signature.clone(),
+            opaque_applications: Vec::new(),
+            callback_context: context.clone(),
+            callback_context_closed: true,
+        };
+        assert_eq!(candidate.validate().unwrap(), application);
+
+        // Negative twin: 8/8 function-pointer shape on a wasm32 (4/4) target fails closed.
+        let mut wrong_parameters = closed.parameters;
+        wrong_parameters[1].shape = BoundaryNativeParameterShape::TargetFunctionPointer {
+            byte_size: 8,
+            alignment: 8,
+        };
+        let mut wrong_arena = Arena::new();
+        let wrong_rows = wrong_arena.insert_many(wrong_parameters);
+        let mut wrong_signature = application.signature.clone();
+        wrong_signature.native_parameters = wrong_arena;
+        wrong_signature.native_parameter_rows = wrong_rows;
+        let wrong_candidate = BoundaryCallingApplicationCandidate {
+            calling_owner_application: application.calling_owner_application,
+            abi: application.abi,
+            requirement_identity: application.requirement_identity,
+            target: wasm32_target,
+            report_fingerprint: application.report_fingerprint,
+            commitment: application.commitment,
+            plan,
+            dispatch_only_formal: None,
+            signature: wrong_signature,
+            opaque_applications: Vec::new(),
+            callback_context: context,
+            callback_context_closed: true,
+        };
+        let error = wrong_candidate
+            .validate()
+            .expect_err("8/8 callback pointer shape must be rejected on wasm32");
+        assert!(
+            error.contains("target pointer geometry"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]
