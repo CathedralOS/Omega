@@ -1,0 +1,1149 @@
+// Target-neutral abstract-operation scalar cleanup pass.
+//
+// Runs in place over `AbstractOperationProgram` buffers for small functions
+// whose virtual register IDs stay within `TRACKED_VREG_LIMIT` (`< 512`):
+//   1. Per-block `ADMIT_OP_COPY_VALUE` propagation and pure constant/identity
+//      folding (`BIT_AND`, `BIT_OR`, `BIT_XOR`, `NOT` on `CONST_BOOL`).
+//   2. Function-wide use counting and in-place dead strictly-pure operation
+//      compaction within each block's operation span.
+//
+// Fail-closed guarantees:
+//   - Any function that is `assembly_verbatim`, has out-of-bounds spans,
+//     contains any unknown operation kind, or references any vreg >= 512 is
+//     skipped untouched.
+//   - Any operation with `obligation != 0` is never rewritten, folded, tracked,
+//     or removed.
+//   - Only the explicit strictly-pure operation allowlist is eligible for dead
+//     operation removal; side-effecting, memory, atomic, trapping, CPU hint,
+//     and unknown operations are never removed.
+
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+
+const TRACKED_VREG_LIMIT: u64 = 512u64;
+const CONST_KIND_NONE: u8 = 0u8;
+const CONST_KIND_INT: u8 = 1u8;
+const CONST_KIND_BOOL: u8 = 2u8;
+const COMPACT_ROUND_LIMIT: u64 = 4u64;
+
+data ScalarCleanupScratch {
+    def_counts: [u32; 512];
+    use_counts: [u32; 512];
+    copy_source: [u32; 512];
+    const_kind: [u8; 512];
+    const_value: [u64; 512];
+}
+
+// Explicit allowlist of strictly pure operations eligible for dead-code
+// compaction when `obligation == 0` and `use_count == 0`.
+machine is_strictly_pure_operation(
+    operation_kind: u8
+) -> bool8 {
+    operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT || operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
+        || operation_kind == |abstract_ir|::ADMIT_OP_BIT_AND || operation_kind == |abstract_ir|::ADMIT_OP_BIT_OR || operation_kind == |abstract_ir|::ADMIT_OP_BIT_XOR
+        || operation_kind == |abstract_ir|::ADMIT_OP_NOT || operation_kind == |abstract_ir|::ADMIT_OP_COMPARE || operation_kind == |abstract_ir|::ADMIT_OP_ZEXT
+        || operation_kind == |abstract_ir|::ADMIT_OP_SEXT || operation_kind == |abstract_ir|::ADMIT_OP_INTEGER_WIDEN || operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
+        || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+        || operation_kind == |abstract_ir|::ADMIT_OP_MIN || operation_kind == |abstract_ir|::ADMIT_OP_MAX
+}
+
+// Fail-closed recognizer for every known abstract operation kind.
+machine is_known_operation_kind(
+    operation_kind: u8
+) -> bool8 {
+    (operation_kind >= |abstract_ir|::ADMIT_OP_CONST_INT && operation_kind <= |abstract_ir|::ADMIT_OP_COMPARE) || (operation_kind >= |abstract_ir|::ADMIT_OP_CALL_MACHINE
+        && operation_kind <= |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES)
+}
+
+machine clear_u32_table(
+    table: @mutable [u32],
+    entry_index: u64
+)
+    requires entry_index <= table.length
+    terminates by table.length - entry_index
+{
+    match entry_index < table.length {
+        true -> {
+            table[entry_index] = 0u32;
+            clear_u32_table(table, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine clear_block_tables(
+    copy_source: @mutable [u32],
+    const_kind: @mutable [u8],
+    const_value: @mutable [u64],
+    entry_index: u64
+)
+    requires copy_source.length == TRACKED_VREG_LIMIT
+        && const_kind.length == TRACKED_VREG_LIMIT
+        && const_value.length == TRACKED_VREG_LIMIT
+        && entry_index <= TRACKED_VREG_LIMIT
+    terminates by TRACKED_VREG_LIMIT - entry_index
+{
+    match entry_index < TRACKED_VREG_LIMIT {
+        true -> {
+            copy_source[entry_index] = 0u32;
+            const_kind[entry_index] = CONST_KIND_NONE;
+            const_value[entry_index] = 0u64;
+            clear_block_tables(copy_source, const_kind, const_value, entry_index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine validate_argument_span(
+    arguments: @[u32],
+    span: |abstract_ir|::CallArgumentSpan
+) -> bool8 {
+    let span_start: u64 = span.start as u64;
+    let span_count: u64 = span.count as u64;
+    let outcome: bool8 = match span_start <= arguments.length && span_count <= arguments.length - span_start {
+        false -> false,
+        true -> check_entries(arguments, span_start, span_start + span_count)
+    };
+    outcome
+
+    machine check_entries(
+        argument_values: @[u32],
+        argument_index: u64,
+        argument_end: u64
+    ) -> bool8
+        requires argument_index <= argument_end && argument_end <= argument_values.length
+        terminates by argument_end - argument_index
+    {
+        let outcome: bool8 = match argument_index < argument_end {
+            false -> true,
+            true ->
+                match (argument_values[argument_index] as u64) < TRACKED_VREG_LIMIT {
+                    false -> false,
+                    true -> check_entries(argument_values, argument_index + 1u64, argument_end)
+                }
+        };
+        outcome
+    }
+}
+
+machine validate_edge_and_count_defs(
+    bindings: @[|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    def_counts: @mutable [u32]
+) -> bool8
+    requires def_counts.length == TRACKED_VREG_LIMIT
+{
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    let outcome: bool8 = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        false -> false,
+        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, def_counts)
+    };
+    outcome
+
+    machine scan_bindings(
+        binding_rows: @[|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        definition_counts: @mutable [u32]
+    ) -> bool8
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        requires definition_counts.length == TRACKED_VREG_LIMIT
+        terminates by binding_end - binding_index
+    {
+        let outcome: bool8 = match binding_index < binding_end {
+            false -> true,
+            true -> {
+                let argument_id: u64 = binding_rows[binding_index].argument as u64;
+                let parameter_id: u64 = binding_rows[binding_index].parameter as u64;
+                match argument_id < TRACKED_VREG_LIMIT && parameter_id < TRACKED_VREG_LIMIT {
+                    false -> false,
+                    true -> {
+                        match parameter_id != 0u64 {
+                            true -> {
+                                definition_counts[parameter_id] = definition_counts[parameter_id] +| 1u32;
+                            },
+                            false -> {}
+                        };
+                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, definition_counts)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine scan_block_ops_and_count_defs(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arguments: @[u32],
+    operation_index: u64,
+    operation_end: u64,
+    def_counts: @mutable [u32]
+) -> bool8
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires def_counts.length == TRACKED_VREG_LIMIT
+    terminates by operation_end - operation_index
+{
+    let outcome: bool8 = match operation_index < operation_end {
+        false -> true,
+        true -> {
+            let operation_kind: u8 = operations[operation_index].operation_kind;
+            let result_id: u64 = operations[operation_index].result_value_id;
+            let left_id: u64 = operations[operation_index].left_value_id;
+            let right_id: u64 = operations[operation_index].right_value_id;
+            let third_id: u64 = operations[operation_index].third_value_id;
+            let ids_in_range: bool8 = result_id < TRACKED_VREG_LIMIT && left_id < TRACKED_VREG_LIMIT && right_id < TRACKED_VREG_LIMIT && third_id < TRACKED_VREG_LIMIT;
+            match is_known_operation_kind(operation_kind) && ids_in_range && validate_argument_span(arguments, operations[operation_index].arguments) {
+                false -> false,
+                true -> {
+                    match result_id != 0u64 {
+                        true -> {
+                            def_counts[result_id] = def_counts[result_id] +| 1u32;
+                        },
+                        false -> {}
+                    };
+                    scan_block_ops_and_count_defs(operations, arguments, operation_index + 1u64, operation_end, def_counts)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine scan_function_and_count_defs(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    arguments: @[u32],
+    block_index: u64,
+    block_end: u64,
+    def_counts: @mutable [u32]
+) -> bool8
+    requires block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires def_counts.length == TRACKED_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: bool8 = match block_index < block_end {
+        false -> true,
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            let term_value_id: u64 = terminators[block_index].value_id as u64;
+            match ops_start <= operations.length && ops_len <= operations.length - ops_start && term_value_id < TRACKED_VREG_LIMIT {
+                false -> false,
+                true -> {
+                    let ops_ok: bool8 = scan_block_ops_and_count_defs(operations, arguments, ops_start, ops_start + ops_len, def_counts);
+                    let ret_fields_ok: bool8 = match ops_ok {
+                        false -> false,
+                        true -> validate_argument_span(arguments, terminators[block_index].returned_fields)
+                    };
+                    let taken_ok: bool8 = match ret_fields_ok {
+                        false -> false,
+                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.taken, def_counts)
+                    };
+                    let other_ok: bool8 = match taken_ok {
+                        false -> false,
+                        true -> validate_edge_and_count_defs(bindings, terminators[block_index].scalar_edges.other, def_counts)
+                    };
+                    match other_ok {
+                        false -> false,
+                        true -> scan_function_and_count_defs(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, def_counts)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_copy_u64(
+    copy_source: @[u32],
+    value_id: u64
+) -> u64
+    requires copy_source.length == TRACKED_VREG_LIMIT
+    ensures result < TRACKED_VREG_LIMIT || result == value_id
+{
+    let outcome: u64 = match value_id != 0u64 && value_id < TRACKED_VREG_LIMIT {
+        false -> value_id,
+        true -> {
+            let mapped: u64 = copy_source[value_id] as u64;
+            match mapped != 0u64 && mapped < TRACKED_VREG_LIMIT {
+                true -> mapped,
+                false -> value_id
+            }
+        }
+    };
+    outcome
+}
+
+machine rewrite_argument_span(
+    arguments: @mutable [u32],
+    span: |abstract_ir|::CallArgumentSpan,
+    copy_source: @[u32]
+) -> u64
+    requires copy_source.length == TRACKED_VREG_LIMIT
+{
+    let span_start: u64 = span.start as u64;
+    let span_count: u64 = span.count as u64;
+    let outcome: u64 = match span_start <= arguments.length && span_count <= arguments.length - span_start {
+        false -> 0u64,
+        true -> rewrite_entries(arguments, span_start, span_start + span_count, copy_source, 0u64)
+    };
+    outcome
+
+    machine rewrite_entries(
+        argument_values: @mutable [u32],
+        argument_index: u64,
+        argument_end: u64,
+        source_map: @[u32],
+        rewrite_count: u64
+    ) -> u64
+        requires argument_index <= argument_end && argument_end <= argument_values.length
+        requires source_map.length == TRACKED_VREG_LIMIT
+        terminates by argument_end - argument_index
+    {
+        let outcome: u64 = match argument_index < argument_end {
+            false -> rewrite_count,
+            true -> {
+                let current_id: u64 = argument_values[argument_index] as u64;
+                let resolved_id: u64 = resolve_copy_u64(source_map, current_id);
+                let next_count: u64 = match resolved_id != current_id && resolved_id < TRACKED_VREG_LIMIT {
+                    true -> {
+                        argument_values[argument_index] = resolved_id as u32;
+                        rewrite_count +| 1u64
+                    },
+                    false -> rewrite_count
+                };
+                rewrite_entries(argument_values, argument_index + 1u64, argument_end, source_map, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+machine rewrite_edge_arguments(
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    copy_source: @[u32]
+) -> u64
+    requires copy_source.length == TRACKED_VREG_LIMIT
+{
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    let outcome: u64 = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        false -> 0u64,
+        true -> rewrite_bindings(bindings, edge_start, edge_start + edge_count, copy_source, 0u64)
+    };
+    outcome
+
+    machine rewrite_bindings(
+        binding_rows: @mutable [|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        source_map: @[u32],
+        rewrite_count: u64
+    ) -> u64
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        requires source_map.length == TRACKED_VREG_LIMIT
+        terminates by binding_end - binding_index
+    {
+        let outcome: u64 = match binding_index < binding_end {
+            false -> rewrite_count,
+            true -> {
+                let current_id: u64 = binding_rows[binding_index].argument as u64;
+                let resolved_id: u64 = resolve_copy_u64(source_map, current_id);
+                let next_count: u64 = match resolved_id != current_id && resolved_id < TRACKED_VREG_LIMIT {
+                    true -> {
+                        binding_rows[binding_index].argument = resolved_id as u32;
+                        rewrite_count +| 1u64
+                    },
+                    false -> rewrite_count
+                };
+                rewrite_bindings(binding_rows, binding_index + 1u64, binding_end, source_map, next_count)
+            }
+        };
+        outcome
+    }
+}
+
+machine is_known_zero_int(
+    const_kind: @[u8],
+    const_value: @[u64],
+    value_id: u64
+) -> bool8
+    requires const_kind.length == TRACKED_VREG_LIMIT && const_value.length == TRACKED_VREG_LIMIT
+{
+    value_id != 0u64 && value_id < TRACKED_VREG_LIMIT && const_kind[value_id] == CONST_KIND_INT && const_value[value_id] == 0u64
+}
+
+machine rewrite_operation_to_const_int_zero(
+    operation: @mutable |abstract_ir|::AbstractOperationEntry
+) {
+    operation.operation_kind = |abstract_ir|::ADMIT_OP_CONST_INT;
+    operation.left_value_id = 0u64;
+    operation.right_value_id = 0u64;
+    operation.third_value_id = 0u64;
+    operation.has_immediate = true;
+    operation.immediate_negative = false;
+    operation.immediate_magnitude = 0u64;
+    operation.obligation = 0u64;
+}
+
+machine rewrite_operation_to_const_bool(
+    operation: @mutable |abstract_ir|::AbstractOperationEntry,
+    bool_value: u64
+) {
+    operation.operation_kind = |abstract_ir|::ADMIT_OP_CONST_BOOL;
+    operation.left_value_id = 0u64;
+    operation.right_value_id = 0u64;
+    operation.third_value_id = 0u64;
+    operation.has_immediate = true;
+    operation.immediate_negative = false;
+    operation.immediate_magnitude = bool_value;
+    operation.obligation = 0u64;
+}
+
+machine rewrite_operation_to_copy(
+    operation: @mutable |abstract_ir|::AbstractOperationEntry,
+    source_value_id: u64
+) {
+    operation.operation_kind = |abstract_ir|::ADMIT_OP_COPY_VALUE;
+    operation.left_value_id = source_value_id;
+    operation.right_value_id = 0u64;
+    operation.third_value_id = 0u64;
+    operation.has_immediate = false;
+    operation.immediate_negative = false;
+    operation.immediate_magnitude = 0u64;
+    operation.obligation = 0u64;
+}
+
+machine record_copy_alias(
+    result_value_id: u64,
+    source_value_id: u64,
+    def_counts: @[u32],
+    copy_source: @mutable [u32],
+    const_kind: @mutable [u8],
+    const_value: @mutable [u64]
+)
+    requires def_counts.length == TRACKED_VREG_LIMIT
+        && copy_source.length == TRACKED_VREG_LIMIT
+        && const_kind.length == TRACKED_VREG_LIMIT
+        && const_value.length == TRACKED_VREG_LIMIT
+{
+    match result_value_id != 0u64 && result_value_id < TRACKED_VREG_LIMIT && source_value_id != 0u64 && source_value_id < TRACKED_VREG_LIMIT && result_value_id != source_value_id
+            && def_counts[result_value_id] <= 1u32 && def_counts[source_value_id] <= 1u32 {
+        true -> {
+            copy_source[result_value_id] = source_value_id as u32;
+            match const_kind[source_value_id] != CONST_KIND_NONE {
+                true -> {
+                    const_kind[result_value_id] = const_kind[source_value_id];
+                    const_value[result_value_id] = const_value[source_value_id];
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine fold_and_record_operation(
+    operation: @mutable |abstract_ir|::AbstractOperationEntry,
+    def_counts: @[u32],
+    copy_source: @mutable [u32],
+    const_kind: @mutable [u8],
+    const_value: @mutable [u64]
+) -> u64
+    requires def_counts.length == TRACKED_VREG_LIMIT
+        && copy_source.length == TRACKED_VREG_LIMIT
+        && const_kind.length == TRACKED_VREG_LIMIT
+        && const_value.length == TRACKED_VREG_LIMIT
+{
+    let result_id: u64 = operation.result_value_id;
+    let outcome: u64 = match result_id == 0u64 || result_id >= TRACKED_VREG_LIMIT {
+        true -> 0u64,
+        false -> {
+            copy_source[result_id] = 0u32;
+            const_kind[result_id] = CONST_KIND_NONE;
+            const_value[result_id] = 0u64;
+            let ssa_unique_result: bool8 = def_counts[result_id] <= 1u32;
+            let operation_kind: u8 = operation.operation_kind;
+            let left_id: u64 = operation.left_value_id;
+            let right_id: u64 = operation.right_value_id;
+            let has_immediate: bool8 = operation.has_immediate;
+            let immediate_zero: bool8 = has_immediate && !operation.immediate_negative && operation.immediate_magnitude == 0u64;
+            let right_zero: bool8 = !has_immediate && is_known_zero_int(@const_kind[..], @const_value[..], right_id);
+            let left_zero: bool8 = is_known_zero_int(@const_kind[..], @const_value[..], left_id);
+            let same_operand: bool8 = !has_immediate && left_id != 0u64 && left_id == right_id;
+            let result_is_integer: bool8 = |abstract_ir|::is_integer(operation.result_scalar_type);
+            match {
+                operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT -> {
+                    match !operation.immediate_negative && ssa_unique_result {
+                        true -> {
+                            const_kind[result_id] = CONST_KIND_INT;
+                            const_value[result_id] = operation.immediate_magnitude;
+                        },
+                        false -> {}
+                    };
+                    0u64
+                },
+                operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> {
+                    match !operation.immediate_negative && (operation.immediate_magnitude == 0u64 || operation.immediate_magnitude == 1u64) && ssa_unique_result {
+                        true -> {
+                            const_kind[result_id] = CONST_KIND_BOOL;
+                            const_value[result_id] = operation.immediate_magnitude;
+                        },
+                        false -> {}
+                    };
+                    0u64
+                },
+                operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE -> {
+                    match !has_immediate {
+                        true -> record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value),
+                        false -> {}
+                    };
+                    0u64
+                },
+                operation_kind == |abstract_ir|::ADMIT_OP_BIT_AND ->
+                    match {
+                        (immediate_zero || right_zero || left_zero) && result_is_integer -> {
+                            rewrite_operation_to_const_int_zero(operation);
+                            match ssa_unique_result {
+                                true -> {
+                                    const_kind[result_id] = CONST_KIND_INT;
+                                    const_value[result_id] = 0u64;
+                                },
+                                false -> {}
+                            };
+                            1u64
+                        },
+                        same_operand -> {
+                            rewrite_operation_to_copy(operation, left_id);
+                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            1u64
+                        },
+                        _ -> 0u64
+                    },
+                operation_kind == |abstract_ir|::ADMIT_OP_BIT_OR ->
+                    match {
+                        (immediate_zero || right_zero || same_operand) && left_id != 0u64 -> {
+                            rewrite_operation_to_copy(operation, left_id);
+                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            1u64
+                        },
+                        !has_immediate && left_zero && right_id != 0u64 -> {
+                            rewrite_operation_to_copy(operation, right_id);
+                            record_copy_alias(result_id, right_id, def_counts, copy_source, const_kind, const_value);
+                            1u64
+                        },
+                        _ -> 0u64
+                    },
+                operation_kind == |abstract_ir|::ADMIT_OP_BIT_XOR ->
+                    match {
+                        same_operand && result_is_integer -> {
+                            rewrite_operation_to_const_int_zero(operation);
+                            match ssa_unique_result {
+                                true -> {
+                                    const_kind[result_id] = CONST_KIND_INT;
+                                    const_value[result_id] = 0u64;
+                                },
+                                false -> {}
+                            };
+                            1u64
+                        },
+                        (immediate_zero || right_zero) && left_id != 0u64 -> {
+                            rewrite_operation_to_copy(operation, left_id);
+                            record_copy_alias(result_id, left_id, def_counts, copy_source, const_kind, const_value);
+                            1u64
+                        },
+                        !has_immediate && left_zero && right_id != 0u64 -> {
+                            rewrite_operation_to_copy(operation, right_id);
+                            record_copy_alias(result_id, right_id, def_counts, copy_source, const_kind, const_value);
+                            1u64
+                        },
+                        _ -> 0u64
+                    },
+                operation_kind == |abstract_ir|::ADMIT_OP_NOT ->
+                    match operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && left_id != 0u64 && left_id < TRACKED_VREG_LIMIT && const_kind[left_id] == CONST_KIND_BOOL {
+                        false -> 0u64,
+                        true -> {
+                            let source_bool: u64 = const_value[left_id];
+                            match source_bool == 0u64 || source_bool == 1u64 {
+                                false -> 0u64,
+                                true -> {
+                                    let flipped_bool: u64 = match source_bool == 0u64 {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    rewrite_operation_to_const_bool(operation, flipped_bool);
+                                    match ssa_unique_result {
+                                        true -> {
+                                            const_kind[result_id] = CONST_KIND_BOOL;
+                                            const_value[result_id] = flipped_bool;
+                                        },
+                                        false -> {}
+                                    };
+                                    1u64
+                                }
+                            }
+                        }
+                    },
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine propagate_and_fold_block_ops(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    arguments: @mutable [u32],
+    operation_index: u64,
+    operation_end: u64,
+    def_counts: @[u32],
+    copy_source: @mutable [u32],
+    const_kind: @mutable [u8],
+    const_value: @mutable [u64],
+    rewrite_count: u64
+) -> u64
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires def_counts.length == TRACKED_VREG_LIMIT
+        && copy_source.length == TRACKED_VREG_LIMIT
+        && const_kind.length == TRACKED_VREG_LIMIT
+        && const_value.length == TRACKED_VREG_LIMIT
+    terminates by operation_end - operation_index
+{
+    let outcome: u64 = match operation_index < operation_end {
+        false -> rewrite_count,
+        true -> {
+            let obligation: u64 = operations[operation_index].obligation;
+            let result_id: u64 = operations[operation_index].result_value_id;
+            let next_count: u64 = match obligation != 0u64 {
+                true -> {
+                    // Fail closed on any obligated operation: never rewrite, fold, or track it.
+                    match result_id != 0u64 && result_id < TRACKED_VREG_LIMIT {
+                        true -> {
+                            copy_source[result_id] = 0u32;
+                            const_kind[result_id] = CONST_KIND_NONE;
+                            const_value[result_id] = 0u64;
+                        },
+                        false -> {}
+                    };
+                    rewrite_count
+                },
+                false -> {
+                    let old_left: u64 = operations[operation_index].left_value_id;
+                    let new_left: u64 = resolve_copy_u64(@copy_source[..], old_left);
+                    let after_left: u64 = match new_left != old_left {
+                        true -> {
+                            operations[operation_index].left_value_id = new_left;
+                            rewrite_count +| 1u64
+                        },
+                        false -> rewrite_count
+                    };
+                    let old_right: u64 = operations[operation_index].right_value_id;
+                    let new_right: u64 = resolve_copy_u64(@copy_source[..], old_right);
+                    let after_right: u64 = match new_right != old_right {
+                        true -> {
+                            operations[operation_index].right_value_id = new_right;
+                            after_left +| 1u64
+                        },
+                        false -> after_left
+                    };
+                    let old_third: u64 = operations[operation_index].third_value_id;
+                    let new_third: u64 = resolve_copy_u64(@copy_source[..], old_third);
+                    let after_third: u64 = match new_third != old_third {
+                        true -> {
+                            operations[operation_index].third_value_id = new_third;
+                            after_right +| 1u64
+                        },
+                        false -> after_right
+                    };
+                    let arg_rewrites: u64 = rewrite_argument_span(arguments, operations[operation_index].arguments, @copy_source[..]);
+                    let fold_rewrites: u64 = fold_and_record_operation(@mutable operations[operation_index], def_counts, copy_source, const_kind, const_value);
+                    (after_third +| arg_rewrites) +| fold_rewrites
+                }
+            };
+            propagate_and_fold_block_ops(
+                operations,
+                arguments,
+                operation_index + 1u64,
+                operation_end,
+                def_counts,
+                copy_source,
+                const_kind,
+                const_value,
+                next_count
+            )
+        }
+    };
+    outcome
+}
+
+machine propagate_and_fold_function(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    block_index: u64,
+    block_end: u64,
+    def_counts: @[u32],
+    copy_source: @mutable [u32],
+    const_kind: @mutable [u8],
+    const_value: @mutable [u64],
+    rewrite_count: u64
+) -> u64
+    requires block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires def_counts.length == TRACKED_VREG_LIMIT
+        && copy_source.length == TRACKED_VREG_LIMIT
+        && const_kind.length == TRACKED_VREG_LIMIT
+        && const_value.length == TRACKED_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end {
+        false -> rewrite_count,
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            let next_count: u64 = match ops_start <= operations.length && ops_len <= operations.length - ops_start {
+                false -> rewrite_count,
+                true -> {
+                    clear_block_tables(copy_source, const_kind, const_value, 0u64);
+                    let after_ops: u64 = propagate_and_fold_block_ops(
+                        operations,
+                        arguments,
+                        ops_start,
+                        ops_start + ops_len,
+                        def_counts,
+                        copy_source,
+                        const_kind,
+                        const_value,
+                        rewrite_count
+                    );
+                    let old_term_id: u64 = terminators[block_index].value_id as u64;
+                    let new_term_id: u64 = resolve_copy_u64(@copy_source[..], old_term_id);
+                    let after_term: u64 = match new_term_id != old_term_id && new_term_id < TRACKED_VREG_LIMIT {
+                        true -> {
+                            terminators[block_index].value_id = new_term_id as u32;
+                            after_ops +| 1u64
+                        },
+                        false -> after_ops
+                    };
+                    let ret_field_rewrites: u64 = rewrite_argument_span(arguments, terminators[block_index].returned_fields, @copy_source[..]);
+                    let taken_rewrites: u64 = rewrite_edge_arguments(bindings, terminators[block_index].scalar_edges.taken, @copy_source[..]);
+                    let other_rewrites: u64 = rewrite_edge_arguments(bindings, terminators[block_index].scalar_edges.other, @copy_source[..]);
+                    ((after_term +| ret_field_rewrites) +| taken_rewrites) +| other_rewrites
+                }
+            };
+            propagate_and_fold_function(
+                blocks,
+                terminators,
+                operations,
+                bindings,
+                arguments,
+                block_index + 1u64,
+                block_end,
+                def_counts,
+                copy_source,
+                const_kind,
+                const_value,
+                next_count
+            )
+        }
+    };
+    outcome
+}
+
+machine note_use_u64(
+    use_counts: @mutable [u32],
+    value_id: u64
+)
+    requires use_counts.length == TRACKED_VREG_LIMIT
+{
+    match value_id != 0u64 && value_id < TRACKED_VREG_LIMIT {
+        true -> {
+            use_counts[value_id] = use_counts[value_id] +| 1u32;
+        },
+        false -> {}
+    };
+}
+
+machine count_argument_span_uses(
+    arguments: @[u32],
+    span: |abstract_ir|::CallArgumentSpan,
+    use_counts: @mutable [u32]
+)
+    requires use_counts.length == TRACKED_VREG_LIMIT
+{
+    let span_start: u64 = span.start as u64;
+    let span_count: u64 = span.count as u64;
+    match span_start <= arguments.length && span_count <= arguments.length - span_start {
+        true -> count_entries(arguments, span_start, span_start + span_count, use_counts),
+        false -> {}
+    };
+
+    machine count_entries(
+        argument_values: @[u32],
+        argument_index: u64,
+        argument_end: u64,
+        counts: @mutable [u32]
+    )
+        requires argument_index <= argument_end && argument_end <= argument_values.length
+        requires counts.length == TRACKED_VREG_LIMIT
+        terminates by argument_end - argument_index
+    {
+        match argument_index < argument_end {
+            true -> {
+                note_use_u64(counts, argument_values[argument_index] as u64);
+                count_entries(argument_values, argument_index + 1u64, argument_end, counts)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine count_edge_uses(
+    bindings: @[|abstract_ir|::ScalarBinding],
+    edge: |abstract_ir|::ScalarEdge,
+    use_counts: @mutable [u32]
+)
+    requires use_counts.length == TRACKED_VREG_LIMIT
+{
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
+    match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
+        true -> count_bindings(bindings, edge_start, edge_start + edge_count, use_counts),
+        false -> {}
+    };
+
+    machine count_bindings(
+        binding_rows: @[|abstract_ir|::ScalarBinding],
+        binding_index: u64,
+        binding_end: u64,
+        counts: @mutable [u32]
+    )
+        requires binding_index <= binding_end && binding_end <= binding_rows.length
+        requires counts.length == TRACKED_VREG_LIMIT
+        terminates by binding_end - binding_index
+    {
+        match binding_index < binding_end {
+            true -> {
+                note_use_u64(counts, binding_rows[binding_index].argument as u64);
+                count_bindings(binding_rows, binding_index + 1u64, binding_end, counts)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine count_block_op_uses(
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arguments: @[u32],
+    operation_index: u64,
+    operation_end: u64,
+    use_counts: @mutable [u32]
+)
+    requires operation_index <= operation_end && operation_end <= operations.length
+    requires use_counts.length == TRACKED_VREG_LIMIT
+    terminates by operation_end - operation_index
+{
+    match operation_index < operation_end {
+        true -> {
+            note_use_u64(use_counts, operations[operation_index].left_value_id);
+            note_use_u64(use_counts, operations[operation_index].right_value_id);
+            note_use_u64(use_counts, operations[operation_index].third_value_id);
+            count_argument_span_uses(arguments, operations[operation_index].arguments, use_counts);
+            count_block_op_uses(operations, arguments, operation_index + 1u64, operation_end, use_counts)
+        },
+        false -> {}
+    };
+}
+
+machine count_function_uses(
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    arguments: @[u32],
+    block_index: u64,
+    block_end: u64,
+    use_counts: @mutable [u32]
+)
+    requires block_index <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires use_counts.length == TRACKED_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    match block_index < block_end {
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            match ops_start <= operations.length && ops_len <= operations.length - ops_start {
+                true -> count_block_op_uses(operations, arguments, ops_start, ops_start + ops_len, use_counts),
+                false -> {}
+            };
+            note_use_u64(use_counts, terminators[block_index].value_id as u64);
+            count_argument_span_uses(arguments, terminators[block_index].returned_fields, use_counts);
+            count_edge_uses(bindings, terminators[block_index].scalar_edges.taken, use_counts);
+            count_edge_uses(bindings, terminators[block_index].scalar_edges.other, use_counts);
+            count_function_uses(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, use_counts)
+        },
+        false -> {}
+    };
+}
+
+machine is_dead_pure_operation(
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    use_counts: @[u32]
+) -> bool8
+    requires use_counts.length == TRACKED_VREG_LIMIT
+{
+    let result_id: u64 = operation.result_value_id;
+    operation.obligation == 0u64 && result_id != 0u64 && result_id < TRACKED_VREG_LIMIT && use_counts[result_id] == 0u32 && is_strictly_pure_operation(operation.operation_kind)
+}
+
+machine compact_block_dead_pure_ops(
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    ops_start: u64,
+    ops_len: u64,
+    read_offset: u64,
+    write_offset: u64,
+    use_counts: @[u32]
+) -> u64
+    requires ops_start <= operations.length && ops_len <= operations.length - ops_start
+    requires write_offset <= read_offset && read_offset <= ops_len
+    requires use_counts.length == TRACKED_VREG_LIMIT
+    ensures result <= ops_len
+    terminates by ops_len - read_offset
+{
+    let outcome: u64 = match read_offset < ops_len {
+        false -> write_offset,
+        true -> {
+            let read_index: u64 = ops_start + read_offset;
+            let write_index: u64 = ops_start + write_offset;
+            match is_dead_pure_operation(@operations[read_index], use_counts) {
+                true -> compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset, use_counts),
+                false -> {
+                    match write_offset != read_offset {
+                        true -> {
+                            operations[write_index] = operations[read_index];
+                        },
+                        false -> {}
+                    };
+                    compact_block_dead_pure_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset + 1u64, use_counts)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine compact_function_blocks_once(
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    block_index: u64,
+    block_end: u64,
+    use_counts: @[u32],
+    removed_count: u64
+) -> u64
+    requires block_index <= block_end && block_end <=
+    blocks.length
+    requires use_counts.length == TRACKED_VREG_LIMIT
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end {
+        false -> removed_count,
+        true -> {
+            let ops_start: u64 = blocks[block_index].operations_start as u64;
+            let ops_len: u64 = blocks[block_index].operations_len as u64;
+            let next_removed: u64 = match ops_start <= operations.length && ops_len <= operations.length - ops_start {
+                false -> removed_count,
+                true -> {
+                    let surviving_len: u64 = compact_block_dead_pure_ops(operations, ops_start, ops_len, 0u64, 0u64, use_counts);
+                    match surviving_len < ops_len {
+                        true -> {
+                            blocks[block_index].operations_len = surviving_len as u32;
+                            blocks[block_index].row.op_count = surviving_len as u32;
+                            removed_count +| (ops_len - surviving_len)
+                        },
+                        false -> removed_count
+                    }
+                }
+            };
+            compact_function_blocks_once(blocks, operations, block_index + 1u64, block_end, use_counts, next_removed)
+        }
+    };
+    outcome
+}
+
+machine compact_dead_pure_ops_function(
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @[|abstract_ir|::ScalarBinding],
+    arguments: @[u32],
+    block_start: u64,
+    block_end: u64,
+    use_counts: @mutable [u32],
+    remaining_rounds: u64,
+    removed_total: u64
+) -> u64
+    requires block_start <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length
+    requires use_counts.length == TRACKED_VREG_LIMIT
+    terminates by remaining_rounds
+{
+    let outcome: u64 = match remaining_rounds == 0u64 {
+        true -> removed_total,
+        false -> {
+            clear_u32_table(use_counts, 0u64);
+            count_function_uses(@blocks[..], terminators, @operations[..], bindings, arguments, block_start, block_end, use_counts);
+            let removed_in_round: u64 = compact_function_blocks_once(blocks, operations, block_start, block_end, @use_counts[..], 0u64);
+            match removed_in_round == 0u64 {
+                true -> removed_total,
+                false ->
+                    compact_dead_pure_ops_function(
+                        blocks,
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments,
+                        block_start,
+                        block_end,
+                        use_counts,
+                        remaining_rounds - 1u64,
+                        removed_total +| removed_in_round
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine cleanup_single_function(
+    function_entry: @|abstract_ir|::AbstractFunctionEntry,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32],
+    scratch: @mutable ScalarCleanupScratch
+) -> u64 {
+    let blocks_start: u64 = function_entry.row.blocks_start as u64;
+    let blocks_len: u64 = function_entry.row.blocks_len as u64;
+    let outcome: u64 = match function_entry.assembly_verbatim || blocks_len == 0u64 || blocks_start > blocks.length || blocks_len > blocks.length - blocks_start
+            || blocks_start > terminators.length || blocks_len > terminators.length - blocks_start {
+        true -> 0u64,
+        false -> {
+            let block_end: u64 = blocks_start + blocks_len;
+            clear_u32_table(@mutable scratch.def_counts[..], 0u64);
+            let eligible: bool8 = scan_function_and_count_defs(
+                @blocks[..],
+                @terminators[..],
+                @operations[..],
+                @bindings[..],
+                @arguments[..],
+                blocks_start,
+                block_end,
+                @mutable scratch.def_counts[..]
+            );
+            match eligible {
+                false -> 0u64,
+                true -> {
+                    let fold_and_copy_changes: u64 = propagate_and_fold_function(
+                        @blocks[..],
+                        terminators,
+                        operations,
+                        bindings,
+                        arguments,
+                        blocks_start,
+                        block_end,
+                        @scratch.def_counts[..],
+                        @mutable scratch.copy_source[..],
+                        @mutable scratch.const_kind[..],
+                        @mutable scratch.const_value[..],
+                        0u64
+                    );
+                    let dead_ops_removed: u64 = compact_dead_pure_ops_function(
+                        blocks,
+                        @terminators[..],
+                        operations,
+                        @bindings[..],
+                        @arguments[..],
+                        blocks_start,
+                        block_end,
+                        @mutable scratch.use_counts[..],
+                        COMPACT_ROUND_LIMIT,
+                        0u64
+                    );
+                    fold_and_copy_changes +| dead_ops_removed
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine run_target_scalar_cleanup(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bindings: @mutable [|abstract_ir|::ScalarBinding],
+    arguments: @mutable [u32]
+) -> u64 {
+    let bounded_function_count: u64 = match function_count <= functions.length {
+        true -> function_count,
+        false -> functions.length
+    };
+    mutable scratch: ScalarCleanupScratch = ScalarCleanupScratch { .. };
+    visit_functions(functions, 0u64, bounded_function_count, blocks, terminators, operations, bindings, arguments, @mutable scratch, 0u64)
+
+    machine visit_functions(
+        source_functions: @[|abstract_ir|::AbstractFunctionEntry],
+        function_index: u64,
+        function_limit: u64,
+        mutable_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+        mutable_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+        mutable_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+        mutable_bindings: @mutable [|abstract_ir|::ScalarBinding],
+        mutable_arguments: @mutable [u32],
+        cleanup_scratch: @mutable ScalarCleanupScratch,
+        total_changes: u64
+    ) -> u64
+        requires function_index <= function_limit && function_limit <= source_functions.length
+        terminates by function_limit - function_index
+    {
+        let outcome: u64 = match function_index < function_limit {
+            false -> total_changes,
+            true -> {
+                let function_changes: u64 = cleanup_single_function(
+                    @source_functions[function_index],
+                    mutable_blocks,
+                    mutable_terminators,
+                    mutable_operations,
+                    mutable_bindings,
+                    mutable_arguments,
+                    cleanup_scratch
+                );
+                visit_functions(
+                    source_functions,
+                    function_index + 1u64,
+                    function_limit,
+                    mutable_blocks,
+                    mutable_terminators,
+                    mutable_operations,
+                    mutable_bindings,
+                    mutable_arguments,
+                    cleanup_scratch,
+                    total_changes +| function_changes
+                )
+            }
+        };
+        outcome
+    }
+}
