@@ -54,6 +54,236 @@ machine parameter_type(
     outcome
 }
 
+public machine same_erased_lifetime_type(
+    typed: @|types|::LoweredTypes,
+    expected_type: u32,
+    actual_type: u32
+) -> bool8 {
+    mutable expected_stack: [u32; 64];
+    mutable actual_stack: [u32; 64];
+    expected_stack[0u64] = expected_type;
+    actual_stack[0u64] = actual_type;
+    drain(typed, @mutable expected_stack[..], @mutable actual_stack[..], 1u64, 128u64)
+
+    machine same_fixed_array_length(
+        pool: @|types|::TypePool,
+        expected_type: u32,
+        actual_type: u32
+    ) -> bool8 {
+        let expected_length: |types|::FixedArrayLength = |types|::array_length(pool, expected_type);
+        let actual_length: |types|::FixedArrayLength = |types|::array_length(pool, actual_type);
+        let outcome: bool8 = match expected_length {
+            |types|::FixedArrayLength::Literal { value as expected_value } ->
+                match actual_length {
+                    |types|::FixedArrayLength::Literal { value as actual_value } -> expected_value == actual_value,
+                    _ -> false
+                },
+            |types|::FixedArrayLength::ConstParameter { symbol as expected_symbol } ->
+                match actual_length {
+                    |types|::FixedArrayLength::ConstParameter { symbol as actual_symbol } -> expected_symbol == actual_symbol,
+                    _ -> false
+                },
+            _ -> false
+        };
+        outcome
+    }
+
+    machine push_generic_arguments(
+        typed: @|types|::LoweredTypes,
+        expected_base: u64,
+        actual_base: u64,
+        offset: u64,
+        count: u64,
+        expected_stack: @mutable [u32],
+        actual_stack: @mutable [u32],
+        depth: u64
+    ) -> u64
+        requires offset <= count
+            && expected_base <= typed.pool.args.length
+            && count <= typed.pool.args.length - expected_base
+            && actual_base <= typed.pool.args.length
+            && count <= typed.pool.args.length - actual_base
+            && expected_stack.length == actual_stack.length
+            && depth <= expected_stack.length
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count {
+            true -> depth,
+            false -> {
+                let expected_arg: u32 = |types|::pool_arg_at(@typed.pool, expected_base + offset);
+                let actual_arg: u32 = |types|::pool_arg_at(@typed.pool, actual_base + offset);
+                match {
+                    expected_arg == actual_arg || |types|::types_compatible(@typed.pool, expected_arg, actual_arg) ->
+                        push_generic_arguments(typed, expected_base, actual_base, offset + 1u64, count, expected_stack, actual_stack, depth),
+                    depth >= expected_stack.length -> expected_stack.length +| 1u64,
+                    _ -> {
+                        expected_stack[depth] = expected_arg;
+                        actual_stack[depth] = actual_arg;
+                        push_generic_arguments(typed, expected_base, actual_base, offset + 1u64, count, expected_stack, actual_stack, depth + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine drain(
+        typed: @|types|::LoweredTypes,
+        expected_stack: @mutable [u32],
+        actual_stack: @mutable [u32],
+        depth: u64,
+        steps_remaining: u64
+    ) -> bool8
+        requires expected_stack.length == actual_stack.length && depth <= expected_stack.length
+        terminates by steps_remaining
+    {
+        let outcome: bool8 = match {
+            depth == 0u64 -> true,
+            steps_remaining == 0u64 -> false,
+            _ -> {
+                let popped: u64 = depth - 1u64;
+                let left_type: u32 = expected_stack[popped];
+                let right_type: u32 = actual_stack[popped];
+                let next_steps: u64 = steps_remaining - 1u64;
+                match {
+                    left_type == |types|::TYPE_NONE || right_type == |types|::TYPE_NONE -> false,
+                    left_type == right_type -> drain(typed, expected_stack, actual_stack, popped, next_steps),
+                    _ -> {
+                        let expected_kind: u8 = |types|::type_kind(@typed.pool, left_type);
+                        let actual_kind: u8 = |types|::type_kind(@typed.pool, right_type);
+                        match {
+                            expected_kind == |types|::TY_KIND_REFERENCE && actual_kind == |types|::TY_KIND_REFERENCE ->
+                                match |types|::type_data_b(@typed.pool, left_type) == |types|::type_data_b(@typed.pool, right_type) {
+                                    false -> false,
+                                    true -> {
+                                        expected_stack[popped] = |types|::type_data_a(@typed.pool, left_type);
+                                        actual_stack[popped] = |types|::type_data_a(@typed.pool, right_type);
+                                        drain(typed, expected_stack, actual_stack, popped + 1u64, next_steps)
+                                    }
+                                },
+                            expected_kind == |types|::TY_KIND_SLICE && actual_kind == |types|::TY_KIND_SLICE -> {
+                                expected_stack[popped] = |types|::type_data_a(@typed.pool, left_type);
+                                actual_stack[popped] = |types|::type_data_a(@typed.pool, right_type);
+                                drain(typed, expected_stack, actual_stack, popped + 1u64, next_steps)
+                            },
+                            expected_kind == |types|::TY_KIND_ARRAY && actual_kind == |types|::TY_KIND_ARRAY ->
+                                match same_fixed_array_length(@typed.pool, left_type, right_type) {
+                                    false -> false,
+                                    true -> {
+                                        expected_stack[popped] = |types|::type_data_a(@typed.pool, left_type);
+                                        actual_stack[popped] = |types|::type_data_a(@typed.pool, right_type);
+                                        drain(typed, expected_stack, actual_stack, popped + 1u64, next_steps)
+                                    }
+                                },
+                            expected_kind == |types|::TY_KIND_ATOMIC && actual_kind == |types|::TY_KIND_ATOMIC -> {
+                                expected_stack[popped] = |types|::type_data_a(@typed.pool, left_type);
+                                actual_stack[popped] = |types|::type_data_a(@typed.pool, right_type);
+                                drain(typed, expected_stack, actual_stack, popped + 1u64, next_steps)
+                            },
+                            (expected_kind == |types|::TY_KIND_DATA || expected_kind == |types|::TY_KIND_GENERIC_INSTANCE) && (actual_kind == |types|::TY_KIND_DATA || actual_kind == |types|::TY_KIND_GENERIC_INSTANCE) -> {
+                                let expected_owner: u32 = |types|::type_data_a(@typed.pool, left_type);
+                                let actual_owner: u32 = |types|::type_data_a(@typed.pool, right_type);
+                                let expected_count: u64 = match expected_kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                                    true -> |types|::type_data_c(@typed.pool, left_type) as u64,
+                                    false -> 0u64
+                                };
+                                let actual_count: u64 = match actual_kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                                    true -> |types|::type_data_c(@typed.pool, right_type) as u64,
+                                    false -> 0u64
+                                };
+                                match {
+                                    expected_owner == 0u32 || expected_owner != actual_owner || expected_count != actual_count -> false,
+                                    expected_kind == |types|::TY_KIND_GENERIC_INSTANCE && !|types|::valid_data_application(typed, left_type) -> false,
+                                    actual_kind == |types|::TY_KIND_GENERIC_INSTANCE && !|types|::valid_data_application(typed, right_type) -> false,
+                                    expected_count == 0u64 -> {
+                                        let params: |types|::DataParameters = |types|::data_parameters_at(typed, (expected_owner as u64) - 1u64);
+                                        match params.arguments == 0u32 && params.lifetimes != 0u32 {
+                                            true -> drain(typed, expected_stack, actual_stack, popped, next_steps),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> {
+                                        let expected_base: u64 = |types|::type_data_b(@typed.pool, left_type) as u64;
+                                        let actual_base: u64 = |types|::type_data_b(@typed.pool, right_type) as u64;
+                                        let used: u64 = typed.pool.args_count as u64;
+                                        match expected_count <= 65535u64 && expected_base <= used && expected_count <= used - expected_base && actual_base <= used
+                                                && expected_count <= used - actual_base && expected_base <= typed.pool.args.length && expected_count <= typed.pool.args.length - expected_base
+                                                && actual_base <= typed.pool.args.length && expected_count <= typed.pool.args.length - actual_base {
+                                            false -> false,
+                                            true -> {
+                                                let pushed_depth: u64 = push_generic_arguments(
+                                                    typed,
+                                                    expected_base,
+                                                    actual_base,
+                                                    0u64,
+                                                    expected_count,
+                                                    expected_stack,
+                                                    actual_stack,
+                                                    popped
+                                                );
+                                                match pushed_depth <= expected_stack.length {
+                                                    true -> drain(typed, expected_stack, actual_stack, pushed_depth, next_steps),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ ->
+                                match |types|::runtime_types_compatible(typed, left_type, right_type) {
+                                    true -> drain(typed, expected_stack, actual_stack, popped, next_steps),
+                                    false -> false
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine accepts_covariant_type(
+    typed: @|types|::LoweredTypes,
+    formal_type: u32,
+    actual_type: u32,
+    allow_owned_to_shared: bool8
+) -> bool8 {
+    let outcome: bool8 = match {
+        formal_type == |types|::TYPE_NONE || actual_type == |types|::TYPE_NONE -> false,
+        |types|::runtime_types_compatible(typed, formal_type, actual_type) -> true,
+        same_erased_lifetime_type(typed, formal_type, actual_type) -> true,
+        |types|::type_kind(@typed.pool, formal_type) == |types|::TY_KIND_REFERENCE -> {
+            let formal_referent: u32 = |types|::type_data_a(@typed.pool, formal_type);
+            let formal_access: u32 = |types|::type_data_b(@typed.pool, formal_type);
+            let actual_is_reference: bool8 = |types|::type_kind(@typed.pool, actual_type) == |types|::TY_KIND_REFERENCE;
+            let actual_referent: u32 = |types|::type_data_a(@typed.pool, actual_type);
+            let actual_access: u32 = |types|::type_data_b(@typed.pool, actual_type);
+            match formal_access {
+                |types|::REF_ACCESS_SHARED ->
+                    (allow_owned_to_shared && !actual_is_reference && same_erased_lifetime_type(typed, formal_referent, actual_type)) || (actual_is_reference
+                        && (actual_access == |types|::REF_ACCESS_SHARED || actual_access == |types|::REF_ACCESS_MUTABLE) && same_erased_lifetime_type(
+                        typed,
+                        formal_referent,
+                        actual_referent
+                    )),
+                |types|::REF_ACCESS_WRITE_ONLY ->
+                    actual_is_reference && (actual_access == |types|::REF_ACCESS_WRITE_ONLY || actual_access == |types|::REF_ACCESS_MUTABLE) && same_erased_lifetime_type(
+                        typed,
+                        formal_referent,
+                        actual_referent
+                    ),
+                |types|::REF_ACCESS_MUTABLE ->
+                    actual_is_reference && actual_access == |types|::REF_ACCESS_MUTABLE && same_erased_lifetime_type(typed, formal_referent, actual_referent),
+                _ -> false
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
 // The signature retains the written order while the wire stores values
 // and structural arguments in distinct slices.
 public machine append(
@@ -95,14 +325,19 @@ public machine append(
                         true -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                         false -> {
                             let actual_callable: |scalar|::ScalarType = |value_bindings|::unpack_scalar_type(carriers[slot]);
-                            match |types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) && carriers[slot] > |value_bindings|::CALLABLE_CODE_BASE
-                                    && scalar_argument(actual_callable, values[slot], declare, input) {
+                            match (|types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) || accepts_covariant_type(
+                                    typed,
+                                    type_id,
+                                    |lowered_program|::insts_at(program, slot).type_id as u32,
+                                    true
+                                )) && carriers[slot] > |value_bindings|::CALLABLE_CODE_BASE && scalar_argument(actual_callable, values[slot], declare, input) {
                                 true -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                                 false -> false
                             }
                         }
                     },
-                !|types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) -> false,
+                !|types|::accepts_call_argument(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32) && !accepts_covariant_type(typed, type_id, |lowered_program|::insts_at(program, slot).type_id as u32, true) ->
+                    false,
                 primitive && (!|scalar|::same_type(carrier, |value_bindings|::unpack_scalar_type(carriers[slot])) || !scalar_argument(carrier, values[slot], declare, input)) ->
                     false,
                 !primitive && !structural_argument(typed, type_id, places[slot], rows, declare, (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
@@ -190,7 +425,7 @@ machine structural_argument(
     let path_start: u64 = |index_evidence|::operand(input, place.first_seg, place.seg_count);
     let outcome: bool8 = match {
         path_start >= input.path_segs.length || path_start > 4294967295u64 || place.id == 0 || access == 0 -> false,
-        place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
+        place.access != access && !(access == |tags|::ACCESS_SHARED_BORROW && (place.access == |tags|::ACCESS_MUTABLE_BORROW || place.access == |tags|::ACCESS_OWNED)) && !(access == |tags|::ACCESS_WRITE_ONLY_BORROW && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
             false,
         !|codec|::has_room(input, entry_position, input.struct_args.length) || (declare && !|codec|::has_room(input, parameter, input.boundary_struct_params.length)) ->
             false,
@@ -352,7 +587,7 @@ public machine direct(
                 false -> |storage|::scalar_type_for_type_id(typed, callee.return_type)
             };
             let valid: bool8 = match storage_id != 0 {
-                true -> inst.type_id == callee.return_type,
+                true -> same_erased_lifetime_type(typed, callee.return_type, inst.type_id as u32),
                 false -> |scalar|::same_type(result.scalar_type, callee_carrier)
             };
             match {

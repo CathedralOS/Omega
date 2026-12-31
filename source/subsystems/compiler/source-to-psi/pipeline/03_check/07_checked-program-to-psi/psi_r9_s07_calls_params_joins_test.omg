@@ -1,0 +1,952 @@
+// Positive and fail-closed negative twin tests for Stage-07 calls, parameter
+// binding, constructor field typing, chained structural joins, decomposed
+// linear parameters, and affine sum variant payload moves.
+
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use publish_canonical_psiart.omg as publisher;
+use production/publication/translation_arenas.omg as arenas_mod;
+use production/publication/structure/machines.omg;
+use production/publication/structure/blocks.omg;
+use production/machines/call_arguments.omg;
+use production/machines/machine_order.omg as order;
+use production/machines/callbacks.omg;
+use production/values/constructors.omg;
+use production/values/field_projection.omg as projection;
+use cleanup.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {lowered_program_names}/publication_facts.omg as declarations;
+use {lowered_program_names}/lowered_types.omg as facts;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+
+public trait PsiR9S07CallsParamsJoinsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine set_pool_row(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    kind: u8,
+    data_a: u32,
+    data_b: u32,
+    data_c: u32
+) {
+    set_kind(pool, slot, kind);
+    set_a(pool, slot, data_a);
+    set_b(pool, slot, data_b);
+    set_c(pool, slot, data_c);
+
+    machine set_kind(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u8
+    ) {
+        let rows: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+        match slot < rows.length {
+            true -> {
+                rows[slot] = value;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_a(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u32
+    ) {
+        let rows: @mutable [u32] = |facts|::pool_data_a_mut_slice(pool);
+        match slot < rows.length {
+            true -> {
+                rows[slot] = value;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_b(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u32
+    ) {
+        let rows: @mutable [u32] = |facts|::pool_data_b_mut_slice(pool);
+        match slot < rows.length {
+            true -> {
+                rows[slot] = value;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_c(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u32
+    ) {
+        let rows: @mutable [u32] = |facts|::pool_data_c_mut_slice(pool);
+        match slot < rows.length {
+            true -> {
+                rows[slot] = value;
+            },
+            false -> {}
+        };
+    }
+}
+
+machine set_symbol_type(
+    typed: @mutable |facts|::LoweredTypes,
+    symbol_slot: u64,
+    type_id: u32
+)
+    crashes? Trap
+{
+    let rows: @mutable [u32] = |facts|::sym_types_mut_slice(typed);
+    require_ok(symbol_slot < rows.length);
+    rows[symbol_slot] = type_id;
+}
+
+machine set_data_parameters(
+    typed: @mutable |facts|::LoweredTypes,
+    symbol_slot: u64,
+    arguments: u32,
+    lifetimes: u32
+)
+    crashes? Trap
+{
+    require_ok(|facts|::set_data_parameters(typed, symbol_slot, |facts|::DataParameters { arguments: arguments, lifetimes: lifetimes }));
+}
+
+machine init_base_types(
+    program: @mutable |lowered|::LoweredProgram,
+    symbol_count: u64,
+    pool_count: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered|::init_lowered_program(program);
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, symbol_count));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, symbol_count));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, pool_count));
+    require_ok(symbol_count <= 4294967295u64 && pool_count <= 4294967295u64);
+    program.types.symbol_count = symbol_count;
+    program.types.publication.symbol_count = symbol_count as u32;
+    program.types.pool.count = pool_count as u32;
+    // Builtin TypeIds 1..17 matching lowered_types.omg constants.
+    set_pool_row(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT, 0u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 1u64, |facts|::TY_KIND_BOOL, 0u32, 8u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 2u64, |facts|::TY_KIND_NEVER, 0u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 3u64, |facts|::TY_KIND_STR, 0u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT, 0u32, 8u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 5u64, |facts|::TY_KIND_INT, 0u32, 16u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 6u64, |facts|::TY_KIND_INT, 0u32, 32u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 7u64, |facts|::TY_KIND_INT, 0u32, 64u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 8u64, |facts|::TY_KIND_INT, 1u32, 8u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 9u64, |facts|::TY_KIND_INT, 1u32, 16u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 10u64, |facts|::TY_KIND_INT, 1u32, 32u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 11u64, |facts|::TY_KIND_INT, 1u32, 64u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 12u64, |facts|::TY_KIND_INT, 0u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 13u64, |facts|::TY_KIND_FLOAT, 32u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 14u64, |facts|::TY_KIND_FLOAT, 64u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 15u64, |facts|::TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
+    set_pool_row(@mutable program.types.pool, 16u64, |facts|::TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+}
+
+// 1. Lifetime-erased type matching, covariant reference lending, owned-to-shared
+//    call arguments, and fail-closed rejection of upgrades/owner mismatches.
+machine test_call_and_constructor_type_matching()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |lowered|::LoweredProgram = move owned_program;
+            init_base_types(@mutable program, 16u64, 40u64);
+
+            // Symbols: 2 = View<'a> (1 lifetime, 0 type args), 3 = PlainRec (0 lifetimes, 0 type args),
+            // 4 = OtherView<'a> (1 lifetime, 0 type args), 5 = RootView<'rows> (1 lifetime, 0 type args),
+            // 6 = field_slice, 7 = field_ref.
+            set_data_parameters(@mutable program.types, 1u64, 0u32, 1u32);
+            set_data_parameters(@mutable program.types, 2u64, 0u32, 0u32);
+            set_data_parameters(@mutable program.types, 3u64, 0u32, 1u32);
+            set_data_parameters(@mutable program.types, 4u64, 0u32, 1u32);
+
+            // Type 18: [u8] slice
+            set_pool_row(@mutable program.types.pool, 17u64, |facts|::TY_KIND_SLICE, |facts|::TYPE_U8, 0u32, 0u32);
+            // Type 19: @[u8] (anonymous lifetime, data_c = 0)
+            set_pool_row(@mutable program.types.pool, 18u64, |facts|::TY_KIND_REFERENCE, 18u32, |facts|::REF_ACCESS_SHARED, 0u32);
+            // Type 20: @'a [u8] (named lifetime, data_c = 99)
+            set_pool_row(@mutable program.types.pool, 19u64, |facts|::TY_KIND_REFERENCE, 18u32, |facts|::REF_ACCESS_SHARED, 99u32);
+            // Type 21: @mutable [u8]
+            set_pool_row(@mutable program.types.pool, 20u64, |facts|::TY_KIND_REFERENCE, 18u32, |facts|::REF_ACCESS_MUTABLE, 0u32);
+            // Type 22: @'a mutable [u8]
+            set_pool_row(@mutable program.types.pool, 21u64, |facts|::TY_KIND_REFERENCE, 18u32, |facts|::REF_ACCESS_MUTABLE, 99u32);
+            // Type 23: @'a write_only [u8]
+            set_pool_row(@mutable program.types.pool, 22u64, |facts|::TY_KIND_REFERENCE, 18u32, |facts|::REF_ACCESS_WRITE_ONLY, 99u32);
+            // Type 24: View<'a> (lifetime-only generic instance with data_b = 500 > pool.args_count, data_c = 0)
+            set_pool_row(@mutable program.types.pool, 23u64, |facts|::TY_KIND_GENERIC_INSTANCE, 2u32, 500u32, 0u32);
+            // Type 25: View<'b> (lifetime-only generic instance with data_b = 600, data_c = 0)
+            set_pool_row(@mutable program.types.pool, 24u64, |facts|::TY_KIND_GENERIC_INSTANCE, 2u32, 600u32, 0u32);
+            // Type 26: PlainRec (TY_KIND_DATA, 0 lifetimes)
+            set_pool_row(@mutable program.types.pool, 25u64, |facts|::TY_KIND_DATA, 3u32, 0u32, 0u32);
+            // Type 27: bogus TY_KIND_GENERIC_INSTANCE for PlainRec (0 lifetimes -> invalid_data_application!)
+            set_pool_row(@mutable program.types.pool, 26u64, |facts|::TY_KIND_GENERIC_INSTANCE, 3u32, 500u32, 0u32);
+            // Type 28: OtherView<'a>
+            set_pool_row(@mutable program.types.pool, 27u64, |facts|::TY_KIND_GENERIC_INSTANCE, 4u32, 500u32, 0u32);
+            // Type 29: @'a PlainRec
+            set_pool_row(@mutable program.types.pool, 28u64, |facts|::TY_KIND_REFERENCE, 26u32, |facts|::REF_ACCESS_SHARED, 99u32);
+            // Type 30: @mutable PlainRec
+            set_pool_row(@mutable program.types.pool, 29u64, |facts|::TY_KIND_REFERENCE, 26u32, |facts|::REF_ACCESS_MUTABLE, 0u32);
+            // Type 31: @'a View<'a>
+            set_pool_row(@mutable program.types.pool, 30u64, |facts|::TY_KIND_REFERENCE, 24u32, |facts|::REF_ACCESS_SHARED, 99u32);
+            // Type 32: @mutable View<'b>
+            set_pool_row(@mutable program.types.pool, 31u64, |facts|::TY_KIND_REFERENCE, 25u32, |facts|::REF_ACCESS_MUTABLE, 0u32);
+            // Type 33: RootView<'rows>
+            set_pool_row(@mutable program.types.pool, 32u64, |facts|::TY_KIND_GENERIC_INSTANCE, 5u32, 700u32, 0u32);
+            // Field types on RootView<'rows>: field 6 = @'a [u8] (type 20), field 7 = @'a PlainRec (type 29).
+            set_symbol_type(@mutable program.types, 5u64, 20u32);
+            set_symbol_type(@mutable program.types, 6u64, 29u32);
+
+            // Positive twins: lifetime erasure and covariant narrowing.
+            require_ok(|call_arguments|::same_erased_lifetime_type(@program.types, 20u32, 19u32));
+            require_ok(|call_arguments|::same_erased_lifetime_type(@program.types, 22u32, 21u32));
+            require_ok(|call_arguments|::same_erased_lifetime_type(@program.types, 24u32, 25u32));
+            require_ok(|call_arguments|::accepts_covariant_type(@program.types, 20u32, 21u32, true));
+            require_ok(|call_arguments|::accepts_covariant_type(@program.types, 23u32, 21u32, true));
+            require_ok(|call_arguments|::accepts_covariant_type(@program.types, 29u32, 26u32, true));
+            require_ok(|call_arguments|::accepts_covariant_type(@program.types, 31u32, 32u32, true));
+            require_ok(|call_arguments|::accepts_covariant_type(@program.types, 29u32, 30u32, false));
+
+            // Fail-closed negative twins: access upgrades, owned-into-field-ref, different owners, bogus generic instance.
+            require_ok(!|call_arguments|::same_erased_lifetime_type(@program.types, 22u32, 19u32));
+            require_ok(!|call_arguments|::accepts_covariant_type(@program.types, 22u32, 19u32, true));
+            require_ok(!|call_arguments|::accepts_covariant_type(@program.types, 20u32, 23u32, true));
+            require_ok(!|call_arguments|::accepts_covariant_type(@program.types, 22u32, 23u32, true));
+            require_ok(!|call_arguments|::accepts_covariant_type(@program.types, 29u32, 26u32, false));
+            require_ok(!|call_arguments|::same_erased_lifetime_type(@program.types, 24u32, 28u32));
+            require_ok(!|call_arguments|::same_erased_lifetime_type(@program.types, 26u32, 27u32));
+            require_ok(!|call_arguments|::accepts_covariant_type(@program.types, 30u32, 29u32, true));
+
+            // Constructor field matching: RootView<'rows> initialized from @[u8] and @mutable PlainRec succeeds;
+            // owned PlainRec for @'a PlainRec field or shared ref for mutable ref field fails closed.
+            require_ok(|constructors|::matches_constructor_field(@program.types, 33u32, 6u32, 19u32));
+            require_ok(|constructors|::matches_constructor_field(@program.types, 33u32, 7u32, 30u32));
+            require_ok(!|constructors|::matches_constructor_field(@program.types, 33u32, 7u32, 26u32));
+            set_symbol_type(@mutable program.types, 6u64, 30u32);
+            require_ok(!|constructors|::matches_constructor_field(@program.types, 33u32, 7u32, 29u32));
+
+            // End-to-end call_arguments::append positive + negative for owned-to-shared borrow lending
+            // and lifetime-differing structural return validation in call_arguments::direct.
+            require_ok(|lowered|::append_local(@mutable program, 8u32, 29u32, true, false) != 0u32);
+            let call_block: u32 = |lowered|::append_block(@mutable program);
+            require_ok(call_block != 0u32);
+            |lowered|::begin_block_insts(@mutable program, call_block);
+            require_ok(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 9u32,
+                    spec_id: 9u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    return_type: 24u32,
+                    block_start: 0u32,
+                    entry_block: call_block,
+                    block_count: 1u32,
+                    ..
+                }
+            ) != 0u32);
+            require_ok(|lowered|::rebuild_machine_spec_index(@mutable program));
+            require_ok(|lowered|::append_inst(@mutable program, call_block, |lowered|::OP_LOAD_LOCAL, 26u32, 0u32, 0u32, 0u64) != 0u32);
+            require_ok(|lowered|::append_inst(@mutable program, call_block, |lowered|::OP_CALL, 25u32, 9u32, 0u32, 1u64) != 0u32);
+            require_ok(|lowered|::append_arg(@mutable program, 1u32));
+
+            match |publisher|::create_arena() {
+                |publisher|::CreateArenaOutcome::Failed -> {
+                    |lowered|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                    mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+                    require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                    require_ok(ws.input.structural_types.length >= 2u64);
+                    ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                        id: 1u64,
+                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+                        descriptor_cleanup: true,
+                        ..
+                    };
+                    ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                        id: 2u64,
+                        shape_tag: |stype|::TAG_RECORD_PACKED,
+                        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+                        descriptor_cleanup: true,
+                        ..
+                    };
+                    ws.input.structural_type_count = 2u64;
+
+                    let values: [u64; 2] = [0u64, 0u64];
+                    let carriers: [u16; 2] = [0u16, 0u16];
+                    let owned_place: [|projection|::Place; 2] = [
+                        |projection|::Place {
+                            id: 1u64,
+                            storage: 1u64,
+                            access: |declaration|::ACCESS_OWNED,
+                            ..
+                        },
+                        |projection|::Place { .. }
+                    ];
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |publisher|::release_arena(move arena);
+                            |lowered|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as owned_verdict } -> {
+                            let verdict: |checked_verdict|::CheckedProgramVerdict = move owned_verdict;
+                            let call_inst: |lowered|::LoweredInst = |lowered|::insts_at(@program, 1u64);
+                            let emitted: |call_arguments|::Emitted = |call_arguments|::direct(
+                                @program.types,
+                                @program,
+                                call_inst,
+                                |order|::Numbering { base: 0u64, first: 0u64 },
+                                1u64,
+                                1u64,
+                                |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                                2u64,
+                                @values[..],
+                                @carriers[..],
+                                @owned_place[..],
+                                @verdict.moved_into_argument,
+                                @mutable ws.input
+                            );
+                            require_ok(emitted.ok && emitted.place != 0u64);
+                            require_ok(ws.input.struct_arg_count == 1u64 && ws.input.struct_args.length >= 1u64);
+                            require_ok(ws.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+
+                            // Negative twin: mismatched return nominal owner (OtherView<'a> = 28) fails closed.
+                            let bad_return_inst: |lowered|::LoweredInst = |lowered|::LoweredInst {
+                                op: |lowered|::OP_CALL,
+                                type_id: 28u32,
+                                arg_a: 9u32,
+                                arg_b: 0u32,
+                                imm_u64: 1u64,
+                                ..
+                            };
+                            let refused_return: |call_arguments|::Emitted = |call_arguments|::direct(
+                                @program.types,
+                                @program,
+                                bad_return_inst,
+                                |order|::Numbering { base: 0u64, first: 0u64 },
+                                1u64,
+                                2u64,
+                                |scalar_body|::ScalarValue { id: 0u64, scalar_type: |scalar_body|::unit_result_type() },
+                                2u64,
+                                @values[..],
+                                @carriers[..],
+                                @owned_place[..],
+                                @verdict.moved_into_argument,
+                                @mutable ws.input
+                            );
+                            require_ok(!refused_return.ok);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |publisher|::release_arena(move arena);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+// 2. Callback parameter erasure parity across emit_params / emit_order / bind_parameters
+//    for non-private owners (entry machine) + negative twin on private owner.
+machine test_callback_erasure_parity()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |lowered|::LoweredProgram = move owned_program;
+            init_base_types(@mutable program, 8u64, 24u64);
+            // Type 18: machine() -> unit (callable signature)
+            set_pool_row(@mutable program.types.pool, 17u64, |facts|::TY_KIND_MACHINE, 0u32, 0u32, |facts|::TYPE_UNIT);
+            // Symbol 2: machine (machine_slot = 0). Seed symbol_flags so private_owner checks entry/selected cleanly.
+            |declarations|::set_symbol_flag(@mutable program.types.publication, 1u64, |declarations|::PUB_FLAG_HAS_BODY, true);
+            require_ok(|lowered|::append_local(@mutable program, 3u32, 18u32, true, false) != 0u32);
+            require_ok(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 2u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    return_type: |facts|::TYPE_UNIT,
+                    ..
+                }
+            ) != 0u32);
+
+            match |callbacks|::create(4u64, 4u64) {
+                |callbacks|::BindingsCreateOutcome::Failed -> {
+                    |lowered|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |callbacks|::BindingsCreateOutcome::Ok { bindings as owned_cb } -> {
+                    mutable cb: |callbacks|::Bindings = move owned_cb;
+                    // Mark entry = 1 so machine_slot = 0 is NOT a private_owner even though target[0] != 0.
+                    |callbacks|::reset(@mutable cb, 1u64);
+                    let target_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable cb.target);
+                    require_ok(target_mut.length >= 1u64);
+                    target_mut[0] = 2u32;
+
+                    // Non-private owner (entry machine) MUST NOT erase the callback parameter!
+                    require_ok(!|machines|::erased_callback_parameter(@program.types.publication, @program.types, @program, @cb, 0u64, 0u64, 18u32));
+
+                    // Non-private owner (dynamically selected machine) MUST NOT erase either!
+                    cb.entry = 99u64;
+                    let selected_mut: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable cb.selected);
+                    require_ok(selected_mut.length >= 1u64);
+                    selected_mut[0] = true;
+                    require_ok(!|machines|::erased_callback_parameter(@program.types.publication, @program.types, @program, @cb, 0u64, 0u64, 18u32));
+
+                    // Positive twin: private non-entry, non-selected owner DOES erase.
+                    let selected_clear: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable cb.selected);
+                    require_ok(selected_clear.length >= 1u64);
+                    selected_clear[0] = false;
+                    require_ok(|machines|::erased_callback_parameter(@program.types.publication, @program.types, @program, @cb, 0u64, 0u64, 18u32));
+
+                    // Negative twin: non-callable type (TYPE_U64) NEVER erases even if target[0] != 0.
+                    require_ok(!|machines|::erased_callback_parameter(@program.types.publication, @program.types, @program, @cb, 0u64, 0u64, |facts|::TYPE_U64));
+
+                    |callbacks|::release(move cb);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+// 3. Chained affine structural join transfer reconciliation (Order A, Order B,
+//    3-arm mixed, and fail-closed negative twin for non-reconcilable linear record).
+machine test_chained_structural_join_transfers()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+            // Type 1: discardable affine record; Type 2: non-reconcilable plain linear record.
+            require_ok(ws.input.structural_types.length >= 2u64);
+            ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |stype|::TAG_RECORD_PACKED,
+                multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                descriptor_cleanup: true,
+                no_code_affine_cleanup: true,
+                ..
+            };
+            ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |stype|::TAG_RECORD_PACKED,
+                multiplicity: |declaration|::MULTIPLICITY_LINEAR,
+                owns_linear_claim: true,
+                ..
+            };
+            ws.input.structural_type_count = 2u64;
+
+            // --- Case A: B2 (block 1) transferred P1 as jump arg FIRST -> target (block 3) has inherited = [P1],
+            //     then B_inner (block 2) arrives with pending = [] (P1 already retired) and jumps with P3!
+            match |cleanup|::create(4u64) {
+                |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |cleanup|::ParameterFlowCreateOutcome::Ok { flow as owned_flow } -> {
+                    mutable flow: |cleanup|::ParameterFlow = move owned_flow;
+                    require_ok(|cleanup|::reset(@mutable flow, 4u64, 0u64));
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|cleanup|::PlaceUse>(@mutable flow.places, 4u64));
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 8u64));
+                    require_ok(|dynamic_buffer|::ensure_len_zeroed_in_place::<|cleanup|::IncomingEdge>(@mutable flow.edge_links, 4u64));
+
+                    // Seed places: P1 (affine discardable, id=1), P3 (affine discardable, id=3).
+                    let place_rows: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+                    require_ok(place_rows.length >= 3u64);
+                    place_rows[0] = |cleanup|::PlaceUse { structural_type: 1u64, affine_discardable: true, .. };
+                    place_rows[2] = |cleanup|::PlaceUse { structural_type: 1u64, affine_discardable: true, .. };
+                    ws.input.structural_place_count = 3u64;
+
+                    // Block 0 (B_live, untouched P1 -> jump arg P2) and Block 1 (B2 -> jump arg P1) both arrived at target block 3.
+                    require_ok(ws.input.struct_args.length >= 4u64 && ws.input.block_exts.length >= 4u64);
+                    ws.input.struct_args[0] = |codec|::PublishedStructArg { place_id: 2u64, access: |declaration|::ACCESS_OWNED, .. };
+                    ws.input.struct_args[1] = |codec|::PublishedStructArg { place_id: 1u64, access: |declaration|::ACCESS_OWNED, .. };
+                    ws.input.struct_args[2] = |codec|::PublishedStructArg { place_id: 3u64, access: |declaration|::ACCESS_OWNED, .. };
+                    ws.input.struct_arg_count = 3u64;
+
+                    ws.input.block_exts[0] = |codec|::PublishedBlockExt {
+                        block_slot: 0u32,
+                        first_struct_arg: 0u32,
+                        struct_arg_count: 1u32,
+                        ..
+                    };
+                    ws.input.block_exts[1] = |codec|::PublishedBlockExt {
+                        block_slot: 1u32,
+                        first_struct_arg: 1u32,
+                        struct_arg_count: 1u32,
+                        ..
+                    };
+                    ws.input.block_exts[2] = |codec|::PublishedBlockExt {
+                        block_slot: 2u32,
+                        first_struct_arg: 2u32,
+                        struct_arg_count: 1u32,
+                        ..
+                    };
+                    ws.input.block_ext_count = 3u64;
+
+                    let entry_rows: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
+                    require_ok(entry_rows.length >= 2u64);
+                    entry_rows[0] = 1u32;
+                    entry_rows[1] = 3u32;
+                    flow.entry_used = 2u64;
+
+                    let link_rows: @mutable [|cleanup|::IncomingEdge] = |dynamic_buffer|::as_mut_slice::<|cleanup|::IncomingEdge>(@mutable flow.edge_links);
+                    require_ok(link_rows.length >= 2u64);
+                    link_rows[0] = |cleanup|::IncomingEdge { block_slot: 0u32, is_false: false, previous: 0u32, .. };
+                    link_rows[1] = |cleanup|::IncomingEdge { block_slot: 1u32, is_false: false, previous: 1u32, .. };
+                    flow.edge_link_used = 2u64;
+
+                    let block_rows: @mutable [|cleanup|::BlockState] = |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks);
+                    require_ok(block_rows.length >= 4u64);
+                    block_rows[2].seen = true;
+                    block_rows[2].inherited = |cleanup|::InheritedLocals { start: 0u64, count: 1u64 };
+                    block_rows[2].incoming_edge = 2u32;
+
+                    // Current block 2 (B_inner) has inherited = [P3], received_place = P3, first_arg = 2.
+                    mutable roots_inner: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+                        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 1u64 },
+                        first_arg: 2u64,
+                        structural_jump: true,
+                        received_place: 3u64,
+                        ..
+                    };
+
+                    require_ok(|blocks|::reconcile_structural_join_transfers(@mutable ws.input, @mutable roots_inner, @mutable flow, 2u64, 3u64, true));
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_inner, @mutable flow, 2u64, 3u64));
+                    // Target block 3's inherited must now be empty; block 0 got DiscardRoot(P1); block 1 got ZERO discards!
+                    let blocks_after_a: @[|cleanup|::BlockState] = |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@flow.blocks);
+                    require_ok(blocks_after_a.length >= 3u64);
+                    require_ok(blocks_after_a[2].inherited.count == 0u64);
+                    require_ok(ws.input.block_exts.length >= 4u64);
+                    let ext0_cleanup: u64 = ws.input.block_exts[0].first_cleanup as u64;
+                    require_ok(ws.input.block_exts[0].cleanup_count == 1u32 && ext0_cleanup < ws.input.cleanup_actions.length);
+                    require_ok(ws.input.cleanup_actions[ext0_cleanup].tag == |cleanup|::TAG_CLEANUP_DISCARD_ROOT);
+                    require_ok(ws.input.cleanup_actions[ext0_cleanup].place_id == 1u64);
+                    require_ok(ws.input.block_exts[1].cleanup_count == 0u32);
+
+                    // --- Case B (Order B): B_inner already arrived (block 3 inherited = []), now block 3_alt (block_slot 3)
+                    //     transfers P1 as jump arg with P1 in its roots.inherited!
+                    require_ok(ws.input.struct_args.length >= 4u64 && ws.input.block_exts.length >= 4u64);
+                    ws.input.struct_args[3] = |codec|::PublishedStructArg { place_id: 1u64, access: |declaration|::ACCESS_OWNED, .. };
+                    ws.input.struct_arg_count = 4u64;
+                    ws.input.block_exts[3] = |codec|::PublishedBlockExt {
+                        block_slot: 3u32,
+                        first_struct_arg: 3u32,
+                        struct_arg_count: 1u32,
+                        ..
+                    };
+                    ws.input.block_ext_count = 4u64;
+                    mutable roots_b2: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+                        inherited: |cleanup|::InheritedLocals { start: 0u64, count: 1u64 },
+                        first_arg: 3u64,
+                        structural_jump: true,
+                        received_place: 0u64,
+                        ..
+                    };
+                    require_ok(|blocks|::reconcile_structural_join_transfers(@mutable ws.input, @mutable roots_b2, @mutable flow, 3u64, 3u64, true));
+                    require_ok(roots_b2.inherited.count == 0u64);
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_b2, @mutable flow, 3u64, 3u64));
+                    require_ok(ws.input.block_exts.length >= 4u64);
+                    require_ok(ws.input.block_exts[3].cleanup_count == 0u32);
+
+                    // --- Fail-closed Negative Twin: plain linear record (type 2, !affine_discardable, !linear_retirable)
+                    //     untouched on prior block 0 and transferred on prior block 1 MUST refuse when B_inner omits it!
+                    let neg_places: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+                    require_ok(neg_places.length >= 1u64);
+                    neg_places[0] = |cleanup|::PlaceUse {
+                        structural_type: 2u64,
+                        affine_discardable: false,
+                        linear_retirable: false,
+                        ..
+                    };
+                    let neg_blocks: @mutable [|cleanup|::BlockState] = |dynamic_buffer|::as_mut_slice::<|cleanup|::BlockState>(@mutable flow.blocks);
+                    require_ok(neg_blocks.length >= 4u64);
+                    neg_blocks[3].seen = true;
+                    neg_blocks[3].inherited = |cleanup|::InheritedLocals { start: 0u64, count: 1u64 };
+                    neg_blocks[3].incoming_edge = 2u32;
+                    require_ok(ws.input.block_exts.length >= 1u64);
+                    ws.input.block_exts[0].cleanup_count = 0u32;
+                    mutable roots_neg: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
+                        inherited: |cleanup|::InheritedLocals { start: 1u64, count: 1u64 },
+                        first_arg: 2u64,
+                        structural_jump: true,
+                        received_place: 3u64,
+                        ..
+                    };
+                    require_ok(!|blocks|::reconcile_structural_join_transfers(@mutable ws.input, @mutable roots_neg, @mutable flow, 2u64, 4u64, true));
+
+                    |cleanup|::release(move flow);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 4. Affine sum parameter with complete variant payload move vs untouched arm
+//    (both edge orderings) + fail-closed negative twin on partial 2-field variant move.
+machine test_affine_sum_param_joins()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+            require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+            mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+
+            require_ok(ws.input.structural_types.length >= 2u64 && ws.input.structural_fields.length >= 3u64 && ws.input.structural_cases.length >= 3u64
+                && ws.input.structural_params.length >= 1u64 && ws.input.path_segs.length >= 4u64);
+            // Type 1: PipeWriter (affine discardable record).
+            ws.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+                id: 1u64,
+                shape_tag: |stype|::TAG_RECORD_PACKED,
+                multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                descriptor_cleanup: true,
+                no_code_affine_cleanup: true,
+                ..
+            };
+            // Type 2: StdinState (affine sum: case 1 = Closed(), case 2 = Open(pipe: PipeWriter),
+            // case 3 = Pair(a: PipeWriter, b: PipeWriter)).
+            ws.input.structural_fields[0] = |codec|::PublishedStructuralField {
+                id: 1u64,
+                relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                field_type: |sfield|::FieldType::Structural { type_id: 1u64 },
+                ..
+            };
+            ws.input.structural_fields[1] = |codec|::PublishedStructuralField {
+                id: 2u64,
+                relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                field_type: |sfield|::FieldType::Structural { type_id: 1u64 },
+                ..
+            };
+            ws.input.structural_fields[2] = |codec|::PublishedStructuralField {
+                id: 3u64,
+                relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                field_type: |sfield|::FieldType::Structural { type_id: 1u64 },
+                ..
+            };
+            ws.input.structural_field_count = 3u64;
+            ws.input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, first_field: 0u64, field_count: 0u64, .. };
+            ws.input.structural_cases[1] = |codec|::PublishedStructuralCase { id: 2u64, first_field: 0u64, field_count: 1u64, .. };
+            ws.input.structural_cases[2] = |codec|::PublishedStructuralCase { id: 3u64, first_field: 1u64, field_count: 2u64, .. };
+            ws.input.structural_case_count = 3u64;
+            ws.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+                id: 2u64,
+                shape_tag: |stype|::TAG_SUM,
+                multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                descriptor_cleanup: true,
+                no_code_affine_cleanup: true,
+                first_case: 0u64,
+                case_count: 3u64,
+                ..
+            };
+            ws.input.structural_type_count = 2u64;
+            ws.input.structural_params[0] = |codec|::PublishedStructuralParam {
+                place_id: 1u64,
+                structural_type: 2u64,
+                access: |declaration|::ACCESS_OWNED,
+                multiplicity: |declaration|::MULTIPLICITY_AFFINE,
+                ..
+            };
+            ws.input.structural_param_count = 1u64;
+            ws.input.structural_place_count = 2u64;
+
+            // Path [Case(2), Field(1)] for Open.pipe (segs 0..2), and [Case(3), Field(2)] for partial Pair.a (segs 2..4).
+            ws.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_CASE, u64_a: 2u64, .. };
+            ws.input.path_segs[1] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 1u64, .. };
+            ws.input.path_segs[2] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_CASE, u64_a: 3u64, .. };
+            ws.input.path_segs[3] = |codec|::PublishedPathSeg { tag: |declaration|::SEG_FIELD, u64_a: 2u64, .. };
+            ws.input.path_seg_count = 4u64;
+
+            match |cleanup|::create(6u64) {
+                |cleanup|::ParameterFlowCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |cleanup|::ParameterFlowCreateOutcome::Ok { flow as owned_flow } -> {
+                    mutable flow: |cleanup|::ParameterFlow = move owned_flow;
+                    require_ok(|cleanup|::reset(@mutable flow, 6u64, 0u64));
+
+                    // --- Order 1: B_closed (block 0) arrives first untouched -> B_open (block 1) moves Open.pipe -> join (block 3).
+                    mutable roots_closed: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 0u64, .. };
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_closed, @mutable flow, 0u64, 3u64));
+
+                    require_ok(ws.input.struct_args.length >= 2u64);
+                    ws.input.struct_args[0] = |codec|::PublishedStructArg {
+                        place_id: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        first_seg: 0u32,
+                        seg_count: 2u32
+                    };
+                    ws.input.struct_arg_count = 1u64;
+                    mutable roots_open: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 0u64, .. };
+                    let rec_order1: |blocks|::AffineSumJoinReconcile = |blocks|::reconcile_affine_sum_param_joins(
+                        @mutable ws.input,
+                        @mutable roots_open,
+                        @mutable flow,
+                        1u64,
+                        3u64,
+                        false
+                    );
+                    require_ok(rec_order1.ok && rec_order1.clear_mask == 1u64);
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_open, @mutable flow, 1u64, 3u64));
+                    require_ok(|blocks|::finish_affine_sum_param_joins(@mutable flow, 3u64, 1u64, rec_order1.clear_mask));
+
+                    // Verify block 0 received TAG_CLEANUP_DISCARD_ROOT(1) and block 1 received TAG_CLEANUP_RETIRE_HOME(1).
+                    let ext0: u64 = |blocks|::find_block_ext_slot_for_block(@ws.input, 0u64, 0u64, ws.input.block_ext_count);
+                    let ext1: u64 = |blocks|::find_block_ext_slot_for_block(@ws.input, 0u64, 1u64, ws.input.block_ext_count);
+                    require_ok(ext0 != 0u64 && ext0 <= ws.input.block_exts.length && ext1 != 0u64 && ext1 <= ws.input.block_exts.length);
+                    let cleanup0: u64 = ws.input.block_exts[ext0 - 1u64].first_cleanup as u64;
+                    let cleanup1: u64 = ws.input.block_exts[ext1 - 1u64].first_cleanup as u64;
+                    require_ok(ws.input.block_exts[ext0 - 1u64].cleanup_count == 1u32 && cleanup0 < ws.input.cleanup_actions.length);
+                    require_ok(ws.input.cleanup_actions[cleanup0].tag == |cleanup|::TAG_CLEANUP_DISCARD_ROOT);
+                    require_ok(ws.input.block_exts[ext1 - 1u64].cleanup_count == 1u32 && cleanup1 < ws.input.cleanup_actions.length);
+                    require_ok(ws.input.cleanup_actions[cleanup1].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME);
+                    // Join block 3 now has consumed == 1 and cleared projection slot == 0.
+                    let join_blocks1: @[|cleanup|::BlockState] = |dynamic_buffer|::as_slice::<|cleanup|::BlockState>(@flow.blocks);
+                    require_ok(join_blocks1.length >= 3u64);
+                    let join_state1: |cleanup|::BlockState = join_blocks1[2];
+                    require_ok(join_state1.parameters.consumed == 1u64);
+                    require_ok(|blocks|::read_projection_entry(|dynamic_buffer|::as_slice::<u32>(@flow.entries), join_state1.parameters.projection_start, 0u64) == 0u64);
+
+                    // --- Order 2: B_open2 (block 2) arrives first with Open.pipe move -> B_closed2 (block 3) arrives untouched -> join (block 4).
+                    mutable roots_open2: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 0u64, .. };
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_open2, @mutable flow, 2u64, 4u64));
+                    mutable roots_closed2: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 1u64, .. };
+                    let rec_order2: |blocks|::AffineSumJoinReconcile = |blocks|::reconcile_affine_sum_param_joins(
+                        @mutable ws.input,
+                        @mutable roots_closed2,
+                        @mutable flow,
+                        3u64,
+                        4u64,
+                        false
+                    );
+                    require_ok(rec_order2.ok && rec_order2.clear_mask == 0u64);
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_closed2, @mutable flow, 3u64, 4u64));
+                    let ext2: u64 = |blocks|::find_block_ext_slot_for_block(@ws.input, 0u64, 2u64, ws.input.block_ext_count);
+                    let ext3: u64 = |blocks|::find_block_ext_slot_for_block(@ws.input, 0u64, 3u64, ws.input.block_ext_count);
+                    require_ok(ext2 != 0u64 && ext2 <= ws.input.block_exts.length && ext3 != 0u64 && ext3 <= ws.input.block_exts.length);
+                    let cleanup2: u64 = ws.input.block_exts[ext2 - 1u64].first_cleanup as u64;
+                    let cleanup3: u64 = ws.input.block_exts[ext3 - 1u64].first_cleanup as u64;
+                    require_ok(cleanup2 < ws.input.cleanup_actions.length && cleanup3 < ws.input.cleanup_actions.length);
+                    require_ok(ws.input.cleanup_actions[cleanup2].tag == |cleanup|::TAG_CLEANUP_RETIRE_HOME);
+                    require_ok(ws.input.cleanup_actions[cleanup3].tag == |cleanup|::TAG_CLEANUP_DISCARD_ROOT);
+
+                    // --- Fail-closed Negative Twin: partial move of 2-field Pair(a, b) (only moving Pair.a, leaving Pair.b live)
+                    //     MUST NOT reconcile and MUST fail in cleanup::carry!
+                    mutable roots_closed3: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 1u64, .. };
+                    require_ok(|cleanup|::carry(@mutable ws.input, @roots_closed3, @mutable flow, 4u64, 5u64));
+                    require_ok(ws.input.struct_args.length >= 2u64);
+                    ws.input.struct_args[1] = |codec|::PublishedStructArg {
+                        place_id: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        first_seg: 2u32,
+                        seg_count: 2u32
+                    };
+                    ws.input.struct_arg_count = 2u64;
+                    mutable roots_partial: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, first_arg: 1u64, .. };
+                    let rec_partial: |blocks|::AffineSumJoinReconcile = |blocks|::reconcile_affine_sum_param_joins(
+                        @mutable ws.input,
+                        @mutable roots_partial,
+                        @mutable flow,
+                        5u64,
+                        5u64,
+                        false
+                    );
+                    require_ok(rec_partial.ok && rec_partial.clear_mask == 0u64);
+                    require_ok(!|cleanup|::carry(@mutable ws.input, @roots_partial, @mutable flow, 5u64, 5u64));
+
+                    |cleanup|::release(move flow);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 5. Decomposed owned linear record parameter consumption (workspace_create_s4)
+//    + fail-closed negative twins (double-decompose and missing wire decompose op).
+machine test_decomposed_linear_parameters()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |lowered|::LoweredProgram = move owned_program;
+            init_base_types(@mutable program, 4u64, 20u64);
+            require_ok(|lowered|::append_inst(@mutable program, 1u32, |lowered|::OP_DECOMPOSE, |facts|::TYPE_UNIT, 0u32, 0u32, 0u64) != 0u32);
+
+            match |publisher|::create_arena() {
+                |publisher|::CreateArenaOutcome::Failed -> {
+                    |lowered|::lowered_program_release(move program);
+                    crash Trap;
+                },
+                |publisher|::CreateArenaOutcome::Ok { arena as owned_arena } -> {
+                    mutable arena: |publisher|::CanonicalPublishArena = move owned_arena;
+                    require_ok(|publisher|::ensure_test_arena_capacity(@mutable arena));
+                    mutable ws: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+                    require_ok(ws.input.structural_params.length >= 1u64);
+                    ws.input.structural_params[0] = |codec|::PublishedStructuralParam {
+                        place_id: 1u64,
+                        structural_type: 1u64,
+                        access: |declaration|::ACCESS_OWNED,
+                        multiplicity: |declaration|::MULTIPLICITY_LINEAR,
+                        ..
+                    };
+                    ws.input.structural_param_count = 1u64;
+
+                    match |arenas_mod|::create(2u64, 2u64, 20u64, 2u64, 2u64, 4u64) {
+                        |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
+                            |publisher|::release_arena(move arena);
+                            |lowered|::lowered_program_release(move program);
+                            crash Trap;
+                        },
+                        |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned_arenas } -> {
+                            mutable arenas: |arenas_mod|::Stage07TranslationArenas = move owned_arenas;
+                            |arenas_mod|::set_value_places(
+                                @mutable arenas,
+                                0u64,
+                                |projection|::Place {
+                                    id: 1u64,
+                                    storage: 1u64,
+                                    access: |declaration|::ACCESS_OWNED,
+                                    ..
+                                }
+                            );
+
+                            // Negative twin 1: no emitted OP_DECOMPOSE_STRUCTURAL_VALUE -> consumed stays 0.
+                            mutable roots_no_op: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, .. };
+                            require_ok(|blocks|::mark_decomposed_parameters(@program, 0u64, 0u64, 1u64, 0u64, @ws.input, @arenas, @mutable roots_no_op));
+                            require_ok(roots_no_op.parameters.consumed == 0u64);
+
+                            // Positive: emitted whole OP_DECOMPOSE_STRUCTURAL_VALUE marks param 0 consumed.
+                            require_ok(ws.input.struct_args.length >= 1u64 && ws.input.struct_ops.length >= 1u64);
+                            ws.input.struct_args[0] = |codec|::PublishedStructArg { place_id: 1u64, access: |declaration|::ACCESS_OWNED, .. };
+                            ws.input.struct_arg_count = 1u64;
+                            ws.input.struct_ops[0] = |codec|::PublishedStructOp {
+                                op_tag: |structural|::OP_DECOMPOSE_STRUCTURAL_VALUE,
+                                first_a: 0u32,
+                                count_a: 1u32,
+                                ..
+                            };
+                            ws.input.struct_op_count = 1u64;
+                            mutable roots_ok: |cleanup|::BlockRoots = |cleanup|::BlockRoots { first_param: 0u64, end_param: 1u64, .. };
+                            require_ok(|blocks|::mark_decomposed_parameters(@program, 0u64, 0u64, 1u64, 0u64, @ws.input, @arenas, @mutable roots_ok));
+                            require_ok(roots_ok.parameters.consumed == 1u64);
+
+                            // Negative twin 2: already-consumed parameter fails closed on second decompose.
+                            require_ok(!|blocks|::mark_decomposed_parameters(@program, 0u64, 0u64, 1u64, 0u64, @ws.input, @arenas, @mutable roots_ok));
+
+                            |arenas_mod|::release(move arenas);
+                        }
+                    };
+                    |publisher|::release_arena(move arena);
+                }
+            };
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+public machine test_s07_call_and_constructor_type_matching()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_call_and_constructor_type_matching();
+}
+
+public machine test_s07_callback_erasure_parity()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_callback_erasure_parity();
+}
+
+public machine test_s07_chained_structural_join_transfers()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_chained_structural_join_transfers();
+}
+
+public machine test_s07_affine_sum_param_joins()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_affine_sum_param_joins();
+}
+
+public machine test_s07_decomposed_linear_parameters()
+    satisfies PsiR9S07CallsParamsJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    test_decomposed_linear_parameters();
+}

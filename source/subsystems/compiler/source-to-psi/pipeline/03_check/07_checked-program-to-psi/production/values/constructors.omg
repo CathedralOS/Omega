@@ -4,6 +4,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
+use production/machines/call_arguments.omg;
 use production/selected_layouts.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -140,7 +141,7 @@ machine append_fields(
                     match {
                         key == 0 || argument_id == 0 || argument_id > slot || argument_id > program.insts.length || argument_id > values.length || argument_id > places.length ->
                             false,
-                        !|storage|::matches_field_value(typed, effective_ty, |lowered_program|::fields_at(program, source).symbol, |lowered_program|::insts_at(program, argument_id - 1).type_id as u32) ->
+                        !matches_constructor_field(typed, effective_ty, |lowered_program|::fields_at(program, source).symbol, |lowered_program|::insts_at(program, argument_id - 1).type_id as u32) ->
                             false,
                         !matches_domain(typed, symbol, |lowered_program|::insts_at(program, argument_id - 1)) -> false,
                         !append_value(input, key, values[argument_id - 1], |projection|::whole(places[argument_id - 1]), target) -> false,
@@ -148,6 +149,22 @@ machine append_fields(
                     }
                 }
             }
+        }
+    };
+    outcome
+}
+
+machine matches_constructor_field(
+    typed: @|types|::LoweredTypes,
+    receiver: u32,
+    field_symbol: u32,
+    actual_type: u32
+) -> bool8 {
+    let outcome: bool8 = match |storage|::matches_field_value(typed, receiver, field_symbol, actual_type) {
+        true -> true,
+        false -> {
+            let declared_type: u32 = |types|::applied_field_type(typed, receiver, field_symbol);
+            declared_type != |types|::TYPE_NONE && |call_arguments|::accepts_covariant_type(typed, declared_type, actual_type, false)
         }
     };
     outcome

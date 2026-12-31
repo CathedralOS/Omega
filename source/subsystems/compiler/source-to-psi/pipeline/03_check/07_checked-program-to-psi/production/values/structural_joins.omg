@@ -9,6 +9,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/storage_types.omg as storage;
+use production/machines/call_arguments.omg;
 use production/stored_views.omg as views;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -257,7 +258,7 @@ machine arrivals(
                     row.inst_count == 0 || instruction_start_index >= program.insts.length || instruction_start_index >= places.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM || places[instruction_start_index].id == 0 ->
                         true,
                     source == 0 || source > program.insts.length || source > program.inst_count as u64 -> false,
-                    !|views|::same_reference_view(@typed.pool, |lowered_program|::insts_at(program, source - 1).type_id as u32, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32) ->
+                    !|call_arguments|::same_erased_lifetime_type(typed, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32, |lowered_program|::insts_at(program, source - 1).type_id as u32) ->
                         false,
                     _ -> {
                         blocks[offset].arrival = true;
@@ -323,7 +324,7 @@ public machine argument(
             match {
                 destination.inst_count == 0 || instruction_start_index >= program.insts.length || |lowered_program|::insts_at(program, instruction_start_index).op != |lowered_program|::OP_BLOCK_PARAM ->
                     false,
-                !|views|::same_reference_view(@typed.pool, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32, |lowered_program|::insts_at(program, source - 1).type_id as u32) ->
+                !|call_arguments|::same_erased_lifetime_type(typed, |lowered_program|::insts_at(program, instruction_start_index).type_id as u32, |lowered_program|::insts_at(program, source - 1).type_id as u32) ->
                     false,
                 value.id == 0 || value.storage == 0 -> false,
                 scalar_reference && (!valid_scalar_ref_producer || value.access != expected_reference_access) -> false,

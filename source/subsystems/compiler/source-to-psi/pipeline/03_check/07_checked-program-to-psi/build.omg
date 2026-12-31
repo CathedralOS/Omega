@@ -10,6 +10,7 @@ use wc_s07_float_and_guards_test.omg as wc_s07_tests;
 use wc_xtask_spawn_and_unsafe_test.omg as wc_xtask_unsafe_tests;
 use s07_u128_i128_ops_test.omg as s07_u128_tests;
 use collection_views_access_test.omg as collection_views_tests;
+use psi_r9_s07_calls_params_joins_test.omg as psi_r9_s07_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -50,4 +51,5 @@ machine build(
     _ = builder.tests.group::<|wc_xtask_unsafe_tests|::WcXtaskSpawnAndUnsafeTests::run>();
     _ = builder.tests.group::<|s07_u128_tests|::S07U128I128OpsTests::run>();
     _ = builder.tests.group::<|collection_views_tests|::CollectionViewsAccessTests::run>();
+    _ = builder.tests.group::<|psi_r9_s07_tests|::PsiR9S07CallsParamsJoinsTests::run>();
 }
