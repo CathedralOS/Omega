@@ -11,6 +11,7 @@ use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use joins.omg as sj;
 
@@ -95,6 +96,26 @@ public machine test_joins_residual_project_recurrence_and_fit_twins()
             // `fit_inferred_predicate` with tight budget=1 drops the disjunction and keeps `p_common`!
             let fitted: u32 = |sj|::fit_inferred_predicate(@mutable arena, joined, 1u32);
             require_ok(fitted == p_common);
+            // Positive + fail-closed negative twins for `trim_disjunction_to_budget`:
+            // `(p_arm_a && heavy_disj) || (p_arm_b && p_foreign)` has 5 atoms, exceeding
+            // `atom_budget = 2`; trimming MUST drop the heaviest conjuncts per arm while
+            // keeping both arms non-empty -> `(p_arm_a || p_arm_b)` (NOT `Truth`!),
+            // while `atom_budget = 1` cannot fit a 2-arm disjunction and drops it cleanly.
+            let heavy_arr: [u32; 2] = [p_common, p_foreign];
+            let trim_disj_heavy: u32 = |sj|::join_intern_disjunction(@mutable arena, @heavy_arr[..]);
+            let trim_arm1_arr: [u32; 2] = [p_arm_a, trim_disj_heavy];
+            let trim_arm2_arr: [u32; 2] = [p_arm_b, trim_disj_heavy];
+            let trim_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, @trim_arm1_arr[..]);
+            let trim_arm2: u32 = |sj|::join_intern_conjunction(@mutable arena, @trim_arm2_arr[..]);
+            let trim_both_arr: [u32; 2] = [trim_arm1, trim_arm2];
+            let trim_oversized: u32 = |sj|::join_intern_disjunction(@mutable arena, @trim_both_arr[..]);
+            let trimmed_ok: u32 = |sj|::fit_inferred_predicate(@mutable arena, trim_oversized, 2u32);
+            let expected_ab_arr: [u32; 2] = [p_arm_a, p_arm_b];
+            let expected_ab: u32 = |sj|::join_intern_disjunction(@mutable arena, @expected_ab_arr[..]);
+            require_ok(trimmed_ok == expected_ab);
+            let trimmed_too_tight: u32 = |sj|::fit_inferred_predicate(@mutable arena, trim_oversized, 1u32);
+            let truth_trim: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+            require_ok(trimmed_too_tight == truth_trim);
             // Positive/negative twin for large-record join frames (>64 atoms): `DEFAULT_INFERRED_ATOM_BUDGET`
             // (4096, matching Rust `PredicateBudget::NODE_LIMIT`) retains a 70-atom conjunction + disjunction,
             // whereas a 64-atom budget trims the disjunction.
@@ -643,6 +664,668 @@ public machine test_joins_unary_math_negated_guards_disj_and_block_param_twins()
                 }
             };
 
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive and fail-closed negative twins for nested-match join inference order:
+// when an outer join block (`block 3`) is enrolled before an inner join block
+// (`block 6`), `join_plan_order_blocks_by_rpo` reorders `plan.blocks` by `rpo_pos`
+// so `block 6` is inferred first (`phi_inner == 1 || phi_inner == 2`) and
+// `block 3` inherits the flattened disjunction (`phi_outer == 0 || phi_outer == 1 || phi_outer == 2`)
+// instead of collapsing to `PROP_NODE_TRUTH`.
+public machine test_nested_join_inference_orders_blocks_by_rpo_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let scalar_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let c0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 0u64, false);
+            let c1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 1u64, false);
+            let c2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 2u64, false);
+            let t_v0: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, scalar_ty);
+            let t_v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, scalar_ty);
+            let t_v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, scalar_ty);
+            let t_inner: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, scalar_ty);
+            let t_outer: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 30u32, scalar_ty);
+
+            let p_v0_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v0, c0);
+            let p_v1_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v1, c1);
+            let p_v2_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v2, c2);
+            let p_outer_le2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_outer, c2);
+            let p_outer_le1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_outer, c1);
+            let truth_id: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+
+            // CFG (6 blocks, 0-based slots 0..5):
+            //   slot 0 (blk 1, entry, RPO 0) -> slot 1 (blk 2, RPO 1), slot 3 (blk 4, RPO 2), slot 4 (blk 5, RPO 3)
+            //   slot 3 (blk 4, v1==1) + slot 4 (blk 5, v2==2) -> slot 5 (blk 6, inner join, RPO 4)
+            //   slot 1 (blk 2, v0==0) + slot 5 (blk 6, inner join) -> slot 2 (blk 3, outer join, RPO 5)
+            // Notice `outer` has smaller block_id (3) than `inner` (6), mirroring nested `match` block allocation!
+            let idom: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+            let rpo_pos: [u64; 6] = [0u64, 1u64, 5u64, 2u64, 3u64, 4u64];
+
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as idx_init } -> {
+                    mutable dom_index: |sj|::DominanceRowIndex = move idx_init;
+                    require_ok(|sj|::dominance_row_index_init(@mutable dom_index, 6u64));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 1u64, p_v0_0));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 3u64, p_v1_1));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 4u64, p_v2_2));
+
+                    let allowed_outer: [u32; 1] = [30u32];
+                    let allowed_inner: [u32; 1] = [20u32];
+                    let subst_b2_to_b3: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 30u32, actual_term_id: t_v0 }];
+                    let subst_b6_to_b3: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 30u32, actual_term_id: t_inner }];
+                    let subst_b4_to_b6: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_v1 }];
+                    let subst_b5_to_b6: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_v2 }];
+
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            // Deliberately add outer block 3 BEFORE inner block 6 (obligation order).
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 3u32, false, |sa|::SYMBOLIC_NONE, @allowed_outer[..]));
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 6u32, false, |sa|::SYMBOLIC_NONE, @allowed_inner[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 1u32, 2u32, 3u32, 1u32, @subst_b2_to_b3[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 2u32, 6u32, 3u32, 2u32, @subst_b6_to_b3[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 3u32, 4u32, 6u32, 3u32, @subst_b4_to_b6[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 4u32, 5u32, 6u32, 4u32, @subst_b5_to_b6[..]));
+
+                            // Order blocks by RPO so inner block 6 (RPO 4) precedes outer block 3 (RPO 5).
+                            |sj|::join_plan_order_blocks_by_rpo(@mutable plan, @rpo_pos[..]);
+                            let blk_rows: @[|sj|::JoinBlockSpecRow] = |dynamic_buffer|::as_slice::<|sj|::JoinBlockSpecRow>(@plan.blocks);
+                            require_ok(blk_rows.length == 2u64 && blk_rows[0u64].block_id == 6u32 && blk_rows[1u64].block_id == 3u32);
+
+                            require_ok(|sj|::join_plan_prepare_and_infer(
+                                @mutable arena,
+                                @mutable plan,
+                                @dom_index,
+                                @idom[..],
+                                |sj|::DEFAULT_INFERRED_ATOM_BUDGET
+                            ) == |sj|::JOIN_OK);
+                            let outer_lk: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 3u32);
+                            require_ok(outer_lk.found && outer_lk.row.predicate_prop_id != truth_id);
+                            let outer_node: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, outer_lk.row.predicate_prop_id);
+                            require_ok(outer_node.found && outer_node.node.kind == |sa|::PROP_NODE_DISJUNCTION && outer_node.node.b == 3u32);
+
+                            // Fixed-point check passes cleanly.
+                            let fp_ok: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(fp_ok.ok && fp_ok.status == |sj|::JOIN_OK);
+
+                            // Positive twin: authored `phi_outer <= 2` is proved on both incoming edges (0 and {1, 2}).
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, p_outer_le2, 0u32));
+                            let fp_le2: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(fp_le2.ok && fp_le2.status == |sj|::JOIN_OK);
+
+                            // Fail-closed negative twin: authored `phi_outer <= 1` MUST be refused on edge 2 (`phi_inner == 2`).
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, p_outer_le1, 0u32));
+                            let fp_le1: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(!fp_le1.ok && fp_le1.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_le1.failed_edge_id == 2u32);
+
+                            |sj|::join_plan_release(move plan);
+                        }
+                    };
+
+                    // Positive twin (3-level nested `DISJ -> CONJ -> DISJ` renaming in `arrival_goal`):
+                    // `(t_v0 == 0) || ((t_v0 == 1) && ((t_inner == 1) || (t_inner == 2)))` renamed with `t_inner -> t_outer`
+                    // MUST rewrite `t_inner` at depth 3 so `join_prop_values_in_scope(..., [10, 30])` holds!
+                    let p_in_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_inner, c1);
+                    let p_in_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_inner, c2);
+                    let p_v0_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v0, c1);
+                    let d_inner_pair: [u32; 2] = [p_in_1, p_in_2];
+                    let d_inner: u32 = |sj|::join_intern_disjunction(@mutable arena, @d_inner_pair[..]);
+                    let c_mid_pair: [u32; 2] = [p_v0_1, d_inner];
+                    let c_mid: u32 = |sj|::join_intern_conjunction(@mutable arena, @c_mid_pair[..]);
+                    let d_outer_pair: [u32; 2] = [p_v0_0, c_mid];
+                    let d_outer: u32 = |sj|::join_intern_disjunction(@mutable arena, @d_outer_pair[..]);
+                    let subst_deep: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_outer }];
+                    let d_renamed: u32 = |sj|::arrival_goal(@mutable arena, d_outer, @subst_deep[..]);
+                    let allowed_deep: [u32; 2] = [10u32, 30u32];
+                    require_ok(d_renamed != |sa|::SYMBOLIC_NONE && d_renamed != d_outer);
+                    require_ok(!|sj|::join_prop_values_in_scope(@arena, d_outer, @allowed_deep[..]));
+                    require_ok(|sj|::join_prop_values_in_scope(@arena, d_renamed, @allowed_deep[..]));
+
+                    // Positive + fail-closed negative twins for disjunctive `join_project` (1:1 Rust `joins/scope.rs::project`):
+                    // `((t_v0 == 0 && t_outer == 1) || (t_v0 == 1 && t_outer == 2))` projected onto `[t_outer]` (dropping out-of-scope `t_v0`)
+                    // MUST yield `(t_outer == 1) || (t_outer == 2)` (NOT `Truth`), while `((t_v0 == 0) || (t_outer == 2))`
+                    // MUST weaken fail-closed to `Truth` because the first arm has no in-scope facts!
+                    let p_out_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c1);
+                    let p_out_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_outer, c2);
+                    let arm1_pair: [u32; 2] = [p_v0_0, p_out_1];
+                    let arm2_pair: [u32; 2] = [p_v0_1, p_out_2];
+                    let c_arm1: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm1_pair[..]);
+                    let c_arm2: u32 = |sj|::join_intern_conjunction(@mutable arena, @arm2_pair[..]);
+                    let disj_arms: [u32; 2] = [c_arm1, c_arm2];
+                    let disj_with_oos: u32 = |sj|::join_intern_disjunction(@mutable arena, @disj_arms[..]);
+                    let proj_ok: u32 = |sj|::join_project(@mutable arena, disj_with_oos, @allowed_outer[..]);
+                    let proj_lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@arena, proj_ok);
+                    require_ok(proj_ok != |sa|::SYMBOLIC_NONE && proj_ok != truth_id && proj_lk.found && proj_lk.node.kind == |sa|::PROP_NODE_DISJUNCTION
+                        && proj_lk.node.b == 2u32);
+                    require_ok(|sj|::join_prop_values_in_scope(@arena, proj_ok, @allowed_outer[..]));
+
+                    let weak_arms: [u32; 2] = [p_v0_0, p_out_2];
+                    let disj_weak: u32 = |sj|::join_intern_disjunction(@mutable arena, @weak_arms[..]);
+                    let proj_weak: u32 = |sj|::join_project(@mutable arena, disj_weak, @allowed_outer[..]);
+                    require_ok(proj_weak == truth_id);
+
+                    |sj|::dominance_row_index_release(move dom_index);
+                }
+            };
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive and fail-closed negative twins for:
+// - Arbitrary-depth goal evaluation in `join_state_proves_goal` (projected
+//   nested disjunction `DISJ -> CONJ -> DISJ -> CONJ` surviving fixed-point check
+//   without weakening to `Truth`),
+// - Multi-level disjunction-premise case splitting with non-trichotomy priority,
+// - Integer trichotomy `(a < b) || (b < a)` <-> `JOIN_REL_NE(a, b)` in O(1),
+//   preserving original identity in `join_project` and failing closed when only
+//   `a <= b` (not `a != b`) holds.
+public machine test_projected_nested_disj_and_trichotomy_fixed_point_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let scalar_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: 0u8,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let bool_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 8u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            let t_cond: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, bool_ty);
+            let t_x: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, scalar_ty);
+            let t_z: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, scalar_ty);
+            let t_cmp: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, bool_ty);
+            let t_v0: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, scalar_ty);
+            let t_v1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 15u32, scalar_ty);
+            let t_v2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 16u32, scalar_ty);
+            let t_inner: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 20u32, scalar_ty);
+            let t_outer: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 30u32, scalar_ty);
+            let c_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+            let c_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+            let c0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 0u64, false);
+            let c1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 1u64, false);
+            let c2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 2u64, false);
+            let c32: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 32u64, false);
+            let t_x_eq_32: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_x, c32, u64_ty);
+
+            let truth_id: u32 = |sa|::symbolic_arena_intern_truth(@mutable arena);
+            let p_cond_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_cond, c_false);
+            let p_cond_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_cond, c_true);
+            let p_cmp_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_cmp, t_x_eq_32);
+            let p_cmp_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_cmp, c_true);
+            let p_cmp_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_cmp, c_false);
+            let p_z_lt_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_z, c0);
+            let p_0_lt_z: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, c0, t_z);
+            let z_tri_raw_arr: [u32; 2] = [p_z_lt_0, p_0_lt_z];
+            let p_z_tri: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @z_tri_raw_arr[..]);
+            let p_x_lt_32: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, t_x, c32);
+            let p_32_lt_x: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, c32, t_x);
+            let x_tri_raw_arr: [u32; 2] = [p_x_lt_32, p_32_lt_x];
+            let p_x_tri: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @x_tri_raw_arr[..]);
+            let x_tri_rev_arr: [u32; 2] = [p_32_lt_x, p_x_lt_32];
+            let p_x_tri_rev: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @x_tri_rev_arr[..]);
+            let p_x_le_32: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_x, c32);
+
+            // `join_project` preserves original trichotomy prop ID when all members stay in scope.
+            let allowed_x: [u32; 1] = [11u32];
+            require_ok(|sj|::join_project(@mutable arena, p_x_tri, @allowed_x[..]) == p_x_tri);
+
+            let p_v0_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v0, c0);
+            let p_v1_1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v1, c1);
+            let p_v2_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_v2, c2);
+            let p_outer_le2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_outer, c2);
+            let p_outer_le1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_outer, c1);
+
+            // CFG (6 blocks, 1-based):
+            // 1: entry -> 2 (cond == false: v0=0 -> 3), 6 (cond == true: cmp = (x == 32), z != 0)
+            // 6 -> 4 (cmp == true: v1=1 -> 5), 6 -> 7 (cmp == false & x != 32: v2=2 -> 5)
+            // 5 (inner join, param 20, allowed=[10,11,12,13,20]) -> 3 (outer join, param 30, allowed=[10,11,12,30] -- drops cmp 13!)
+            let idom: [u32; 7] = [0u32, 0u32, 0u32, 5u32, 5u32, 0u32, 5u32];
+            let rpo_pos: [u64; 7] = [0u64, 1u64, 6u64, 3u64, 5u64, 2u64, 4u64];
+
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as idx_init } -> {
+                    mutable dom_index: |sj|::DominanceRowIndex = move idx_init;
+                    require_ok(|sj|::dominance_row_index_init(@mutable dom_index, 7u64));
+                    // Seed 7 unrelated dominating disjunctions on entry slot 0 so value-overlap
+                    // selection MUST jump straight to the relevant inner join disjunction
+                    // rather than exhausting split depth on unrelated predecessors.
+                    let t_u1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 41u32, bool_ty);
+                    let t_u2: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 42u32, bool_ty);
+                    let t_u3: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 43u32, bool_ty);
+                    let t_u4: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 44u32, bool_ty);
+                    let t_u5: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 45u32, bool_ty);
+                    let t_u6: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 46u32, bool_ty);
+                    let t_u7: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 47u32, bool_ty);
+                    let pu1_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u1, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u1, c_false)
+                    ];
+                    let pu2_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u2, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u2, c_false)
+                    ];
+                    let pu3_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u3, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u3, c_false)
+                    ];
+                    let pu4_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u4, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u4, c_false)
+                    ];
+                    let pu5_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u5, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u5, c_false)
+                    ];
+                    let pu6_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u6, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u6, c_false)
+                    ];
+                    let pu7_arr: [u32; 2] = [
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u7, c_true),
+                        |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_u7, c_false)
+                    ];
+                    let p_unrel_disj_1: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu1_arr[..]);
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 0u64, p_unrel_disj_1));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu2_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu3_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu4_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu5_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu6_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(
+                        @mutable dom_index,
+                        0u64,
+                        |sa|::symbolic_arena_intern_disjunction(@mutable arena, @pu7_arr[..])
+                    ));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 1u64, p_cond_f));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 1u64, p_v0_0));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 5u64, p_cond_t));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 5u64, p_z_tri));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 5u64, p_cmp_def));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 3u64, p_cmp_t));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 3u64, p_v1_1));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 6u64, p_cmp_f));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 6u64, p_x_tri));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 6u64, p_v2_2));
+
+                    let allowed_inner: [u32; 5] = [10u32, 11u32, 12u32, 13u32, 20u32];
+                    let allowed_outer: [u32; 4] = [10u32, 11u32, 12u32, 30u32];
+                    let subst_b2_b3: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 30u32, actual_term_id: t_v0 }];
+                    let subst_b5_b3: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 30u32, actual_term_id: t_inner }];
+                    let subst_b4_b5: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_v1 }];
+                    let subst_b7_b5: [|sj|::ParamSubstitutionRow; 1] = [|sj|::ParamSubstitutionRow { formal_value_id: 20u32, actual_term_id: t_v2 }];
+
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 3u32, false, |sa|::SYMBOLIC_NONE, @allowed_outer[..]));
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 5u32, false, |sa|::SYMBOLIC_NONE, @allowed_inner[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 1u32, 2u32, 3u32, 1u32, @subst_b2_b3[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 2u32, 5u32, 3u32, 2u32, @subst_b5_b3[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 3u32, 4u32, 5u32, 3u32, @subst_b4_b5[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 4u32, 7u32, 5u32, 4u32, @subst_b7_b5[..]));
+                            |sj|::join_plan_order_blocks_by_rpo(@mutable plan, @rpo_pos[..]);
+
+                            require_ok(|sj|::join_plan_prepare_and_infer(
+                                @mutable arena,
+                                @mutable plan,
+                                @dom_index,
+                                @idom[..],
+                                |sj|::DEFAULT_INFERRED_ATOM_BUDGET
+                            ) == |sj|::JOIN_OK);
+
+                            // Fixed-point check MUST preserve outer block 3's projected nested disjunction
+                            // with ZERO weakening (previously weakened to `Truth` because `join_state_proves_goal`
+                            // stopped at depth 2 and `p_z_tri` starved case-split depth!).
+                            let fp_ok: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(fp_ok.ok && fp_ok.status == |sj|::JOIN_OK && fp_ok.weakened_steps == 0u32);
+                            let outer_lk: |sj|::BlockPredicateLookup = |sj|::block_predicates_get(@plan.predicates, 3u32);
+                            require_ok(outer_lk.found && outer_lk.row.predicate_prop_id != truth_id);
+
+                            // Positive twin: authored `phi_outer <= 2` is proved across all 3 arms.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, p_outer_le2, 0u32));
+                            let fp_le2: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(fp_le2.ok && fp_le2.status == |sj|::JOIN_OK);
+
+                            // Fail-closed negative twin: authored `phi_outer <= 1` MUST be refused on edge 2.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 3u32, p_outer_le1, 0u32));
+                            let fp_le1: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom_index, @idom[..]);
+                            require_ok(!fp_le1.ok && fp_le1.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && fp_le1.failed_edge_id == 2u32);
+
+                            |sj|::join_plan_release(move plan);
+                        }
+                    };
+
+                    // Trichotomy positive + fail-closed negative twins on a single-arrival authored block:
+                    // `p_x_tri` (`x < 32 || 32 < x`) proves reversed `p_x_tri_rev` (`32 < x || x < 32`),
+                    // while `x <= 32` MUST NOT prove `p_x_tri_rev` (since `x == 32` is allowed!).
+                    match |sj|::dominance_row_index_create() {
+                        |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom_index);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::DominanceRowIndexCreateOutcome::Ok { index as t_idx_init } -> {
+                            mutable t_dom: |sj|::DominanceRowIndex = move t_idx_init;
+                            require_ok(|sj|::dominance_row_index_init(@mutable t_dom, 4u64));
+                            // Slot 0 (block 1) is entry; slot 1 (block 2) has `x < 32 || 32 < x`; slot 2 (block 3) has only `x <= 32`.
+                            require_ok(|sj|::dominance_row_index_push_block_fact(@mutable t_dom, 1u64, p_x_tri));
+                            require_ok(|sj|::dominance_row_index_push_block_fact(@mutable t_dom, 2u64, p_x_le_32));
+                            let t_idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+                            let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+                            match |sj|::join_plan_create() {
+                                |sj|::JoinPlanCreateOutcome::Failed -> {
+                                    |sj|::dominance_row_index_release(move t_dom);
+                                    |sj|::dominance_row_index_release(move dom_index);
+                                    |sa|::symbolic_arena_release(move arena);
+                                    crash Trap;
+                                },
+                                |sj|::JoinPlanCreateOutcome::Ok { plan as t_plan_init } -> {
+                                    mutable t_plan: |sj|::JoinPlan = move t_plan_init;
+                                    require_ok(|sj|::join_plan_add_block(@mutable t_plan, 4u32, true, p_x_tri_rev, @allowed_x[..]));
+                                    require_ok(|sj|::join_plan_add_arrival(@mutable t_plan, 10u32, 2u32, 4u32, 10u32, @empty_substs[..]));
+                                    require_ok(|sj|::join_plan_prepare_and_infer(
+                                        @mutable arena,
+                                        @mutable t_plan,
+                                        @t_dom,
+                                        @t_idom[..],
+                                        |sj|::DEFAULT_INFERRED_ATOM_BUDGET
+                                    ) == |sj|::JOIN_OK);
+                                    let tri_pos: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable t_plan, @t_dom, @t_idom[..]);
+                                    require_ok(tri_pos.ok && tri_pos.status == |sj|::JOIN_OK);
+
+                                    // Add arrival from block 3 (only `x <= 32`) -> MUST refuse fail-closed!
+                                    require_ok(|sj|::join_plan_add_arrival(@mutable t_plan, 11u32, 3u32, 4u32, 11u32, @empty_substs[..]));
+                                    let tri_neg: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable t_plan, @t_dom, @t_idom[..]);
+                                    require_ok(!tri_neg.ok && tri_neg.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && tri_neg.failed_edge_id == 11u32);
+                                    |sj|::join_plan_release(move t_plan);
+                                }
+                            };
+                            |sj|::dominance_row_index_release(move t_dom);
+                        }
+                    };
+
+                    |sj|::dominance_row_index_release(move dom_index);
+                }
+            };
+
+            |sa|::symbolic_arena_release(move arena);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for iterative structural disjunction
+// subsumption and multi-level scalar congruence (`join_prop_subsumes` +
+// `run_join_state_congruent_worklist`):
+// 1. Positive: a nested conjunction/disjunction premise over `(a, b)` plus
+//    top-level equalities `a == a_alias`, `b == b_alias` proves a projected
+//    nested disjunction referencing multi-level compound terms
+//    `BooleanNot(IntegerEqual(a_alias, b_alias))` and `IntegerEqual(a_alias, 32)`
+//    in 1 pass with zero weakening and zero case-split blowup.
+// 2. Fail-closed negative twin A: mutating one arm of the goal disjunction to an
+//    unproved equality MUST be refused (`JOIN_ERR_UNPROVED_AUTHORED`).
+// 3. Fail-closed negative twin B: removing the congruence equality `a == a_alias`
+//    MUST refuse (`JOIN_ERR_UNPROVED_AUTHORED`) — never equating distinct terms.
+public machine test_structural_disj_subsumption_and_multi_level_congruence_twins()
+    satisfies SymbolicJoinsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_init;
+            let int_u64: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable arena,
+                |sa|::IntTypeRow {
+                    carrier: |lp_val|::INT_CARRIER_FIXED,
+                    sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    bits: 64u16
+                }
+            );
+            let scalar_u64: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                    int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                    float_format: |lp_val|::IEEE_FMT_NONE,
+                    int_bits: 64u16,
+                    callable_contract_id: 0u64
+                }
+            );
+
+            // Values: a=10, a_alias=11, b=12, b_alias=13, c=14, res=16.
+            let t_a: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 10u32, scalar_u64);
+            let t_a_alias: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 11u32, scalar_u64);
+            let t_b: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 12u32, scalar_u64);
+            let t_b_alias: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 13u32, scalar_u64);
+            let t_c: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 14u32, scalar_u64);
+            let t_res: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 16u32, scalar_u64);
+            let t_0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 0u64, false);
+            let t_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 1u64, false);
+            let t_2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 2u64, false);
+            let t_32: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 32u64, false);
+            let t_99: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, int_u64, 99u64, false);
+            let t_true: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, true);
+            let t_false: u32 = |sa|::symbolic_arena_intern_scalar_bool(@mutable arena, false);
+
+            // Multi-level compound scalar terms: `!(a == b)` vs `!(b_alias == a_alias)` (depth 2 + commutative!).
+            let cmp_ab: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_a, t_b, int_u64);
+            let cmp_ba_alias: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_b_alias, t_a_alias, int_u64);
+            let not_ab: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_NOT, cmp_ab, 0u32, 0u32);
+            let not_ba_alias: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_BOOLEAN_NOT, cmp_ba_alias, 0u32, 0u32);
+            let cmp_a32: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_a, t_32, int_u64);
+            let cmp_a32_alias: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EQUAL, t_a_alias, t_32, int_u64);
+
+            // Top-level congruence equalities.
+            let eq_a: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_a, t_a_alias);
+            let eq_b: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_b, t_b_alias);
+
+            // Premise nested disjunction:
+            //   Arm 0: `c == 0 && !(a == b) == false && (res == 0 || res == 1)`
+            //   Arm 1: `c == 1 && res <= 2 && !(a == b) == true && ((a == 32) == true && c == 1 || (a == 32) == false && c == 1)`
+            let p_c0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_c, t_0);
+            let p_c1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_c, t_1);
+            let p_not_ab_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, not_ab, t_false);
+            let p_not_ab_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, not_ab, t_true);
+            let p_not_ba_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, not_ba_alias, t_false);
+            let p_not_ba_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, not_ba_alias, t_true);
+            let p_r0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_res, t_0);
+            let p_r1: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_res, t_1);
+            let p_r99: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_res, t_99);
+            let p_r_le2: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_res, t_2);
+            let p_a32_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, cmp_a32, t_true);
+            let p_a32_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, cmp_a32, t_false);
+            let p_a32a_t: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, cmp_a32_alias, t_true);
+            let p_a32a_f: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, cmp_a32_alias, t_false);
+
+            let r01_parts: [u32; 2] = [p_r0, p_r1];
+            let p_r01: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @r01_parts[..]);
+            let r099_parts: [u32; 2] = [p_r0, p_r99];
+            let p_r099: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @r099_parts[..]);
+
+            let sub_p0_parts: [u32; 2] = [p_a32_t, p_c1];
+            let sub_p0: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @sub_p0_parts[..]);
+            let sub_p1_parts: [u32; 2] = [p_a32_f, p_c1];
+            let sub_p1: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @sub_p1_parts[..]);
+            let sub_prem_parts: [u32; 2] = [sub_p0, sub_p1];
+            let sub_prem: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @sub_prem_parts[..]);
+
+            let sub_goal_parts: [u32; 2] = [p_a32a_t, p_a32a_f];
+            let sub_goal: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @sub_goal_parts[..]);
+
+            let prem_arm0_parts: [u32; 3] = [p_c0, p_not_ab_f, p_r01];
+            let prem_arm0: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @prem_arm0_parts[..]);
+            let prem_arm1_parts: [u32; 4] = [p_c1, p_r_le2, p_not_ab_t, sub_prem];
+            let prem_arm1: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @prem_arm1_parts[..]);
+            let prem_arms: [u32; 2] = [prem_arm0, prem_arm1];
+            let prem_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @prem_arms[..]);
+
+            // Projected goal disjunction (drops `c`, substitutes `a -> a_alias`, `b -> b_alias`).
+            let goal_arm0_parts: [u32; 2] = [p_not_ba_f, p_r01];
+            let goal_arm0: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @goal_arm0_parts[..]);
+            let goal_arm1_parts: [u32; 3] = [p_r_le2, p_not_ba_t, sub_goal];
+            let goal_arm1: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @goal_arm1_parts[..]);
+            let goal_pos_arms: [u32; 2] = [goal_arm0, goal_arm1];
+            let goal_pos: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @goal_pos_arms[..]);
+
+            // Negative twin A: replace `res == 1` with unproved `res == 99` in arm 0.
+            let goal_bad_arm0_parts: [u32; 2] = [p_not_ba_f, p_r099];
+            let goal_bad_arm0: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @goal_bad_arm0_parts[..]);
+            let goal_bad_arms: [u32; 2] = [goal_bad_arm0, goal_arm1];
+            let goal_bad: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @goal_bad_arms[..]);
+
+            match |sj|::dominance_row_index_create() {
+                |sj|::DominanceRowIndexCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |sj|::DominanceRowIndexCreateOutcome::Ok { index as dom_init } -> {
+                    mutable dom: |sj|::DominanceRowIndex = move dom_init;
+                    require_ok(|sj|::dominance_row_index_init(@mutable dom, 4u64));
+                    // Slot 1 (block 2): has congruence equalities `a == a_alias`, `b == b_alias` + `prem_disj`.
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, eq_a));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, eq_b));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 1u64, prem_disj));
+                    // Slot 2 (block 3): missing `a == a_alias` -> MUST NOT prove `goal_pos`!
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, eq_b));
+                    require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom, 2u64, prem_disj));
+
+                    let idom: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+                    let allowed: [u32; 4] = [11u32, 13u32, 16u32, 10u32];
+                    let empty_substs: [|sj|::ParamSubstitutionRow; 0] = [];
+
+                    match |sj|::join_plan_create() {
+                        |sj|::JoinPlanCreateOutcome::Failed -> {
+                            |sj|::dominance_row_index_release(move dom);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |sj|::JoinPlanCreateOutcome::Ok { plan as plan_init } -> {
+                            mutable plan: |sj|::JoinPlan = move plan_init;
+                            require_ok(|sj|::join_plan_add_block(@mutable plan, 4u32, true, goal_pos, @allowed[..]));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 1u32, 2u32, 4u32, 1u32, @empty_substs[..]));
+                            require_ok(|sj|::join_plan_prepare_and_infer(@mutable arena, @mutable plan, @dom, @idom[..], |sj|::DEFAULT_INFERRED_ATOM_BUDGET) == |sj|::JOIN_OK);
+                            let pos_res: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(pos_res.ok && pos_res.status == |sj|::JOIN_OK && pos_res.weakened_steps == 0u32);
+
+                            // Negative twin A: unproved arm (`res == 99`) MUST refuse.
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_bad, 0u32));
+                            let neg_a: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(!neg_a.ok && neg_a.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_a.failed_edge_id == 1u32);
+
+                            // Negative twin B: restore `goal_pos` and add edge 2 from block 3 (missing `a == a_alias`) -> MUST refuse!
+                            require_ok(|sj|::block_predicates_record_authored(@mutable plan.predicates, 4u32, goal_pos, 0u32));
+                            require_ok(|sj|::join_plan_add_arrival(@mutable plan, 2u32, 3u32, 4u32, 2u32, @empty_substs[..]));
+                            let neg_b: |sj|::JoinCheckOutcome = |sj|::check_joins_fixed_point(@mutable arena, @mutable plan, @dom, @idom[..]);
+                            require_ok(!neg_b.ok && neg_b.status == |sj|::JOIN_ERR_UNPROVED_AUTHORED && neg_b.failed_edge_id == 2u32);
+
+                            |sj|::join_plan_release(move plan);
+                        }
+                    };
+                    |sj|::dominance_row_index_release(move dom);
+                }
+            };
             |sa|::symbolic_arena_release(move arena);
         }
     };
