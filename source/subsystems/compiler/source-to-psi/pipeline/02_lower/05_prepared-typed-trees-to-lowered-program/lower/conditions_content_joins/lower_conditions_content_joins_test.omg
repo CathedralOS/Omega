@@ -47,3 +47,32 @@ public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
     assert_true(either.on_true == 1 && either.on_false == 3);
     assert_true(both.on_true == 3 && both.on_false == 2);
 }
+
+public machine test_disjunctive_guard_fallthrough_chains_false_operands()
+    satisfies Stage05LowerConditionsContentJoinsTests::run
+    crashes? Trap
+{
+    // Three-operand disjunction `first || second || third -> selected (10), _ -> fallthrough (20)`:
+    // every true edge short-circuits to `selected`, while every false edge chains
+    // linearly through `right_second (30)` -> `right_third (40)` -> `fallthrough (20)`.
+    let selected_block: u32 = 10u32;
+    let fallthrough_block: u32 = 20u32;
+    let right_second_block: u32 = 30u32;
+    let right_third_block: u32 = 40u32;
+
+    let first_edges: |cond|::DecisionArms = |cond|::left_edges(false, right_second_block, selected_block, right_third_block);
+    let second_edges: |cond|::DecisionArms = |cond|::left_edges(false, right_third_block, selected_block, fallthrough_block);
+    let third_edges: |cond|::DecisionArms = |cond|::decision_arms(true, selected_block, fallthrough_block);
+
+    assert_true(first_edges.on_true == selected_block && first_edges.on_false == right_second_block);
+    assert_true(second_edges.on_true == selected_block && second_edges.on_false == right_third_block);
+    assert_true(third_edges.on_true == selected_block && third_edges.on_false == fallthrough_block);
+
+    // Dual: conjunction selecting false short-circuits false to `selected_block`
+    // and preserves every true operand along the fallthrough chain.
+    let negated_targets: |cond|::DecisionArms = |cond|::decision_arms(false, selected_block, fallthrough_block);
+    let conj_first: |cond|::DecisionArms = |cond|::left_edges(true, right_second_block, negated_targets.on_true, negated_targets.on_false);
+    let conj_second: |cond|::DecisionArms = |cond|::left_edges(true, right_third_block, negated_targets.on_true, negated_targets.on_false);
+    assert_true(conj_first.on_true == right_second_block && conj_first.on_false == selected_block);
+    assert_true(conj_second.on_true == right_third_block && conj_second.on_false == selected_block);
+}
