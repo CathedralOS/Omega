@@ -1,4 +1,4 @@
-use {stage01_statements_and_transitions}/sequence.omg;
+use sequence.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse/state.omg as expressions;

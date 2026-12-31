@@ -3,7 +3,7 @@ use {compiler_cases}/buffer.omg;
 // Pure closure probe ladder definitions and standalone request consistency
 // checker matching `tests/bootstrap/independent/closure_probe.py`.
 
-public const LADDER_RUNG_COUNT: u64 = 11u64;
+public const LADDER_RUNG_COUNT: u64 = 10u64;
 
 public machine ladder_package_name(
     rung_index: u64
@@ -13,15 +13,14 @@ public machine ladder_package_name(
     transition rung_index {
         0u64 -> "omega_source_text",
         1u64 -> "standalone_request",
-        2u64 -> "psi_layouts_native_layouts",
-        3u64 -> "psi_wire_callable_contracts",
-        4u64 -> "compiler_driver_product_declarations",
-        5u64 -> "bound_framed_machine",
-        6u64 -> "backend_isa_alpha",
-        7u64 -> "compiler_source_to_psi",
-        8u64 -> "alpha_entry",
-        9u64 -> "lowered_program_names",
-        10u64 -> "psi_artifact_wire",
+        2u64 -> "psi_wire_callable_contracts",
+        3u64 -> "compiler_driver_product_declarations",
+        4u64 -> "bound_framed_machine",
+        5u64 -> "backend_isa_alpha",
+        6u64 -> "compiler_source_to_psi",
+        7u64 -> "alpha_entry",
+        8u64 -> "lowered_program_names",
+        9u64 -> "psi_artifact_wire",
         _ -> ""
     }
 }
@@ -34,15 +33,14 @@ public machine ladder_package_basename(
     transition rung_index {
         0u64 -> "source-text",
         1u64 -> "standalone_request",
-        2u64 -> "native_layouts",
-        3u64 -> "callable_contracts",
-        4u64 -> "product_declarations",
-        5u64 -> "bound-framed-machine",
-        6u64 -> "isa-alpha",
-        7u64 -> "source-to-psi",
-        8u64 -> "alpha_entry",
-        9u64 -> "lowered-program",
-        10u64 -> "wire",
+        2u64 -> "callable_contracts",
+        3u64 -> "product_declarations",
+        4u64 -> "bound-framed-machine",
+        5u64 -> "isa-alpha",
+        6u64 -> "source-to-psi",
+        7u64 -> "alpha_entry",
+        8u64 -> "lowered-program",
+        9u64 -> "wire",
         _ -> ""
     }
 }

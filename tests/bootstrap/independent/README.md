@@ -84,7 +84,7 @@ omega build --build-dir build/closure-probe tests/bootstrap/independent/closure_
 ```
 
 Repeat `--package` to select rungs, for example `--package source-text
---package native_layouts`. Each v1 packet includes a small caller and the
+--package callable_contracts`. Each v1 packet includes a small caller and the
 selected package's transitive hosted dependencies in first-visit order.
 The standalone request and all rungs from `bound-framed-machine` onward
 include the implicitly imported bundled core.

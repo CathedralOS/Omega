@@ -7,12 +7,11 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 
 | If you have… | Start here |
 | --- | --- |
-| A machine or operation | [Machine records](machines/core) or [calls](machines/calls) |
+| A machine or operation | [Calls](machines/calls) and [effect contracts](machines/effect-contracts) |
 | A required call before normal return | [Invocation analysis](required_invocation.omg) over ordered direct calls and successors |
 | A prior proof artifact | [Admission and machine reuse](proof_reuse.omg), then [Stage 06 discharge](../source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/discharge/ledger.omg) |
 | A block argument changing qualification | [Receipt lookup](qualification_changes.omg) on the published edge |
-| A saved supplier | [Host inspection](../../../application/inspection/psi/README.md) |
-| An entry point | [Execution roots](execution/reach/roots.omg), [reachability](execution/reach/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
+| An entry point | [Execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |
 | A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |
 | Publishing an artifact | [Public inputs and entry points](artifact/codec/publication/canonical_publish.omg), [identity tables](artifact/codec/publication/identities/input_identities.omg), [machine validation](artifact/codec/publication/machines/machine_checks.omg) and [section order](artifact/codec/publication/sections/semantic_sections.omg) |

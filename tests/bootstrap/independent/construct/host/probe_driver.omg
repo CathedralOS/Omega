@@ -30,7 +30,7 @@ public machine build_rung_packet(
     mutable scratch: |buffer|::ByteBuffer = move output;
     |buffer|::buffer_clear(@mutable scratch);
     let subj_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
-    let include_core: bool8 = rung_index <= 1u64 || rung_index >= 5u64;
+    let include_core: bool8 = rung_index <= 1u64 || rung_index >= 4u64;
     let outcome: |buffer|::BufferGrowOutcome = match blocks? rung_driver_source(root_slice, rung_index, move scratch) {
         |buffer|::BufferGrowOutcome::Failed { buffer } -> |buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         |buffer|::BufferGrowOutcome::Ok { buffer as driver } -> {
@@ -72,15 +72,14 @@ machine rung_entry_unit(
     transition rung_index {
         0u64 -> "source_text.omg",
         1u64 -> "standalone_request.omg",
-        2u64 -> "native_layouts.omg",
-        3u64 -> "callable_contracts.omg",
-        4u64 -> "product_declarations.omg",
-        5u64 -> "issuer.omg",
-        6u64 -> "tape.omg",
-        7u64 -> "source-syntax/scalar_syntax.omg",
-        8u64 -> "alpha_entry.omg",
-        9u64 -> "values/names.omg",
-        10u64 -> "verification/operation_evidence.omg",
+        2u64 -> "callable_contracts.omg",
+        3u64 -> "product_declarations.omg",
+        4u64 -> "issuer.omg",
+        5u64 -> "tape.omg",
+        6u64 -> "source-syntax/scalar_syntax.omg",
+        7u64 -> "alpha_entry.omg",
+        8u64 -> "values/names.omg",
+        9u64 -> "verification/operation_evidence.omg",
         _ -> ""
     }
 }
@@ -97,11 +96,11 @@ machine rung_driver_source(
     crashes? Abort
 {
     let entry_file: @[u8] = rung_entry_unit(rung_index);
-    let second_import: @[u8] = match rung_index == 6u64 {
+    let second_import: @[u8] = match rung_index == 5u64 {
         true -> "use {subject}/encoding.omg;\n",
         false -> ""
     };
-    let effect_clause: @[u8] = match rung_index == 7u64 {
+    let effect_clause: @[u8] = match rung_index == 6u64 {
         true -> " crashes? Trap",
         false -> ""
     };
@@ -118,28 +117,23 @@ machine rung_driver_source(
         2u64 ->
             append_grow_slice(
                 move after_body_start,
-                "let rec: |subject|::NativeRecordLayout = |subject|::NativeRecordLayout { record_id: 7u64, data_identity: 1u32, policy_identity: 0u32, semantic_identity: 0u32, fields_start: 0u64, fields_len: 0u64, realizations_start: 0u64, realizations_len: 0u64 };\n    mutable records: [|subject|::NativeRecordLayout; 1] = [rec];\n    mutable reals: [|subject|::NativeLayoutRealization; 1];\n    let found: u64 = |subject|::find_native_record(@records[..], 1u64, 7u64);\n    let target: |subject|::ForTargetResult = |subject|::native_layout_for_target(rec, @reals[0..0], 1u64);\n    match found == 0u64 && target.status == |subject|::FOR_TARGET_OK_NONE"
-            ),
-        3u64 ->
-            append_grow_slice(
-                move after_body_start,
                 "mutable ids: [u64; 2] = [1u64, 2u64];\n    mutable selected: [bool8; 1] = [false];\n    mutable scratch: [u64; 1];\n    match |subject|::validate_body_decl_contract_disjointness(\n        @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"
             ),
-        4u64 -> append_grow_slice(move after_body_start, "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
-        5u64 -> append_grow_slice(move after_body_start, "match |subject|::issuer_is_valid(|subject|::binder())"),
-        6u64 -> append_rung6_check(move after_body_start),
-        7u64 ->
+        3u64 -> append_grow_slice(move after_body_start, "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
+        4u64 -> append_grow_slice(move after_body_start, "match |subject|::issuer_is_valid(|subject|::binder())"),
+        5u64 -> append_rung6_check(move after_body_start),
+        6u64 ->
             append_grow_slice(
                 move after_body_start,
                 "mutable workspace: |subject|::ParsedText;\n    let source: @[u8] = \"machine answer() -> u8 { 42u8 }\";\n    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);\n    match parsed in |subject|::ParseResult::Complete"
             ),
-        8u64 -> append_grow_slice(move after_body_start, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
-        9u64 ->
+        7u64 -> append_grow_slice(move after_body_start, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
+        8u64 ->
             append_grow_slice(
                 move after_body_start,
                 "mutable text: [u8; 3] = [77u8, 0u8, 0u8];\n    mutable spans: [|subject|::NameSpan; 1];\n    let stored: |subject|::PushTextEntryOutcome =\n        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, \"ok\");\n    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, \"no\");\n    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];\n    mutable output: [u8; 2];\n    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(\n        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);\n    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&\n        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&\n        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&\n        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"
             ),
-        10u64 ->
+        9u64 ->
             append_grow_slice(
                 move after_body_start,
                 "mutable sites: |subject|::SiteMatches;\n    mutable op_index: |subject|::SiteOperationIndex;\n    sites.owner = 7u64;\n    sites.work.limit = 2u64;\n    |subject|::observe_operation(@mutable sites, @mutable op_index.dense_operations[..], @mutable op_index.sparse_operations[..], @mutable op_index.sparse_sealed[..], 64u64, 0u64);\n    let word: |subject|::OperationWord = op_index.dense_operations[1u64];\n    match word.owner == 7u64 && word.present == 1u64 && word.sealed == 0u64 && sites.work.used == 1u64"
