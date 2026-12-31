@@ -4424,124 +4424,137 @@ public machine discharge_goal_symbolic(
                                             proof_root_id: 0u32,
                                             detail_id: 0u32
                                         },
-                                    false -> {
-                                        // Step 9: `W2-1B` full symbolic proof search (`proofs/search/splitting::symbolic_prove_under`).
-                                        let search_proved: bool8 = match !d_scratch.enable_search {
-                                            true -> false,
-                                            false -> {
-                                                mutable opts: |splitting|::SearchOptions = |splitting|::default_options();
-                                                opts.mode = match d_scratch.floor_only {
-                                                    true -> |search_tables|::MODE_FLOOR_ONLY,
-                                                    false -> |search_tables|::MODE_FULL
-                                                };
-                                                let empty_shape: [u64; 0] = [];
-                                                let s_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
-                                                    prop_arena,
-                                                    @mutable d_scratch.search_scratch,
-                                                    assumptions_slice,
-                                                    axioms_slice,
-                                                    goal_target.goal_prop_id,
-                                                    opts,
-                                                    @empty_shape[..]
-                                                );
-                                                s_res.valid && s_res.proved
-                                            }
-                                        };
-                                        match search_proved {
+                                    false ->
+                                        match !d_scratch.floor_only && |arith_adapt|::symbolic_prove_polynomial_equality(
+                                                @$prop_arena,
+                                                goal_target.goal_prop_id,
+                                                assumptions_slice,
+                                                axioms_slice
+                                            ) {
                                             true -> DischargeOutcome {
-                                                    status: DISCHARGE_STATUS_PROVED_SEARCH,
+                                                    status: DISCHARGE_STATUS_PROVED_ORDER_KERNEL,
                                                     proof_root_id: 0u32,
                                                     detail_id: 0u32
                                                 },
                                             false -> {
-                                                let beyond_floor: bool8 = match !d_scratch.floor_only {
+                                                // Step 9: `W2-1B` full symbolic proof search (`proofs/search/splitting::symbolic_prove_under`).
+                                                let search_proved: bool8 = match !d_scratch.enable_search {
                                                     true -> false,
                                                     false -> {
-                                                        let bf_trail: bool8 = match |prover|::prover_begin_machine(
-                                                                @mutable d_scratch.escalation_pool,
-                                                                val_cnt,
-                                                                prop_cnt,
-                                                                term_cnt
-                                                            ) && load_hyps_into_prover(
-                                                                @mutable d_scratch.escalation_pool,
-                                                                @$prop_arena,
-                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
-                                                                assumptions_slice,
-                                                                false,
-                                                                0u64
-                                                            ) && load_hyps_into_prover(
-                                                                @mutable d_scratch.escalation_pool,
-                                                                @$prop_arena,
-                                                                |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
-                                                                axioms_slice,
-                                                                true,
-                                                                0u64
-                                                            ) {
-                                                            false -> false,
-                                                            true -> {
-                                                                let bf_p: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
-                                                                    @mutable d_scratch.escalation_pool,
-                                                                    @$prop_arena,
-                                                                    goal_target.obligation_id,
-                                                                    goal_target.goal_prop_id,
-                                                                    true
-                                                                );
-                                                                match bf_p.status == |prover|::PROVE_STATUS_PROVED_TRAIL || bf_p.status == |prover|::PROVE_STATUS_PROVED_EXACT
-                                                                        || bf_p.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                                                        mutable opts: |splitting|::SearchOptions = |splitting|::default_options();
+                                                        opts.mode = match d_scratch.floor_only {
+                                                            true -> |search_tables|::MODE_FLOOR_ONLY,
+                                                            false -> |search_tables|::MODE_FULL
+                                                        };
+                                                        let empty_shape: [u64; 0] = [];
+                                                        let s_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                                                            prop_arena,
+                                                            @mutable d_scratch.search_scratch,
+                                                            assumptions_slice,
+                                                            axioms_slice,
+                                                            goal_target.goal_prop_id,
+                                                            opts,
+                                                            @empty_shape[..]
+                                                        );
+                                                        s_res.valid && s_res.proved
+                                                    }
+                                                };
+                                                match search_proved {
+                                                    true -> DischargeOutcome {
+                                                            status: DISCHARGE_STATUS_PROVED_SEARCH,
+                                                            proof_root_id: 0u32,
+                                                            detail_id: 0u32
+                                                        },
+                                                    false -> {
+                                                        let beyond_floor: bool8 = match !d_scratch.floor_only {
+                                                            true -> false,
+                                                            false -> {
+                                                                let bf_trail: bool8 = match |prover|::prover_begin_machine(
+                                                                        @mutable d_scratch.escalation_pool,
+                                                                        val_cnt,
+                                                                        prop_cnt,
+                                                                        term_cnt
+                                                                    ) && load_hyps_into_prover(
+                                                                        @mutable d_scratch.escalation_pool,
+                                                                        @$prop_arena,
+                                                                        |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.assumption_rows),
+                                                                        assumptions_slice,
+                                                                        false,
+                                                                        0u64
+                                                                    ) && load_hyps_into_prover(
+                                                                        @mutable d_scratch.escalation_pool,
+                                                                        @$prop_arena,
+                                                                        |dynamic_buffer|::as_slice::<u32>(@v_scratch.hypotheses.axiom_rows),
+                                                                        axioms_slice,
+                                                                        true,
+                                                                        0u64
+                                                                    ) {
                                                                     false -> false,
-                                                                    true ->
-                                                                        |verify|::verify_trail_batch_online(
+                                                                    true -> {
+                                                                        let bf_p: |prover|::ProverOutcome = |prover|::prover_discharge_goal(
+                                                                            @mutable d_scratch.escalation_pool,
                                                                             @$prop_arena,
-                                                                            @mutable d_scratch.escalation_pool.batch
-                                                                        ).status == |verify|::VERIFY_OK
+                                                                            goal_target.obligation_id,
+                                                                            goal_target.goal_prop_id,
+                                                                            true
+                                                                        );
+                                                                        match bf_p.status == |prover|::PROVE_STATUS_PROVED_TRAIL || bf_p.status == |prover|::PROVE_STATUS_PROVED_EXACT
+                                                                                || bf_p.status == |prover|::PROVE_STATUS_PROVED_ESCALATED {
+                                                                            false -> false,
+                                                                            true ->
+                                                                                |verify|::verify_trail_batch_online(
+                                                                                    @$prop_arena,
+                                                                                    @mutable d_scratch.escalation_pool.batch
+                                                                                ).status == |verify|::VERIFY_OK
+                                                                        }
+                                                                    }
+                                                                };
+                                                                match bf_trail {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        match try_order_kernel_escalation(
+                                                                                @$prop_arena,
+                                                                                goal_target.goal_prop_id,
+                                                                                assumptions_slice,
+                                                                                axioms_slice,
+                                                                                @mutable d_scratch.ord_scratch
+                                                                            ) {
+                                                                            true -> true,
+                                                                            false ->
+                                                                                match !d_scratch.enable_search {
+                                                                                    true -> false,
+                                                                                    false -> {
+                                                                                        mutable full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+                                                                                        full_opts.mode = |search_tables|::MODE_FULL;
+                                                                                        let empty_shape2: [u64; 0] = [];
+                                                                                        let f_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                                                                                            prop_arena,
+                                                                                            @mutable d_scratch.search_scratch,
+                                                                                            assumptions_slice,
+                                                                                            axioms_slice,
+                                                                                            goal_target.goal_prop_id,
+                                                                                            full_opts,
+                                                                                            @empty_shape2[..]
+                                                                                        );
+                                                                                        f_res.valid && f_res.proved
+                                                                                    }
+                                                                                }
+                                                                        }
                                                                 }
                                                             }
                                                         };
-                                                        match bf_trail {
-                                                            true -> true,
-                                                            false ->
-                                                                match try_order_kernel_escalation(
-                                                                        @$prop_arena,
-                                                                        goal_target.goal_prop_id,
-                                                                        assumptions_slice,
-                                                                        axioms_slice,
-                                                                        @mutable d_scratch.ord_scratch
-                                                                    ) {
-                                                                    true -> true,
-                                                                    false ->
-                                                                        match !d_scratch.enable_search {
-                                                                            true -> false,
-                                                                            false -> {
-                                                                                mutable full_opts: |splitting|::SearchOptions = |splitting|::default_options();
-                                                                                full_opts.mode = |search_tables|::MODE_FULL;
-                                                                                let empty_shape2: [u64; 0] = [];
-                                                                                let f_res: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
-                                                                                    prop_arena,
-                                                                                    @mutable d_scratch.search_scratch,
-                                                                                    assumptions_slice,
-                                                                                    axioms_slice,
-                                                                                    goal_target.goal_prop_id,
-                                                                                    full_opts,
-                                                                                    @empty_shape2[..]
-                                                                                );
-                                                                                f_res.valid && f_res.proved
-                                                                            }
-                                                                        }
-                                                                }
+                                                        DischargeOutcome {
+                                                            status: match beyond_floor {
+                                                                true -> DISCHARGE_STATUS_BEYOND_FLOOR,
+                                                                false -> DISCHARGE_STATUS_UNPROVED
+                                                            },
+                                                            proof_root_id: 0u32,
+                                                            detail_id: goal_target.goal_prop_id
                                                         }
                                                     }
-                                                };
-                                                DischargeOutcome {
-                                                    status: match beyond_floor {
-                                                        true -> DISCHARGE_STATUS_BEYOND_FLOOR,
-                                                        false -> DISCHARGE_STATUS_UNPROVED
-                                                    },
-                                                    proof_root_id: 0u32,
-                                                    detail_id: goal_target.goal_prop_id
                                                 }
                                             }
                                         }
-                                    }
                                 }
                         }
                 }

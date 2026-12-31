@@ -3220,6 +3220,250 @@ public machine prove_math_remainder_zero(
     outcome
 }
 
+// Proves `goal.left == goal.right` over Z by expanding `goal.left - goal.right`
+// into a canonical sorted multivariate polynomial modulo expandable variable
+// definitions in `facts`. Returns `true` iff `goal.left - goal.right == 0`
+// directly (e.g. `(next + 1) * step == next * step + step`,
+// `(half + half) * step == half * step + half * step`) OR equals `±(p.left - p.right)`
+// for an active `MRZ_PROP_INT_MATH_EQUAL` premise `p` in `facts` (e.g.
+// `double_step` / `add_step` loop invariants). Fails closed on any non-zero
+// polynomial, overflow, non-polynomial term, or capacity exhaustion.
+machine mrz_seed_all_fact_vars(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    state: @mutable MrzCollectState,
+    fact_index: u64
+) -> bool8
+    requires fact_index <= facts.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by facts.length - fact_index
+{
+    let outcome: bool8 = match {
+        state.allocation_failed -> false,
+        fact_index == facts.length -> true,
+        _ -> {
+            let prop: MrzProposition = facts[fact_index];
+            let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
+            let seeded: bool8 = match {
+                prop.kind == MRZ_PROP_INT_MATH_EQUAL -> {
+                    let s1: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                        math_terms,
+                        scalar_terms,
+                        false,
+                        prop.left_index,
+                        false,
+                        zero_key,
+                        @mutable state.walk_is_scalar,
+                        @mutable state.walk_index,
+                        @mutable state.worklist
+                    );
+                    let s2: MrzExpandCheckResult = match s1.allocation_failed {
+                        true -> s1,
+                        false ->
+                            mrz_check_and_collect_vars(
+                                math_terms,
+                                scalar_terms,
+                                false,
+                                prop.right_index,
+                                false,
+                                zero_key,
+                                @mutable state.walk_is_scalar,
+                                @mutable state.walk_index,
+                                @mutable state.worklist
+                            )
+                    };
+                    !s2.allocation_failed
+                },
+                prop.kind == MRZ_PROP_SCALAR_EQUAL -> {
+                    let s1: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                        math_terms,
+                        scalar_terms,
+                        true,
+                        prop.left_index,
+                        false,
+                        zero_key,
+                        @mutable state.walk_is_scalar,
+                        @mutable state.walk_index,
+                        @mutable state.worklist
+                    );
+                    let s2: MrzExpandCheckResult = match s1.allocation_failed {
+                        true -> s1,
+                        false ->
+                            mrz_check_and_collect_vars(
+                                math_terms,
+                                scalar_terms,
+                                true,
+                                prop.right_index,
+                                false,
+                                zero_key,
+                                @mutable state.walk_is_scalar,
+                                @mutable state.walk_index,
+                                @mutable state.worklist
+                            )
+                    };
+                    !s2.allocation_failed
+                },
+                _ -> true
+            };
+            match seeded {
+                false -> false,
+                true -> mrz_seed_all_fact_vars(math_terms, scalar_terms, facts, state, fact_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine mrz_check_premise_poly_match(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    defs: @[MrzSelectedDef],
+    goal_diff: MrzPolyRef,
+    arena: @mutable MrzPolyArena,
+    fact_index: u64
+) -> bool8
+    requires fact_index <= facts.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by facts.length - fact_index
+{
+    let outcome: bool8 = match {
+        arena.allocation_failed || fact_index == facts.length -> false,
+        _ -> {
+            let prop: MrzProposition = facts[fact_index];
+            let matched: bool8 = match prop.kind == MRZ_PROP_INT_MATH_EQUAL && (prop.left_index as u64) < math_terms.length && (prop.right_index as u64) < math_terms.length {
+                false -> false,
+                true -> {
+                    let p_lhs: MrzPolyRef = mrz_expand_dividend(math_terms, scalar_terms, defs, prop.left_index, arena);
+                    let p_rhs: MrzPolyRef = match p_lhs.ok {
+                        true -> mrz_expand_dividend(math_terms, scalar_terms, defs, prop.right_index, arena),
+                        false -> mrz_poly_fail()
+                    };
+                    let p_diff: MrzPolyRef = match p_lhs.ok && p_rhs.ok {
+                        true -> mrz_poly_add_sub(arena, p_lhs, p_rhs, true),
+                        false -> mrz_poly_fail()
+                    };
+                    match p_diff.ok && p_diff.term_len == goal_diff.term_len {
+                        false -> false,
+                        true -> {
+                            let sub_d: MrzPolyRef = mrz_poly_add_sub(arena, goal_diff, p_diff, true);
+                            match sub_d.ok && sub_d.term_len == 0u64 {
+                                true -> true,
+                                false -> {
+                                    let add_d: MrzPolyRef = mrz_poly_add_sub(arena, goal_diff, p_diff, false);
+                                    add_d.ok && add_d.term_len == 0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            match matched {
+                true -> true,
+                false -> mrz_check_premise_poly_match(math_terms, scalar_terms, facts, defs, goal_diff, arena, fact_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine prove_math_polynomial_equality(
+    math_terms: @[MrzMathTerm],
+    scalar_terms: @[MrzScalarTerm],
+    facts: @[MrzProposition],
+    goal: MrzProposition
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let goal_ok: bool8 = goal.kind == MRZ_PROP_INT_MATH_EQUAL && (goal.left_index as u64) < math_terms.length && (goal.right_index as u64) < math_terms.length;
+    let outcome: bool8 = match !goal_ok {
+        true -> false,
+        false ->
+            match mrz_create_collect_state() {
+                MrzCollectCreate::Failed -> false,
+                MrzCollectCreate::Ready { state as created_state } -> {
+                    mutable state: MrzCollectState = move created_state;
+                    let zero_key: MrzVarKey = MrzVarKey { carrier_id: 0u32, value_id: 0u32 };
+                    let s_left: MrzExpandCheckResult = mrz_check_and_collect_vars(
+                        math_terms,
+                        scalar_terms,
+                        false,
+                        goal.left_index,
+                        false,
+                        zero_key,
+                        @mutable state.walk_is_scalar,
+                        @mutable state.walk_index,
+                        @mutable state.worklist
+                    );
+                    let s_right: MrzExpandCheckResult = match !s_left.expandable || s_left.allocation_failed {
+                        true -> s_left,
+                        false ->
+                            mrz_check_and_collect_vars(
+                                math_terms,
+                                scalar_terms,
+                                false,
+                                goal.right_index,
+                                false,
+                                zero_key,
+                                @mutable state.walk_is_scalar,
+                                @mutable state.walk_index,
+                                @mutable state.worklist
+                            )
+                    };
+                    let proved: bool8 = match !s_left.expandable || !s_right.expandable || s_left.allocation_failed || s_right.allocation_failed {
+                        true -> false,
+                        false -> {
+                            let fact_seeded: bool8 = mrz_seed_all_fact_vars(math_terms, scalar_terms, facts, @mutable state, 0u64);
+                            match !fact_seeded {
+                                true -> false,
+                                false -> {
+                                    let raw_steps: u64 = (math_terms.length +| scalar_terms.length +| facts.length +| 1u64) *| 4u64;
+                                    let budget: u64 = match raw_steps < 256u64 {
+                                        true -> 256u64,
+                                        false -> raw_steps
+                                    };
+                                    mrz_collect_premises_loop(math_terms, scalar_terms, facts, 0i64, @mutable state, 0u64, budget);
+                                    match state.allocation_failed {
+                                        true -> false,
+                                        false ->
+                                            match mrz_create_poly_arena(state.selected_defs.length) {
+                                                MrzPolyArenaCreate::Failed -> false,
+                                                MrzPolyArenaCreate::Ready { arena as created_arena } -> {
+                                                    mutable arena: MrzPolyArena = move created_arena;
+                                                    let defs: @[MrzSelectedDef] = |dynamic_buffer|::as_slice::<MrzSelectedDef>(@state.selected_defs);
+                                                    let lhs_p: MrzPolyRef = mrz_expand_dividend(math_terms, scalar_terms, defs, goal.left_index, @mutable arena);
+                                                    let rhs_p: MrzPolyRef = match lhs_p.ok {
+                                                        true -> mrz_expand_dividend(math_terms, scalar_terms, defs, goal.right_index, @mutable arena),
+                                                        false -> mrz_poly_fail()
+                                                    };
+                                                    let goal_diff: MrzPolyRef = match lhs_p.ok && rhs_p.ok {
+                                                        true -> mrz_poly_add_sub(@mutable arena, lhs_p, rhs_p, true),
+                                                        false -> mrz_poly_fail()
+                                                    };
+                                                    let res: bool8 = match {
+                                                        !goal_diff.ok -> false,
+                                                        goal_diff.term_len == 0u64 -> true,
+                                                        _ ->
+                                                            mrz_check_premise_poly_match(math_terms, scalar_terms, facts, defs, goal_diff, @mutable arena, 0u64)
+                                                    };
+                                                    mrz_release_poly_arena(move arena);
+                                                    res
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    mrz_release_collect_state(move state);
+                    proved
+                }
+            }
+    };
+    outcome
+}
+
 // ============================================================================
 // Guarded saturating cancellation, offset rooms / remaining-capacity image,
 // exact shift image, and widen/exact-cast bound propagation

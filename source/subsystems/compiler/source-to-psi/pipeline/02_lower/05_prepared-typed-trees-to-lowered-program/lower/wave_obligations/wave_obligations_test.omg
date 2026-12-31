@@ -2314,3 +2314,185 @@ public machine test_indexed_field_read_and_write_versioning_twins()
         out
     }
 }
+
+// Positive + fail-closed negative twins for `OP_SIZE_OF` / `OP_ALIGN_OF`:
+// - Positive: `OP_SIZE_OF(TYPE_U64)` emits `val == DECL_APP(LAYOUT_SIZE_DECL_BASE | TYPE_U64)`
+//   and `val == 8u64`; `OP_ALIGN_OF(TYPE_U64)` emits `val == DECL_APP(LAYOUT_ALIGN_DECL_BASE | TYPE_U64)`,
+//   `val == 8u64`, and `1u64 <= val`.
+// - Negative fail-closed: `OP_SIZE_OF(arg_a = 0u32)` emits zero semantics facts.
+public machine test_layout_query_size_and_align_facts_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as raw_prog } -> {
+            mutable program: |lowered_program|::LoweredProgram = move raw_prog;
+            let size_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_SIZE_OF,
+                |typed_side|::TYPE_U64,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u64
+            );
+            let align_u64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_ALIGN_OF,
+                |typed_side|::TYPE_U64,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u64
+            );
+            let size_missing: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_SIZE_OF,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                0u64
+            );
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 3u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            program.block_count = 1u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered_program|::LoweredMachine {
+                    local_start: 0u32,
+                    local_count: 0u32,
+                    param_count: 0u32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let size_decl_ok: bool8 = has_layout_decl_eq(@program.wave_tables.body_props, rows, size_u64, 4294967296u64 | (|typed_side|::TYPE_U64 as u64), 0u64);
+            let align_decl_ok: bool8 = has_layout_decl_eq(
+                @program.wave_tables.body_props,
+                rows,
+                align_u64,
+                8589934592u64 | (|typed_side|::TYPE_U64 as u64),
+                0u64
+            );
+            let align_ge1_ok: bool8 = has_layout_ge_one(@program.wave_tables.body_props, rows, align_u64, 0u64);
+            let missing_has_fact: bool8 = has_any_op_fact(rows, size_missing, 0u64);
+            |lowered_program|::lowered_program_release(move program);
+            assert_true(size_decl_ok && align_decl_ok && align_ge1_ok && !missing_has_fact);
+        }
+    };
+
+    machine has_layout_decl_eq(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        expected_decl_id: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> false,
+                            true -> {
+                                let rhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                match rhs.found && rhs.node.kind == |st|::SCALAR_KIND_DECL_APP {
+                                    false -> false,
+                                    true -> {
+                                        let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, rhs.node.a);
+                                        clk.found && clk.row.primary_id == expected_decl_id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_layout_decl_eq(arena, rows, op_id, expected_decl_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_layout_ge_one(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: bool8 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        plk.found && plk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> has_layout_ge_one(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_any_op_fact(
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    true -> true,
+                    false -> has_any_op_fact(rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
