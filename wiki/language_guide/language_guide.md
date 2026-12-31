@@ -98,3 +98,4 @@ Building, testing, and embedding:
 - [Chapter 23: Testing](chapter_23_testing.md)
 - [Chapter 24: Embedding and scripting](chapter_24_embedding.md)
 - [Using source packages](packages.md)
+- [Generating code with Chi](chi.md)

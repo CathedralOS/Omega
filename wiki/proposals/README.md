@@ -15,9 +15,9 @@ it when adding a proposal.
 Each proposal lists its status, affected spec sections, concrete problem,
 proposed behavior, considered alternatives, open questions, and acceptance
 criteria. Code snippets are candidates, not documentation — keep uncertainty
-explicit, since a detailed design or neat syntax is not approval. File owner
-decisions in [OWNER_QUESTIONS.md](../../OWNER_QUESTIONS.md) linking back here
-rather than duplicating the design.
+explicit, since a detailed design or neat syntax is not approval. Raise open
+owner questions directly or in a GitHub issue linking to the proposal.
+Record accepted decisions in the governing spec.
 
 Acceptance requires an explicit owner ruling. In the same sweep, update the
 spec and guide, add scoped implementation tasks, update links, and delete the
@@ -37,9 +37,8 @@ Keep this process in-repo without a separate review tool or decision ledger.
 - [0002: Checked process-lifetime mutable static storage](0002_checked_static_mutable_storage.md):
   compares keeping mutable globals banned against `reaches`-gated static
   providers and checked `static mutable` declarations (draft, unaccepted).
-- [0003: Chi structured pre-Psi IR for proof-checked code generation](0003_chi_pre_psi_ir.md):
-  proposes a structured, typed pre-lowering ingress feeding shared Stage 05
-  obligation generation and Stage 06 checking, decoupled from executable
-  installation and bootstrap (draft, unaccepted).
 
-Temporary working notes belong in [drafts/](../drafts/README.md).
+## Accepted work
+
+[0003: Chi](../spec/chi/chi.md) has an [implementation plan](../development/chi.md)
+and a [reserved implementation issue](https://github.com/CathedralOS/Omega/issues/30814).

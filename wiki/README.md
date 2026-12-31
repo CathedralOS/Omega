@@ -63,6 +63,7 @@ not source-meaning errors already shared by both routes. See
 
 ## Public names
 
+Use **Chi** for structured compiler input and its optional interchange format.
 Use **Psi** for the portable IR, artifact, interpreter and public commands.
 Use **Terminal Psi** only for the internal compiler stage or representation,
 particularly when distinguishing it from typed source forms. Internal crate
@@ -108,6 +109,7 @@ public spellings.
   and [relations and quotients](spec/proofs/quotients.md).
 - Runtime data/code interfaces: [machine values](spec/language/machine_values.md)
   and [some packages](spec/language/some_packages.md).
+- [Chi structured compiler input](spec/chi/chi.md) and [compiler libraries](spec/packages/toolchain.md#compiler-libraries).
 - Psi: [product](spec/terminal-psi/product.md),
   [calls and outcomes](spec/terminal-psi/calls_and_outcomes.md),
   [control flow and ranking](spec/terminal-psi/control_flow.md),
@@ -174,7 +176,7 @@ public spellings.
   [staged package inputs](spec/packages/staged_inputs.md),
   [version 4 project locks](spec/packages/locks.md),
   [declaration and carried-type boundaries](spec/packages/boundaries.md),
-  [core and ordinary libraries](spec/packages/toolchain.md),
+  [toolchain and ordinary libraries](spec/packages/toolchain.md),
   [compiler-derived review](spec/packages/review.md),
   [acceptance](spec/packages/acceptance.md), and the
   [workflow guide](language_guide/packages.md).

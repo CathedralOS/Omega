@@ -4,7 +4,17 @@ Psi is the public name of this portable product, regardless of implementation la
 
 ## Semantic boundary
 
-Psi owns parsing, resolution, typing, proof construction, expression lowering, lowered-form checking, selected target-neutral optimization, and publication of Psi (in the order under [optimization ordering](#optimization-ordering)). Omega consumes Psi and owns provider selection and installation, target realization, native optimization, ABI lowering, native code emission, and execution machinery. Parsing is never an Omega backend step.
+Authored and generated programs converge at [admitted Chi](../chi/chi.md#admission-and-checking).
+Only successful lowering and checking permit Psi publication. A Chi artifact
+cannot be used as a Psi product or as evidence for native admission.
+
+Source-to-Chi owns parsing, resolution, typing and source preparation.
+Chi-to-Psi owns shared expression lowering, proof construction, lowered-form
+checking, selected target-neutral optimization and Psi publication in the
+[specified order](#optimization-ordering). Psi consumers own provider
+selection and installation, target realization, native optimization, ABI
+lowering, native code emission and execution machinery. No consumer needs
+a source parser or a Chi-specific backend.
 
 Psi is immutable, self-contained, concrete, and post-instantiation. Its meaning depends on no source syntax, typed-tree arena, producer process, instruction selector, or generic runtime. Execution, proof questions, evidence, diagnostics, work accounting, and lowering all point to the same stable values, places, operations, and edges, and every executable choice affecting behavior or obligations has a closed static identity. Author-declared hardware geometry stays semantic; target-selected layout, ABI classes, registers, storage regions, and instructions belong to realization.
 

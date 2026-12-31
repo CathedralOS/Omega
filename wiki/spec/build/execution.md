@@ -45,7 +45,13 @@ Build-time tests—including fixtures and selected providers—obey the same adm
 
 ## Generated-source boundary
 
-A generator writes ordinary files into whatever filesystem view its caller supplies. The Build plan provides the next stage's source view, which may mix handwritten and generated files. Generators need write access to their destination and can run either as Build helpers or as ordinary programs given the same backing.
+A generator may supply [Chi](../chi/chi.md) to the compiler library for
+the receiving compilation. Freeze the input for admission and checking.
+Apply the same ownership, visibility, dependency selection and review
+rules to generated declarations as to authored declarations. Generated
+input cannot extend the imports or grants of an already running stage.
+
+A generator that emits source text writes ordinary files into whatever filesystem view its caller supplies. The Build plan provides the next stage's source view, which may mix handwritten and generated files. Generators need write access to their destination and can run either as Build helpers or as ordinary programs given the same backing.
 
 For example, a generator can write `parser.omg` into the next stage's package root so a handwritten Product file imports it normally:
 

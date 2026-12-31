@@ -33,8 +33,9 @@ The compiler resolves a relative `file_path` from the current package root,
 even when the importing file lives in a subdirectory. In
 `use {geometry}/math/vector.omg as vector;`, the active dependency scope supplies
 the root `geometry`; local `geometry/point.omg` and rooted `{geometry}/point.omg` name
-different sources. The toolchain provides `{omega}/language/core/` in both
-checked build and product contexts. For example,
+different sources. The toolchain provides `{omega}/language/core/` and
+the [compiler interfaces](../packages/toolchain.md#compiler-libraries)
+in both checked Build and product contexts. For example,
 `use {omega}/language/core/proof/foundation.omg as proof;` exposes
 `|proof|::Identity` and `|proof|::Type` through an ordinary file-local alias.
 The [mathematical foundation declarations](../proofs/mathematical_bindings.md#importing-the-mathematical-foundation)

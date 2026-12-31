@@ -4,6 +4,10 @@ The bootstrap compiler and the Omega compiler share this logical request and obs
 
 Both compilers must run all semantic validation phases over the decoded fields and return a refusal frame carrying the assigned diagnostic code on failure.
 
+[Chi interchange](../chi/chi.md#storage-and-interchange) is a separate
+product compiler input. It adds no fields or alternative source payloads
+to OCREQ. A bootstrap compiler need not consume Chi.
+
 ## Logical inputs
 
 | Section | Contents |
