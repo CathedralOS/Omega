@@ -6700,3 +6700,85 @@ public machine test_direct_call_explicit_lifetime_arguments_twins()
     |work_primitives|::work_stack_release(move stack);
     release_resolve_tables(move tables, move resolved);
 }
+
+public trait QuotientEvidenceResolveTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_quotient_evidence_builtins_are_seeded()
+    satisfies QuotientEvidenceResolveTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    let quotient_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Quotient");
+    let quotient_sym: u32 = |resolver|::lookup_lexical(@resolved, root, quotient_name, |resolver|::NS_TYPE);
+    require_ok(quotient_sym != |resolver|::SYMBOL_NONE);
+
+    // Positive: every quotient operation (executable + proof-only evidence) is seeded under `Quotient`.
+    let lift_name: u32 = |resolver|::lookup_name_id(@resolved.names, "lift");
+    let define_name: u32 = |resolver|::lookup_name_id(@resolved.names, "define");
+    let sound_name: u32 = |resolver|::lookup_name_id(@resolved.names, "sound");
+    let effective_name: u32 = |resolver|::lookup_name_id(@resolved.names, "effective");
+    let set_proof_name: u32 = |resolver|::lookup_name_id(@resolved.names, "set_proof");
+    let eliminate_name: u32 = |resolver|::lookup_name_id(@resolved.names, "eliminate");
+    let beta_name: u32 = |resolver|::lookup_name_id(@resolved.names, "beta");
+    let lift_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        lift_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let define_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        define_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let sound_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        sound_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let effective_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        effective_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let set_proof_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        set_proof_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let eliminate_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        eliminate_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    let beta_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        beta_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    require_ok(lift_sym != |resolver|::SYMBOL_NONE && define_sym != |resolver|::SYMBOL_NONE);
+    require_ok(sound_sym != |resolver|::SYMBOL_NONE && effective_sym != |resolver|::SYMBOL_NONE);
+    require_ok(set_proof_sym != |resolver|::SYMBOL_NONE && eliminate_sym != |resolver|::SYMBOL_NONE && beta_sym != |resolver|::SYMBOL_NONE);
+
+    // Negative: unapproved quotient member spellings remain unseeded.
+    let bogus_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "extract_rep");
+    let bogus_sym: u32 = |resolved_syntax_side_table|::find_child_by_name_and_kind(
+        @resolved,
+        quotient_sym,
+        bogus_name,
+        |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION
+    );
+    require_ok(bogus_sym == |resolver|::SYMBOL_NONE);
+
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}

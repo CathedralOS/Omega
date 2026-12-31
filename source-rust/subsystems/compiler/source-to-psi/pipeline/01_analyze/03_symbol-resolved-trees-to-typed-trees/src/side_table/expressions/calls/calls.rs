@@ -581,21 +581,99 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let target_spelling = call.target.as_str(self.ast);
-        let quotient_call = matches!(target_spelling, "Quotient::lift" | "Quotient::define")
-            || (call.callee.is_valid()
-                && matches!(
-                    self.ast.expressions.expression(call.callee),
-                    ExpressionNode::Name { members, .. } if match self.ast.expressions.identifier_path_members(*members) {
-                        [.., owner, member] => matches!(member.as_str(self.ast), "lift" | "define") && owner.as_str(self.ast) == "Quotient",
-                        [joined] => matches!(joined.as_str(self.ast), "Quotient::lift" | "Quotient::define"),
-                        _ => false,
+        let quotient_member: Option<&str> = match target_spelling {
+            "Quotient::lift" => Some("lift"),
+            "Quotient::define" => Some("define"),
+            "Quotient::sound" => Some("sound"),
+            "Quotient::effective" => Some("effective"),
+            "Quotient::set_proof" => Some("set_proof"),
+            "Quotient::eliminate" => Some("eliminate"),
+            "Quotient::beta" => Some("beta"),
+            _ if call.callee.is_valid() => {
+                if let ExpressionNode::Name { members, .. } =
+                    self.ast.expressions.expression(call.callee)
+                {
+                    match self.ast.expressions.identifier_path_members(*members) {
+                        [.., owner, member] if owner.as_str(self.ast) == "Quotient" => {
+                            let member_str = member.as_str(self.ast);
+                            matches!(
+                                member_str,
+                                "lift"
+                                    | "define"
+                                    | "sound"
+                                    | "effective"
+                                    | "set_proof"
+                                    | "eliminate"
+                                    | "beta"
+                            )
+                            .then_some(member_str)
+                        }
+                        [joined] => {
+                            joined
+                                .as_str(self.ast)
+                                .strip_prefix("Quotient::")
+                                .filter(|m| {
+                                    matches!(
+                                        *m,
+                                        "lift"
+                                            | "define"
+                                            | "sound"
+                                            | "effective"
+                                            | "set_proof"
+                                            | "eliminate"
+                                            | "beta"
+                                    )
+                                })
+                        }
+                        _ => None,
                     }
-                ))
-            || (call.target_is_static
+                } else {
+                    None
+                }
+            }
+            _ if call.target_is_static
                 && call.receiver.is_valid()
-                && matches!(target_spelling, "lift" | "define")
-                && matches!(self.ast.expressions.expression(call.receiver), ExpressionNode::Name { members, .. }
-                    if matches!(self.ast.expressions.identifier_path_members(*members), [owner] if owner.as_str(self.ast) == "Quotient")));
+                && matches!(
+                    target_spelling,
+                    "lift" | "define" | "sound" | "effective" | "set_proof" | "eliminate" | "beta"
+                )
+                && matches!(
+                    self.ast.expressions.expression(call.receiver),
+                    ExpressionNode::Name { members, .. }
+                        if matches!(
+                            self.ast.expressions.identifier_path_members(*members),
+                            [owner] if owner.as_str(self.ast) == "Quotient"
+                        )
+                ) =>
+            {
+                Some(target_spelling)
+            }
+            _ => None,
+        };
+        if let Some(member_name) = quotient_member
+            && matches!(
+                member_name,
+                "sound" | "effective" | "set_proof" | "eliminate" | "beta"
+            )
+        {
+            if !self.in_mathematical_definition {
+                self.record_diagnostic(
+                    TypeRefusalKind::UnsupportedMathematics,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "`Quotient::{member_name}` is proof-only and may only appear in mathematical definitions"
+                    ),
+                );
+                return None;
+            }
+            for &argument in argument_handles {
+                self.type_expression(argument, None);
+            }
+            return Some(expected.unwrap_or(TypeId::UNIT));
+        }
+        let quotient_call = matches!(quotient_member, Some("lift" | "define"));
         if quotient_call {
             for &argument in argument_handles {
                 self.type_expression(argument, None);

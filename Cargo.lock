@@ -1360,6 +1360,7 @@ dependencies = [
  "diagnostics",
  "installation-conditions",
  "libmimalloc-sys",
+ "mathematical-kernel",
  "mimalloc",
  "native-provider-sponsor",
  "omega-source",

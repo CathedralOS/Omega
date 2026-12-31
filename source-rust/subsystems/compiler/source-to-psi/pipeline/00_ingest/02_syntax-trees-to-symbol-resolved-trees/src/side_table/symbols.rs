@@ -993,7 +993,15 @@ impl SideTableSymbolIndex {
             true,
             None,
         );
-        for member in ["lift", "define"] {
+        for member in [
+            "lift",
+            "define",
+            "sound",
+            "effective",
+            "set_proof",
+            "eliminate",
+            "beta",
+        ] {
             let member_name = index.names.intern(member);
             index.insert_symbol(
                 SideTableSymbolKind::BuiltinFunction,

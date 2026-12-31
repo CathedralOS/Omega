@@ -1,0 +1,292 @@
+// Derived set-quotient theorems (`coverage` and `pointwise_uniqueness`) in
+// ordinary Omega (`wiki/spec/proofs/quotients.md`, `#30681`).
+//
+// Everything here is derived directly from `Quotient::eliminate`,
+// `Quotient::sound`, `|proof|::open_box`, `|proof|::box`, `|proof|::unbox`,
+// `|proof|::squash`, and `|eq|::transport` without adding any axioms or
+// compiler name checks.
+use proof/foundation.omg as proof;
+use proof/equality.omg as eq;
+use proof/relation.omg;
+
+// ---------------------------------------------------------------------------
+// 1. Pure derived lemmas: every `Box<Strict>` is a mere proposition, and
+//    every mere proposition is a set (Hedberg for contractible/mere types).
+// ---------------------------------------------------------------------------
+let box_mere_motive < v: |proof|::Level, Claim: |proof|::Strict<v>>(left: |proof|::Box<Claim>, right: |proof|::Box<Claim>): |proof|::Type<v> = |proof|::Identity::<|proof|::Box<Claim>>(
+    left,
+    right
+);
+
+let box_mere_inner < v: |proof|::Level, Claim: |proof|::Strict<v>>(left_inner: Claim, right_inner: Claim): |proof|::Identity::<|proof|::Box<Claim>>(
+    |proof|::box(left_inner),
+    |proof|::box(right_inner)
+) = |proof|::reflexivity::<|proof|::Box<Claim>>(|proof|::box(left_inner));
+
+let box_mere_open_right < v: |proof|::Level, Claim: |proof|::Strict<v>>(right: |proof|::Box<Claim>, left_inner: Claim): |proof|::Identity::<|proof|::Box<Claim>>(
+    |proof|::box(left_inner),
+    right
+) = |proof|::open_box(right, box_mere_motive::<v, Claim>(|proof|::box(left_inner)), box_mere_inner::<v, Claim>(left_inner));
+
+let box_mere_motive_left < v: |proof|::Level, Claim: |proof|::Strict<v>>(right: |proof|::Box<Claim>, left: |proof|::Box<Claim>): |proof|::Type<v> = |proof|::Identity::<|proof|::Box<Claim>>(
+    left,
+    right
+);
+
+public let box_is_mere < v: |proof|::Level, Claim: |proof|::Strict<v>>(left: |proof|::Box<Claim>, right: |proof|::Box<Claim>): |proof|::Identity::<|proof|::Box<Claim>>(
+    left,
+    right
+) = |proof|::open_box(left, box_mere_motive_left::<v, Claim>(right), box_mere_open_right::<v, Claim>(right));
+
+// Left inverse cancellation for identity paths: `trans(sym(p), p) == refl(y)`.
+let id_cancel_motive < v: |proof|::Level, Carrier: |proof|::Type<v>>(start: Carrier, end: Carrier, path: |proof|::Identity::<Carrier>(start, end)): |proof|::Type<v> = |proof|::Identity::<|proof|::Identity::<Carrier>(
+    end,
+    end
+)>(|eq|::transitivity::<v, Carrier>(end, start, end, |eq|::symmetry::<v, Carrier>(start, end, path), path), |proof|::reflexivity::<Carrier>(end));
+
+let id_left_cancel < v: |proof|::Level, Carrier: |proof|::Type<v>>(start: Carrier, end: Carrier, path: |proof|::Identity::<Carrier>(start, end)): |proof|::Identity::<|proof|::Identity::<Carrier>(
+    end,
+    end
+)>(|eq|::transitivity::<v, Carrier>(end, start, end, |eq|::symmetry::<v, Carrier>(start, end, path), path), |proof|::reflexivity::<Carrier>(end)) = |proof|::eliminate_identity(
+    path,
+    id_cancel_motive::<v, Carrier>(start),
+    |proof|::reflexivity::<|proof|::Identity::<Carrier>(start, start)>(|proof|::reflexivity::<Carrier>(start))
+);
+
+// Right unit law for identity paths: `trans(p, refl(y)) == p`.
+let id_trans_refl_motive < v: |proof|::Level, Carrier: |proof|::Type<v>>(start: Carrier, end: Carrier, path: |proof|::Identity::<Carrier>(start, end)): |proof|::Type<v> = |proof|::Identity::<|proof|::Identity::<Carrier>(
+    start,
+    end
+)>(|eq|::transitivity::<v, Carrier>(start, end, end, path, |proof|::reflexivity::<Carrier>(end)), path);
+
+let id_trans_refl < v: |proof|::Level, Carrier: |proof|::Type<v>>(start: Carrier, end: Carrier, path: |proof|::Identity::<Carrier>(start, end)): |proof|::Identity::<|proof|::Identity::<Carrier>(
+    start,
+    end
+)>(|eq|::transitivity::<v, Carrier>(start, end, end, path, |proof|::reflexivity::<Carrier>(end)), path) = |proof|::eliminate_identity(
+    path,
+    id_trans_refl_motive::<v, Carrier>(start),
+    |proof|::reflexivity::<|proof|::Identity::<Carrier>(start, start)>(|proof|::reflexivity::<Carrier>(start))
+);
+
+// For any mere proposition `P`, `trans(sym(mere(x, x)), mere(x, y)) == path`
+// for every `path: Identity<P>(x, y)`, proving `IsSet<v>(P)`.
+let mere_path_factor_motive < v: |proof|::Level, P: |proof|::Type<v>>(
+    mere: |relation|::IsMere<v>(P),
+    start: P,
+    end: P,
+    path: |proof|::Identity::<P>(start, end)
+): |proof|::Type<v> = |proof|::Identity::<|proof|::Identity::<P>(start, end)>(
+    path,
+    |eq|::transitivity::<v, P>(start, start, end, |eq|::symmetry::<v, P>(start, start, mere(start, start)), mere(start, end))
+);
+
+let mere_path_factor < v: |proof|::Level, P: |proof|::Type<v>>(mere: |relation|::IsMere<v>(P), start: P, end: P, path: |proof|::Identity::<P>(start, end)): |proof|::Identity::<|proof|::Identity::<P>(
+    start,
+    end
+)>(path, |eq|::transitivity::<v, P>(start, start, end, |eq|::symmetry::<v, P>(start, start, mere(start, start)), mere(start, end))) = |proof|::eliminate_identity(
+    path,
+    mere_path_factor_motive::<v, P>(mere, start),
+    |eq|::symmetry::<v, |proof|::Identity::<P>(start, start)>(
+        |eq|::transitivity::<v, P>(start, start, start, |eq|::symmetry::<v, P>(start, start, mere(start, start)), mere(start, start)),
+        |proof|::reflexivity::<P>(start),
+        id_left_cancel::<v, P>(start, start, mere(start, start))
+    )
+);
+
+public let mere_is_set < v: |proof|::Level, P: |proof|::Type<v>>(
+    mere: |relation|::IsMere<v>(P),
+    first: P,
+    second: P,
+    left_path: |proof|::Identity::<P>(first, second),
+    right_path: |proof|::Identity::<P>(first, second)
+): |proof|::Identity::<|proof|::Identity::<P>(first, second)>(left_path, right_path) = |eq|::transitivity::<v, |proof|::Identity::<P>(first, second)>(
+    left_path,
+    |eq|::transitivity::<v, P>(first, first, second, |eq|::symmetry::<v, P>(first, first, mere(first, first)), mere(first, second)),
+    right_path,
+    mere_path_factor::<v, P>(mere, first, second, left_path),
+    |eq|::symmetry::<v, |proof|::Identity::<P>(first, second)>(
+        right_path,
+        |eq|::transitivity::<v, P>(first, first, second, |eq|::symmetry::<v, P>(first, first, mere(first, first)), mere(first, second)),
+        mere_path_factor::<v, P>(mere, first, second, right_path)
+    )
+);
+
+// ---------------------------------------------------------------------------
+// 2. Polymorphic set-quotient carrier, derived coverage, and pointwise
+//    uniqueness of sections agreeing on representatives.
+// ---------------------------------------------------------------------------
+public data SetQuotient<carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>, Relation: Carrier -> Carrier -> |proof|::Type<relation_level>> = Carrier % Relation;
+
+public data RepresentativeWitness<carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>, Relation: Carrier -> Carrier -> |proof|::Type<relation_level>, target: SetQuotient<carrier_level, relation_level, Carrier, Relation>> {
+    representative: Carrier;
+    projected_eq: |proof|::Identity::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+        representative as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        target
+    );
+}
+
+let coverage_strict < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    target: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |proof|::Strict<|proof|::maximum_level(carrier_level, relation_level)> = |proof|::Squash::<RepresentativeWitness<carrier_level, relation_level, Carrier, Relation, target>>;
+
+let coverage_motive < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    target: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |proof|::Type<|proof|::maximum_level(carrier_level, relation_level)> = |proof|::Box::<coverage_strict::<carrier_level, relation_level, Carrier>(
+    Relation,
+    target
+)>;
+
+let coverage_sets < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    target: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |relation|::IsSet<|proof|::maximum_level(carrier_level, relation_level)>(coverage_motive::<carrier_level, relation_level, Carrier>(Relation, target)) = mere_is_set::<|proof|::maximum_level(
+    carrier_level,
+    relation_level
+), coverage_motive::<carrier_level, relation_level, Carrier>(Relation, target)>(box_is_mere::<|proof|::maximum_level(carrier_level, relation_level), coverage_strict::<carrier_level, relation_level, Carrier>(
+    Relation,
+    target
+)>);
+
+let coverage_on_rep < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    rep: Carrier
+): coverage_motive < carrier_level, relation_level, Carrier >(Relation, rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>) = |proof|::box(|proof|::squash(RepresentativeWitness {
+    representative: rep,
+    projected_eq: |proof|::reflexivity::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>)
+}));
+
+let coverage_coherence < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    left: Carrier,
+    right: Carrier,
+    related: Relation(left, right)
+): |proof|::Identity::<coverage_motive::<carrier_level, relation_level, Carrier>(
+    Relation,
+    right as SetQuotient<carrier_level, relation_level, Carrier, Relation>
+)>(
+    |eq|::transport::<|proof|::maximum_level(carrier_level, relation_level), |proof|::maximum_level(carrier_level, relation_level), SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+        coverage_motive::<carrier_level, relation_level, Carrier>(Relation),
+        left as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        right as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        Quotient::sound::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(left, right, related),
+        coverage_on_rep::<carrier_level, relation_level, Carrier>(Relation, left)
+    ),
+    coverage_on_rep::<carrier_level, relation_level, Carrier>(Relation, right)
+) = box_is_mere::<|proof|::maximum_level(carrier_level, relation_level), coverage_strict::<carrier_level, relation_level, Carrier>(
+    Relation,
+    right as SetQuotient<carrier_level, relation_level, Carrier, Relation>
+)>(
+    |eq|::transport::<|proof|::maximum_level(carrier_level, relation_level), |proof|::maximum_level(carrier_level, relation_level), SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+        coverage_motive::<carrier_level, relation_level, Carrier>(Relation),
+        left as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        right as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        Quotient::sound::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(left, right, related),
+        coverage_on_rep::<carrier_level, relation_level, Carrier>(Relation, left)
+    ),
+    coverage_on_rep::<carrier_level, relation_level, Carrier>(Relation, right)
+);
+
+// Derived coverage: every quotient element is squashedly hit by some
+// representative without allowing representative extraction.
+public let coverage < carrier_level: |proof|::Level, relation_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    target: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |proof|::Squash<RepresentativeWitness<carrier_level, relation_level, Carrier, Relation, target>> = |proof|::unbox(Quotient::eliminate(
+    target,
+    coverage_motive::<carrier_level, relation_level, Carrier>(Relation),
+    coverage_sets::<carrier_level, relation_level, Carrier>(Relation),
+    coverage_on_rep::<carrier_level, relation_level, Carrier>(Relation),
+    coverage_coherence::<carrier_level, relation_level, Carrier>(Relation)
+));
+
+// Derived pointwise uniqueness: two dependent sections into a set-valued family
+// that agree on every projected representative agree at every quotient element.
+let unique_motive < carrier_level: |proof|::Level, relation_level: |proof|::Level, motive_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    Family: SetQuotient<carrier_level, relation_level, Carrier, Relation> -> |proof|::Type<motive_level>,
+    first_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    second_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    element: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |proof|::Type<motive_level> = |proof|::Identity::<Family(element)>(first_section(element), second_section(element));
+
+let unique_sets < carrier_level: |proof|::Level, relation_level: |proof|::Level, motive_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    Family: SetQuotient<carrier_level, relation_level, Carrier, Relation> -> |proof|::Type<motive_level>,
+    sets: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> |relation|::IsSet<motive_level>(Family(element)),
+    first_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    second_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    element: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |relation|::IsSet<motive_level>(unique_motive::<carrier_level, relation_level, motive_level, Carrier>(
+    Relation,
+    Family,
+    first_section,
+    second_section,
+    element
+)) = mere_is_set::<motive_level, unique_motive::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, first_section, second_section, element)>(sets(
+    element,
+    first_section(element),
+    second_section(element)
+));
+
+let unique_coherence < carrier_level: |proof|::Level, relation_level: |proof|::Level, motive_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    Family: SetQuotient<carrier_level, relation_level, Carrier, Relation> -> |proof|::Type<motive_level>,
+    sets: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> |relation|::IsSet<motive_level>(Family(element)),
+    first_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    second_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    agree: (rep: Carrier) -> |proof|::Identity::<Family(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>)>(
+        first_section(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>),
+        second_section(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>)
+    ),
+    left: Carrier,
+    right: Carrier,
+    related: Relation(left, right)
+): |proof|::Identity::<unique_motive::<carrier_level, relation_level, motive_level, Carrier>(
+    Relation,
+    Family,
+    first_section,
+    second_section,
+    right as SetQuotient<carrier_level, relation_level, Carrier, Relation>
+)>(
+    |eq|::transport::<|proof|::maximum_level(carrier_level, relation_level), motive_level, SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+        unique_motive::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, first_section, second_section),
+        left as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        right as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        Quotient::sound::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(left, right, related),
+        agree(left)
+    ),
+    agree(right)
+) = sets(
+    right as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+    first_section(right as SetQuotient<carrier_level, relation_level, Carrier, Relation>),
+    second_section(right as SetQuotient<carrier_level, relation_level, Carrier, Relation>),
+    |eq|::transport::<|proof|::maximum_level(carrier_level, relation_level), motive_level, SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+        unique_motive::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, first_section, second_section),
+        left as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        right as SetQuotient<carrier_level, relation_level, Carrier, Relation>,
+        Quotient::sound::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(left, right, related),
+        agree(left)
+    ),
+    agree(right)
+);
+
+public let pointwise_uniqueness < carrier_level: |proof|::Level, relation_level: |proof|::Level, motive_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    Relation: Carrier -> Carrier -> |proof|::Type<relation_level>,
+    Family: SetQuotient<carrier_level, relation_level, Carrier, Relation> -> |proof|::Type<motive_level>,
+    sets: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> |relation|::IsSet<motive_level>(Family(element)),
+    first_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    second_section: (element: SetQuotient<carrier_level, relation_level, Carrier, Relation>) -> Family(element),
+    agree: (rep: Carrier) -> |proof|::Identity::<Family(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>)>(
+        first_section(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>),
+        second_section(rep as SetQuotient<carrier_level, relation_level, Carrier, Relation>)
+    ),
+    target: SetQuotient<carrier_level, relation_level, Carrier, Relation>
+): |proof|::Identity::<Family(target)>(first_section(target), second_section(target)) = Quotient::eliminate::<SetQuotient<carrier_level, relation_level, Carrier, Relation>>(
+    target,
+    unique_motive::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, first_section, second_section),
+    unique_sets::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, sets, first_section, second_section),
+    agree,
+    unique_coherence::<carrier_level, relation_level, motive_level, Carrier>(Relation, Family, sets, first_section, second_section, agree)
+);

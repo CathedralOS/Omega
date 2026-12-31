@@ -231,6 +231,12 @@ pub(in crate::side_table_lowering) fn formation(
     skipped_data_symbols: &[u32],
 ) -> Checked<()> {
     let syntax = context.syntax;
+    if super::implications::parameters::has_sort_or_level_parameter(
+        context,
+        syntax.items.type_parameters(definition.type_parameters),
+    ) {
+        return Ok(());
+    }
     let invalid = |reason| {
         let mut error = Unserved::Type(reason).at_machine(machine);
         error.source_span = Some(definition.name.source_span());

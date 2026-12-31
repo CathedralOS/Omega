@@ -52,11 +52,11 @@ struct SignatureBuilder<'p, Source> {
 }
 
 impl<'p, Source> SignatureBuilder<'p, Source> {
-    fn new(program: Source) -> Self {
+    fn with_signature(program: Source, signature: MathematicalSignature) -> Self {
         Self {
             program,
             _lifetime: std::marker::PhantomData,
-            signature: MathematicalSignature::default(),
+            signature,
             integers: None,
             families: Vec::new(),
         }
@@ -142,8 +142,12 @@ impl<'p> IndexedSource<'p> for SignatureBuilder<'p, &'p IndexedDeclarations> {
 }
 
 impl IndexedDeclarations {
-    pub(crate) fn signature(&self, entry: MachineId) -> Checked<MathematicalSignature> {
-        let mut builder = SignatureBuilder::new(self);
+    pub(crate) fn append_to_signature(
+        &self,
+        entry: MachineId,
+        signature: &mut MathematicalSignature,
+    ) -> Checked<()> {
+        let mut builder = SignatureBuilder::with_signature(self, std::mem::take(signature));
         builder.declare_integers(entry)?;
         for family in &self.records {
             builder.indexed_family(entry, family)?;
@@ -154,7 +158,8 @@ impl IndexedDeclarations {
         for usage in &self.uses {
             builder.evidence_laws(entry, usage)?;
         }
-        Ok(builder.signature)
+        *signature = builder.signature;
+        Ok(())
     }
 }
 
