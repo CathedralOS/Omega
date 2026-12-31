@@ -2091,3 +2091,106 @@ public machine test_frame_sroa_vec128_store_to_load_forwarding_and_negative_twin
     );
     require_ok(mismatch_stats.frame_sroa_rewrites_and_elisions == 0u64 && bufs.ab_blocks[0u64].operations_len == 5u32 && bufs.ab_operations[4u64].operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD);
 }
+
+public machine test_frame_sroa_preserves_observable_stores_and_loads_with_negative_twin(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin: unread observable STORE_FIELD to a local frame slot MUST survive frame_sroa.
+    bufs.abstract_program.admitted = true;
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_X86_64;
+    bufs.abstract_program.entry_machine_id = 1u64;
+    bufs.abstract_program.function_count = 1u64;
+    bufs.abstract_program.block_count = 1u64;
+    bufs.abstract_program.operation_count = 3u64;
+    bufs.abstract_program.arguments.count = 0u64;
+    bufs.abstract_program.bindings.count = 0u64;
+    bufs.ab_functions[0u64] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow {
+            machine_id: 1u64,
+            entry_block_id: 1u32,
+            struct_params_start: 0u32,
+            struct_params_len: 0u32,
+            blocks_start: 0u32,
+            blocks_len: 1u32
+        },
+        signature: |call_defs|::AbstractCallSignature {
+            kind: 0u8,
+            result_kind: 0u8,
+            result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+            ..
+        },
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        assembly_verbatim: false
+    };
+    bufs.ab_blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
+        row: |control_defs|::AbstractBlockRow { block_id: 1u32, op_count: 3u32, .. },
+        operations_start: 0u32,
+        operations_len: 3u32,
+        ..
+    };
+    bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. };
+    bufs.ab_operations[0u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 500u64,
+        result_value_id: 1u64,
+        local_storage_bytes: 8u32,
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[1u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 501u64,
+        result_value_id: 2u64,
+        immediate_magnitude: 0u64,
+        has_immediate: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    bufs.ab_operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        psi_machine: 1u64,
+        psi_operation: 502u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 1u8,
+        storage_observable: true,
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    let observable_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(observable_stats.frame_sroa_rewrites_and_elisions == 0u64 && bufs.ab_blocks[0u64].operations_len == 3u32 && bufs.ab_operations[2u64].operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD
+        && bufs.ab_operations[2u64].storage_observable);
+
+    // Negative twin: identical unread store with storage_observable: false IS eliminated by frame_sroa.
+    bufs.ab_operations[2u64].storage_observable = false;
+    let non_observable_stats: |driver|::MidEndStats = |driver|::optimize_program(
+        @mutable bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..]
+    );
+    require_ok(non_observable_stats.frame_sroa_rewrites_and_elisions >= 2u64 && bufs.ab_blocks[0u64].operations_len == 0u32);
+}

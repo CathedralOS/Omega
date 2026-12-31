@@ -573,8 +573,15 @@ machine valid_integer_operands(
             && conversion.obligation == 0u64 {
         true -> true,
         false -> {
+            let synthetic_wrapping_address_math: bool8 = arith.policy == |integer|::OVERFLOW_WRAPPING && arith.obligation == 0u64 && (arith.operator == |integer|::OP_ADD
+                || arith.operator == |integer|::OP_SUBTRACT || arith.operator == |integer|::OP_MULTIPLY);
             let arithmetic_valid: bool8 = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
-                true -> operation.psi_operation != 0 && |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
+                true ->
+                    (operation.psi_operation != 0 || synthetic_wrapping_address_math) && |integer|::arithmetic_policy_valid(
+                        arith.policy,
+                        arith.operator,
+                        arith.obligation != 0
+                    ),
                 false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
             };
             let site_valid: bool8 = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
@@ -2070,6 +2077,7 @@ machine select_field_memory_op(
                 memory_offset: operation.storage_byte_offset,
                 memory_width_bytes: operation.storage_access_bytes,
                 memory_direct_offset_required: operation.storage_direct_offset_required,
+                memory_observable: operation.storage_observable,
                 memory_offset_folded: offset_encodable,
                 ..
             };
@@ -5185,6 +5193,7 @@ machine remap_frame_op(
         immediate_negative: raw_operation.immediate_negative,
         storage_access_bytes: raw_operation.storage_access_bytes,
         storage_direct_offset_required: raw_operation.storage_direct_offset_required,
+        storage_observable: raw_operation.storage_observable,
         storage_window_root_kind: raw_operation.storage_window_root_kind,
         comparison: raw_operation.comparison
     }

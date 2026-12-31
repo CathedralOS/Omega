@@ -45,6 +45,7 @@ public const OP_STORE_STRUCTURAL_FIELD: u8 = 78u8;
 public const OP_ELEMENT_VIEW_READ: u8 = 160u8;
 public const OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 85u8;
 public const OP_ATOMIC_ACCESS: u8 = 93u8;
+public const OP_ESTABLISH_ACCESS_REFERENCE: u8 = 120u8;
 public const OP_REGISTER_ACCESS_SERVICE: u8 = 121u8;
 public const OP_TRANSFORM_CONTENT: u8 = 125u8;
 

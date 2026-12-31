@@ -251,6 +251,7 @@ public data SelectedInstructionEntry [copy] {
     shift_amount: u8;
     memory_width_bytes: u8;
     memory_direct_offset_required: bool8;
+    memory_observable: bool8;
     memory_offset_folded: bool8;
     logical_imm_encoded: bool8;
     reads_flags: bool8;

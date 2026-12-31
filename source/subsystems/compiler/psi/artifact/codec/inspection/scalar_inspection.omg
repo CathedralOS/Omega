@@ -70,6 +70,7 @@ public data ScalarProgram {
     entry: |prefix|::CallableEntry;
     contract: |providers|::ProgramEntryContractRow;
     count: u64;
+    module_machine_count: u64;
     layouts: |retained|::Tables;
 }
 
@@ -648,6 +649,7 @@ public machine inspect_program_with_tables(
                         false -> 0
                     };
                     scratch.summary.count = 0u64;
+                    scratch.summary.module_machine_count = 0u64;
                     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
                     match {
                         selected && (root == 0 || !matches_entry(summary.entry, root)) ->
@@ -685,6 +687,7 @@ public machine inspect_program_with_tables(
                             scratch.summary.entry = summary.entry;
                             scratch.summary.contract = contract;
                             scratch.summary.count = scratch.graph.count;
+                            scratch.summary.module_machine_count = summary.counts.machine_count;
                             |retained|::reset(@mutable scratch.summary.layouts);
                             mutable saved: SavedWrappers;
                             // The expanded module is an upper bound, not a demand for literal
@@ -1813,6 +1816,7 @@ machine close_scalar_with_arena(
         false -> 0
     };
     scratch.summary.count = 0u64;
+    scratch.summary.module_machine_count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     let outcome: InspectionStatus = match {
         selected && (root == 0 || !matches_entry(module.entry, root)) -> InspectionStatus::UnsupportedShape,
@@ -1836,6 +1840,7 @@ machine close_scalar_with_arena(
             scratch.summary.entry = module.entry;
             scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
+            scratch.summary.module_machine_count = module.counts.machine_count;
             |retained|::reset(@mutable scratch.summary.layouts);
             mutable saved: SavedWrappers;
             close_scalar_in_slices_with_flow(
@@ -4197,6 +4202,7 @@ public machine reset_inspection_workspace(
     scratch: @mutable InspectionWorkspace
 ) {
     scratch.summary.count = 0u64;
+    scratch.summary.module_machine_count = 0u64;
     |scalar|::reset_blocks(@mutable scratch.summary.blocks);
     reset_capacity_requests(scratch);
     scratch.graph.count = 0u64;

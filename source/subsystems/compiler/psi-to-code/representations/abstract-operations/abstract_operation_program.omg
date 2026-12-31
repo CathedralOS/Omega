@@ -1037,6 +1037,7 @@ public data AdmittedOpInput [copy] {
     storage_has_unique_decl: bool8;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool8;
+    storage_observable: bool8;
     storage_path_len: u8;
     alias_check_active: bool8;
     alias_other_path_len: u8;
@@ -1227,6 +1228,7 @@ public data AbstractOperationEntry [copy] {
     immediate_negative: bool8;
     storage_access_bytes: u8;
     storage_direct_offset_required: bool8;
+    storage_observable: bool8;
     storage_window_root_kind: u8;
     comparison: ScalarComparison;
 }

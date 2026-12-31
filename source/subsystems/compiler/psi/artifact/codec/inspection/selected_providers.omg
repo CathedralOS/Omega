@@ -17,6 +17,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/access_plans.omg as ac_plans;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
@@ -591,15 +592,105 @@ machine core_each_contract(
     common_ok && (rust_form || erased_form)
 }
 
+machine scalar_wire_matches_bits(
+    wire_type: |types|::ScalarTypeWire,
+    expected_bits: u16
+) -> bool8 {
+    let bool_bits: u16 = |types|::boolean_width(wire_type);
+    transition {
+        wire_type.tag == |types|::SCALAR_INTEGER -> wire_type.width_bits == expected_bits,
+        wire_type.tag == |types|::SCALAR_BOOLEAN_BITS -> bool_bits == expected_bits,
+        wire_type.tag == |types|::SCALAR_IEEE_FLOAT ->
+            (wire_type.sub_tag == |types|::FLOAT_BINARY32 && expected_bits == 32u16) || (wire_type.sub_tag == |types|::FLOAT_BINARY64 && expected_bits == 64u16),
+        _ -> false
+    }
+}
+
+machine placed_accessor_binding(
+    bytes: @[u8],
+    row: |calling|::BoundaryMachineRow,
+    plan: @|calling|::AccessViewPlanRow
+) -> |scalar|::ExternalCall {
+    let invalid: |scalar|::ExternalCall = |scalar|::ExternalCall::None;
+    let size: u64 = plan.placement.size;
+    let width_ok: bool8 = size == 1u64 || size == 2u64 || size == 4u64 || size == 8u64;
+    let width: u8 = match width_ok {
+        true -> size as u8,
+        false -> 0u8
+    };
+    let expected_bits: u16 = (width as u16) * 8u16;
+    let checked: |ac_plans|::ScalarAccessCheck = match width_ok {
+        true -> |ac_plans|::inspect_scalar_access(bytes, plan, row.accessor, width),
+        false -> |ac_plans|::ScalarAccessCheck { .. }
+    };
+    let kind: u8 = row.accessor.kind;
+    let takes_scalar: bool8 = kind == |calling|::ACCESSOR_KIND_WRITE || kind == |calling|::ACCESSOR_KIND_SWAP;
+    let returns_scalar: bool8 = kind == |calling|::ACCESSOR_KIND_READ || kind == |calling|::ACCESSOR_KIND_TAKE || kind == |calling|::ACCESSOR_KIND_SWAP;
+    let expected_scalars: u64 = match takes_scalar {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let expected_result_tag: u8 = match returns_scalar {
+        true -> |tags|::CALL_RESULT_SCALAR,
+        false -> |tags|::CALL_RESULT_UNIT
+    };
+    let header_ok: bool8 = row.boundary_id != 0u64 && row.accessor.matched && row.execution.tag == |execution|::PROVIDER && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE
+        && row.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !row.has_attachment && !row.has_owning_service && !row.has_numeric_intrinsic
+        && !row.has_crash_routes && !row.declaration_blocks && !row.declaration_suspends && row.synchronous_count == 0u64 && row.structural_parameter_count == 1u64
+        && row.scalar_parameter_count == expected_scalars && row.parameter_count == 1u64 + expected_scalars && row.result_tag == expected_result_tag
+        && checked.permitted && plan.carrier != 0u64 && plan.schema != 0u64;
+    let outcome: |scalar|::ExternalCall = match header_ok {
+        false -> invalid,
+        true -> {
+            let parameter_ok: bool8 = match takes_scalar {
+                false -> true,
+                true -> {
+                    mutable parameter_reader: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
+                    let parameter_count: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable parameter_reader, bytes, 1u64);
+                    let parameter_type: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable parameter_reader, bytes);
+                    parameter_count.status == |errors|::CODEC_OK && parameter_count.value == 1u64 && parameter_type.status == |errors|::CODEC_OK
+                        && scalar_wire_matches_bits(parameter_type.value, expected_bits)
+                }
+            };
+            let result_ok: bool8 = match returns_scalar {
+                false -> true,
+                true -> {
+                    mutable result_reader: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
+                    let result_tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable result_reader, bytes);
+                    let result_type: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable result_reader, bytes);
+                    result_tag.status == |errors|::CODEC_OK && result_tag.value == |tags|::CALL_RESULT_SCALAR && result_type.status == |errors|::CODEC_OK
+                        && scalar_wire_matches_bits(result_type.value, expected_bits)
+                }
+            };
+            match parameter_ok && result_ok {
+                true ->
+                    |scalar|::ExternalCall::PlacedScalarAccessor {
+                        carrier: plan.carrier,
+                        schema: plan.schema,
+                        view_field: row.accessor.view_field,
+                        accessor_kind: kind,
+                        width_bytes: checked.width_bytes,
+                        observable: checked.observable
+                    },
+                false -> invalid
+            }
+        }
+    };
+    outcome
+}
+
 machine bind_external_boundaries(
     bytes: @[u8],
     alpha: bool8,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
     boundaries: @[|calling|::BoundaryMachineRow],
     external_boundaries: @[u64],
     bodies: @mutable [|scope|::ProviderBody],
     entry_index: u64
 )
     requires entry_index <= bodies.length && bodies.length == boundaries.length
+    requires counts.provider_candidate_count <= tables.provider_candidates.length
     terminates by bodies.length - entry_index
 {
     match entry_index < bodies.length {
@@ -610,7 +701,25 @@ machine bind_external_boundaries(
                 true -> {
                     let row: |calling|::BoundaryMachineRow = boundaries[entry_index];
                     let ext_index: u64 = find_external(external_boundaries, row.boundary_id, 0);
+                    let candidate_rows: @[|providers|::ProviderCandidateRow] = @tables.provider_candidates[..counts.provider_candidate_count];
                     match {
+                        row.accessor.matched -> {
+                            let plan_index: u64 = row.accessor.plan_index;
+                            match ext_index == external_boundaries.length && !has_candidate(candidate_rows, row.boundary_id, 0u64) && plan_index < counts.access_view_plan_count
+                                    && plan_index < tables.access_view_plans.length {
+                                true -> {
+                                    let resolved: |scalar|::ExternalCall = placed_accessor_binding(bytes, row, @tables.access_view_plans[plan_index]);
+                                    match !(resolved in |scalar|::ExternalCall::None) {
+                                        true -> {
+                                            bodies[entry_index].boundary = row.boundary_id;
+                                            bodies[entry_index].external = resolved;
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
                         |execution|::is_alpha_stream(row.execution) -> {
                             match alpha && ext_index == external_boundaries.length && stream_contract(bytes, row) {
                                 true -> {
@@ -671,19 +780,34 @@ machine bind_external_boundaries(
                             bodies[entry_index].boundary = row.boundary_id;
                             bodies[entry_index].is_process_exit = true;
                         },
-                        _ ->
+                        _ -> {
                             match ext_index < external_boundaries.length {
                                 true -> {
                                     bodies[entry_index].boundary = row.boundary_id;
                                     bodies[entry_index].external = |scalar|::ExternalCall::Import { index: ext_index };
                                 },
-                                false -> {}
+                                false ->
+                                    match row.boundary_id != 0u64 && row.requirement_kind == |calling|::BOUNDARY_REQUIREMENT_MACHINE && row.execution.tag == |execution|::PROVIDER
+                                            && row.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !has_candidate(
+                                            candidate_rows,
+                                            row.boundary_id,
+                                            0u64
+                                        ) {
+                                        true -> {
+                                            // Dormant machine boundary with no provider body. Any live
+                                            // call targeting this boundary still fails closed in link_calls.
+                                            bodies[entry_index].boundary = row.boundary_id;
+                                            bodies[entry_index].is_dormant = true;
+                                        },
+                                        false -> {}
+                                    }
                             }
+                        }
                     };
                 },
                 false -> {}
             };
-            bind_external_boundaries(bytes, alpha, boundaries, external_boundaries, bodies, entry_index + 1)
+            bind_external_boundaries(bytes, alpha, counts, tables, boundaries, external_boundaries, bodies, entry_index + 1)
         }
     };
 
@@ -699,6 +823,21 @@ machine bind_external_boundaries(
             at == ids.length -> ids.length,
             ids[at] == wanted -> at,
             _ -> find_external(ids, wanted, at + 1)
+        }
+    }
+
+    machine has_candidate(
+        rows: @[|providers|::ProviderCandidateRow],
+        boundary_id: u64,
+        candidate_index: u64
+    ) -> bool8
+        requires candidate_index <= rows.length
+        terminates by rows.length - candidate_index
+    {
+        transition {
+            candidate_index == rows.length -> false,
+            rows[candidate_index].boundary == boundary_id -> true,
+            _ -> has_candidate(rows, boundary_id, candidate_index + 1u64)
         }
     }
 }
@@ -727,7 +866,7 @@ machine choices_for_target(
                 false -> false,
                 true -> {
                     let alpha: bool8 = |views|::view_bytes_equal(target, |views|::FieldSpan { offset: 0, length: target.length }, "alpha_bootstrap");
-                    bind_external_boundaries(bytes, alpha, @boundary_machines[..counts.boundary_machine_count], external_boundaries, bodies, 0);
+                    bind_external_boundaries(bytes, alpha, counts, tables, @boundary_machines[..counts.boundary_machine_count], external_boundaries, bodies, 0);
                     covered(@bodies[..], @synchronous[..], @tables.provider_candidates[..counts.provider_candidate_count], 0)
                 }
             }
@@ -810,7 +949,7 @@ machine covered(
 {
     let outcome: bool8 = match {
         index == bodies.length -> true,
-        index >= selected.length || (bodies[index].callee == 0 && !bodies[index].is_process_exit && bodies[index].external in |scalar|::ExternalCall::None) ->
+        index >= selected.length || (bodies[index].callee == 0 && !bodies[index].is_process_exit && !bodies[index].is_dormant && bodies[index].external in |scalar|::ExternalCall::None) ->
             false,
         selected[index].required && (bodies[index].callee == 0 || !selected[index].covered || !candidates(rows, bodies[index], selected[index], 0)) -> false,
         _ -> covered(bodies, selected, rows, index + 1)

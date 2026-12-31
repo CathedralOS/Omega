@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Once a writable reference reaches a callee the frame slot becomes
 // authoritative. Reads must observe the current contents of that slot.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {aggregate_array_and_zeroed_inputs}/aggregate_array_and_zeroed_inputs.omg as zeroed;
 use {local_slot_forwarding}/local_slot_forwarding.omg as forwarding;
@@ -28,6 +29,7 @@ public data LocalField [copy] {
     byte_size: u32;
     shared: bool8;
     written: bool8;
+    observable: bool8;
 }
 
 // A nonzero first value indexes immutable operands from one. Otherwise
@@ -433,7 +435,8 @@ machine field_at(
                         byte_offset: fields_buffer[index].byte_offset,
                         byte_size: fields_buffer[index].byte_size,
                         shared: false,
-                        written: fields_buffer[index].written
+                        written: fields_buffer[index].written,
+                        observable: false
                     }
             }
         }
@@ -3223,8 +3226,9 @@ machine reference(
             let slot: u64 = row.via - 1;
             let position: u64 = row.projection.position;
             let width: u64 = homes_buffer[row.place - 1].count;
+            let via_matches: bool8 = slot < homes_buffer.length && homes_buffer[slot].reference && homes_buffer[slot].count == row.count;
             let matches: bool8 = match {
-                position == 0 -> row.count == width,
+                position == 0 -> row.count == width || via_matches,
                 row.count == 1 -> position <= row.projection.owner_width,
                 _ -> row.projection.owner_width == width && row.count <= width -| (position - 1)
             };
@@ -3630,6 +3634,7 @@ machine access_field(
                 storage_has_unique_decl: true,
                 storage_byte_offset: field.byte_offset,
                 storage_access_bytes: bytes as u8,
+                storage_observable: field.observable,
                 ..
             };
             FieldStep { ok: true, next_dest: at + 1 }
@@ -7185,4 +7190,171 @@ public machine lower_core_memory_call(
         };
         outcome
     }
+}
+
+// Lower a checked placed scalar accessor (`read` / `take` / `write` / `swap`)
+// directly to `ADMIT_OP_LOAD_FIELD` / `ADMIT_OP_STORE_FIELD` through the live
+// access-view address, preserving `storage_observable` for External fields.
+public machine lower_placed_accessor_call(
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    arguments: @[u64],
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    operation: |body|::ScalarOperation,
+    result_type: u8,
+    destination: u64,
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput]
+) -> FieldStep
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && destination <= operations.length
+{
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: destination };
+    let arg_start: u64 = operation.argument_start;
+    let arg_count: u64 = operation.argument_count;
+    let rec_start: u64 = operation.record_arguments.first as u64;
+    let rec_count: u64 = operation.record_arguments.count as u64;
+    let spans_ok: bool8 = operation.id != 0u64 && operation.callee == 0u64 && operation.obligation == 0u64 && arg_start <= arguments.length && arg_count <= arguments.length - arg_start
+        && rec_count == 1u64 && rec_start < records.count && rec_start < record_rows.length;
+    let outcome: FieldStep = match !spans_ok {
+        true -> rejected,
+        false ->
+            match operation.external {
+                |body|::ExternalCall::PlacedScalarAccessor { accessor_kind, width_bytes, observable,.. } -> {
+                    let receiver: |inputs|::Input = record_rows[rec_start];
+                    let place: u64 = receiver.place;
+                    let width_valid: bool8 = width_bytes == 1u8 || width_bytes == 2u8 || width_bytes == 4u8 || width_bytes == 8u8;
+                    match place == 0u64 || place > homes_buffer.length || !width_valid {
+                        true -> rejected,
+                        false -> {
+                            let home: RecordHome = homes_buffer[place - 1u64];
+                            let target_field: LocalField = LocalField {
+                                address: home.address,
+                                byte_offset: 0u32,
+                                byte_size: width_bytes as u32,
+                                shared: accessor_kind == |calling|::ACCESSOR_KIND_READ,
+                                observable: observable,
+                                ..
+                            };
+                            match !home.reference || home.address == 0u64 || home.address >= zext.length {
+                                true -> rejected,
+                                false ->
+                                    match {
+                                        accessor_kind == |calling|::ACCESSOR_KIND_WRITE -> {
+                                            match arg_count == 1u64 && operation.result.id == 0u64 && arg_start < arguments.length {
+                                                false -> rejected,
+                                                true -> {
+                                                    let value_register: u64 = arguments[arg_start];
+                                                    match value_register == 0u64 || value_register >= zext.length {
+                                                        true -> rejected,
+                                                        false -> {
+                                                            let step: FieldStep = access_field(
+                                                                operations,
+                                                                destination,
+                                                                target_field,
+                                                                value_register,
+                                                                0u64,
+                                                                |abstract_operation_program|::SCALAR_TYPE_UNIT
+                                                            );
+                                                            match step.ok && destination < operations.length {
+                                                                true -> {
+                                                                    operations[destination].psi_operation = operation.id;
+                                                                    step
+                                                                },
+                                                                false -> rejected
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        accessor_kind == |calling|::ACCESSOR_KIND_READ || accessor_kind == |calling|::ACCESSOR_KIND_TAKE -> {
+                                            match arg_count == 0u64 && operation.result.id > 0u64 && operation.result.id < zext.length {
+                                                false -> rejected,
+                                                true -> {
+                                                    let step: FieldStep = read_address(
+                                                        locals,
+                                                        zext,
+                                                        fields_buffer,
+                                                        homes_buffer,
+                                                        arrays_buffer,
+                                                        target_field,
+                                                        operation.result.scalar_type,
+                                                        operation.result.id,
+                                                        result_type,
+                                                        destination,
+                                                        operations
+                                                    );
+                                                    match step.ok && destination < operations.length {
+                                                        true -> {
+                                                            operations[destination].psi_operation = operation.id;
+                                                            step
+                                                        },
+                                                        false -> rejected
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        accessor_kind == |calling|::ACCESSOR_KIND_SWAP -> {
+                                            match arg_count == 1u64 && operation.result.id > 0u64 && operation.result.id < zext.length && arg_start < arguments.length {
+                                                false -> rejected,
+                                                true -> {
+                                                    let value_register: u64 = arguments[arg_start];
+                                                    match value_register == 0u64 || value_register >= zext.length {
+                                                        true -> rejected,
+                                                        false -> {
+                                                            let read_step: FieldStep = read_address(
+                                                                locals,
+                                                                zext,
+                                                                fields_buffer,
+                                                                homes_buffer,
+                                                                arrays_buffer,
+                                                                target_field,
+                                                                operation.result.scalar_type,
+                                                                operation.result.id,
+                                                                result_type,
+                                                                destination,
+                                                                operations
+                                                            );
+                                                            match !read_step.ok || destination >= operations.length || read_step.next_dest >= operations.length {
+                                                                true -> rejected,
+                                                                false -> {
+                                                                    operations[destination].psi_operation = operation.id;
+                                                                    let store_step: FieldStep = access_field(
+                                                                        operations,
+                                                                        read_step.next_dest,
+                                                                        target_field,
+                                                                        value_register,
+                                                                        0u64,
+                                                                        |abstract_operation_program|::SCALAR_TYPE_UNIT
+                                                                    );
+                                                                    match store_step.ok {
+                                                                        true -> {
+                                                                            operations[read_step.next_dest].psi_operation = operation.id;
+                                                                            store_step
+                                                                        },
+                                                                        false -> rejected
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        _ -> rejected
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> rejected
+            }
+    };
+    outcome
 }

@@ -12,6 +12,7 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/rows/scalar_block_rows.omg as block_rows;
 
@@ -80,9 +81,87 @@ public machine call_payload(
     let outcome: bool8 = match {
         (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !|block_rows|::skip_erased_arguments(bytes, cursor_position) -> false,
+        boundary && |scalar|::is_placed_accessor_external(site.external) ->
+            placed_accessor_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) && |row_fields|::count_is(
+                bytes,
+                cursor_position,
+                0
+            ) && call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, boundary, record, site.boundary_crash_mask),
         (boundary || operation.call_kind != |scalar|::CALL_SCALAR) && (!record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
             false,
         _ -> call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, boundary, record, site.boundary_crash_mask)
+    };
+    outcome
+}
+
+machine placed_accessor_arguments(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
+    locals: @mutable |local_records|::Locals,
+    entry: bool8
+) -> bool8 {
+    let outcome: bool8 = match operation.external {
+        |scalar|::ExternalCall::PlacedScalarAccessor { carrier, schema, view_field, accessor_kind, width_bytes, observable as _ } -> {
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            mutable source: |operands|::StructuralArgument;
+            let status: u8 = match count.ok && count.value == 1u32 {
+                true -> |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source),
+                false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL
+            };
+            cursor_position.offset = reader.offset;
+            let place: u64 = source.place;
+            let takes_scalar: bool8 = accessor_kind == |calling|::ACCESSOR_KIND_WRITE || accessor_kind == |calling|::ACCESSOR_KIND_SWAP;
+            let returns_scalar: bool8 = accessor_kind == |calling|::ACCESSOR_KIND_READ || accessor_kind == |calling|::ACCESSOR_KIND_TAKE || accessor_kind == |calling|::ACCESSOR_KIND_SWAP;
+            let expected_scalars: u64 = match takes_scalar {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let call_shape_ok: bool8 = |scalar|::invocation(operation.kind) && operation.argument_count == expected_scalars && match returns_scalar {
+                true -> operation.call_kind != |scalar|::CALL_UNIT && !returns_record(operation.call_kind) && operation.result.id != 0u64,
+                false -> operation.call_kind == |scalar|::CALL_UNIT && operation.result.id == 0u64
+            };
+            match {
+                !count.ok || count.value != 1u32 || status != |err|::CODEC_OK || !call_shape_ok -> false,
+                place == 0u64 || place > locals.slots.length || !|local_records|::active_reference(locals, place) || |local_records|::has_open_views(locals) ->
+                    false,
+                _ -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let path_matches: bool8 = source.path.len == 2u64 && source.path.segments[0].tag == |places|::SEG_REFERENT && source.path.segments[1].tag == |places|::SEG_FIELD
+                        && source.path.segments[1].field_index == view_field;
+                    let needs_mutable: bool8 = accessor_kind == |calling|::ACCESSOR_KIND_WRITE || accessor_kind == |calling|::ACCESSOR_KIND_TAKE
+                        || accessor_kind == |calling|::ACCESSOR_KIND_SWAP;
+                    let access_matches: bool8 = match needs_mutable {
+                        true -> home.access == |tags|::ACCESS_MUTABLE_BORROW && source.access == |tags|::ACCESS_MUTABLE_BORROW,
+                        false ->
+                            (home.access == |tags|::ACCESS_SHARED_BORROW && source.access == |tags|::ACCESS_SHARED_BORROW) || (home.access == |tags|::ACCESS_MUTABLE_BORROW
+                                && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW))
+                    };
+                    let receiver_matches: bool8 = home.live && home.access_view && home.referent == carrier && home.access_source_storage == schema
+                        && home.access_source_bytes == (width_bytes as u64) && path_matches && access_matches;
+                    let input_value: |inputs|::Input = |inputs|::Input {
+                        place: place,
+                        via: place,
+                        storage: carrier,
+                        count: 1u64,
+                        multiplicity: home.multiplicity,
+                        access: source.access,
+                        ..
+                    };
+                    match receiver_matches && |inputs|::append(records, record_rows, @mutable operation.record_arguments, input_value) {
+                        false -> false,
+                        true -> {
+                            locals.ordered = locals.ordered || !entry;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
     };
     outcome
 }
@@ -315,7 +394,7 @@ machine pass_access(
             let home: |local_records|::Place = locals.slots[place - 1];
             let field: u64 = home.first;
             match {
-                !home.live || home.referent == 0 || source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_REFERENT -> false,
+                !home.live || home.referent == 0 || home.access_view || source.path.len != 1 || source.path.segments[0].tag != |places|::SEG_REFERENT -> false,
                 !home.record_loan && home.projection.position == 0 ->
                     source.access == home.access || (home.access == |tags|::ACCESS_MUTABLE_BORROW && |inputs|::borrowed(source.access)),
                 source.access != home.access -> false,
@@ -332,6 +411,12 @@ machine pass_access(
                             input.storage = home.referent;
                             match {
                                 !owner.live || owner.referent != 0 -> false,
+                                position == 0 && home.plain_storage_view -> {
+                                    input.count = home.count;
+                                    input.array_extent = 0;
+                                    input.element_fields = 0;
+                                    (owner.primitive || owner.extent != 0) && home.extent == 0 && home.count > 0
+                                },
                                 position == 0 -> {
                                     |local_records|::describe_input(owner, input);
                                     owner.storage == home.referent && owner.count == home.count && owner.extent == home.extent && owner.element_storage == home.element_storage

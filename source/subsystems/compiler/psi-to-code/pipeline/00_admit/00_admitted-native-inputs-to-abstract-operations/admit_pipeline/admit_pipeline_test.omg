@@ -2027,3 +2027,47 @@ public machine test_core_resident_memory_ops_admit_and_fail_closed(
     bufs.ad_ops[3u64].result_value_id = 4u64;
     |test_support|::require_ok(admit_program(bufs) != |abstract_ir|::ADMIT_OK);
 }
+
+public machine test_admits_synthetic_wrapping_address_math_and_propagates_storage_observable(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive twin 1: obligation-free OVERFLOW_WRAPPING ADD/SUB/MUL emitted on a block edge
+    // carries psi_operation == 0 and admits cleanly while OVERFLOW_EXACT still refuses psi_operation == 0.
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_WRAPPING;
+    bufs.ad_ops[1u64].obligation = 0u64;
+    bufs.ad_ops[1u64].psi_operation = 0u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // Negative twin: OVERFLOW_EXACT with psi_operation == 0 still fails closed.
+    bufs.ad_ops[1u64].overflow_policy = |integer_arithmetic|::OVERFLOW_EXACT;
+    bufs.ad_ops[1u64].obligation = 9u64;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC && !bufs.abstract_program.admitted);
+
+    // Positive twin 2: storage_observable propagates on LOAD_FIELD and STORE_FIELD.
+    seed_native_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    mutable field_operation: |abstract_ir|::AdmittedOpInput = bufs.ad_ops[1u64];
+    field_operation.operation_kind = |abstract_ir|::ADMIT_OP_LOAD_FIELD;
+    field_operation.overflow_policy = 0u8;
+    field_operation.storage_required_access = |storage_lowering|::ACCESS_SHARED_BORROW;
+    field_operation.storage_actual_access = |storage_lowering|::ACCESS_MUTABLE_BORROW;
+    field_operation.storage_place_kind = |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER;
+    field_operation.storage_has_unique_decl = true;
+    field_operation.storage_byte_offset = 0u32;
+    field_operation.storage_access_bytes = 1u8;
+    field_operation.storage_direct_offset_required = true;
+    field_operation.storage_observable = true;
+    bufs.ad_ops[1u64] = field_operation;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_operations[1u64].storage_observable && !bufs.ab_operations[0u64].storage_observable);
+
+    field_operation.operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
+    field_operation.storage_required_access = |storage_lowering|::ACCESS_MUTABLE_BORROW;
+    bufs.ad_ops[1u64] = field_operation;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+    |test_support|::require_ok(bufs.ab_operations[1u64].storage_observable);
+}

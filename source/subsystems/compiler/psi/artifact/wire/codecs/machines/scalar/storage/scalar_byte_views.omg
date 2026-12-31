@@ -6,6 +6,7 @@ use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/records/record_results.omg as results;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/records/record_requirements.omg as requirements;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;
@@ -1420,16 +1421,23 @@ public machine establish_reference(
     let source_in_range: bool8 = place != 0u64 && place <= locals.slots.length;
     let plain_range_path: bool8 = is_plain_view && source.path.len == 1u64 && source.path.segments[0].tag == |places|::SEG_FIXED_RANGE;
     let plain_whole_array: bool8 = is_plain_view && source.path.len == 0u64 && source_in_range && !locals.slots[place - 1].primitive && locals.slots[place - 1].extent != 0u64;
+    let plain_scalar_to_record: bool8 = is_plain_view && source.path.len == 0u64 && source_in_range && locals.slots[place - 1].primitive;
     let plain_array_view: bool8 = plain_range_path || plain_whole_array;
+    let plain_view: bool8 = plain_array_view || plain_scalar_to_record;
     let record: bool8 = result != 0 && result <= locals.slots.length && locals.slots[result - 1].record_loan;
-    let scalar: bool8 = !record && !plain_array_view && source.path.len == 0;
+    let scalar: bool8 = !record && !plain_view && source.path.len == 0;
     let local: bool8 = scalar && place >(layout.parameters.span.count as u64) && place <= locals.slots.length && locals.slots[place - 1].primitive
         && locals.slots[place - 1].producer != 0 && |local_records|::stable_record(locals, place) && (source.access == |tags|::ACCESS_MUTABLE_BORROW
         || source.access == |tags|::ACCESS_WRITE_ONLY_BORROW || (is_scalar_view && source.access == |tags|::ACCESS_SHARED_BORROW));
-    let plain_source_ok: bool8 = plain_array_view && source_in_range && locals.slots[place - 1].live && !locals.slots[place - 1].primitive && !locals.slots[place - 1].byte_view
-        && locals.slots[place - 1].count == 0u64 && locals.slots[place - 1].extent != 0u64 && locals.slots[place - 1].element.tag != 0u8 && locals.slots[place - 1].referent == 0u64
+    let plain_array_source_ok: bool8 = plain_array_view && source_in_range && locals.slots[place - 1].live && !locals.slots[place - 1].primitive
+        && !locals.slots[place - 1].byte_view && locals.slots[place - 1].count == 0u64 && locals.slots[place - 1].extent != 0u64 && locals.slots[place - 1].element.tag != 0u8
+        && locals.slots[place - 1].referent == 0u64 && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW)
+        && !(locals.slots[place - 1].requirements.end != 0u64 && |inputs|::writable(source.access));
+    let plain_scalar_source_ok: bool8 = plain_scalar_to_record && source_in_range && locals.slots[place - 1].live && locals.slots[place - 1].primitive
+        && !locals.slots[place - 1].byte_view && locals.slots[place - 1].count == 1u64 && locals.slots[place - 1].extent == 0u64 && locals.slots[place - 1].referent == 0u64
         && (source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW) && !(locals.slots[place - 1].requirements.end != 0u64
         && |inputs|::writable(source.access));
+    let plain_source_ok: bool8 = plain_array_source_ok || plain_scalar_source_ok;
     let plain_range_start: u64 = match plain_range_path {
         true -> source.path.segments[0].u64_a,
         false -> 0u64
@@ -1447,15 +1455,15 @@ public machine establish_reference(
         status != |err|::CODEC_OK || !storage_ok || !source_in_range || result == 0 || result > locals.slots.length -> false,
         is_plain_view && !plain_source_ok -> false,
         plain_array_view && (plain_range_start >= plain_range_end || plain_range_end > locals.slots[place - 1].extent) -> false,
-        plain_array_view && locals.open_reference != 0 && (source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+        plain_view && locals.open_reference != 0 && (source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
             false,
-        plain_array_view && locals.open_reference == 0 && (|local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+        plain_view && locals.open_reference == 0 && (|local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
             false,
-        !plain_array_view && scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
-        !plain_array_view && scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
-        !plain_array_view && locals.open_reference != 0 && (!local || !is_scalar_view || source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
+        !plain_view && scalar && !local && !|local_records|::permits_loan(locals, place, source.access) -> false,
+        !plain_view && scalar && locals.slots[place - 1].requirements.end != 0 && |inputs|::writable(source.access) -> false,
+        !plain_view && locals.open_reference != 0 && (!local || !is_scalar_view || source.access != |tags|::ACCESS_SHARED_BORROW || |local_records|::has_open_views(locals) || !|local_records|::pass_record(locals, place, source.access)) ->
             false,
-        !plain_array_view && locals.open_reference == 0 && !|call_operands|::pass_argument(locals, @source, @mutable input) -> false,
+        !plain_view && locals.open_reference == 0 && !|call_operands|::pass_argument(locals, @source, @mutable input) -> false,
         _ -> {
             let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
             match plain_array_view {
@@ -1484,7 +1492,7 @@ public machine establish_reference(
                 true -> |element_views|::view_stride(|scalar|::admitted_type(locals.slots[place - 1].element)),
                 false -> 0u64
             };
-            let plain_target: PlainViewFootprint = match plain_array_view {
+            let plain_target: PlainViewFootprint = match plain_view {
                 true -> measure_plain_target_footprint(layout, result, home.count),
                 false -> PlainViewFootprint { .. }
             };
@@ -1498,11 +1506,14 @@ public machine establish_reference(
                 true -> plain_range_start *| array_element_bytes,
                 false -> 0u64
             };
-            let plain_view_valid: bool8 = plain_array_view && home.extent == 0u64 && plain_target.valid && plain_target.byte_alignment > 0u64
+            let plain_array_valid: bool8 = plain_array_view && home.extent == 0u64 && plain_target.valid && plain_target.byte_alignment > 0u64
                 && range_fits_u64 && range_bytes == plain_target.byte_size && (array_element_bytes % plain_target.byte_alignment) == 0u64 && (start_byte_offset % plain_target.byte_alignment) == 0u64;
-            let storage_view_valid: bool8 = match plain_array_view {
-                true -> plain_view_valid,
-                false -> scalar_view_valid
+            let plain_scalar_valid: bool8 = plain_scalar_to_record && home.record_loan && home.extent == 0u64 && plain_view_scalar_all_bits_valid(source_type)
+                && source_bytes > 0u64 && plain_target.valid && plain_target.byte_alignment > 0u64 && plain_target.byte_size == source_bytes && (source_bytes % plain_target.byte_alignment) == 0u64;
+            let storage_view_valid: bool8 = match {
+                plain_array_view -> plain_array_valid,
+                plain_scalar_to_record -> plain_scalar_valid,
+                _ -> scalar_view_valid
             };
             match (home.record_loan && position == 0) || local || has_storage {
                 true -> {
@@ -1510,7 +1521,10 @@ public machine establish_reference(
                         true -> locals.slots[place - 1].storage,
                         false -> home.referent
                     };
-                    input.count = home.count;
+                    input.count = match plain_scalar_to_record {
+                        true -> locals.slots[place - 1].count,
+                        false -> home.count
+                    };
                     match home.record_loan && home.extent != 0 {
                         true -> {
                             input.array_extent = home.extent;
@@ -1521,16 +1535,16 @@ public machine establish_reference(
                 false -> {}
             };
             match {
-                !home.live || home.referent == 0 || source.access != home.access || |local_records|::has_open_views(locals) -> false,
+                !home.live || home.referent == 0 || home.access_view || source.access != home.access || |local_records|::has_open_views(locals) -> false,
                 has_storage && !storage_view_valid -> false,
                 !has_storage && position == 0 && home.referent != locals.slots[place - 1].storage -> false,
-                !plain_array_view && position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_type)) -> false,
-                !plain_array_view && home.record_loan && (has_storage || input.storage != home.referent || input.count != home.count || input.element_fields != 0) ->
+                !plain_view && position != 0 && !home.record_loan && (home.count != 1 || !|scalar|::same_qualified_type(projected, target_type)) -> false,
+                !plain_view && home.record_loan && (has_storage || input.storage != home.referent || input.count != home.count || input.element_fields != 0) ->
                     false,
-                !plain_array_view && home.record_loan && position == 0 && home.count != locals.slots[place - 1].count -> false,
-                !plain_array_view && home.record_loan && position != 0 && (home.extent != 0 || input.array_extent != 0 || home.count == 0 || input.projection.owner_width != locals.slots[place - 1].count || home.count > input.projection.owner_width -| (position - 1) || !|field_layout|::loan_fields_match(layout, place, position - 1, result, home.count)) ->
+                !plain_view && home.record_loan && position == 0 && home.count != locals.slots[place - 1].count -> false,
+                !plain_view && home.record_loan && position != 0 && (home.extent != 0 || input.array_extent != 0 || home.count == 0 || input.projection.owner_width != locals.slots[place - 1].count || home.count > input.projection.owner_width -| (position - 1) || !|field_layout|::loan_fields_match(layout, place, position - 1, result, home.count)) ->
                     false,
-                !plain_array_view && home.record_loan && home.extent != 0 && (home.extent != locals.slots[place - 1].extent || home.element_storage != locals.slots[place - 1].element_storage || locals.slots[place - 1].element.tag == 0) ->
+                !plain_view && home.record_loan && home.extent != 0 && (home.extent != locals.slots[place - 1].extent || home.element_storage != locals.slots[place - 1].element_storage || locals.slots[place - 1].element.tag == 0) ->
                     false,
                 (!scalar || local || has_storage) && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input) -> false,
                 _ -> {
@@ -1540,6 +1554,7 @@ public machine establish_reference(
                     operation.constant = view_offset.value;
                     locals.slots[result - 1].origin = place;
                     locals.slots[result - 1].projection = input.projection;
+                    locals.slots[result - 1].plain_storage_view = plain_view;
                     let opened: bool8 = match locals.open_reference == 0 {
                         true -> {
                             locals.open_reference = result;
@@ -1548,6 +1563,105 @@ public machine establish_reference(
                         false -> |local_records|::share_reference(locals, result)
                     };
                     opened && mark_address(locals, layout, records, record_rows, place, entry && (!scalar || has_storage))
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Establish a checked access-view reference (`@AccessView` / `@mutable AccessView`)
+// directly from a record place (`path: []`) or by reborrowing through an active
+// record reference (`path: [Referent]`). Resident sources fail closed.
+public machine establish_access_reference(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult,
+    layout: @|scalar|::FieldLayout,
+    entry: bool8,
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input]
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    mutable source: |operands|::StructuralArgument;
+    let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+    let resident_flag: |wire|::ReadU8Result = match status == |err|::CODEC_OK {
+        true -> |wire|::read_u8(@mutable reader, bytes),
+        false -> |wire|::ReadU8Result { status: status, value: 255u8 }
+    };
+    cursor_position.offset = reader.offset;
+    let place: u64 = source.place;
+    let result: u64 = produced.prefix.slot_id;
+    let source_in_range: bool8 = place != 0u64 && place <= locals.slots.length;
+    let direct_record: bool8 = source.path.len == 0u64;
+    let reborrow_referent: bool8 = source.path.len == 1u64 && source.path.segments[0].tag == |places|::SEG_REFERENT;
+    let access_valid: bool8 = source.access == |tags|::ACCESS_SHARED_BORROW || source.access == |tags|::ACCESS_MUTABLE_BORROW;
+    let outcome: bool8 = match {
+        status != |err|::CODEC_OK || resident_flag.status != |err|::CODEC_OK || resident_flag.value != 0u8 -> false,
+        !source_in_range || result == 0u64 || result > locals.slots.length || !access_valid || |local_records|::has_open_views(locals) -> false,
+        !direct_record && !reborrow_referent -> false,
+        direct_record && (locals.open_reference != 0u64 || !|sets|::empty(locals.shared_references) || !|sets|::empty(locals.reborrowed_references)) -> false,
+        direct_record && (!locals.slots[place - 1].live || locals.slots[place - 1].referent != 0u64 || locals.slots[place - 1].byte_view || locals.slots[place - 1].primitive || locals.slots[place - 1].extent != 0u64 || locals.slots[place - 1].count == 0u64 || !|local_records|::pass_record(locals, place, source.access)) ->
+            false,
+        reborrow_referent && (!|local_records|::active_reference(locals, place) || !locals.slots[place - 1].live || !locals.slots[place - 1].record_loan || locals.slots[place - 1].access_view || locals.slots[place - 1].referent == 0u64 || locals.slots[place - 1].extent != 0u64 || locals.slots[place - 1].count == 0u64) ->
+            false,
+        reborrow_referent && (source.access == |tags|::ACCESS_MUTABLE_BORROW && locals.slots[place - 1].access != |tags|::ACCESS_MUTABLE_BORROW) -> false,
+        reborrow_referent && (source.access == |tags|::ACCESS_MUTABLE_BORROW && (place != locals.open_reference || !|sets|::empty(locals.shared_references) || !|sets|::empty(locals.reborrowed_references))) ->
+            false,
+        _ -> {
+            let source_slot: |local_records|::Place = locals.slots[place - 1];
+            let source_storage: u64 = match direct_record {
+                true -> source_slot.storage,
+                false -> source_slot.referent
+            };
+            let origin_place: u64 = match direct_record || source_slot.origin == 0u64 {
+                true -> place,
+                false -> source_slot.origin
+            };
+            let source_field_bytes: u64 = match source_slot.count == 1u64 {
+                true -> |element_views|::view_stride(|field_layout|::local_field_type(layout, place, 0u64)),
+                false -> 0u64
+            };
+            let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
+            let input_value: |inputs|::Input = |inputs|::Input {
+                place: place,
+                storage: source_storage,
+                count: source_slot.count,
+                multiplicity: source_slot.multiplicity,
+                access: source.access,
+                ..
+            };
+            match {
+                !home.live || !home.access_view || home.referent == 0u64 || source.access != home.access -> false,
+                origin_place == 0u64 || origin_place > locals.slots.length || source_storage == 0u64 -> false,
+                source_field_bytes == 0u64 -> false,
+                direct_record && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input_value) -> false,
+                _ -> {
+                    operation.kind = |blocks|::OP_ESTABLISH_ACCESS_REFERENCE;
+                    operation.left = result;
+                    operation.right = place;
+                    locals.slots[result - 1].origin = origin_place;
+                    locals.slots[result - 1].access_source_storage = source_storage;
+                    locals.slots[result - 1].access_source_bytes = source_field_bytes;
+                    let opened: bool8 = match {
+                        direct_record -> {
+                            locals.open_reference = result;
+                            true
+                        },
+                        source.access == |tags|::ACCESS_SHARED_BORROW && source_slot.access == |tags|::ACCESS_SHARED_BORROW ->
+                            |local_records|::share_access_reference(locals, result),
+                        _ -> {
+                            locals.reborrowed_references = |sets|::set(locals.reborrowed_references, place, true);
+                            locals.open_reference = result;
+                            true
+                        }
+                    };
+                    opened && match direct_record {
+                        true -> mark_address(locals, layout, records, record_rows, place, entry),
+                        false -> true
+                    }
                 }
             }
         }

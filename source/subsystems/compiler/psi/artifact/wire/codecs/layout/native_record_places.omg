@@ -264,34 +264,45 @@ machine inventory_rows(
 {
     let outcome: bool8 = match {
         index == records.length -> layout_index == layouts.length,
-        records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
-            match selected || valid_non_record_inventory_row(bytes, records, index) {
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
-                false -> false
-            },
-        layout_index >= layouts.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             let handle: |types|::DeclarationHeader = row.header;
-            let native: |layout|::NativeLayoutRecordRow = layouts[layout_index];
-            let anonymous: bool8 = selected && native.data_identity == 0;
+            let shape_tag: u8 = handle.shape.shape_tag;
+            let natural_record: bool8 = shape_tag == |types|::TAG_RECORD_PACKED || (selected && (shape_tag == |types|::TAG_RECORD_ACCESS_VIEW
+                || shape_tag == |types|::TAG_RECORD_ACCESSOR));
+            let planned_target_record: bool8 = selected && shape_tag == |types|::TAG_RECORD_TARGET_LAYOUT;
             match {
-                handle.shape.shape_tag != |types|::TAG_RECORD_PACKED || handle.type_id != native.record_id -> false,
-                !anonymous && (handle.identity != native.data_identity || handle.identity != handle.declaration_identity) -> false,
-                native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0 || native.private_callback_demand_count != 0 ->
-                    false,
-                native.field_count != row.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
+                !natural_record && !planned_target_record ->
+                    match shape_tag != |types|::TAG_RECORD_AUTHORED && (selected || valid_non_record_inventory_row(bytes, records, index)) {
+                        true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                        false -> false
+                    },
+                layout_index >= layouts.length -> false,
                 _ -> {
-                    mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: handle.shape.offset };
-                    mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
-                    let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
-                    let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
+                    let native: |layout|::NativeLayoutRecordRow = layouts[layout_index];
+                    let anonymous: bool8 = selected && native.data_identity == 0;
+                    let fields_start: u64 = |catalog|::record_fields_start(bytes, row);
+                    let fields_end: u64 = match shape_tag == |types|::TAG_RECORD_ACCESS_VIEW || shape_tag == |types|::TAG_RECORD_ACCESSOR {
+                        true -> row.storage_start,
+                        false -> row.payload_end
+                    };
                     match {
-                        fields_count.status != |codec|::CODEC_OK || names_count.status != |codec|::CODEC_OK || (names_count.value as u64) != native.field_count || (fields_count.value as u64) != row.field_count ->
+                        handle.type_id != native.record_id || native.private_callback_demand_count != 0 -> false,
+                        natural_record && !anonymous && (handle.identity != native.data_identity || handle.identity != handle.declaration_identity) -> false,
+                        natural_record && (native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0) -> false,
+                        planned_target_record && (native.policy_identity == 0 || native.realization_count == 0) -> false,
+                        native.field_count != row.field_count || fields_start == 0 || fields_end < fields_start || fields_end > row.payload_end || row.payload_end > bytes.length || native.realizations_start > bytes.length ->
                             false,
-                        !matching_fields(anonymous, @bytes[..row.payload_end], fields_reader.offset, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
-                            false,
-                        _ -> inventory_rows(bytes, records, layouts, selected, layout_index + 1, index + 1)
+                        _ -> {
+                            mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
+                            let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
+                            match {
+                                names_count.status != |codec|::CODEC_OK || (names_count.value as u64) != native.field_count -> false,
+                                !matching_fields(anonymous, planned_target_record, @bytes[..fields_end], fields_start, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
+                                    false,
+                                _ -> inventory_rows(bytes, records, layouts, selected, layout_index + 1, index + 1)
+                            }
+                        }
                     }
                 }
             }
@@ -301,6 +312,7 @@ machine inventory_rows(
 
     machine matching_fields(
         anonymous: bool8,
+        planned_target_record: bool8,
         declarations: @[u8],
         offset: u64,
         inventory: @[u8],
@@ -317,11 +329,11 @@ machine inventory_rows(
             _ -> {
                 let id: |wire|::ReadU64Result = |wire|::read_id(reader, inventory);
                 let name: |wire|::ReadU32Result = |wire|::read_u32(reader, inventory);
+                let name_mismatch: bool8 = !planned_target_record && ((anonymous && name.value != 0) || (!anonymous && field.header.declaration_identity != name.value));
                 match {
                     id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK -> false,
-                    field.header.field_id != id.value || (anonymous && name.value != 0) || (!anonymous && field.header.declaration_identity != name.value) ->
-                        false,
-                    _ -> matching_fields(anonymous, declarations, field.end, inventory, reader, remaining - 1)
+                    field.header.field_id != id.value || name_mismatch -> false,
+                    _ -> matching_fields(anonymous, planned_target_record, declarations, field.end, inventory, reader, remaining - 1)
                 }
             }
         };
@@ -413,6 +425,14 @@ public data Place [copy] {
     // A saved record or array loan carries an address for reborrowing.
     // It has no scalar dereference or return representation.
     record_loan: bool8;
+    // A plain storage view reinterprets primitive scalar or array bytes
+    // as a packed record whose exact footprint was checked at formation.
+    plain_storage_view: bool8;
+    // A checked access-view reference (`@AccessView` / `@mutable AccessView`)
+    // carries its backing schema and verified byte footprint for placed accessors.
+    access_view: bool8;
+    access_source_storage: u64;
+    access_source_bytes: u64;
     access: u8;
     decomposed_member: u64;
     origin: u64;
@@ -601,6 +621,10 @@ public data Locals {
     // Additional shared scalar loans within the current block. Any
     // outstanding reference keeps writes and moves of the owner closed.
     shared_references: |sets|::PlaceSet;
+    // Mutable references whose exclusive access was reborrowed into a checked
+    // access view and are awaiting DiscardRoot or ReleaseReference after the
+    // child access view closes.
+    reborrowed_references: |sets|::PlaceSet;
     open_views: |sets|::PlaceSet;
     pending_joined_origins: |sets|::PlaceSet;
     return_sources: |sets|::PlaceSet;
@@ -684,6 +708,7 @@ public machine reset_locals_prefix(
     locals.result_place = 0u64;
     locals.open_reference = 0u64;
     locals.shared_references = |sets|::PlaceSet { .. };
+    locals.reborrowed_references = |sets|::PlaceSet { .. };
     locals.open_views = |sets|::PlaceSet { .. };
     locals.pending_joined_origins = |sets|::PlaceSet { .. };
     locals.return_sources = |sets|::PlaceSet { .. };
@@ -876,6 +901,7 @@ public machine declarations(
     locals.result_place = 0;
     locals.open_reference = 0;
     locals.shared_references = |sets|::PlaceSet { .. };
+    locals.reborrowed_references = |sets|::PlaceSet { .. };
     locals.open_views = |sets|::PlaceSet { .. };
     locals.pending_joined_origins = |sets|::PlaceSet { .. };
     locals.return_sources = |sets|::PlaceSet { .. };
@@ -955,6 +981,32 @@ machine describe_view(
             };
             home.byte_view = true;
             locals.total = second + 1;
+            true
+        }
+    };
+    outcome
+}
+
+// A checked access-view reference carries one 64-bit address slot representing
+// the borrowed base pointer, keeping its layout distinct from record loans.
+machine describe_access_view(
+    locals: @mutable Locals,
+    home: @mutable Place
+) -> bool8 {
+    let first: u64 = locals.total;
+    let outcome: bool8 = match first >= locals.scalars.length || first >= locals.first_member.length {
+        true -> false,
+        false -> {
+            locals.first_member[first] = locals.members.length;
+            locals.scalars[first] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_ADDRESS,
+                width_bits: 64,
+                ..
+            };
+            home.access_view = true;
+            home.record_loan = false;
+            locals.total = first + 1;
             true
         }
     };
@@ -3078,8 +3130,14 @@ machine local_reference(
             let target: u64 = storage_index(records, row.target_type, 0);
             let multiplicity_ok: bool8 = row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE || (row.target_access == |tags|::ACCESS_SHARED_BORROW
                 && row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+            let target_shape: u8 = match target < index {
+                true -> records[target].header.shape.shape_tag,
+                false -> 0u8
+            };
+            let access_view_target: bool8 = allow_record && target_shape == |types|::TAG_RECORD_ACCESS_VIEW && (row.target_access == |tags|::ACCESS_SHARED_BORROW
+                || row.target_access == |tags|::ACCESS_MUTABLE_BORROW);
             row.header.shape.shape_tag == |types|::TAG_REFERENCE && multiplicity_ok && plain_local(@row) && |inputs|::borrowed(row.target_access)
-                && target < index && (records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (allow_record && (packed_record(@records[target])
+                && target < index && (target_shape == |types|::TAG_PRIMITIVE_SCALAR || access_view_target || (allow_record && (packed_record(@records[target])
                 || (row.target_access != |tags|::ACCESS_WRITE_ONLY_BORROW && plain_fixed_array(
                 @records[target],
                 records[target].header.declaration_identity == 0
@@ -3181,6 +3239,7 @@ machine read_storage(
             let target: u64 = storage_index(records, place.referent, 0);
             match {
                 !local_reference(records, index, true) || target >= records.length -> false,
+                records[target].header.shape.shape_tag == |types|::TAG_RECORD_ACCESS_VIEW -> describe_access_view(locals, place),
                 records[target].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
                     // The pointer is not an array home. Keep only the extent
                     // and element declaration of its referent. The source
@@ -6169,7 +6228,7 @@ public machine keeps_loan(
 ) -> bool8 {
     let place: u64 = locals.open_reference;
     let outcome: bool8 = match {
-        !|sets|::empty(locals.shared_references) -> false,
+        !|sets|::empty(locals.shared_references) || !|sets|::empty(locals.reborrowed_references) -> false,
         place == 0 || place > locals.slots.length || !|sets|::contains (roots, place) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
@@ -6201,7 +6260,7 @@ public machine move_reference_to_edge(
             let root: u64 = home.origin;
             match {
                 root == 0 || root > locals.slots.length || home.from_call || root == id || borrowed_parameter(locals, root) -> false,
-                home.record_loan || home.referent == 0 || home.count != 1 || (home.access != |tags|::ACCESS_MUTABLE_BORROW && home.access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
+                home.record_loan || home.access_view || home.referent == 0 || home.count != 1 || (home.access != |tags|::ACCESS_MUTABLE_BORROW && home.access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
                     false,
                 home.storage == 0 || home.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 locals.slots[root - 1].producer == 0 || locals.slots[root - 1].requirements.end != 0 -> false,
@@ -6632,6 +6691,32 @@ public machine share_reference(
     outcome
 }
 
+// A shared access view reborrowed from an active shared record loan keeps both
+// references open until each receives its ReleaseReference (or DiscardRoot).
+public machine share_access_reference(
+    locals: @mutable Locals,
+    place: u64
+) -> bool8 {
+    let open: u64 = locals.open_reference;
+    let outcome: bool8 = match {
+        active_reference(locals, place) || open == 0u64 || open > locals.slots.length || place == 0u64 || place > locals.slots.length -> false,
+        !owns_root(locals, place) -> false,
+        _ -> {
+            let parent: Place = locals.slots[open - 1];
+            let child: Place = locals.slots[place - 1];
+            match parent.live && parent.referent != 0u64 && parent.access == |tags|::ACCESS_SHARED_BORROW && child.live && child.access_view && child.referent != 0u64
+                    && child.access == |tags|::ACCESS_SHARED_BORROW {
+                false -> false,
+                true -> {
+                    locals.shared_references = |sets|::set(locals.shared_references, place, true);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
 public machine shared_scalar_reference(
     locals: @Locals,
     place: u64
@@ -6641,11 +6726,10 @@ public machine shared_scalar_reference(
         _ -> {
             let home: Place = locals.slots[place - 1];
             let owner: u64 = home.origin;
-            home.live && home.referent != 0 && home.count == 1 && !home.record_loan && !home.joined_loan && !home.from_call && home.access == |tags|::ACCESS_SHARED_BORROW
-                && home.projection.position == 0 && owner != 0 && owner <= locals.count && owner <= locals.slots.length && owner != place && !borrowed_parameter(
-                locals,
-                owner
-            ) && locals.slots[owner - 1].live && locals.slots[owner - 1].primitive && locals.slots[owner - 1].producer != 0 && locals.slots[owner - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+            home.live && home.referent != 0 && home.count == 1 && !home.record_loan && !home.access_view && !home.joined_loan && !home.from_call
+                && home.access == |tags|::ACCESS_SHARED_BORROW && home.projection.position == 0 && owner != 0 && owner <= locals.count && owner <= locals.slots.length
+                && owner != place && !borrowed_parameter(locals, owner) && locals.slots[owner - 1].live && locals.slots[owner - 1].primitive && locals.slots[owner - 1].producer != 0
+                && locals.slots[owner - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
         }
     };
     outcome
@@ -6705,14 +6789,26 @@ public machine finish_reference(
                 }
             }
         },
+        !returning && locals.open_reference == 0u64 && |sets|::empty(locals.shared_references) && |sets|::contains (locals.reborrowed_references, place) && owns_root(locals, place) -> {
+            let home: Place = locals.slots[place - 1];
+            match home.referent == 0u64 || !home.live {
+                true -> false,
+                false -> {
+                    locals.reborrowed_references = |sets|::set(locals.reborrowed_references, place, false);
+                    consume(locals, place);
+                    true
+                }
+            }
+        },
         !active_reference(locals, place) || !owns_root(locals, place) -> false,
-        returning && !|sets|::empty(locals.shared_references) -> false,
+        returning && (!|sets|::empty(locals.shared_references) || !|sets|::empty(locals.reborrowed_references)) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
             match {
                 home.referent == 0 || !home.live -> false,
                 returning && !home.from_call && !borrowed_parameter(locals, home.origin) -> false,
-                returning && (home.record_loan || home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
+                returning && (home.record_loan || home.access_view || home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) ->
+                    false,
                 _ -> {
                     match returning {
                         true -> {
@@ -7622,6 +7718,29 @@ public machine cleanup_with_loans(
                                     },
                                     false -> {}
                                 };
+                                match |sets|::contains (locals.reborrowed_references, destination) {
+                                    true -> {
+                                        locals.reborrowed_references = |sets|::set(locals.reborrowed_references, destination, false);
+                                    },
+                                    false -> {}
+                                };
+                                match destination == locals.open_reference {
+                                    true -> {
+                                        let next_ref: u64 = match |sets|::empty(locals.shared_references) {
+                                            true -> 0u64,
+                                            false -> remaining_reference(locals.shared_references, locals.slots.length)
+                                        };
+                                        locals.shared_references = |sets|::set(locals.shared_references, next_ref, false);
+                                        locals.open_reference = next_ref;
+                                    },
+                                    false ->
+                                        match |sets|::contains (locals.shared_references, destination) {
+                                            true -> {
+                                                locals.shared_references = |sets|::set(locals.shared_references, destination, false);
+                                            },
+                                            false -> {}
+                                        }
+                                };
                                 walk(bytes, cursor_position, locals, remaining - 1, allow_retire, arguments, order, |sets|::set(roots, destination, false))
                             },
                             action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && |sets|::contains (locals.decomposed, destination) && discard_alias_clear && locals.slots[destination - 1].multiplicity == |tags|::MULTIPLICITY_AFFINE && locals.slots[destination - 1].decomposed_member != 0 && locals.slots[destination - 1].extent == 0 && !locals.slots[destination - 1].byte_view && locals.slots[destination - 1].referent == 0 -> {
@@ -8308,6 +8427,10 @@ public machine transfer(
                             locals.slots[destination - 1].from_call = value.from_call;
                             locals.slots[destination - 1].origin = value.origin;
                             locals.slots[destination - 1].projection = value.projection;
+                            locals.slots[destination - 1].plain_storage_view = value.plain_storage_view;
+                            locals.slots[destination - 1].access_view = value.access_view;
+                            locals.slots[destination - 1].access_source_storage = value.access_source_storage;
+                            locals.slots[destination - 1].access_source_bytes = value.access_source_bytes;
                             locals.open_reference = destination;
                         },
                         false -> {}

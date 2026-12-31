@@ -5339,3 +5339,58 @@ public machine test_cpu_pause_acts_as_store_and_load_barrier_and_survives_dce(
     |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_STORE_MEM && block_instruction_at(buffers, 0u64, 1u64).opcode == |selected_ir|::SEL_OP_CPU_PAUSE
         && block_instruction_at(buffers, 0u64, 2u64).opcode == |selected_ir|::SEL_OP_STORE_MEM);
 }
+
+public machine test_memory_observable_store_and_load_survive_dse_and_forwarding(
+    buffers: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let optimizations: |selections|::OptimizationSelections = |support|::all_optimization_selections();
+
+    // 1. DSE barrier: observable STORE [v1], v2 followed by ordinary STORE [v1], v3 preserves both stores.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_AARCH64, 3u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |support|::store_gpr64(1u16, 0u32, 2u16);
+    buffers.si_instructions[0u64].memory_observable = true;
+    buffers.si_instructions[1u64] = |support|::store_gpr64(1u16, 0u32, 3u16);
+    buffers.si_terminators[0u64] = |support|::return_unit();
+    assert_rewrite_ok(buffers, optimizations);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 2u64);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_STORE_MEM && block_instruction_at(buffers, 0u64, 0u64).memory_observable
+        && block_instruction_at(buffers, 0u64, 1u64).opcode == |selected_ir|::SEL_OP_STORE_MEM);
+
+    // 2. Store-to-load forwarding barrier: STORE [v1], v2; observable LOAD v3, [v1] keeps LOAD_MEM intact.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_AARCH64, 2u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |support|::store_gpr64(1u16, 0u32, 2u16);
+    buffers.si_instructions[1u64] = |support|::load_gpr64(3u16, 1u16, 0u32);
+    buffers.si_instructions[1u64].memory_observable = true;
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_ok(buffers, optimizations);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 2u64);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 1u64).opcode == |selected_ir|::SEL_OP_LOAD_MEM && block_instruction_at(buffers, 0u64, 1u64).memory_observable);
+
+    // 3. Load-CSE barrier: observable LOAD v2, [v1]; observable LOAD v3, [v1] keeps both loads intact.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_AARCH64, 1u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |support|::load_gpr64(2u16, 1u16, 0u32);
+    buffers.si_instructions[0u64].memory_observable = true;
+    buffers.si_instructions[1u64] = |support|::load_gpr64(3u16, 1u16, 0u32);
+    buffers.si_instructions[1u64].memory_observable = true;
+    buffers.si_terminators[0u64] = |support|::return_register(3u64);
+    assert_rewrite_ok(buffers, optimizations);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 2u64);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).opcode == |selected_ir|::SEL_OP_LOAD_MEM && block_instruction_at(buffers, 0u64, 1u64).opcode == |selected_ir|::SEL_OP_LOAD_MEM);
+
+    // 4. Negative twin: non-observable overwritten store is removed by DSE.
+    seed_single_block_with_parameters(buffers, |selected_ir|::SEL_ARCH_AARCH64, 3u64, 2u64);
+    buffers.selected_program.vreg_count = 4u64;
+    buffers.si_instructions[0u64] = |support|::store_gpr64(1u16, 0u32, 2u16);
+    buffers.si_instructions[1u64] = |support|::store_gpr64(1u16, 0u32, 3u16);
+    buffers.si_terminators[0u64] = |support|::return_unit();
+    assert_rewrite_ok(buffers, optimizations);
+    |support|::require_true(buffers.si_blocks[0u64].instructions_len == 1u64);
+    |support|::require_true(block_instruction_at(buffers, 0u64, 0u64).source_right_vreg == 3u16);
+}

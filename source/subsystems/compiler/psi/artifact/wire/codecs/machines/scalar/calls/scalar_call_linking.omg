@@ -1198,7 +1198,10 @@ machine proves_call(
                 goal.right = actual(goal.right, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
                 // A syntactically identical expression can still overflow.
                 let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
-                let direct: bool8 = !arithmetic && |conditions|::proved(@caller.requirements, goal);
+                mutable resolved: |conditions|::Comparison = goal;
+                resolved.left = field_read_source(table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, prior, goal.left);
+                resolved.right = field_read_source(table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, prior, goal.right);
+                let direct: bool8 = !arithmetic && (|conditions|::proved(@caller.requirements, goal) || |conditions|::proved(@caller.requirements, resolved));
                 let field: bool8 = goal.left in |conditions|::Term::Field || goal.right in |conditions|::Term::Field;
                 let premise: |conditions|::Comparison = match field {
                     true -> |range_evidence|::order_premise(prior, goal),
@@ -1210,7 +1213,7 @@ machine proves_call(
                         true,
                     field && |range_evidence|::guarded_comparison_with_records(record_rows, rt_rows, rr_rows, table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal) ->
                         true,
-                    premise.relation != 0 && |range_evidence|::guarded_comparison_with_records(record_rows, rt_rows, rr_rows, table, block_rows, block_params, caller, prior, arguments, caller_params, block, premise) ->
+                    premise.relation != 0 && (|conditions|::proved(@caller.requirements, premise) || |range_evidence|::guarded_comparison_with_records(record_rows, rt_rows, rr_rows, table, block_rows, block_params, caller, prior, arguments, caller_params, block, premise)) ->
                         true,
                     |scalar|::is_float(goal.ty) ->
                         |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, caller_params, block, goal),
@@ -1266,6 +1269,49 @@ machine proves_call(
                         ) || prove_upper_from_scaled_sum(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal)
                 }
             }
+        };
+        outcome
+    }
+
+    machine field_read_source(
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        caller: @|scalar|::ScalarBodyResult,
+        arguments: @[u64],
+        prior: @[|scalar|::ScalarOperation],
+        term: |conditions|::Term
+    ) -> |conditions|::Term {
+        let outcome: |conditions|::Term = match term {
+            |conditions|::Term::Value { id } -> {
+                let producer_index: u64 = |crash_guards|::producer(prior, prior.length, id);
+                match producer_index < prior.length && prior[producer_index].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && prior[producer_index].runtime_index_slot == 0 {
+                    true -> {
+                        let definition_block: u64 = |scalar|::operation_block(block_rows, caller, producer_index, caller.block_count);
+                        let origin: |conditions|::Term = |field_sources|::source(
+                            table,
+                            block_rows,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            caller,
+                            arguments,
+                            @prior[..producer_index],
+                            prior[producer_index].left,
+                            prior[producer_index].constant,
+                            definition_block
+                        );
+                        match origin in |conditions|::Term::Invalid {
+                            true -> term,
+                            false -> origin
+                        }
+                    },
+                    false -> term
+                }
+            },
+            _ -> term
         };
         outcome
     }
