@@ -4,7 +4,7 @@
 // arithmetic needed to state that condition.
 //
 // We run formation before a declaration's clauses enter proof knowledge. For
-// a machine contract (`contract_indexed`), we first seed default-domain
+// a machine contract (`form_contract`), we first seed default-domain
 // invariants for readable structural parameters, check `requires` in order,
 // then check `source_checked_requires` and each crash guard against cloned
 // entry snapshots so independent interfaces and guards cannot leak assumptions
@@ -16,6 +16,7 @@
 // proof caching, `clauses` implements `ClauseBindings` over `Scope`, `checking`
 // walks whole-module declarations and inline carrier defaults,
 // `content_projections` checks content-projection predicates,
+// `repeated_contracts` selects the contracts that need a proof,
 // `clause_applications` checks unfolded clause calls with prefix checkpointing,
 // and `contract_checking` packages formed module artifacts for Stage 06.
 
@@ -30,6 +31,7 @@ mod clause_applications;
 mod clauses;
 mod content_projections;
 mod contract_checking;
+mod repeated_contracts;
 mod scope;
 
 use semantic_vocabulary::{ContentPlaceVersion as Version, MachineId, PlaceId, Proposition};
@@ -38,7 +40,7 @@ use terminal_psi::{MachineContract, StructuralAccess, TerminalModule};
 use terminal_semantics::content_transformations::declarations as content_guarantees;
 use terminal_semantics::substitution::clauses::ClauseBindings;
 
-use scope::{BindingError, Facts, Scope};
+use scope::{BindingError, Facts, FormationScopeScratch, Scope};
 
 use checking::{add_contract_root_defaults, crash_clauses, owes};
 pub use contract_checking::ContractCheckingScope;
@@ -47,32 +49,60 @@ pub(crate) use contract_checking::FormedModule;
 pub use contract_checking::prepare_contract_checking;
 pub(crate) use contract_checking::{CarriedPreparedAnalyses, prepare_contract_checking_collecting};
 
+/// Upper bound on the contracts one stealable task checks.
+const FORMATION_CHUNK: usize = 256;
+
 pub(crate) fn contract(
     module: &TerminalModule,
     diagnostic: MachineId,
     contract: &MachineContract,
     activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
+    check_content_guarantees(module, diagnostic, contract)?;
+    if !owes(contract_clauses(contract)) {
+        return Ok(());
+    }
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    contract_indexed(
+    form_contract(
         module,
         &type_index,
         &checking::OrderedDeclarations::new(module),
         diagnostic,
         contract,
+        &mut FormationScopeScratch::default(),
         activity,
     )
 }
 
-fn contract_indexed<'a>(
-    module: &'a TerminalModule,
-    type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
-    ordered: &checking::OrderedDeclarations<'_>,
+/// Every clause a contract authors: entry clauses, normal ensures, outcome
+/// ensures, then crash guards. `form_contract` slices this order.
+fn contract_clauses(contract: &MachineContract) -> impl Iterator<Item = &Proposition> {
+    contract
+        .requires
+        .iter()
+        .chain(&contract.source_checked_requires)
+        .chain(contract.ensures.iter().map(|clause| &clause.proposition))
+        .chain(
+            contract
+                .outcome_specific_ensures
+                .iter()
+                .map(|clause| &clause.proposition),
+        )
+        .chain(crash_clauses(&contract.crash_routes))
+        .chain(
+            contract
+                .declared_crash_routes
+                .iter()
+                .flat_map(|routes| crash_clauses(routes)),
+        )
+}
+
+fn check_content_guarantees(
+    module: &TerminalModule,
     diagnostic: MachineId,
     contract: &MachineContract,
-    activity: &mut crate::ProofSearchActivity,
 ) -> Checked<()> {
     content_guarantees::contract(module, contract).map_err(|detail| {
         crate::refusal(
@@ -81,37 +111,22 @@ fn contract_indexed<'a>(
             Construct::Machine,
             detail,
         )
-    })?;
-    if !owes(
-        contract
-            .requires
-            .iter()
-            .chain(&contract.source_checked_requires)
-            .chain(contract.ensures.iter().map(|clause| &clause.proposition))
-            .chain(
-                contract
-                    .outcome_specific_ensures
-                    .iter()
-                    .map(|clause| &clause.proposition),
-            )
-            .chain(crash_clauses(&contract.crash_routes))
-            .chain(
-                contract
-                    .declared_crash_routes
-                    .iter()
-                    .flat_map(|routes| crash_clauses(routes)),
-            ),
-    ) {
-        return Ok(());
-    }
-    let guards: Vec<_> = crash_clauses(&contract.crash_routes)
-        .chain(
-            contract
-                .declared_crash_routes
-                .iter()
-                .flat_map(|routes| crash_clauses(routes)),
-        )
-        .collect();
+    })
+}
+
+fn form_contract<'a>(
+    module: &'a TerminalModule,
+    type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    ordered: &checking::OrderedDeclarations<'_>,
+    diagnostic: MachineId,
+    contract: &MachineContract,
+    scratch: &mut FormationScopeScratch,
+    activity: &mut crate::ProofSearchActivity,
+) -> Checked<()> {
+    let clauses: Vec<&Proposition> = contract_clauses(contract).collect();
+    let entry_count = contract.requires.len() + contract.source_checked_requires.len();
+    let completion_count = contract.ensures.len() + contract.outcome_specific_ensures.len();
+    let (completion_clauses, guards) = clauses[entry_count..].split_at(completion_count);
     // Use the declared slice directly unless erased formals extend the input domain.
     let combined;
     let inputs = if contract.erased_scalar_formals.is_empty() {
@@ -125,7 +140,8 @@ fn contract_indexed<'a>(
             .collect::<Vec<_>>();
         &combined
     };
-    let mut scope = Scope::for_signature(
+    let mut scope = Scope::for_signature_reusing(
+        std::mem::take(scratch),
         module,
         type_index,
         diagnostic,
@@ -134,25 +150,6 @@ fn contract_indexed<'a>(
         &contract.result,
         activity,
     );
-    let ensures_clauses: Vec<Proposition> = contract
-        .ensures
-        .iter()
-        .map(|clause| clause.proposition.clone())
-        .collect();
-    let all_clauses: Vec<Proposition> = contract
-        .requires
-        .iter()
-        .chain(&contract.source_checked_requires)
-        .chain(&ensures_clauses)
-        .chain(
-            contract
-                .outcome_specific_ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )
-        .chain(guards.iter().copied())
-        .cloned()
-        .collect();
     for root_index in 0..scope.roots.len() {
         let root = scope.roots[root_index];
         if !root.result && root.access != StructuralAccess::WriteOnlyBorrow {
@@ -161,13 +158,7 @@ fn contract_indexed<'a>(
                 .get(root_index)
                 .map(|parameter| parameter.qualifications.as_slice())
                 .unwrap_or(&[]);
-            add_contract_root_defaults(
-                &mut scope,
-                ordered,
-                root_index,
-                qualifications,
-                &all_clauses,
-            )?;
+            add_contract_root_defaults(&mut scope, ordered, root_index, qualifications, &clauses)?;
         }
     }
     scope.clauses(&contract.requires, "callable requires")?;
@@ -189,24 +180,14 @@ fn contract_indexed<'a>(
         if let Some((&last, rest)) = guards.split_last() {
             let saved = entry.expect("entry snapshot remains for crash guards");
             for &guard in rest {
-                scope.clauses(std::slice::from_ref(guard), "crash guard")?;
+                scope.clauses([guard], "crash guard")?;
                 scope.facts = saved.clone();
             }
-            scope.clauses(std::slice::from_ref(last), "crash guard")?;
+            scope.clauses([last], "crash guard")?;
             scope.facts = saved;
         }
     }
     scope.completion = true;
-    let completion_clauses: Vec<Proposition> = ensures_clauses
-        .iter()
-        .chain(
-            contract
-                .outcome_specific_ensures
-                .iter()
-                .map(|clause| &clause.proposition),
-        )
-        .cloned()
-        .collect();
     for root_index in 0..scope.roots.len() {
         let root = scope.roots[root_index];
         if root.result || root.access != StructuralAccess::Owned {
@@ -228,64 +209,96 @@ fn contract_indexed<'a>(
                 ordered,
                 root_index,
                 qualifications,
-                &completion_clauses,
+                completion_clauses,
             )?;
         }
     }
-    scope.clauses(&ensures_clauses, "normal ensures")?;
+    scope.clauses(
+        contract.ensures.iter().map(|clause| &clause.proposition),
+        "normal ensures",
+    )?;
     if let Some((last, rest)) = contract.outcome_specific_ensures.split_last() {
         if rest.is_empty() {
-            scope.clauses(std::slice::from_ref(&last.proposition), "outcome ensures")?;
+            scope.clauses([&last.proposition], "outcome ensures")?;
         } else {
             let normal = scope.facts.clone();
             for clause in rest {
-                scope.clauses(std::slice::from_ref(&clause.proposition), "outcome ensures")?;
+                scope.clauses([&clause.proposition], "outcome ensures")?;
                 scope.facts = normal.clone();
             }
-            scope.clauses(std::slice::from_ref(&last.proposition), "outcome ensures")?;
+            scope.clauses([&last.proposition], "outcome ensures")?;
         }
     }
+    *scratch = scope.into_scratch();
     Ok(())
 }
 
-/// Commit chunks in source order. If a preceding proof spent search allowance,
-/// later speculative results no longer have the serial starting budget.
+/// Check every slot and commit results in slot order, so the first refusal and
+/// the search allowance match a serial walk.
 pub(crate) fn check_in_order<T: Send>(
     count: usize,
     activity: &mut crate::ProofSearchActivity,
     check: impl Fn(usize, &mut crate::ProofSearchActivity) -> Checked<T> + Sync,
 ) -> Checked<Vec<T>> {
-    use worker_budget::prelude::*;
+    check_in_order_with_scratch(count, activity, |slot, (), activity| check(slot, activity))
+}
+
+/// As `check_in_order`, lending each task one scratch value for its whole chunk.
+///
+/// Workers steal short chunks, so a run of expensive contracts does not hold
+/// up the batch. Every chunk starts from the allowance spent before the batch.
+/// Once a committed chunk spends more, later results may have searched with a
+/// larger budget than the serial walk had. Those chunks alone run again, from
+/// the new allowance. When the allowance is already spent, every goal has the
+/// same reduced budget and all results stand.
+fn check_in_order_with_scratch<T: Send, Scratch: Default>(
+    count: usize,
+    activity: &mut crate::ProofSearchActivity,
+    check: impl Fn(usize, &mut Scratch, &mut crate::ProofSearchActivity) -> Checked<T> + Sync,
+) -> Checked<Vec<T>> {
     let workers = worker_budget::current_workers();
     if workers <= 1 || count < 2 {
-        return (0..count).map(|slot| check(slot, activity)).collect();
+        let mut scratch = Scratch::default();
+        return (0..count)
+            .map(|slot| check(slot, &mut scratch, activity))
+            .collect();
     }
-    let width = count.div_ceil(workers);
-    let initial = activity.exhausted_steps();
-    let chunks = (0..count)
-        .step_by(width)
-        .map(|start| (start, activity.continuation()))
-        .collect::<Vec<_>>();
-    let results = chunks
-        .into_par_iter()
-        .map(|(start, mut local)| {
-            let result = (start..(start + width).min(count))
-                .map(|slot| check(slot, &mut local))
-                .collect::<Checked<Vec<_>>>();
-            (start, local, result)
-        })
-        .collect::<Vec<_>>();
+    let width = count
+        .div_ceil(workers.saturating_mul(4))
+        .min(FORMATION_CHUNK);
     let mut output = Vec::with_capacity(count);
-    for (start, mut local, result) in results {
-        if activity.exhausted_steps() != initial {
-            for slot in start..count {
-                output.push(check(slot, activity)?);
+    while output.len() < count {
+        let first_slot = output.len();
+        let initial = activity.exhausted_steps();
+        let allowance_spent = initial != 0 && activity.has_constant_search_budget();
+        let mut chunks = (first_slot..count)
+            .step_by(width)
+            .map(|start| (start, None))
+            .collect::<Vec<_>>();
+        let batch_activity = &*activity;
+        let check = &check;
+        worker_budget::scope(|tasks| {
+            for (start, completed) in &mut chunks {
+                let slots = *start..(*start + width).min(count);
+                tasks.spawn(move |_| {
+                    let mut scratch = Scratch::default();
+                    let mut local = batch_activity.continuation();
+                    let result = slots
+                        .map(|slot| check(slot, &mut scratch, &mut local))
+                        .collect::<Checked<Vec<_>>>();
+                    *completed = Some((local, result));
+                });
             }
-            break;
+        });
+        for (_, completed) in chunks {
+            if activity.exhausted_steps() != initial && !allowance_spent {
+                break;
+            }
+            let (mut local, result) = completed.expect("the scope completes every chunk");
+            local.set_exhausted_steps(local.exhausted_steps().saturating_sub(initial));
+            activity.merge(local);
+            output.extend(result?);
         }
-        local.set_exhausted_steps(local.exhausted_steps().saturating_sub(initial));
-        activity.merge(local);
-        output.extend(result?);
     }
     Ok(output)
 }
@@ -295,6 +308,107 @@ mod refusal_tests {
     use super::*;
     use semantic_vocabulary::{ScalarType, ValueId};
     use terminal_psi::{StructuralAccess, TerminalMachineResult, TerminalModule};
+
+    /// Each slot reports the allowance it started from. Any wrong starting
+    /// allowance, order, or stale result therefore changes the output.
+    #[test]
+    fn chunked_checking_matches_the_serial_walk_across_exhaustion_and_refusal() {
+        const SPENDS_ALL: usize = usize::MAX / 4;
+        const COUNT: usize = 5_000;
+        let run = |workers, before: usize, spending: &[(usize, usize)], refused: &[usize]| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| {
+                    let mut activity = crate::ProofSearchActivity::default();
+                    activity.set_exhausted_steps(before);
+                    let result = check_in_order(COUNT, &mut activity, |slot, activity| {
+                        let start = activity.exhausted_steps();
+                        // A spent allowance is one budget class, whatever its total.
+                        let budget = (activity.has_constant_search_budget(), start.min(2));
+                        if let Some(&(_, steps)) = spending.iter().find(|row| row.0 == slot) {
+                            activity.set_exhausted_steps(start + steps);
+                        }
+                        if refused.contains(&slot) {
+                            return Err(crate::refusal(
+                                RefusalReason::Violation,
+                                MachineId::new(slot as u64 + 1).unwrap(),
+                                Construct::Machine,
+                                "refused slot",
+                            ));
+                        }
+                        Ok((slot, budget))
+                    });
+                    (result, activity.exhausted_steps())
+                })
+        };
+        let spending: [&[(usize, usize)]; 4] = [
+            &[],
+            &[(700, SPENDS_ALL), (701, 5), (4_000, 7)],
+            &[(3, 1), (900, 1), (4_999, SPENDS_ALL)],
+            &[(0, SPENDS_ALL)],
+        ];
+        for before in [0, 1, SPENDS_ALL] {
+            for spending in spending {
+                for refused in [&[][..], &[4_100, 650, 4_999], &[701]] {
+                    let serial = run(1, before, spending, refused);
+                    assert_eq!(serial, run(3, before, spending, refused));
+                    assert_eq!(serial, run(16, before, spending, refused));
+                    if let Some(&first) = refused.iter().min() {
+                        assert_eq!(
+                            serial.0.unwrap_err().site,
+                            terminal_check_tables::RefusalSite::Machine(
+                                MachineId::new(first as u64 + 1).unwrap(),
+                                Construct::Machine
+                            )
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scope_built_from_used_scratch_keeps_no_fact() {
+        use semantic_vocabulary::{IntegerMathTerm, IntegerValue};
+        let machine_1 = MachineId::new(1).unwrap();
+        let module = TerminalModule::for_entry(machine_1);
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &module.types.structural_types,
+        );
+        let ordered = checking::OrderedDeclarations::new(&module);
+        let number = |value| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+        let quotient = Proposition::IntegerMathLessOrEqual(
+            number(0),
+            IntegerMathTerm::Quotient(Box::new(number(12)), Box::new(number(0))),
+        );
+        // Falsehood proves the zero divisor nonzero. Only this contract has it.
+        let mut contract = module_contract();
+        contract.requires = vec![Proposition::Falsehood, quotient.clone()];
+        let mut activity = crate::ProofSearchActivity::default();
+        let mut scratch = FormationScopeScratch::default();
+        let mut form = |contract: &MachineContract| {
+            form_contract(
+                &module,
+                &type_index,
+                &ordered,
+                machine_1,
+                contract,
+                &mut scratch,
+                &mut activity,
+            )
+        };
+        form(&contract).expect("a false premise supports any goal");
+        contract.requires = vec![quotient];
+        assert!(form(&contract).is_err(), "an earlier premise leaked");
+    }
+
+    fn module_contract() -> MachineContract {
+        crate::test_pipeline::lower_entry_with_core("machine entry() -> u64 { 1u64 }")
+            .module
+            .machines[0]
+            .contract
+            .clone()
+    }
 
     #[test]
     fn formation_scope_distinguishes_malformed_violation_and_unsupported() {

@@ -14,7 +14,8 @@ use terminal_semantics::content_transformations::declarations as content_guarant
 use terminal_semantics::substitution::clauses::substitute_clause;
 
 use super::content_projections;
-use super::scope::{BindingError, Facts, Root, Scope};
+use super::repeated_contracts::{self, ContractWork};
+use super::scope::{BindingError, Facts, FormationScopeScratch, Root, Scope};
 
 fn borrows_indexed_input(clause: &Proposition) -> bool {
     let mut pending = Vec::new();
@@ -71,8 +72,8 @@ fn borrows_indexed_input(clause: &Proposition) -> bool {
 pub(super) fn owes(
     clauses: impl IntoIterator<Item = impl std::borrow::Borrow<Proposition>>,
 ) -> bool {
-    let mut owes = false;
     for clause in clauses {
+        let mut owes = false;
         let clause = clause.borrow();
         if borrows_indexed_input(clause) {
             return true;
@@ -92,21 +93,23 @@ pub(super) fn owes(
                     | semantic_vocabulary::IntegerMathTerm::Remainder(..)
             );
         });
+        if owes {
+            return true;
+        }
     }
-    owes
+    false
 }
 
-pub(super) fn roots(parameters: &[terminal_psi::StructuralParameterDeclaration]) -> Vec<Root> {
-    parameters
-        .iter()
-        .map(|formal| Root {
-            place: formal.place,
-            ty: formal.structural_type,
-            access: formal.access,
-            result: false,
-            parameter_position: Some(formal.position),
-        })
-        .collect()
+pub(super) fn roots(
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+) -> impl Iterator<Item = Root> {
+    parameters.iter().map(|formal| Root {
+        place: formal.place,
+        ty: formal.structural_type,
+        access: formal.access,
+        result: false,
+        parameter_position: Some(formal.position),
+    })
 }
 
 pub(super) fn crash_clauses(
@@ -247,21 +250,66 @@ pub(crate) fn module(
     let ordered = OrderedDeclarations::new(module);
     let contracts = &module.execution.declaration_contracts;
     let machine_count = module.machines.len();
-    super::check_in_order(
-        machine_count + contracts.len(),
+    let contract_at = |slot: usize| {
+        if let Some(machine) = module.machines.get(slot) {
+            (machine.id, &machine.contract)
+        } else {
+            (diagnostic, &contracts[slot - machine_count])
+        }
+    };
+    let contract_count = machine_count + contracts.len();
+    let work = repeated_contracts::classify(module, contract_count, contract_at);
+    // Owing contracts cluster, so divide them rather than all contracts.
+    let visited = (0..contract_count)
+        .filter(|&slot| work[slot] != ContractWork::NothingOwed)
+        .collect::<Vec<_>>();
+    super::check_in_order_with_scratch(
+        visited.len(),
         activity,
-        |slot, activity| {
-            let (owner, contract) = if let Some(machine) = module.machines.get(slot) {
-                (machine.id, &machine.contract)
-            } else {
-                (diagnostic, &contracts[slot - machine_count])
+        |position, scratch: &mut FormationScopeScratch, activity| {
+            let slot = visited[position];
+            let (owner, contract) = contract_at(slot);
+            super::check_content_guarantees(module, owner, contract)?;
+            let must_form = match work[slot] {
+                ContractWork::NothingOwed => false,
+                ContractWork::Prove => true,
+                // The earlier equal contract commits first. With no allowance
+                // spent it had this same full budget and refused nothing, so
+                // proving this one would repeat that search step for step.
+                ContractWork::RepeatsEarlier => activity.exhausted_steps() != 0,
             };
-            super::contract_indexed(module, &type_index, &ordered, owner, contract, activity)
+            if must_form {
+                super::form_contract(
+                    module,
+                    &type_index,
+                    &ordered,
+                    owner,
+                    contract,
+                    scratch,
+                    activity,
+                )?;
+            }
+            Ok(())
         },
     )?;
     let boundaries = &module.interfaces.boundary_machines;
-    super::check_in_order(boundaries.len(), activity, |slot, activity| {
-        let boundary = &boundaries[slot];
+    let boundary_owes = |boundary: &terminal_psi::BoundaryMachineDeclaration| {
+        owes(
+            boundary
+                .scalar_requires
+                .iter()
+                .chain(&boundary.scalar_ensures)
+                .chain(crash_clauses(&boundary.crash_routes)),
+        )
+    };
+    let visited = boundaries
+        .iter()
+        .filter(|boundary| {
+            boundary_owes(boundary) || content_guarantees::boundary(module, boundary).is_err()
+        })
+        .collect::<Vec<_>>();
+    super::check_in_order(visited.len(), activity, |position, activity| {
+        let boundary = visited[position];
         content_guarantees::boundary(module, boundary).map_err(|detail| {
             crate::refusal(
                 RefusalReason::ForeignIdentity,
@@ -270,16 +318,6 @@ pub(crate) fn module(
                 detail,
             )
         })?;
-        let guards: Vec<_> = crash_clauses(&boundary.crash_routes).collect();
-        if !owes(
-            boundary
-                .scalar_requires
-                .iter()
-                .chain(&boundary.scalar_ensures)
-                .chain(guards.iter().copied()),
-        ) {
-            return Ok(());
-        }
         let mut scope = Scope {
             module,
             type_index: &type_index,
@@ -293,7 +331,7 @@ pub(crate) fn module(
                 )
             })?,
             result: boundary.scalar_contract_result(),
-            roots: roots(&boundary.structural_parameters),
+            roots: roots(&boundary.structural_parameters).collect(),
             subject_root: None,
             subject_prefix: Vec::new(),
             completion: false,
@@ -312,8 +350,8 @@ pub(crate) fn module(
         }
         scope.clauses(&boundary.scalar_requires, "boundary requires")?;
         let entry = scope.facts.clone();
-        for guard in guards {
-            scope.clauses(std::slice::from_ref(guard), "boundary crash guard")?;
+        for guard in crash_clauses(&boundary.crash_routes) {
+            scope.clauses([guard], "boundary crash guard")?;
             scope.facts = entry.clone();
         }
         scope.completion = true;
@@ -407,7 +445,7 @@ pub(super) fn add_contract_root_defaults<'types>(
     ordered: &OrderedDeclarations<'types>,
     root_index: usize,
     qualifications: &[semantic_vocabulary::StructuralDomainId],
-    contract_clauses: &[Proposition],
+    contract_clauses: &[&Proposition],
 ) -> Checked<()> {
     let root = scope.roots[root_index];
     let declarations = ordered.rows();
@@ -421,7 +459,7 @@ pub(super) fn add_contract_root_defaults<'types>(
             carrier,
             subject: default_subject,
             prefix: (0, 0),
-            clauses: &carrier.requires,
+            clauses: SubjectClauses::Declared(&carrier.requires),
         });
     }
     if !contract_clauses.is_empty() {
@@ -429,7 +467,7 @@ pub(super) fn add_contract_root_defaults<'types>(
             carrier,
             subject: root.place,
             prefix: (0, 0),
-            clauses: contract_clauses,
+            clauses: SubjectClauses::Contract(contract_clauses),
         });
     }
     if pending.is_empty() && qualifications.is_empty() {
@@ -445,7 +483,7 @@ pub(super) fn add_contract_root_defaults<'types>(
                 carrier,
                 subject: default_subject,
                 prefix: (0, 0),
-                clauses: &carrier.requires,
+                clauses: SubjectClauses::Declared(&carrier.requires),
             };
             let clauses = carrier
                 .requires
@@ -476,11 +514,28 @@ pub(super) fn add_contract_root_defaults<'types>(
     seeded
 }
 
+/// A declaration owns its clauses; a contract lends them from several lists.
+#[derive(Clone, Copy)]
+enum SubjectClauses<'clauses> {
+    Declared(&'clauses [Proposition]),
+    Contract(&'clauses [&'clauses Proposition]),
+}
+
+impl<'clauses> SubjectClauses<'clauses> {
+    fn iter(self) -> impl Iterator<Item = &'clauses Proposition> {
+        let (declared, contract): (&[Proposition], &[&Proposition]) = match self {
+            Self::Declared(clauses) => (clauses, &[]),
+            Self::Contract(clauses) => (&[], clauses),
+        };
+        declared.iter().chain(contract.iter().copied())
+    }
+}
+
 struct DataSubject<'types, 'clauses> {
     carrier: &'types StructuralTypeDeclaration,
     subject: PlaceId,
     prefix: (u32, u32),
-    clauses: &'clauses [Proposition],
+    clauses: SubjectClauses<'clauses>,
 }
 
 /// Read the storage coordinates already served by scalar clause binding.
@@ -688,7 +743,7 @@ where
                             carrier,
                             subject: default_subject,
                             prefix,
-                            clauses: &carrier.requires,
+                            clauses: SubjectClauses::Declared(&carrier.requires),
                         });
                     }
                 },
@@ -803,7 +858,7 @@ fn data_domains<'a>(
                 carrier: declared,
                 subject,
                 prefix: (0, 0),
-                clauses,
+                clauses: SubjectClauses::Declared(clauses),
             })
             .collect();
         add_projected_defaults(&mut scope, ordered, subjects, default_subject)?;
