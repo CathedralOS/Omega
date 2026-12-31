@@ -27,12 +27,12 @@ Keep the [historical specimen](#historical-wire-specimen) unchanged.
 
 ## Current publication
 
-The release compiler (PSIOEVD format marker 3, Section 6 rev 4) published semantic format 333. Two runs with the bundled library produced identical bytes from 67 source files.
+The release compiler (PSIOEVD format marker 3, Section 6 rev 4) published semantic format 338. Two runs with the bundled library produced identical bytes from 67 source files.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `f98114cb8ed67e6ec85d39a60b0fdd3be88ec60638b5a2c5910f54bcd97e0055` |
-| Saved file BLAKE3, 22397 bytes | `d3a858f442e11b0b05a5d6bf8a740f38c20ac6fe8a9b7d668b1619b88be58e03` |
+| Canonical artifact manifest | `dfc595ecd65bd6e4b2f92c206cd7eef17fbc7ef234b5ecaddc65666375c1d176` |
+| Saved file BLAKE3, 22039 bytes | `acfae4a484c0ce1b90967136c30d3097d98a7684c776455c9b8d3ce53dff6017` |
 | main.omg BLAKE3 | `455b6c55a254c9e455e60e0c2f5ad041e886e034bf0d5d161f4fe4aa6b06c25f` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
 | `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `e01966c79ba323c6528906d88f9bd81cee933ed96dee72505a88c176f43233a7` |
