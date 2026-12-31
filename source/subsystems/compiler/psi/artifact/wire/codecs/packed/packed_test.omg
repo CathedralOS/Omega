@@ -231,7 +231,11 @@ machine encode_single_sequence_page(
             let token: u8 = (((lit_count <<% 4u64) | tag) & 255u64) as u8;
             _ = |coder|::symbol(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], 256u64, token);
             emit_lits(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], literal_byte, 0u64, lit_count);
-            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::DISTANCE +% 3u64 *% tag, distance_code);
+            let group: u64 = match tag > 7 {
+                true -> 7u64,
+                false -> tag
+            };
+            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::DISTANCE +% 3u64 *% group, distance_code);
             |coder|::finish(@mutable state, @mutable bufs.stream[..]);
             match state.failed {
                 true -> 0u64,
