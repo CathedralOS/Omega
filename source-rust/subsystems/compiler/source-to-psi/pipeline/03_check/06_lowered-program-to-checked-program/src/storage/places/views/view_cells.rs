@@ -497,11 +497,71 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let descriptor_backing = self.backing(references, view, point.0, point.1, concerns)?;
-        if descriptor_backing.single_place() != Some(&incoming) {
+        let exact_forwarded_block_param = view.segments.is_empty()
+            && incoming.segments.is_empty()
+            && matches!(
+                self.root_kind(view.root, concerns)?,
+                semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+            )
+            && matches!(
+                self.root_kind(incoming.root, concerns)?,
+                semantic_vocabulary::StructuralPlaceKind::Parameter { .. }
+            )
+            && descriptor_backing.single_place() == Some(view);
+        if descriptor_backing.single_place() != Some(&incoming) && !exact_forwarded_block_param {
             return Ok(None);
         }
         incoming.segments.push(index_segment);
         Ok(Some(incoming))
+    }
+
+    /// Canonicalizes an element projection (`FixedIndex` or `RuntimeIndex`) on
+    /// a view-typed `BlockParameter` whose sole symbolic origin at `point` is
+    /// an exact, un-subsliced incoming view parameter. Descriptor-level paths
+    /// (`[]`, `[Extent]`) stay on the block parameter so descriptor extent and
+    /// loan identity remain local to the block parameter.
+    pub(in crate::storage::places) fn forwarded_incoming_view_element(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        place: &Lineage,
+        point: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<Option<Lineage>> {
+        let Some((first @ (Segment::FixedIndex(_) | Segment::RuntimeIndex { .. }), tail)) =
+            place.segments.split_first()
+        else {
+            return Ok(None);
+        };
+        if !matches!(
+            self.root_kind(place.root, concerns)?,
+            semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. }
+        ) {
+            return Ok(None);
+        }
+        let view = Lineage {
+            root: place.root,
+            segments: Vec::new(),
+        };
+        let is_view = match self.shape(&view, concerns)? {
+            Shape::View => true,
+            Shape::Typed(row) => self.declaration(row, concerns)?.shape.is_view_descriptor(),
+            Shape::ArrayWindow { .. } | Shape::Scalar(_) | Shape::Atomic(_) | Shape::Payload(_) => {
+                false
+            }
+        };
+        if !is_view {
+            return Ok(None);
+        }
+        let Some((at, origin)) = self.single_view_origin(references, &view, point) else {
+            return Ok(None);
+        };
+        let Some(mut cell) =
+            self.captured_incoming_view_cell(references, &view, *first, point, at, &origin)?
+        else {
+            return Ok(None);
+        };
+        cell.segments.extend_from_slice(tail);
+        Ok(Some(cell))
     }
 
     pub(in crate::storage::places) fn captured_access_cell(

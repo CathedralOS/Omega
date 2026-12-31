@@ -828,3 +828,243 @@ machine main() reaches none {}
         &["cannot prove ensures contract for exit from bad_slot_caller"],
     );
 }
+
+#[test]
+fn dynamic_byte_slice_tail_recursive_loops_prove_indexed_postconditions_and_reject_invalid_cases() {
+    let valid = r#"
+machine clear_slice(
+    destination: @mutable [u8],
+    index: u64,
+    target [erased]: u64
+)
+    requires index <= destination.length && target < destination.length
+    requires index <= target || destination[target] == 0u8
+    ensures destination[target] == 0u8
+    terminates by destination.length - index
+    reaches none
+{
+    transition {
+        index < destination.length -> step(destination, index, target),
+        _ -> {}
+    }
+
+    machine step(
+        destination: @mutable [u8],
+        index: u64,
+        target [erased]: u64
+    )
+        requires index < destination.length && target < destination.length
+        requires index <= target || destination[target] == 0u8
+        ensures destination[target] == 0u8
+        terminates by destination.length - index
+    {
+        destination[index] = 0u8;
+        clear_slice(destination, index + 1u64, target)
+    }
+}
+
+machine fill_slice(
+    value: u8,
+    destination: @mutable [u8],
+    index: u64,
+    target [erased]: u64
+)
+    requires index <= destination.length && target < destination.length
+    requires index <= target || destination[target] == value
+    ensures destination[target] == value
+    terminates by destination.length - index
+    reaches none
+{
+    transition {
+        index < destination.length -> step(value, destination, index, target),
+        _ -> {}
+    }
+
+    machine step(
+        value: u8,
+        destination: @mutable [u8],
+        index: u64,
+        target [erased]: u64
+    )
+        requires index < destination.length && target < destination.length
+        requires index <= target || destination[target] == value
+        ensures destination[target] == value
+        terminates by destination.length - index
+    {
+        destination[index] = value;
+        fill_slice(value, destination, index + 1u64, target)
+    }
+}
+
+machine reject_and_clear(
+    plaintext: @mutable [u8],
+    target [erased]: u64
+) -> bool8
+    requires target < plaintext.length
+    ensures result == false && plaintext[target] == 0u8
+    reaches none
+{
+    clear_slice(plaintext, 0u64, target);
+    false
+}
+
+machine main()
+    crashes? Trap
+    reaches none
+{
+    mutable bytes: [u8; 4] = [9u8, 8u8, 7u8, 6u8];
+    fill_slice(42u8, @mutable bytes[..], 0u64, 2u64);
+    let filled: bool8 = bytes[0u64] == 42u8 && bytes[3u64] == 42u8;
+    let rejected: bool8 = reject_and_clear(@mutable bytes[..], 1u64);
+    let cleared: bool8 = !rejected && bytes[0u64] == 0u8 && bytes[1u64] == 0u8 && bytes[3u64] == 0u8;
+    transition filled && cleared {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    let wrong_written_value = r#"
+machine clear_bad_value(
+    destination: @mutable [u8],
+    index: u64,
+    target [erased]: u64
+)
+    requires index <= destination.length && target < destination.length
+    requires index <= target || destination[target] == 0u8
+    ensures destination[target] == 0u8
+    terminates by destination.length - index
+    reaches none
+{
+    transition {
+        index < destination.length -> step(destination, index, target),
+        _ -> {}
+    }
+
+    machine step(
+        destination: @mutable [u8],
+        index: u64,
+        target [erased]: u64
+    )
+        requires index < destination.length && target < destination.length
+        requires index <= target || destination[target] == 0u8
+        ensures destination[target] == 0u8
+        terminates by destination.length - index
+    {
+        destination[index] = 1u8;
+        clear_bad_value(destination, index + 1u64, target)
+    }
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        wrong_written_value,
+        &["cannot prove requires contract for call clear_bad_value from step"],
+    );
+
+    let stop_one_early = r#"
+machine clear_short(
+    destination: @mutable [u8],
+    index: u64,
+    target [erased]: u64
+)
+    requires destination.length > 0u64 && index <= destination.length && target < destination.length
+    requires index <= target || destination[target] == 0u8
+    ensures destination[target] == 0u8
+    terminates by destination.length - index
+    reaches none
+{
+    transition {
+        index < destination.length - 1u64 -> step(destination, index, target),
+        _ -> {}
+    }
+
+    machine step(
+        destination: @mutable [u8],
+        index: u64,
+        target [erased]: u64
+    )
+        requires destination.length > 0u64 && index < destination.length - 1u64 && target < destination.length
+        requires index <= target || destination[target] == 0u8
+        ensures destination[target] == 0u8
+        terminates by destination.length - index
+    {
+        destination[index] = 0u8;
+        clear_short(destination, index + 1u64, target)
+    }
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        stop_one_early,
+        &["cannot prove ensures contract for exit from clear_short"],
+    );
+
+    let subslice_clobber = r#"
+machine clear_subslice_clobber(
+    destination: @mutable [u8],
+    index: u64,
+    target [erased]: u64
+)
+    requires destination.length >= 2u64 && index <= destination.length && target < destination.length
+    requires index <= target || destination[target] == 0u8
+    ensures destination[target] == 0u8
+    terminates by destination.length - index
+    reaches none
+{
+    transition {
+        index < destination.length -> step(destination, index, target),
+        _ -> {}
+    }
+
+    machine step(
+        destination: @mutable [u8],
+        index: u64,
+        target [erased]: u64
+    )
+        requires destination.length >= 2u64 && index < destination.length && target < destination.length
+        requires index <= target || destination[target] == 0u8
+        ensures destination[target] == 0u8
+        terminates by destination.length - index
+    {
+        destination[index] = 0u8;
+        let sub: @mutable [u8] = @mutable destination[1u64..];
+        sub[0u64] = 9u8;
+        clear_subslice_clobber(destination, index + 1u64, target)
+    }
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        subslice_clobber,
+        &["cannot prove requires contract for call clear_subslice_clobber from step"],
+    );
+
+    let shrinking_slice_loop = r#"
+machine shrink_bad(
+    destination: @mutable [u8],
+    target [erased]: u64
+)
+    requires destination.length > 0u64 && target < destination.length
+    ensures destination[target] == 0u8
+    terminates by destination.length
+    reaches none
+{
+    destination[0u64] = 0u8;
+    transition {
+        destination.length > 1u64 -> shrink_bad(@mutable destination[1u64..], 0u64),
+        _ -> {}
+    }
+}
+
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        shrinking_slice_loop,
+        &["cannot prove ensures contract for exit from shrink_bad"],
+    );
+}
