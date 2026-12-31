@@ -263,7 +263,7 @@ data MutChildStep [copy] {
 }
 
 machine mut_step_done(
-    result: u8
+    step_result: u8
 ) -> MutChildStep
     ensures result.next_depth == 0u64
     ensures result.next_phase == 0u64
@@ -272,7 +272,7 @@ machine mut_step_done(
 {
     MutChildStep {
         done: true,
-        result: result,
+        result: step_result,
         next_depth: 0u64,
         next_phase: 0u64,
         next_child_result: MUT_NONE,
