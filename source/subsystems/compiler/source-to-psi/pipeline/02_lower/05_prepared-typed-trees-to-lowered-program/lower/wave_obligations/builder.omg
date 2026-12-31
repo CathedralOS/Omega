@@ -6175,7 +6175,68 @@ machine build_machine_with_scratch(
                                     let inner_lty: u32 = peel_ref_type_once(@program.types.pool, lrow.type_id);
                                     let rec_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, inner_lty);
                                     match rec_sym == 0u32 {
-                                        true -> true,
+                                        true ->
+                                            match classify_value_scalar_type(@program.types.pool, inner_lty) == |lp_val|::SCALAR_TYPE_NONE {
+                                                true -> true,
+                                                false -> {
+                                                    let merge_p_s: u32 = |lp_bind|::place_table_intern_projection(
+                                                        @mutable program.wave_tables.places,
+                                                        entry_p,
+                                                        |lp_bind|::PlaceSegment {
+                                                            kind: |lp_bind|::SEG_CASE,
+                                                            value: MERGE_PLACE_TAG_BIT | ((target_block as u64) << 16u64) | (loff & 65535u64)
+                                                        }
+                                                    );
+                                                    let found_exit_s: u32 = lookup_block_exit_place(
+                                                        |dynamic_buffer|::as_slice::<BlockLocalExit>(@scratch.extra.mut_state.block_local_exits),
+                                                        src_block,
+                                                        local_id,
+                                                        0u64
+                                                    );
+                                                    let src_p_s: u32 = match found_exit_s != 0u32 {
+                                                        true -> found_exit_s,
+                                                        false -> entry_p
+                                                    };
+                                                    match merge_p_s == 0u32 || src_p_s == 0u32 || merge_p_s == src_p_s {
+                                                        true -> true,
+                                                        false -> {
+                                                            let rseg_m: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 }];
+                                                            let d_ts: u32 = intern_path_scalar_term_for(
+                                                                @program.types.pool,
+                                                                @mutable program.wave_tables.body_props,
+                                                                merge_p_s,
+                                                                |st|::PLACE_VERSION_CURRENT,
+                                                                @rseg_m[..],
+                                                                inner_lty
+                                                            );
+                                                            let s_ts: u32 = intern_path_scalar_term_for(
+                                                                @program.types.pool,
+                                                                @mutable program.wave_tables.body_props,
+                                                                src_p_s,
+                                                                |st|::PLACE_VERSION_CURRENT,
+                                                                @rseg_m[..],
+                                                                inner_lty
+                                                            );
+                                                            match d_ts == |sa|::SYMBOLIC_NONE || s_ts == |sa|::SYMBOLIC_NONE {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let eq_ps: u32 = intern_value_eq_for_type(
+                                                                        @program.types.pool,
+                                                                        @mutable program.wave_tables.body_props,
+                                                                        inner_lty,
+                                                                        d_ts,
+                                                                        s_ts
+                                                                    );
+                                                                    match eq_ps == |sa|::SYMBOLIC_NONE {
+                                                                        true -> true,
+                                                                        false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_ps)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
                                         false ->
                                             match |lowered_program|::record_for(@$program, rec_sym) {
                                                 |lowered_program|::SourceRecord::Fields { first, count } -> {
@@ -11415,22 +11476,46 @@ machine build_machine_with_scratch(
                     true -> write_u32_map(@mutable scratch.inst_place_ids, inst_id, resolved_place),
                     false -> true
                 };
+                let ver_load_place: u32 = match op == |lowered_program|::OP_LOAD_LOCAL && inst.arg_a != 0u32 {
+                    true -> read_u32_map(@scratch.extra.mut_state.block_local_place, inst.arg_a),
+                    false -> 0u32
+                };
+                let eff_load_place: u32 = match ver_load_place != 0u32 {
+                    true -> ver_load_place,
+                    false -> resolved_place
+                };
+                let blk_t_raw: u32 = match op == |lowered_program|::OP_LOAD_LOCAL {
+                    true -> read_u32_map(@scratch.extra.block_local_terms, inst.arg_a),
+                    false -> |sa|::SYMBOLIC_NONE
+                };
                 let known_term: u32 = match op == |lowered_program|::OP_PARAM {
                     true -> read_u32_map(@scratch.extra.local_val_terms, inst.arg_a),
-                    false -> {
-                        let blk_t: u32 = read_u32_map(@scratch.extra.block_local_terms, inst.arg_a);
-                        match blk_t != |sa|::SYMBOLIC_NONE {
-                            true -> blk_t,
+                    false ->
+                        match blk_t_raw != |sa|::SYMBOLIC_NONE {
+                            true -> blk_t_raw,
                             false ->
                                 match read_u8_map(@scratch.extra.local_is_mutable, inst.arg_a) == 0u8 && read_u8_map(
                                         @scratch.extra.mut_state.local_whole_mutated,
                                         inst.arg_a
                                     ) < 2u8 {
                                     true -> read_u32_map(@scratch.extra.local_val_terms, inst.arg_a),
-                                    false -> |sa|::SYMBOLIC_NONE
+                                    false ->
+                                        match eff_load_place != 0u32 && classify_value_scalar_type(@program.types.pool, inst.type_id) != |lp_val|::SCALAR_TYPE_NONE {
+                                            true -> {
+                                                let rseg_l: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 }];
+                                                intern_path_scalar_term_for(
+                                                    @program.types.pool,
+                                                    @mutable program.wave_tables.body_props,
+                                                    eff_load_place,
+                                                    |st|::PLACE_VERSION_CURRENT,
+                                                    @rseg_l[..],
+                                                    inst.type_id
+                                                )
+                                            },
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        }
                                 }
                         }
-                    }
                 };
                 let eq_ok: bool8 = match mapped && known_term != |sa|::SYMBOLIC_NONE && val_term != |sa|::SYMBOLIC_NONE {
                     false -> mapped,
@@ -11453,9 +11538,12 @@ machine build_machine_with_scratch(
                     false -> eq_ok
                 };
                 let arr_ext_ok: bool8 = inv_assume_ok && maybe_emit_fixed_array_extent(program, block_id, resolved_place, inst.type_id);
-                let fwd_ok: bool8 = match arr_ext_ok && op == |lowered_program|::OP_PARAM && inst.arg_a != 0u32 {
-                    true -> write_u32_map(@mutable scratch.extra.block_local_terms, inst.arg_a, val_term),
-                    false -> arr_ext_ok
+                let fwd_ok: bool8 = match {
+                    arr_ext_ok && op == |lowered_program|::OP_PARAM && inst.arg_a != 0u32 ->
+                        write_u32_map(@mutable scratch.extra.block_local_terms, inst.arg_a, val_term),
+                    arr_ext_ok && op == |lowered_program|::OP_LOAD_LOCAL && blk_t_raw == |sa|::SYMBOLIC_NONE && known_term != |sa|::SYMBOLIC_NONE && inst.arg_a != 0u32 ->
+                        write_u32_map(@mutable scratch.extra.block_local_terms, inst.arg_a, known_term),
+                    _ -> arr_ext_ok
                 };
                 match op == |lowered_program|::OP_LOAD_LOCAL && resolved_place != 0u32 {
                     true ->
@@ -11512,10 +11600,43 @@ machine build_machine_with_scratch(
                         ) && write_u32_map(@mutable scratch.extra.mut_state.block_mut_alias_owner, inst.arg_a, 0u32),
                     false -> true
                 };
-                let imm_ok: bool8 = match fwd_ok && inst.arg_a != 0u32 && read_u8_map(@scratch.extra.local_is_mutable, inst.arg_a) == 0u8 && whole_mut < 2u8
-                        && rhs_term != |sa|::SYMBOLIC_NONE {
+                let imm_base_ok: bool8 = match fwd_ok && inst.arg_a != 0u32 && read_u8_map(@scratch.extra.local_is_mutable, inst.arg_a) == 0u8
+                        && whole_mut < 2u8 && rhs_term != |sa|::SYMBOLIC_NONE {
                     true -> write_u32_map(@mutable scratch.extra.local_val_terms, inst.arg_a, rhs_term),
                     false -> fwd_ok
+                };
+                let imm_ok: bool8 = match imm_base_ok && dst_store_place != 0u32 && rhs_term != |sa|::SYMBOLIC_NONE && classify_value_scalar_type(
+                        @program.types.pool,
+                        inst.type_id
+                    ) != |lp_val|::SCALAR_TYPE_NONE {
+                    false -> imm_base_ok,
+                    true -> {
+                        let rseg_s: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_REFERENT, payload: 0u64 }];
+                        let store_t: u32 = intern_path_scalar_term_for(
+                            @program.types.pool,
+                            @mutable program.wave_tables.body_props,
+                            dst_store_place,
+                            |st|::PLACE_VERSION_CURRENT,
+                            @rseg_s[..],
+                            inst.type_id
+                        );
+                        match store_t == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let eq_st: u32 = intern_value_eq_for_type(
+                                    @program.types.pool,
+                                    @mutable program.wave_tables.body_props,
+                                    inst.type_id,
+                                    store_t,
+                                    rhs_term
+                                );
+                                match eq_st == |sa|::SYMBOLIC_NONE {
+                                    true -> true,
+                                    false -> emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_st)
+                                }
+                            }
+                        }
+                    }
                 };
                 let src_place: u32 = eff_place_for_inst(@$scratch, inst.arg_b);
                 // If storing an exclusive `@mutable`/`@write` borrow into a local (`let alias = @mutable holder.items`),
