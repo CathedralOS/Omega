@@ -645,10 +645,135 @@ public machine lower_membership_proposition(
     outcome
 }
 
+// A literal bounds a finite conjunction. Its span indexes decoded bytes,
+// not source spelling (escapes must agree with executable equality).
+machine byte_clause(
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    view: |reloc|::PageHandle,
+    literal: u64,
+    unequal: bool8
+) -> PropLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = scratch.path_segments.length;
+    let place: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(tables, resolved, typed, prepared, scope, scratch, view);
+    |dynamic_buffer|::truncate::<|sa|::PathSegmentRow>(@mutable scratch.path_segments, mark);
+    let outcome: PropLowerResult = match {
+        !place.ok -> prop_err(place.error_kind),
+        place.path_len != 0 || place.has_extent -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
+        literal >= tables.expressions.count -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        _ ->
+            match |exprs|::expr_nodes_get(@tables.expressions, literal) {
+                |exprs|::ExpressionNode::String { byte_start, byte_end } if byte_start <= byte_end && (byte_end as u64) <= decoded.length ->
+                    compare_bytes(@decoded[(byte_start as u64)..(byte_end as u64)], @typed.pool, scratch, arena, place, unequal),
+                _ -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE)
+            }
+    };
+    outcome
+}
+
+machine compare_bytes(
+    bytes: @[u8],
+    pool: @|typed_side|::TypePool,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    place: |sc|::ResolvedContractPlace,
+    unequal: bool8
+) -> PropLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let mark: u64 = scratch.prop_members.length;
+    let index_type: u32 = |sc|::intern_typed_int_type(arena, pool, |typed_side|::TYPE_U64);
+    let byte_type: u32 = |sc|::intern_typed_int_type(arena, pool, |typed_side|::TYPE_U8);
+    let scalar_type: u32 = |sc|::intern_typed_scalar_type(arena, pool, |typed_side|::TYPE_U8);
+    let paths: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+    let extent: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+        arena,
+        |st|::SCALAR_KIND_VIEW_EXTENT,
+        0u8,
+        0u8,
+        place.root_place,
+        index_type,
+        @paths[0..0]
+    );
+    let count: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, index_type, bytes.length, false);
+    let length_equal: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, extent, count);
+    let ok: bool8 = index_type != |sa|::SYMBOLIC_NONE && byte_type != |sa|::SYMBOLIC_NONE && scalar_type != |sa|::SYMBOLIC_NONE && extent != |sa|::SYMBOLIC_NONE
+        && count != |sa|::SYMBOLIC_NONE && length_equal != |sa|::SYMBOLIC_NONE && |sc|::record_prop_input_value(
+        scratch,
+        (place.root_place & 4294967295u64) as u32
+    ) && |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.prop_members, length_equal) && append_bytes(
+        bytes,
+        0u64,
+        place,
+        index_type,
+        byte_type,
+        scalar_type,
+        scratch,
+        arena
+    );
+    let rows: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scratch.prop_members);
+    let equality: u32 = match {
+        !ok || mark >= rows.length -> |sa|::SYMBOLIC_NONE,
+        bytes.length == 0 -> length_equal,
+        _ -> |sa|::symbolic_arena_intern_conjunction(arena, @rows[mark..rows.length])
+    };
+    |dynamic_buffer|::truncate::<u32>(@mutable scratch.prop_members, mark);
+    let pid: u32 = match unequal && equality != |sa|::SYMBOLIC_NONE {
+        true -> negate_proposition(arena, scratch, equality),
+        false -> equality
+    };
+    transition pid == |sa|::SYMBOLIC_NONE {
+        true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+        false -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: pid }
+    }
+
+    machine append_bytes(
+        bytes: @[u8],
+        offset: u64,
+        place: |sc|::ResolvedContractPlace,
+        index_type: u32,
+        byte_type: u32,
+        scalar_type: u32,
+        scratch: @mutable |sc|::SymbolicContractScratch,
+        arena: @mutable |sa|::SymbolicPropArena
+    ) -> bool8
+        requires offset <= bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by bytes.length - offset
+    {
+        let ok: bool8 = match offset < bytes.length {
+            false -> false,
+            true -> {
+                let index: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, index_type, offset, false);
+                let steps: [|sa|::ReadStepRow; 1] = [|sa|::ReadStepRow { proj_kind: |st|::PROJ_INDEX, path_seg_kind: 0u8, payload: 0u64, index_term_id: index }];
+                let read: u32 = |sa|::symbolic_arena_intern_scalar_structural_read(arena, place.version, place.root_place, scalar_type, @steps[..]);
+                let value: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, byte_type, bytes[offset] as u64, false);
+                let condition: u32 = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, read, value);
+                index != |sa|::SYMBOLIC_NONE && read != |sa|::SYMBOLIC_NONE && value != |sa|::SYMBOLIC_NONE && condition != |sa|::SYMBOLIC_NONE
+                    && |dynamic_buffer|::push_in_place::<u32>(@mutable scratch.prop_members, condition)
+            }
+        };
+        transition {
+            offset == bytes.length -> true,
+            !ok -> false,
+            _ -> append_bytes(bytes, offset + 1u64, place, index_type, byte_type, scalar_type, scratch, arena)
+        }
+    }
+}
+
 // Lower a comparison expression (`==`, `!=`, `<`, `<=`, `>`, `>=`) into the
 // canonical `PropositionNode` (`MATH_*`, `FLOAT_FIELDS`, `FLOAT_SCALARS`,
 // `CONTENT` conservation, or scalar `EQUAL`/`LESS_THAN`/`LESS_OR_EQUAL`).
 machine lower_comparison_proposition(
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     typed: @|typed_side|::TypedSyntaxSideTable,
@@ -670,7 +795,18 @@ machine lower_comparison_proposition(
             let is_math_cmp: bool8 = |sc|::is_math_integer_type(@typed.pool, left_type) || |sc|::is_math_integer_type(@typed.pool, right_type)
                 || expr_uses_embed(tables, resolved, left_slot) || expr_uses_embed(tables, resolved, right_slot);
             let is_float_cmp: bool8 = !is_math_cmp && (|sc|::is_float_type(@typed.pool, left_type) || |sc|::is_float_type(@typed.pool, right_type));
+            let carrier: u32 = |typed_side|::reference_carrier(@typed.pool, left_type);
+            let other: u32 = |typed_side|::reference_carrier(@typed.pool, right_type);
+            let unequal: bool8 = bin_expr.operator in |exprs|::BinaryOperator::NotEqual;
+            let byte_test: bool8 = (unequal || bin_expr.operator in |exprs|::BinaryOperator::Equal) && |typed_side|::type_kind(@typed.pool, carrier) == |typed_side|::TY_KIND_SLICE
+                && |typed_side|::type_data_a(@typed.pool, carrier) == |typed_side|::TYPE_U8 && |typed_side|::type_kind(@typed.pool, other) == |typed_side|::TY_KIND_SLICE
+                && |typed_side|::type_data_a(@typed.pool, other) == |typed_side|::TYPE_U8;
             match {
+                byte_test && |exprs|::expr_nodes_get(@tables.expressions, right_slot) in |exprs|::ExpressionNode::String ->
+                    byte_clause(decoded, tables, resolved, typed, prepared, @$scope, scratch, arena, bin_expr.left, right_slot, unequal),
+                byte_test && |exprs|::expr_nodes_get(@tables.expressions, left_slot) in |exprs|::ExpressionNode::String ->
+                    byte_clause(decoded, tables, resolved, typed, prepared, @$scope, scratch, arena, bin_expr.right, left_slot, unequal),
+                byte_test -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                 is_math_cmp -> {
                     let lm: |terms|::MathLowerResult = |terms|::lower_integer_math_term(tables, resolved, typed, prepared, scope, scratch, arena, bin_expr.left);
                     let rm: |terms|::MathLowerResult = match lm.ok {
@@ -906,6 +1042,7 @@ machine lower_comparison_proposition(
 // Lower a proposition-valued contract expression iteratively into `arena` and
 // attach `PropInputMeta` (`symbolic_arena_set_prop_inputs`).
 public machine lower_proposition(
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     typed: @|typed_side|::TypedSyntaxSideTable,
@@ -943,7 +1080,8 @@ public machine lower_proposition(
                     let fuel: u64 = (tables.expressions.count *| 8u64) +| 64u64;
                     let lowered: PropLowerResult = match pushed {
                         false -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                        true -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, @mutable work_stack, @mutable eval_stack, fuel)
+                        true ->
+                            run_prop_worklist(decoded, tables, resolved, typed, prepared, scope, scratch, arena, @mutable work_stack, @mutable eval_stack, fuel)
                     };
                     |dynamic_buffer|::release::<u32>(move eval_stack);
                     |dynamic_buffer|::release::<PropWorkItem>(move work_stack);
@@ -976,6 +1114,7 @@ public machine lower_proposition(
     outcome
 
     machine push_match_arms_reverse(
+        decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
@@ -1026,6 +1165,7 @@ public machine lower_proposition(
                                                     negation: false
                                                 };
                                                 let cmp_res: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1154,6 +1294,7 @@ public machine lower_proposition(
                             true -> false,
                             false ->
                                 push_match_arms_reverse(
+                                    decoded,
                                     tables,
                                     resolved,
                                     typed,
@@ -1175,6 +1316,7 @@ public machine lower_proposition(
     }
 
     machine run_prop_worklist(
+        decoded: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|resolved_side|::ResolvedSyntaxSideTable,
         typed: @|typed_side|::TypedSyntaxSideTable,
@@ -1210,7 +1352,7 @@ public machine lower_proposition(
                 match {
                     item.kind == PROP_WORK_POP_OLD -> {
                         scope.in_old_version = item.saved_flag;
-                        run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                        run_prop_worklist(decoded, tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
                     },
                     item.kind == PROP_WORK_NOT -> {
                         let vlen: u64 = eval_stack.length;
@@ -1223,7 +1365,20 @@ public machine lower_proposition(
                                 let negated: u32 = negate_proposition(arena, scratch, inner);
                                 match negated == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, negated) {
                                     true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
-                                    false -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                    false ->
+                                        run_prop_worklist(
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1239,7 +1394,20 @@ public machine lower_proposition(
                                 let built: u32 = intern_conjunction_slice(arena, scratch, @pair[..]);
                                 match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    false -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                    false ->
+                                        run_prop_worklist(
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1255,7 +1423,20 @@ public machine lower_proposition(
                                 let built: u32 = intern_disjunction_slice(arena, scratch, @pair[..]);
                                 match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    false -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                    false ->
+                                        run_prop_worklist(
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1274,7 +1455,19 @@ public machine lower_proposition(
                                         match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                             false ->
-                                                run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                                run_prop_worklist(
+                                                    decoded,
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     }
                                 },
@@ -1290,7 +1483,19 @@ public machine lower_proposition(
                                         match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                             false ->
-                                                run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                                run_prop_worklist(
+                                                    decoded,
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     }
                                 }
@@ -1307,7 +1512,20 @@ public machine lower_proposition(
                                 let built: u32 = |sa|::symbolic_arena_intern_unary_prop(arena, item.aux_tag, inner);
                                 match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    false -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                    false ->
+                                        run_prop_worklist(
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1324,7 +1542,20 @@ public machine lower_proposition(
                                 |dynamic_buffer|::truncate::<u32>(eval_stack, start_idx);
                                 match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
-                                    false -> run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                    false ->
+                                        run_prop_worklist(
+                                            decoded,
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
                                 }
                             }
                         }
@@ -1344,7 +1575,19 @@ public machine lower_proposition(
                                         match pid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, pid) {
                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                             false ->
-                                                run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                                run_prop_worklist(
+                                                    decoded,
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     },
                                     |exprs|::ExpressionNode::Unary { expression as unary_expr } ->
@@ -1374,6 +1617,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1413,6 +1657,7 @@ public machine lower_proposition(
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
                                                                 run_prop_worklist(
+                                                                    decoded,
                                                                     tables,
                                                                     resolved,
                                                                     typed,
@@ -1467,6 +1712,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1515,6 +1761,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1530,6 +1777,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::Equal -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1543,6 +1791,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1558,6 +1807,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::NotEqual -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1571,6 +1821,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1586,6 +1837,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::Less -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1599,6 +1851,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1614,6 +1867,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::LessOrEqual -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1627,6 +1881,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1642,6 +1897,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::Greater -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1655,6 +1911,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1670,6 +1927,7 @@ public machine lower_proposition(
                                             },
                                             |exprs|::BinaryOperator::GreaterOrEqual -> {
                                                 let cmp: PropLowerResult = lower_comparison_proposition(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1683,6 +1941,7 @@ public machine lower_proposition(
                                                     true -> prop_err(cmp.error_kind),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1727,7 +1986,19 @@ public machine lower_proposition(
                                         match !mres.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mres.prop_id) {
                                             true -> prop_err(mres.error_kind),
                                             false ->
-                                                run_prop_worklist(tables, resolved, typed, prepared, scope, scratch, arena, work_stack, eval_stack, fuel - 1u64)
+                                                run_prop_worklist(
+                                                    decoded,
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
                                         }
                                     },
                                     |exprs|::ExpressionNode::Match { value as match_expr } -> {
@@ -1745,6 +2016,7 @@ public machine lower_proposition(
                                                     }
                                                 );
                                                 let ok_arms: bool8 = ok_join && push_match_arms_reverse(
+                                                    decoded,
                                                     tables,
                                                     resolved,
                                                     typed,
@@ -1761,6 +2033,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1836,6 +2109,7 @@ public machine lower_proposition(
                                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                                     false ->
                                                                         run_prop_worklist(
+                                                                            decoded,
                                                                             tables,
                                                                             resolved,
                                                                             typed,
@@ -1894,6 +2168,7 @@ public machine lower_proposition(
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
                                                                 run_prop_worklist(
+                                                                    decoded,
                                                                     tables,
                                                                     resolved,
                                                                     typed,
@@ -1919,6 +2194,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -1967,6 +2243,7 @@ public machine lower_proposition(
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
                                                                 run_prop_worklist(
+                                                                    decoded,
                                                                     tables,
                                                                     resolved,
                                                                     typed,
@@ -2008,6 +2285,7 @@ public machine lower_proposition(
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
                                                                 run_prop_worklist(
+                                                                    decoded,
                                                                     tables,
                                                                     resolved,
                                                                     typed,
@@ -2034,6 +2312,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -2075,6 +2354,7 @@ public machine lower_proposition(
                                                             true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                             false ->
                                                                 run_prop_worklist(
+                                                                    decoded,
                                                                     tables,
                                                                     resolved,
                                                                     typed,
@@ -2116,6 +2396,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -2155,6 +2436,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -2189,6 +2471,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -2222,6 +2505,7 @@ public machine lower_proposition(
                                                     true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
                                                     false ->
                                                         run_prop_worklist(
+                                                            decoded,
                                                             tables,
                                                             resolved,
                                                             typed,
@@ -2262,6 +2546,7 @@ public machine lower_proposition(
 
 // Lower a single `ProofFact` (`Expression` or `Membership`) into `SymbolicPropArena`.
 public machine lower_proof_fact(
+    decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,
     typed: @|typed_side|::TypedSyntaxSideTable,
@@ -2274,7 +2559,7 @@ public machine lower_proof_fact(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PropLowerResult = match fact {
-        |machine_decl|::ProofFact::Expression { value } -> lower_proposition(tables, resolved, typed, prepared, scope, scratch, arena, value),
+        |machine_decl|::ProofFact::Expression { value } -> lower_proposition(decoded, tables, resolved, typed, prepared, scope, scratch, arena, value),
         |machine_decl|::ProofFact::Membership { test } -> {
             let val_slot: u64 = |sc|::valid_expr_slot(tables, test.value, scope.generation);
             let dom_sym: u32 = match val_slot != 4294967295u64 && val_slot < typed.membership_domains.length {

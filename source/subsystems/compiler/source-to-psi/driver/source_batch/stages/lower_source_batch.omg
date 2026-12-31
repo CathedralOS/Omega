@@ -557,6 +557,7 @@ machine emit(
                                     let requirement_symbol: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
                                     |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
                                     |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                        decoded,
                                         @roots.tables,
                                         @roots.parameters,
                                         @roots.clauses,
@@ -1249,6 +1250,7 @@ machine emit(
                             program
                         );
                         |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                            decoded,
                             @roots.tables,
                             @roots.parameters,
                             @roots.clauses,
@@ -1352,6 +1354,7 @@ machine emit(
                                                 );
                                                 |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
                                                 |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                                    decoded,
                                                     @roots.tables,
                                                     @roots.parameters,
                                                     @roots.clauses,
