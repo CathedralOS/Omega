@@ -995,45 +995,6 @@ machine test_dag_passing_and_psi_regressions()
     }
 }
 
-machine test_dag_reports_twin_checks()
-    satisfies QualifyTests::run
-    terminates?
-    reaches |virtual_memory|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
-{
-    let valid_dag: @[u8] = "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG exact_disposition discharged=2 unresolved=0\nDAG checked_exact_facts input=8 retained=6 commuted=2 absent=2\nDAG correspondence checked=184 scalar=184 packed=0 unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers=0\nDAG lineage regions=184 checked_transports=2\nDAG call bindings Aarch64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0\nDAG retained calls Aarch64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2\nDAG final operands Aarch64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\nDAG absent Aarch64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\nDAG functions Aarch64 input=30 unvisited=0 revisited=0\nDAG provenance Aarch64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133\nDAG inventory Aarch64 input=399 output=352 visits=30 admitted=152 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61\nDAG call bindings X86_64 visits=30 bound=33 bypassed_visits=1 bypassed_calls=0\nDAG retained calls X86_64 stage=0 calls=35 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=29 forwarded=4 substitutions=2\nDAG final operands X86_64 functions=30 scalar_registers=25 literal_pairs=9 crossing_at_visit=0 local_to_crossing=0 missing_literals=0 changed_origins=0 different_ids=0 transports=0 scratch=0 changed_equal_literals=0 changed_unresolved=0\nDAG absent X86_64 unvisited=0 never_seen=0 earlier_visit=0 final_excluded=0 final_mixed=0 final_empty=0 final_other=0\nDAG functions X86_64 input=30 unvisited=0 revisited=0\nDAG provenance X86_64 unvisited_sites=0 input_operations=133 admitted_operations=60 surviving_operations=133\nDAG inventory X86_64 input=404 output=352 visits=30 admitted=154 barriers=156 settlements=1 unavailable=0 no_registers=0 terminators=61\nDAG ARM64 direct inputs calls=33 integer_views=40 vector_lanes=0 private_views=0 scalar_registers=25\nDAG x86 direct inputs calls=33 integer_views=40 scalar_registers=25 stack_scalars=0 stack_structural=0\nDAG inline arguments Aarch64 stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0\nDAG call origins Aarch64 stage=0 input=33 visited=33 nested=0 hops=0 output=33\nDAG sealed invocations Aarch64 serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3\nDAG inline arguments X86_64 stage=0 scalar=29 forwarded=4 observed_slots=0 copies=0 without_inline_copy=29 unresolved_copies=0 unresolved_differences=0 disagreements=0\nDAG call origins X86_64 stage=0 input=33 visited=33 nested=0 hops=0 output=33\nDAG sealed invocations X86_64 serial=0 entries=0 calls=35 slots=29 unresolved=3 opaque_with_boundary=3\nDAG matrix x86_64 checked=990/1492992 pairs=932 triples=10904 elapsed=1s\nDAG matrix x86_64 replayed=990 elapsed=1s\nDAG retained x86_64 regions=92 rewrites=8 comparable=92 input_bytes=48 retained_bytes=32 larger=0 unique_with_choices=7 missed_plans=0\nDAG proposal x86_64 visits captured=92 uncaptured=0 solved=92/92 optimal=92/92 minimum_bytes=24 excess_bytes=0\nDAG region x86_64 visits captured=92 uncaptured=0 solved=92/92 optimal=92/92 minimum_bytes=32 excess_bytes=0\nDAG retained x86_64 regions=990 rewrites=8 comparable=990 input_bytes=48 retained_bytes=44 larger=0 unique_with_choices=7 missed_plans=0\nDAG proposal x86_64 visits captured=990 uncaptured=0 solved=990/990 optimal=990/990 minimum_bytes=36 excess_bytes=0\nDAG region x86_64 visits captured=990 uncaptured=0 solved=990/990 optimal=990/990 minimum_bytes=44 excess_bytes=0\nDAG matrix arm64 checked=990/1492992 pairs=932 triples=10904 elapsed=1s\nDAG matrix arm64 replayed=990 elapsed=1s\nDAG retained arm64 regions=92 rewrites=8 comparable=92 input_bytes=48 retained_bytes=32 larger=0 unique_with_choices=7 missed_plans=0\nDAG proposal arm64 visits captured=92 uncaptured=0 solved=92/92 optimal=92/92 minimum_bytes=24 excess_bytes=0\nDAG region arm64 visits captured=92 uncaptured=0 solved=92/92 optimal=92/92 minimum_bytes=32 excess_bytes=0\nDAG retained arm64 regions=990 rewrites=8 comparable=990 input_bytes=48 retained_bytes=44 larger=0 unique_with_choices=7 missed_plans=0\nDAG proposal arm64 visits captured=990 uncaptured=0 solved=990/990 optimal=990/990 minimum_bytes=36 excess_bytes=0\nDAG region arm64 visits captured=990 uncaptured=0 solved=990/990 optimal=990/990 minimum_bytes=44 excess_bytes=0\n";
-    let bad_dag_missing_x86: @[u8] = "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG exact_disposition discharged=2 unresolved=0\n";
-    let twin_unresolved: bool8 = reject_dag_mutation(valid_dag, "discharged=2 unresolved=0", "discharged=1 unresolved=1");
-    let twin_commuted: bool8 = reject_dag_mutation(valid_dag, "commuted=2", "commuted=7");
-    let twin_swap_isa: bool8 = reject_dag_mutation(valid_dag, "Aarch64", "X86_64");
-    let twin_unavailable: bool8 = reject_dag_mutation(valid_dag, "unavailable=0", "unavailable=1");
-    let twin_missing_literals: bool8 = reject_dag_mutation(valid_dag, "missing_literals=0", "missing_literals=1");
-    let twin_no_reg: bool8 = reject_dag_mutation(valid_dag, "no_registers=0", "no_registers=1");
-    expect_true(|dag_reports|::check_dag_reports(valid_dag) && !|dag_reports|::check_dag_reports(bad_dag_missing_x86) && twin_unresolved && twin_commuted
-        && twin_swap_isa && twin_unavailable && twin_missing_literals && twin_no_reg);
-
-    machine reject_dag_mutation(
-        valid_dag: @[u8],
-        needle: @[u8],
-        replacement: @[u8]
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Abort
-    {
-        let mutated: |shared_host_io|::BufferLookup = replace_first_bytes(valid_dag, needle, replacement);
-        let rejected: bool8 = match move mutated {
-            |shared_host_io|::BufferLookup::Missing -> false,
-            |shared_host_io|::BufferLookup::Found { value } -> {
-                let is_rejected: bool8 = !|dag_reports|::check_dag_reports(|byte_buffer|::buffer_as_bytes(@value));
-                |byte_buffer|::buffer_release(move value);
-                is_rejected
-            }
-        };
-        rejected
-    }
-}
-
 machine test_sample_rel_path_and_targets()
     satisfies QualifyTests::run
     terminates?

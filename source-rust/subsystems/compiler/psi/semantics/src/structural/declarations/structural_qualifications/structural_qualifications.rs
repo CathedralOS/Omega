@@ -1032,8 +1032,6 @@ fn validate_shape_from_facts_all<'m>(
     let mut errors = Vec::new();
     #[cfg(test)]
     let declaration_start = std::time::Instant::now();
-    #[cfg(feature = "publication-profile")]
-    let declarations = crate::publication_profile::DECLARATIONS.start(module.machines.len());
     let change_source = rows.analyses().map_err(|_| {
         machine_validation::MachineChangesIndex::new(&module.types.structural_qualification_changes)
     });
@@ -1122,8 +1120,6 @@ fn validate_shape_from_facts_all<'m>(
             routed_declared.push((slot, places));
         }
     }
-    #[cfg(feature = "publication-profile")]
-    drop(declarations);
     #[cfg(test)]
     operation_permissions::qualification_benchmark::DECLARATION_NS.store(
         declaration_start.elapsed().as_nanos() as usize,
@@ -1136,8 +1132,6 @@ fn validate_shape_from_facts_all<'m>(
     const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
     // Both checks consume the same frozen descriptor rows. Report errors in declaration order.
     let routed_result = if any_changed_routed {
-        #[cfg(feature = "publication-profile")]
-        let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
         validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)
     } else {
         Ok(())

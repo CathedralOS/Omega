@@ -251,18 +251,6 @@ fn search_proof_evidence_inner(
         unreached,
         call_witnesses,
     } = target;
-    #[cfg(feature = "publication-profile")]
-    crate::reports::profile::search_inputs((
-        id.get(),
-        obligation.get(),
-        goal,
-        assumptions.to_cow(),
-        &axioms.to_cow(),
-        unreached,
-        diagnose,
-    ));
-    #[cfg(feature = "publication-profile")]
-    let _sample = crate::reports::profile::SEARCH.start(assumptions.len() + axioms.len());
     let proof = if let Some(direct) = try_direct_proof(context, goal, assumptions, axioms, 0)
         .or_else(|| {
             (activity.mode() == crate::AutomaticDischargeMode::Default).then(|| {

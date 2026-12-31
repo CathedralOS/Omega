@@ -21,43 +21,17 @@
 // x86-64 (such as Wasm64) return `false` immediately without touching the
 // function.
 
-// Provenance: unit tests and benchmarks live under `tests/`, the empirical host
-// cost calibrator and byte-level correspondence/replay harnesses live under
-// `bytes/`, and optional byte capture instrumentation is gated behind the
-// `dag-bytes` crate feature.
+// Provenance: unit tests and benchmarks live under `tests/`, and the empirical
+// host cost calibrator lives in `cost_calibrator.rs`.
 
 pub(crate) mod admission;
 mod body;
-#[cfg(feature = "dag-bytes")]
-#[path = "bytes/byte_capture.rs"]
-mod byte_capture;
-#[path = "bytes/byte_cost/byte_cost.rs"]
+#[path = "byte_cost/byte_cost.rs"]
 mod byte_cost;
-#[cfg(all(test, feature = "dag-bytes"))]
-#[path = "bytes/byte_matrix.rs"]
-mod byte_matrix;
 #[cfg(test)]
-#[path = "bytes/byte_oracle.rs"]
 mod byte_oracle;
-#[cfg(test)]
-#[path = "bytes/byte_placement.rs"]
-mod byte_placement;
-#[cfg(test)]
-#[path = "bytes/byte_replay/byte_replay.rs"]
-mod byte_replay;
-#[cfg(test)]
-#[path = "bytes/byte_report.rs"]
-mod byte_report;
-#[cfg(test)]
-#[path = "bytes/byte_site_replay/byte_site_replay.rs"]
-mod byte_site_replay;
-#[cfg(feature = "dag-bytes")]
-#[path = "bytes/byte_sites/byte_sites.rs"]
-pub(crate) mod byte_sites;
-#[path = "bytes/copy_validation.rs"]
 mod copy_validation;
 #[cfg(test)]
-#[path = "bytes/cost_calibrator.rs"]
 pub(crate) mod cost_calibrator;
 #[cfg(test)]
 #[path = "tests/dag_oracle.rs"]
@@ -117,7 +91,7 @@ pub(crate) use entry_ranges::EntryRanges;
 use self::admission::is_pure_aegraph_inst;
 use self::body::graph_event;
 use self::dp_extract::DpExtraction;
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 use self::dp_extract::TargetCostModel;
 use self::egraph::{AeGraph, EClassId, ENode, RegFileClass};
 use self::emit_rows::integer_value_to_u64;
@@ -126,29 +100,23 @@ use self::emit_rows::{checked_arithmetic_kind, make_operands};
 use self::liveness::LiveImplicitUnits;
 #[cfg(test)]
 use self::region::RegionContext;
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 use self::region::RegionScratch;
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 use operation_evidence::value_ranges::MachineValueRanges;
 #[cfg(test)]
 use register_environment::ValidatedTargetRegisterEnvironment;
-#[cfg(feature = "dag-bytes")]
-use register_model::RegisterUnitId;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 #[cfg(test)]
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint};
-#[cfg(any(test, feature = "dag-bytes"))]
+#[cfg(test)]
 use selected_instructions::VirtualRegisterOrigin;
-#[cfg(feature = "dag-bytes")]
-use selected_instructions::compaction::{EdgeRegister, successor_registers};
 #[cfg(test)]
 use selected_instructions::{SelectedConstraintKeys, VirtualRegister};
 use selected_instructions::{
     SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, VirtualRegisterId,
 };
-#[cfg(feature = "dag-bytes")]
-use selected_instructions::{terminator_instruction, terminator_successors};
 #[cfg(test)]
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::Architecture;
@@ -209,10 +177,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
     };
     // Run the full region optimizer as a differential oracle for the scalar,
     // SIMD, range, lookback and barrier fixtures using this test entry point.
-    #[cfg(not(feature = "dag-bytes"))]
     let mut reference = function.clone();
     let changed = AeGraphBodyScratch::default().optimize_function(function, target);
-    #[cfg(not(feature = "dag-bytes"))]
     {
         let mut full = AeGraphBodyScratch::default();
         full.force_regions = true;

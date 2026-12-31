@@ -8,7 +8,6 @@ version.workspace = true
 path = "psi_to_code.rs"
 
 [features]
-dag-bytes = ["selected-rewrites/dag-bytes"]
 test-support = ["provider-realization/test-support"]
 
 [dependencies]

@@ -1420,50 +1420,6 @@ impl PreparedSelectedOptimization {
             optimized,
         })
     }
-
-    /// Assemble a whole-program `SelectedInstructionPlan` for `dag-bytes` stage
-    /// entry/exit census snapshots without affecting ordinary streamed builds.
-    #[cfg(feature = "dag-bytes")]
-    pub fn assemble_dag_bytes_plan(
-        &self,
-        functions: Vec<SelectedFunction>,
-        ranges: Vec<(MachineId, Arc<SelectedValueRanges>)>,
-    ) -> SelectedInstructionPlan {
-        let contracts =
-            if ranges.is_empty() && self.base_contracts.all_selected_value_ranges().is_empty() {
-                Arc::clone(&self.base_contracts)
-            } else {
-                Arc::new(
-                    (*self.base_contracts)
-                        .clone()
-                        .with_selected_value_ranges(ranges),
-                )
-            };
-        SelectedInstructionPlan {
-            psi: self.psi,
-            work_schedule: self.work_schedule,
-            target: self.target,
-            entry: self.entry,
-            contracts,
-            functions: functions.into(),
-        }
-    }
-}
-
-/// Paired `DAGSTAGE1` entry/exit census handle for streamed hosted pipelines
-/// built with `--features dag-bytes`.
-#[cfg(feature = "dag-bytes")]
-pub struct DagBytesStage(crate::aegraph::byte_sites::Stage);
-
-#[cfg(feature = "dag-bytes")]
-impl DagBytesStage {
-    pub fn begin(plan: &SelectedInstructionPlan) -> Self {
-        Self(crate::aegraph::byte_sites::Stage::begin(plan))
-    }
-
-    pub fn finish(self, plan: &SelectedInstructionPlan) {
-        self.0.finish(plan);
-    }
 }
 
 fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {

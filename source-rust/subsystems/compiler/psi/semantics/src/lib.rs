@@ -33,8 +33,6 @@ pub(crate) mod machine_arena;
 pub mod ordered_work;
 #[path = "proofs/proofs.rs"]
 mod proofs;
-#[cfg(feature = "publication-profile")]
-pub mod publication_profile;
 #[path = "references/references.rs"]
 pub mod references;
 #[path = "../storage-bounds/src/lib.rs"]

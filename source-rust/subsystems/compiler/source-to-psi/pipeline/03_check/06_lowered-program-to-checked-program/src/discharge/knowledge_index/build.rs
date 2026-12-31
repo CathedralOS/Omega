@@ -33,8 +33,6 @@ impl SharedKnowledgeIndex {
         tables: &MachineTables,
         reuse_same_machine_propositions: bool,
     ) -> Checked<Self> {
-        #[cfg(feature = "publication-profile")]
-        let _sample = crate::reports::profile::KNOWLEDGE.start(tables.knowledge.len());
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut trail = previous

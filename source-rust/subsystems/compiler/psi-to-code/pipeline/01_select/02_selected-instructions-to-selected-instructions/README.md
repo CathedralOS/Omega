@@ -82,19 +82,6 @@ that owner. When both calls already have paths, the splice preserves the
 outer path, the callee occurrence and the inner path in that order.
 Instruction renumbering leaves these identities intact.
 
-Tests and builds with the `dag-bytes` feature and `OMEGA_DAG_CALLS` set
-check each splice before CFG cleanup, including calls into leaf functions.
-For register arguments, the audit finds the selected source by matching
-the original use to the formal’s fixed ABI view. It checks the fresh
-receiver and the copy instruction, including both conversions through a
-scratch register for floating-point transfers. It compares carried
-obligation IDs without counting copies as additional proof occurrences.
-Stack argument delivery remains outside this check.
-The check pairs calls by block and order, verifies the copied contracts and
-typed operands, and checks tail continuations and target register effects.
-It assumes the selected inputs and does not prove their Psi origins or
-the eventual physical argument locations.
-
 Start at [`optimize_selected_instructions.rs`](optimize_selected_instructions.rs).
 The shared [`selected-instructions/analyses`](../../../representations/selected-instructions/analyses)
 crate computes liveness, ranges and legality for rewrites and register-pressure
@@ -277,22 +264,6 @@ The last comparison prices the original and proposed sequences after placement, 
 ## Checking which instructions reached the graph
 
 With packed vector promotion enabled, a scalar function containing a foreign call used to skip graph selection entirely. The pass now sends the function to the same scalar graph optimizer used after vector promotion. The call, its scalar argument producers and its result transfers remain barriers. Independent expressions on either side can still be optimized. The scalar path skips slot and vector rewrites and compacts instruction IDs only when selection changes the function.
-
-A byte trace can omit a region without changing the optimum on any remaining graph. Building with the `dag-bytes` feature always records the population census and checks it during replay. Use one process per trace and retain every line of stderr.
-
-```sh
-timeout 1800 mbx build --release -p omega -p selected-instructions-to-selected-instructions --features selected-instructions-to-selected-instructions/dag-bytes < /dev/null
-timeout 300 target/release/omega build --target linux_x86_64 --target linux_arm64 --build-dir target/sites samples/programs/algorithms/dijkstra_binary_heap/build.omg < /dev/null 2>target/sites.trace
-OMEGA_DAG_TRACES="$PWD/target/sites.trace" timeout 600 mbx test -p selected-instructions-to-selected-instructions --lib --features dag-bytes aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
-```
-
-The [recorder](src/aegraph/bytes/byte_sites/byte_sites.rs) takes a census of the input and output plans, including terminators. It scans each function again before graph optimization. The [reader](src/aegraph/bytes/byte_site_replay/byte_site_replay.rs) pairs the plans, checks their instruction counts and reconstructs the expected regions from each visit's admission and flag markers. Each `DAGBYTES5` record must match one visit, block ordinal, starting position and width. Replacing a missing record with another occurrence of a different region fails. Only `DAGBYTES5` traces with their matching census records are accepted.
-
-Plan instruction counts and graph visit counts have different denominators. A function can bypass the pass, change before the pass or run through it twice. The operation counts use distinct operation IDs claimed by input instructions within a machine and stage invocation. They report how many appear on admitted instructions and how many still appear in the output. Rewriting or eliminating an instruction can remove its claim. These counts alone cannot establish fact loss, semantic equivalence or complete target coverage. The check relies on the production admission predicate and on a complete capture of the compiler process. It rejects overlapping invocations of this stage on the same architecture when machine IDs would be ambiguous.
-
-The `DAG absent` line partitions input operation IDs missing from the output. A machine may have no visits (`unvisited`). Otherwise, an ID may appear in no visit (`never_seen`), appear only in earlier visits (`earlier_visit`), or appear in the final visit. The recorder assigns visit serials before optimization. Replay compares them within each machine even when trace lines arrive out of order.
-
-In that final visit, `final_excluded` counts IDs found only outside graph regions and `final_mixed` counts IDs found both inside and outside. For IDs found only inside regions, `final_empty` requires every region carrying the ID to report an explicit empty graph rewritten to zero bytes. The rest count as `final_other`. Replay checks that these seven counts plus surviving IDs equal the entire input population. These categories locate the last recorded references. Proving why a value became unnecessary still requires evidence from the rewrite that removed it.
 
 ## Strict SIMD validation
 

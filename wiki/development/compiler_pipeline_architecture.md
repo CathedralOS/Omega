@@ -314,6 +314,6 @@ and `./target/release/xtask check-boundary`:
 4. **Build Fast-Load, Section 6 Interfaces & Pure-Psi CTI (`WIRE-3A` + `CTI-1..3`):**
    - Wire Build `.psi` fast-load + `BA1-09` Build policy (`WIRE-3A`), Section 6 imported interface headers, `Layout.plan`, and pure-Psi compile-time invocations (`CTI-1..3`).
 5. **Final Rust Single-Path & Optional Wave 7 Polish:**
-   - Complete `R1-S06-B` (`flat.rs` + `branch_warnings.rs` collapse), `R1-WIRE` (`psi/artifact/{wire,codec}` + `build/{stdlib_bundle,registered_tests}` single-path cleanup), post-`#30190` `tier3_trial`/`aegraph/bytes` cleanup, and optional Rust Wave 7 (`SelectedOperand 20B -> 12B`, `SelSlab` fusion, parallel Rust `Psi 05`).
+   - Complete `R1-S06-B` (`flat.rs` + `branch_warnings.rs` collapse), `R1-WIRE` (`psi/artifact/{wire,codec}` + `build/{stdlib_bundle,registered_tests}` single-path cleanup), and optional Rust Wave 7 (`SelectedOperand 20B -> 12B`, `SelSlab` fusion, parallel Rust `Psi 05`).
 6. **Final 3-OS Certification & Benchmark Baseline:**
    - Full Linux, macOS, and Windows Stage 2 -> Stage 3 bootstrap (`STAGE3_EXIT=0`), `11/11 tools/xtask` suites, full `2,086`-sample matrix (`0` `FAIL_FALSE_ACCEPT`, native/Psi agreement), and refreshed per-host scorecards under [wiki/benchmarks/](../benchmarks/README.md).

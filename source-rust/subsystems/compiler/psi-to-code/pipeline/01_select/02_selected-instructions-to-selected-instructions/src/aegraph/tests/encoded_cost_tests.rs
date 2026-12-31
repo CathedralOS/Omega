@@ -68,8 +68,6 @@ fn optimize_with_range<const REGISTERS: usize>(
         },
         (&mut next_instruction, &mut next_register),
         &mut scratch,
-        #[cfg(feature = "dag-bytes")]
-        None,
     );
     let output = match proposal {
         Some((instructions, _)) => instructions,
@@ -184,8 +182,6 @@ fn equal_addends_after_rebuild_preserve_both_exact_actions() {
             },
             (&mut 2, &mut 4),
             &mut Vec::new(),
-            #[cfg(feature = "dag-bytes")]
-            None,
         )
         .expect("both demanded outputs must remain extractable");
     let tokens = |instructions: &[SelectedInstruction]| {

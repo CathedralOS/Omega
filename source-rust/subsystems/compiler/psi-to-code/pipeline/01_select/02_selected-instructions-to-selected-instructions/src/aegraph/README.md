@@ -34,7 +34,7 @@ The [schedule walk](dp_extract/simd.rs) counts shared producers once, keeps inpu
 
 The [expanded study](noltis/README.md) checks exact matching and minimum cut on 16,960 graphs per target and literal family. It also measures which certificates apply to captured Omega and Squalr graphs.
 
-An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis/noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](bytes/byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
+An add can absorb a shift or an immediate. Choosing the cheaper form for one result can leave another result paying for a shared operand. [The paired test](noltis/noltis.rs) exposes this choice to the production extractor, a reference implementation of [NOLTIS, section 4](https://llvm.org/pubs/2008-CGO-DagISel.pdf) and the [independent byte oracle](byte_oracle.rs). All three see the same graph and alternatives. The target encoder prices each instruction with the usual fixed low registers. The verifier walks all three plans from the roots and charges each selected producer once.
 
 The experiment measures extraction before placement. It excludes saturation, copies, fallback to the input, register allocation and final code size. The generated cases deliberately concentrate competing fusions. Their frequencies cannot estimate a win rate on SPEC CPU2006 or identify the paper's unsolved or suboptimal cases.
 
@@ -59,7 +59,7 @@ On x86-64 the 179 reference misses cost 776 bytes. Against the exact witness, 10
 The test stores each case's excess over the minimum, allows production improvements and checks both reference orders. The sum mask uses bit `2 * shift_index + literal_index`. XOR mask bits in order select the two shifts and then the two literals. For every miss the test reports the difference from the oracle witness in producer and output bytes. Those two differences can offset each other. Selector numbers 0, 1 and 2 mean Omega, insertion order and reversed order.
 
 ```sh
-timeout 400 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::noltis -- --nocapture < /dev/null
+timeout 400 mbx test -p selected-instructions-to-selected-instructions --lib aegraph::noltis -- --nocapture < /dev/null
 ```
 
 

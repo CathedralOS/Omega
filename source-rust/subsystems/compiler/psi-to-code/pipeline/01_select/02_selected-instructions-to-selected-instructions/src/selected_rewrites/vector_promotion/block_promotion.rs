@@ -2175,25 +2175,16 @@ pub(super) fn promote_function(
     if (!op_mask_fresh && mutated) || folded_address || folded_mem_alu {
         op_mask = scan_operations(function, Some(&mut scratch.scalar_blocks));
     }
-    let (should_run_aegraph, has_pure_aeg) = {
-        #[cfg(not(feature = "dag-bytes"))]
-        {
-            if !matches!(
-                target_arch,
-                target::Architecture::Aarch64 | target::Architecture::X86_64
-            ) || function.virtual_registers.is_empty()
-            {
-                (false, false)
-            } else {
-                let pure = (op_mask & OP_AEGRAPH_PURE) != 0;
-                let bitwise_root = is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0;
-                (pure || bitwise_root, pure)
-            }
-        }
-        #[cfg(feature = "dag-bytes")]
-        {
-            (true, false)
-        }
+    let (should_run_aegraph, has_pure_aeg) = if !matches!(
+        target_arch,
+        target::Architecture::Aarch64 | target::Architecture::X86_64
+    ) || function.virtual_registers.is_empty()
+    {
+        (false, false)
+    } else {
+        let pure = (op_mask & OP_AEGRAPH_PURE) != 0;
+        let bitwise_root = is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0;
+        (pure || bitwise_root, pure)
     };
     let aeg_changed = if should_run_aegraph {
         // Diamond conversion changes the CFG and invalidates block proofs.

@@ -1539,7 +1539,6 @@ impl AeGraph {
     }
 
     /// Returns `true` iff no e-classes have been unioned.
-    #[cfg(not(feature = "dag-bytes"))]
     #[inline]
     pub(crate) fn all_canonical(&self) -> bool {
         self.parent

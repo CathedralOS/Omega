@@ -174,12 +174,4 @@ fn replay_interaction_costs() {
     // and allocation recovery. Starting from the older recovery policy.
     verify("pressure 3 7376 5840 7376 0 3328 2336 3328 0");
     verify("all-three-required 0 7 7 7 7 7 7 7 1");
-    if let Some(path) = std::env::var_os("OMEGA_INTERACTION_REPLAY") {
-        let input = std::fs::read_to_string(path).unwrap();
-        assert!(!input.is_empty());
-        for line in input.lines() {
-            verify(line);
-        }
-        eprintln!("interaction cases replayed: {}", input.lines().count());
-    }
 }

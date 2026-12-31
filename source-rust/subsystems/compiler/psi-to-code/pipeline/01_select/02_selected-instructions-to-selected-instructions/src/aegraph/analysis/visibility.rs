@@ -4,7 +4,6 @@ use super::*;
 
 /// Fast check that avoids computing block implicit liveness when no producer
 /// tail from the previous pure region could possibly fold into `consumers`.
-#[cfg(not(feature = "dag-bytes"))]
 pub(super) fn may_have_foldable_tail(
     instructions: &[SelectedInstruction],
     previous_end: usize,

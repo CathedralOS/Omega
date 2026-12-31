@@ -1260,8 +1260,6 @@ pub(super) fn verify_compacted_only(
     let axioms: Vec<_> = hypotheses.axioms.iter().copied().cloned().collect();
     let full_axioms = formed_observation_axioms(goal, axioms.as_slice());
     artifacts::compile_timings::counters::record_kernel_verification();
-    #[cfg(feature = "publication-profile")]
-    let _sample = crate::reports::profile::VERIFY.start(assumptions.len() + full_axioms.len());
     if let proof_admission::ProofRule::Primitive(judgment) = proof_evidence.proof.rule
         && assumptions.is_empty()
         && full_axioms.is_empty()
@@ -3472,9 +3470,6 @@ fn verify_single_pending_item(
 ) -> Checked<proof_admission::AcceptedFactRoute> {
     let item_full_axioms = item.full_axioms();
     artifacts::compile_timings::counters::record_kernel_verification();
-    #[cfg(feature = "publication-profile")]
-    let _sample =
-        crate::reports::profile::VERIFY.start(item.assumptions.len() + item_full_axioms.len());
     let outcome = if let proof_admission::ProofRule::Primitive(judgment) = evidence.proof.rule
         && item.assumptions.is_empty()
         && item_full_axioms.is_empty()
@@ -3927,9 +3922,6 @@ fn verify_machine_bucket_into<'a>(
                 proof: batch_proof_ref,
             };
             artifacts::compile_timings::counters::record_kernel_verification();
-            #[cfg(feature = "publication-profile")]
-            let _sample =
-                crate::reports::profile::VERIFY.start(union_assumptions.len() + union_axioms.len());
             if let Ok(route) = proof_admission::verify_proof_evidence_borrowed(
                 context,
                 &batch_goal,
@@ -3968,8 +3960,6 @@ pub(crate) fn verify_proof_evidence(
     proof_evidence: &ProofEvidenceEnvelope,
 ) -> Checked<AcceptedFact> {
     artifacts::compile_timings::counters::record_kernel_verification();
-    #[cfg(feature = "publication-profile")]
-    let _sample = crate::reports::profile::VERIFY.start(assumptions.len() + axioms.len());
     let route = proof_admission::verify_proof_evidence_borrowed(
         context,
         goal,

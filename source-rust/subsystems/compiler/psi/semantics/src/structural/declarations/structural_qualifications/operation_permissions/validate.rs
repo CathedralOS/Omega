@@ -331,8 +331,6 @@ pub(super) fn validate_collecting<'m>(
     errors: &mut Vec<StructuralQualificationError>,
 ) -> Judged<()> {
     let module = rows.module();
-    #[cfg(feature = "publication-profile")]
-    let setup = crate::publication_profile::PERMISSION_SETUP.start(module.machines.len());
     let PermissionRoots {
         governed_scalars,
         any_scalar_rules,
@@ -667,8 +665,6 @@ pub(super) fn validate_collecting<'m>(
     };
 
     const PERMISSION_WAVE_MACHINES: usize = 256;
-    #[cfg(feature = "publication-profile")]
-    let closure_profile = crate::publication_profile::CLOSURE.start(roots.len());
     let closure = rows
         .extract_borrowed_storage_closure(
             &roots,
@@ -684,8 +680,6 @@ pub(super) fn validate_collecting<'m>(
                 .detail()
                 .unwrap_or("memory access storage history cannot be reconstructed"),
         })?;
-    #[cfg(feature = "publication-profile")]
-    drop(closure_profile);
 
     let CallerExtraction {
         mut declarations,
@@ -825,8 +819,6 @@ pub(super) fn validate_collecting<'m>(
     }
     drop(outgoing_work_edges);
     let bare_inputs = std::sync::Arc::new(BareInputRows::from_extracted(extracted_bare_inputs));
-    #[cfg(feature = "publication-profile")]
-    drop(setup);
 
     let (members, owned_graph) = match closure {
         BorrowedStorageClosure::Members(members) => (Some(members), None),

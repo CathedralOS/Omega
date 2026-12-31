@@ -349,9 +349,6 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 Ok(())
             } else {
                 let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
-                #[cfg(feature = "publication-profile")]
-                let _sample =
-                    crate::reports::profile::QUALIFY.start(elaboration.module.machines.len());
                 // The static conformance questions bind exact lowered members.
                 // Only an inventory may check them as independent requirement roots.
                 let mut review_members = Vec::new();

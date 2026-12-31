@@ -1551,8 +1551,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
         static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
     ) -> Judged<()> {
         let unresolved = || failure(identity, "a helper's memory accesses are unresolved");
-        #[cfg(feature = "publication-profile")]
-        let frame_time = crate::publication_profile::ACCESS_FRAME.start(1);
         let accesses = match self
             .analysis
             .storage_access_frame(identity)
@@ -1587,10 +1585,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 }
             }
         };
-        #[cfg(feature = "publication-profile")]
-        drop(frame_time);
-        #[cfg(feature = "publication-profile")]
-        let _rules = crate::publication_profile::ACCESS_RULES.start(accesses.len());
         for (position, input) in accesses {
             if !check_reads
                 && only_memory_rules

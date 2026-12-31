@@ -1,5 +1,4 @@
-// Tests that narrow-integer entry normalization survives dirty upper ABI bits
-// and that `byte_site_replay` distinguishes proof gaps from wrong constants.
+// Tests that narrow-integer entry normalization survives dirty upper ABI bits.
 use super::*;
 use operation_evidence::value_ranges::ValueRange;
 use register_environment::baseline_target_register_environment;
@@ -231,38 +230,4 @@ fn evaluate(function: &SelectedFunction, raw: u64) -> u64 {
     }
     let ret = selected_instructions::terminator_instruction(&function.blocks[0].terminator);
     words[ret.operands[0].virtual_register.0 as usize].unwrap()
-}
-
-// These are individual optimizer visits, without a whole-program stage
-// inventory. Check the independent region verdict only. The aggregate
-// verifier must still refuse any of these fragments as a complete run.
-#[test]
-fn independent_replay_distinguishes_a_proof_gap_from_a_wrong_constant() {
-    use super::byte_site_replay::Coverage;
-    fn audit(trace: &str) -> ([usize; 2], usize, Vec<String>) {
-        let mut coverage = Coverage::default();
-        let mut rejected = Vec::new();
-        for line in trace.lines() {
-            if let Some((_, _, Err(reason))) = coverage.audit(line) {
-                rejected.push(reason);
-            }
-        }
-        (coverage.correspondence, coverage.conditional, rejected)
-    }
-    let converted =
-        include_str!("../../../tests/fixtures/byte_oracle/positive/external/selection.trace");
-    assert_eq!(audit(converted), ([1, 0], 0, Vec::new()));
-    // A direct canonical caller and the old external miscompile have
-    // identical witnesses here. Neither can get unconditional credit.
-    let erased =
-        include_str!("../../../tests/fixtures/byte_oracle/negative/bad-raw/selection.trace");
-    assert_eq!(audit(erased), ([0, 1], 1, Vec::new()));
-    let mask =
-        include_str!("../../../tests/fixtures/byte_oracle/negative/bad-mask/selection.trace");
-    let (counts, conditional, rejected) = audit(mask);
-    assert_eq!((counts, conditional), ([1, 0], 0));
-    assert!(
-        matches!(&rejected[..],[reason] if reason.contains("alternative differs")),
-        "{rejected:?}"
-    );
 }
