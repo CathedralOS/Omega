@@ -1191,3 +1191,24 @@ public machine test_multifile_deferred_access_policy_directory_cursor_twins(
         }
     );
 }
+
+// Generic `data ... requires` layout queries (`size_of::<T>()`, `align_of::<T>()`)
+// instantiated across concrete `TY_KIND_GENERIC_INSTANCE` types (`u8`, `u64`).
+public machine test_generic_data_layout_invariant_and_align_of_twins(
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    satisfies Stage2SoundnessTwinsTests::run
+    crashes? Trap
+{
+    // 1. Positive twin: MappedEnvBuffer<T>-shaped generic data invariant instantiated at u8 and u64.
+    let positive_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0, embed(self.base) + embed(self.byte_length) <= address::Bound { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_u8(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 2u64 && base_u64 <= 18446744073709551615u64 - length { let base: address = base_u64 as address; let s: u64 = size_of::<u8>(); let a: u64 = align_of::<u8>(); let out: u64 = match s == 1u64 && a == 1u64 && base != 0 && base_u64 % a == 0u64 { true -> { let b: Buf<u8> = Buf::<u8> { base: base, count: length, stride: 1u64, byte_length: length }; b.count }, false -> 0u64 }; out } machine mk_u64(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 && base_u64 <= 18446744073709551615u64 - length { let base: address = base_u64 as address; let s: u64 = size_of::<u64>(); let a: u64 = align_of::<u64>(); let count: u64 = length / 8u64; let out: u64 = match s == 8u64 && a > 0u64 && base != 0 && base_u64 % a == 0u64 && count * 8u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 8u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_complete(positive_src, workspace);
+
+    // 2. Negative twin: wrong stride for Buf<u64> (4 instead of 8) MUST refuse with CHECK_REFUSAL_DOMAIN_RESTORATION.
+    let bad_stride_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0 { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_bad(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 { let base: address = base_u64 as address; let a: u64 = align_of::<u64>(); let count: u64 = length / 4u64; let out: u64 = match a > 0u64 && base != 0 && base_u64 % a == 0u64 && count * 4u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 4u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_check_refusal(bad_stride_src, |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, workspace);
+
+    // 3. Negative twin: missing alignment guard for Buf<u64> MUST refuse with CHECK_REFUSAL_DOMAIN_RESTORATION.
+    let bad_align_src: @[u8] = "data Buf<T> requires self.base != 0, embed(self.stride) == embed(size_of::<T>()), embed(self.byte_length) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0 { base: address; count: u64; stride: u64; byte_length: u64; } machine mk_bad_align(base_u64: u64, length: u64) -> u64 requires base_u64 > 0u64 && length >= 8u64 { let base: address = base_u64 as address; let count: u64 = length / 8u64; let out: u64 = match base != 0 && count * 8u64 == length { true -> { let b: Buf<u64> = Buf::<u64> { base: base, count: count, stride: 8u64, byte_length: length }; b.count }, false -> 0u64 }; out }";
+    expect_check_refusal(bad_align_src, |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, workspace);
+}
