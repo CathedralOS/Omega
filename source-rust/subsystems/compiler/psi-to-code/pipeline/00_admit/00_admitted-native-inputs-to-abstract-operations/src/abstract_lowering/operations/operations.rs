@@ -312,11 +312,36 @@ pub(crate) fn lower_selected_module<Workers: optimization_core::function_ranges:
             )
         })?,
     };
-    let mut machines: Vec<_> = module
-        .machines
-        .iter()
-        .filter(|machine| !matches!(scope,Some(scope) if !scope.contains_machine(machine.id)))
-        .collect();
+    let hydrated_machines: Vec<terminal_psi::TerminalMachine> = if !module.wave_bodies.is_empty() {
+        module
+            .machines
+            .iter()
+            .enumerate()
+            .filter(
+                |(_, machine)| !matches!(scope, Some(scope) if !scope.contains_machine(machine.id)),
+            )
+            .map(|(slot, machine)| {
+                if let Some((slab, span)) = module.machine_body(slot) {
+                    let mut hydrated = machine.clone();
+                    hydrated.blocks = slab.materialize_blocks(span).into();
+                    hydrated
+                } else {
+                    machine.clone()
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut machines: Vec<&terminal_psi::TerminalMachine> = if !hydrated_machines.is_empty() {
+        hydrated_machines.iter().collect()
+    } else {
+        module
+            .machines
+            .iter()
+            .filter(|machine| !matches!(scope, Some(scope) if !scope.contains_machine(machine.id)))
+            .collect()
+    };
     // Order the admitted references before partitioning so operations and
     // value ranges share the same sparse MachineId roster.
     if !machines.is_sorted_by_key(|machine| machine.id) {

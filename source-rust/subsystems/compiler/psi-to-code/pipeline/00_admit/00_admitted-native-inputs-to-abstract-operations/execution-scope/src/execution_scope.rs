@@ -689,7 +689,15 @@ impl TargetReach {
                         || (),
                         |(), _, &position| {
                             let mut edges = Vec::new();
-                            let outcome = scan(&module.machines[position], &mut |edge| {
+                            let hydrated_body =
+                                module.machine_body(position).map(|(slab, span)| {
+                                    let mut hydrated = module.machines[position].clone();
+                                    hydrated.blocks = slab.materialize_blocks(span).into();
+                                    hydrated
+                                });
+                            let body_ref =
+                                hydrated_body.as_ref().unwrap_or(&module.machines[position]);
+                            let outcome = scan(body_ref, &mut |edge| {
                                 edges.push(edge);
                                 Ok(())
                             });
@@ -708,7 +716,14 @@ impl TargetReach {
             machine_flags[function_position] &= !FLAG_SCANNED;
             machine_flags[function_position] |= FLAG_VISITED;
             machines.push(machine);
-            let body = &module.machines[function_position];
+            let hydrated_body = module.machine_body(function_position).map(|(slab, span)| {
+                let mut hydrated = module.machines[function_position].clone();
+                hydrated.blocks = slab.materialize_blocks(span).into();
+                hydrated
+            });
+            let body = hydrated_body
+                .as_ref()
+                .unwrap_or(&module.machines[function_position]);
             if body.assembly_verbatim {
                 verbatim_machines.push(machine);
             }
@@ -798,13 +813,19 @@ impl TargetReach {
             .sorted
             .into_iter()
             .filter_map(|(id, position)| {
-                let body = &module.machines[position];
-                (machine_flags[position] == (FLAG_VISITED | FLAG_DIRECT_ONLY)
-                    && body
+                let has_no_assembly_exit = if let Some((slab, span)) = module.machine_body(position)
+                {
+                    (0..slab.blocks(span).len())
+                        .all(|block_pos| slab.block_fields(span, block_pos).assembly_exit.is_none())
+                } else {
+                    module.machines[position]
                         .blocks
                         .iter()
-                        .all(|block| block.assembly_exit.is_none()))
-                .then_some(id)
+                        .all(|block| block.assembly_exit.is_none())
+                };
+                (machine_flags[position] == (FLAG_VISITED | FLAG_DIRECT_ONLY)
+                    && has_no_assembly_exit)
+                    .then_some(id)
             })
             .collect();
         Ok(Self {

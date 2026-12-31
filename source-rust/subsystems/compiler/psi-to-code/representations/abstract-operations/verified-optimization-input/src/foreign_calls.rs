@@ -129,94 +129,168 @@ impl super::VerifiedPsiOptimizationInput {
                 let mut local_operators = Vec::new();
                 let mut local_writes = Vec::new();
                 let mut local_matched_demands = Vec::new();
-                for machine in &module.machines[range] {
+                for machine_slot in range {
+                    let machine = &module.machines[machine_slot];
                     if let Some(reach) = scope
                         && !reach.contains_machine(machine.id)
                     {
                         continue;
                     }
                     let mut ordinal = 0usize;
-                    for block in &machine.blocks {
-                        for operation in &block.operations {
-                            if has_demands && let Ok(index) = demands.binary_search(&operation.id) {
-                                local_matched_demands.push(index);
-                                let fact = if let Some(callee) = direct_call_callee(&operation.kind)
-                                {
-                                    OperatorFact::Direct(callee)
-                                } else if matches!(
-                                    operation.kind,
-                                    OperationKind::IeeeFloatCompare { .. }
-                                ) {
-                                    OperatorFact::FloatComparison
-                                } else if matches!(
-                                    operation.kind,
-                                    OperationKind::IntegerEqual { .. }
-                                        | terminal_psi::integer_less_or_equal_pair_pattern!(..)
-                                ) {
-                                    OperatorFact::IntegerComparison
-                                } else {
-                                    OperatorFact::Unsupported
-                                };
-                                local_operators.push((machine.id, operation.id, ordinal, fact));
-                            }
-                            if let OperationKind::PortWrite {
-                                service,
-                                port,
-                                value,
-                            } = operation.kind
-                            {
-                                local_writes.push((machine.id, operation.id, service, port, value));
-                            }
-                            if let OperationKind::BoundaryCall {
-                                boundary,
-                                arguments,
-                                structural_arguments,
-                                completion_receipts,
-                                ..
-                            } = &operation.kind
-                            {
-                                local_sites.push(BoundaryCall {
-                                    machine: machine.id,
-                                    site: InvocationSite::Operation(operation.id),
-                                    boundary: *boundary,
-                                    completion: BoundaryCompletion::NormalReturn,
-                                    arguments: std::sync::Arc::from(arguments.as_slice()),
-                                    structural_arguments: std::sync::Arc::from(
-                                        structural_arguments.as_slice(),
-                                    ),
-                                    result: Some(operation.result.clone()),
-                                    receipts: std::sync::Arc::from(completion_receipts.as_slice()),
-                                    ordinal,
-                                });
-                            }
-                            ordinal = ordinal.checked_add(1).ok_or("operation ordinal overflow")?;
+                    let mut visit_operation = |operation: &terminal_psi::Operation,
+                                               ordinal: &mut usize,
+                                               local_sites: &mut Vec<BoundaryCall>|
+                     -> Result<(), &'static str> {
+                        let ordinal_value = *ordinal;
+
+                        if has_demands && let Ok(index) = demands.binary_search(&operation.id) {
+                            local_matched_demands.push(index);
+                            let fact = if let Some(callee) = direct_call_callee(&operation.kind) {
+                                OperatorFact::Direct(callee)
+                            } else if matches!(
+                                operation.kind,
+                                OperationKind::IeeeFloatCompare { .. }
+                            ) {
+                                OperatorFact::FloatComparison
+                            } else if matches!(
+                                operation.kind,
+                                OperationKind::IntegerEqual { .. }
+                                    | terminal_psi::integer_less_or_equal_pair_pattern!(..)
+                            ) {
+                                OperatorFact::IntegerComparison
+                            } else {
+                                OperatorFact::Unsupported
+                            };
+                            local_operators.push((machine.id, operation.id, ordinal_value, fact));
                         }
-                        if let Terminator::ExternalCompletion {
-                            edge,
+                        if let OperationKind::PortWrite {
+                            service,
+                            port,
+                            value,
+                        } = operation.kind
+                        {
+                            local_writes.push((machine.id, operation.id, service, port, value));
+                        }
+                        if let OperationKind::BoundaryCall {
                             boundary,
-                            kind,
                             arguments,
                             structural_arguments,
+                            completion_receipts,
                             ..
-                        } = &block.terminator
+                        } = &operation.kind
                         {
                             local_sites.push(BoundaryCall {
                                 machine: machine.id,
-                                site: InvocationSite::ExternalCompletion(*edge),
+                                site: InvocationSite::Operation(operation.id),
                                 boundary: *boundary,
-                                completion: BoundaryCompletion::External(*kind),
+                                completion: BoundaryCompletion::NormalReturn,
                                 arguments: std::sync::Arc::from(arguments.as_slice()),
                                 structural_arguments: std::sync::Arc::from(
                                     structural_arguments.as_slice(),
                                 ),
-                                result: None,
-                                receipts: std::sync::Arc::from([]),
-                                ordinal,
+                                result: Some(operation.result.clone()),
+                                receipts: std::sync::Arc::from(completion_receipts.as_slice()),
+                                ordinal: ordinal_value,
                             });
                         }
-                        ordinal = ordinal
+                        *ordinal = ordinal_value
                             .checked_add(1)
-                            .ok_or("terminator ordinal overflow")?;
+                            .ok_or("operation ordinal overflow")?;
+
+                        Ok(())
+                    };
+                    if let Some((slab, span)) = module.machine_body(machine_slot) {
+                        for block_row in slab.blocks(span) {
+                            for op_row in slab.block_ops(block_row) {
+                                let needs_decode = matches!(
+                                    op_row.op_tag(),
+                                    Some(
+                                        terminal_psi::machines::body_slab::OpTag::PortWrite
+                                            | terminal_psi::machines::body_slab::OpTag::BoundaryCall
+                                    )
+                                ) || (has_demands
+                                    && demands.binary_search(&op_row.header(slab).id).is_ok());
+                                if needs_decode {
+                                    let operation = op_row.decode_operation(slab);
+                                    visit_operation(&operation, &mut ordinal, &mut local_sites)?;
+                                } else {
+                                    ordinal = ordinal
+                                        .checked_add(1)
+                                        .ok_or("operation ordinal overflow")?;
+                                }
+                            }
+                            if slab.terminator(block_row).term_tag()
+                                == Some(
+                                    terminal_psi::machines::body_slab::TermTag::ExternalCompletion,
+                                )
+                            {
+                                let decoded = slab.terminator(block_row).decode_terminator(slab);
+                                let terminator = &decoded;
+                                if let Terminator::ExternalCompletion {
+                                    edge,
+                                    boundary,
+                                    kind,
+                                    arguments,
+                                    structural_arguments,
+                                    ..
+                                } = terminator
+                                {
+                                    local_sites.push(BoundaryCall {
+                                        machine: machine.id,
+                                        site: InvocationSite::ExternalCompletion(*edge),
+                                        boundary: *boundary,
+                                        completion: BoundaryCompletion::External(*kind),
+                                        arguments: std::sync::Arc::from(arguments.as_slice()),
+                                        structural_arguments: std::sync::Arc::from(
+                                            structural_arguments.as_slice(),
+                                        ),
+                                        result: None,
+                                        receipts: std::sync::Arc::from([]),
+                                        ordinal,
+                                    });
+                                }
+                                ordinal = ordinal
+                                    .checked_add(1)
+                                    .ok_or("terminator ordinal overflow")?;
+                            } else {
+                                ordinal = ordinal
+                                    .checked_add(1)
+                                    .ok_or("terminator ordinal overflow")?;
+                            }
+                        }
+                    } else {
+                        for block in &machine.blocks {
+                            for operation in &block.operations {
+                                visit_operation(operation, &mut ordinal, &mut local_sites)?;
+                            }
+                            let terminator = &block.terminator;
+                            if let Terminator::ExternalCompletion {
+                                edge,
+                                boundary,
+                                kind,
+                                arguments,
+                                structural_arguments,
+                                ..
+                            } = terminator
+                            {
+                                local_sites.push(BoundaryCall {
+                                    machine: machine.id,
+                                    site: InvocationSite::ExternalCompletion(*edge),
+                                    boundary: *boundary,
+                                    completion: BoundaryCompletion::External(*kind),
+                                    arguments: std::sync::Arc::from(arguments.as_slice()),
+                                    structural_arguments: std::sync::Arc::from(
+                                        structural_arguments.as_slice(),
+                                    ),
+                                    result: None,
+                                    receipts: std::sync::Arc::from([]),
+                                    ordinal,
+                                });
+                            }
+                            ordinal = ordinal
+                                .checked_add(1)
+                                .ok_or("terminator ordinal overflow")?;
+                        }
                     }
                 }
                 Ok::<_, &'static str>((

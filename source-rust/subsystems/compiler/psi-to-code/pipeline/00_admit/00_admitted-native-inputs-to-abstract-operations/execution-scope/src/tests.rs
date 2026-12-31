@@ -1110,4 +1110,36 @@ fn scope_and_binding_preserve_machine_order_and_first_refusal() {
             })
     };
     assert_eq!(run(1), run(16));
+    let mut module = graph();
+    module
+        .machines
+        .extend((4..=20).map(|id| machine(id, call(2))));
+    let roots = (4..=20).map(machine_id).collect::<Vec<_>>();
+    let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+    let expected_scope = scope_with_roots(module.clone(), "linux_arm64", &roots).unwrap();
+    let mut slab_module = module;
+    slab_module.pack_wave_bodies();
+    assert!(!slab_module.wave_bodies.is_empty());
+    let slab_artifact =
+        terminal_codec::CanonicalTerminalArtifact::from_parts(slab_module, record, None).unwrap();
+    let targets = psi_target_layouts::terminal_target_context(slab_artifact.view(), "linux_arm64");
+    let entry = targets
+        .entry(
+            slab_artifact.view().identity(),
+            slab_artifact.semantic_module(),
+            slab_artifact.semantic_module().entry.unwrap(),
+        )
+        .unwrap();
+    let slab_scope = TargetReach::derive(ScopeInputs {
+        profile: target::TargetProfile::from_canonical_target_name("linux_arm64").unwrap(),
+        artifact: slab_artifact.view(),
+        entry,
+        adapters: &[],
+        callbacks: &[],
+        extra_roots: &roots,
+        cohort_exits: &[],
+    })
+    .unwrap();
+    assert_eq!(slab_scope.emitted, expected_scope.emitted);
+    assert_eq!(slab_scope.direct_only, expected_scope.direct_only);
 }

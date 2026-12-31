@@ -56,16 +56,14 @@ impl MissingTargetSupplies {
                 Ok(contract) => vec![contract.entry],
                 Err(_)
                     if module.interfaces.program_entry_contracts.is_empty()
-                        && module
-                            .machines
-                            .iter()
-                            .any(|machine| !machine.blocks.is_empty()) =>
+                        && (0..module.machines.len()).any(|slot| module.machine_has_body(slot)) =>
                 {
                     module
                         .machines
                         .iter()
-                        .filter(|machine| !machine.blocks.is_empty())
-                        .map(|machine| machine.id)
+                        .enumerate()
+                        .filter(|(slot, _)| module.machine_has_body(*slot))
+                        .map(|(_, machine)| machine.id)
                         .collect()
                 }
                 Err(reason) => return Err(refuse(reason)),

@@ -460,24 +460,33 @@ pub(super) fn collect_module_obligations(
             }
         }
     }
-    for machine in &terminal_module.machines {
-        let is_lowered = lowered_machines.binary_search(&machine.id).is_ok();
+    for (machine_slot, machine_header) in terminal_module.machines.iter().enumerate() {
+        let is_lowered = lowered_machines.binary_search(&machine_header.id).is_ok();
         let has_inlined = !is_lowered
             && (inlined_operations
-                .binary_search_by_key(&machine.id, |&(m, _)| m)
+                .binary_search_by_key(&machine_header.id, |&(m, _)| m)
                 .is_ok()
                 || inlined_edges
-                    .binary_search_by_key(&machine.id, |&(m, _)| m)
+                    .binary_search_by_key(&machine_header.id, |&(m, _)| m)
                     .is_ok()
                 || inlined_blocks
-                    .binary_search_by_key(&machine.id, |&(m, _)| m)
+                    .binary_search_by_key(&machine_header.id, |&(m, _)| m)
                     .is_ok()
                 || inlined_obligations
-                    .binary_search_by_key(&machine.id, |&(m, _)| m)
+                    .binary_search_by_key(&machine_header.id, |&(m, _)| m)
                     .is_ok());
         if !is_lowered && !has_inlined {
             continue;
         }
+        let materialized_machine =
+            terminal_module
+                .machine_body(machine_slot)
+                .map(|(slab, span)| {
+                    let mut hydrated = machine_header.clone();
+                    hydrated.blocks = slab.materialize_blocks(span).into();
+                    hydrated
+                });
+        let machine = materialized_machine.as_ref().unwrap_or(machine_header);
         let scalar_types: Vec<(ValueId, ScalarType)> = machine
             .scalar_values()
             .map(|declaration| (declaration.id, declaration.scalar_type))

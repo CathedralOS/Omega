@@ -23,12 +23,10 @@ impl VerifiedPsiOptimizationInput {
             provider_correspondence::CallbackProviderDeclarations::installed_helper_roots(module)
         };
         let mut roots = CallableInvocationRoots::new();
-        for machine in selected {
-            for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
-                let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind
-                else {
-                    continue;
-                };
+        for (machine_slot, machine) in selected {
+            let mut visit_boundary_call = |operation_id: semantic_vocabulary::OperationId,
+                                           boundary: semantic_vocabulary::BoundaryMachineId|
+             -> Result<(), String> {
                 let mut entries = Vec::new();
                 if let Some(worker) = self
                     .native_execution_scope
@@ -42,11 +40,11 @@ impl VerifiedPsiOptimizationInput {
                 if !helpers.is_empty()
                     && helpers.iter().any(|helper| {
                         helper.installation_machine() == machine.id
-                            && helper.installation() == operation.id
+                            && helper.installation() == operation_id
                     })
                 {
                     let index = installed_helpers
-                        .binary_search_by_key(&(machine.id, operation.id), |(operation, _)| {
+                        .binary_search_by_key(&(machine.id, operation_id), |(operation, _)| {
                             *operation
                         })
                         .map_err(|_| {
@@ -67,7 +65,7 @@ impl VerifiedPsiOptimizationInput {
                             .iter()
                             .filter(|callback| {
                                 callback.registrar_machine == machine.id
-                                    && callback.terminal_operation == operation.id
+                                    && callback.terminal_operation == operation_id
                             })
                             .map(|callback| callback.entry().machine()),
                     );
@@ -77,7 +75,7 @@ impl VerifiedPsiOptimizationInput {
                         interrupt_entries
                             .iter()
                             .filter(|entry| {
-                                entry.machine == machine.id && entry.operation == operation.id
+                                entry.machine == machine.id && entry.operation == operation_id
                             })
                             .map(|entry| entry.entry().machine()),
                     );
@@ -89,9 +87,27 @@ impl VerifiedPsiOptimizationInput {
                     }
                     roots.push(CallableInvocationRoot {
                         caller: machine.id,
-                        operation: operation.id,
+                        operation: operation_id,
                         entries,
                     });
+                }
+
+                Ok(())
+            };
+            if let Some((slab, span)) = module.machine_body(machine_slot) {
+                for op_row in slab.ops(span) {
+                    if let Some(boundary) = op_row.boundary_callee(slab) {
+                        let operation_id = op_row.header(slab).id;
+                        visit_boundary_call(operation_id, boundary)?;
+                    }
+                }
+            } else {
+                for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
+                    let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = operation.kind
+                    else {
+                        continue;
+                    };
+                    visit_boundary_call(operation.id, boundary)?;
                 }
             }
         }
@@ -110,7 +126,7 @@ impl VerifiedPsiOptimizationInput {
 fn select_root_machines(
     module: &terminal_psi::TerminalModule,
     machines: impl IntoIterator<Item = semantic_vocabulary::MachineId>,
-) -> Result<Vec<&terminal_psi::TerminalMachine>, String> {
+) -> Result<Vec<(usize, &terminal_psi::TerminalMachine)>, String> {
     let mut selected: Vec<semantic_vocabulary::MachineId> = machines.into_iter().collect();
     if selected.len() > 1 {
         selected.sort_unstable();
@@ -119,9 +135,14 @@ fn select_root_machines(
     selected
         .into_iter()
         .map(|machine_id| {
-            module.machine(machine_id).ok_or_else(|| {
-                "private entry root caller is absent from the retained module".into()
-            })
+            module
+                .machines
+                .iter()
+                .enumerate()
+                .find(|(_, machine)| machine.id == machine_id)
+                .ok_or_else(|| {
+                    "private entry root caller is absent from the retained module".into()
+                })
         })
         .collect()
 }
@@ -164,7 +185,7 @@ mod tests {
         let absent = MachineId::new(99).expect("nonzero");
 
         let selected = select_root_machines(&module, [id3, id1, id3]).expect("present subset");
-        let ids: Vec<MachineId> = selected.iter().map(|machine| machine.id).collect();
+        let ids: Vec<MachineId> = selected.iter().map(|(_, machine)| machine.id).collect();
         assert_eq!(ids, vec![id1, id3]);
 
         assert_eq!(

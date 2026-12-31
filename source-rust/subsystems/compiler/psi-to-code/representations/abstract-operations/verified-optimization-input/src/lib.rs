@@ -198,21 +198,36 @@ fn validate_cleanup_source<Workers: optimization_unit::function_ranges::Function
             let mut actual = Vec::new();
             let mut expected = Vec::new();
             for function in &plan.functions[range] {
-                let source = module
-                    .machine(function.machine)
+                let source_slot = module
+                    .machines
+                    .iter()
+                    .position(|candidate| candidate.id == function.machine)
                     .ok_or("lowered cleanup custody names an absent source machine")?;
+                let source = &module.machines[source_slot];
                 expected.clear();
                 actual.clear();
-                for block in &source.blocks {
-                    for (edge, actions) in block.terminator.cleanup_rosters() {
-                        for (ordinal, action) in actions.iter().enumerate() {
-                            if let InvokeOwned(cleanup) = action {
-                                let ordinal = u32::try_from(ordinal).map_err(
-                                    |_| "source cleanup ordinal exceeds canonical bound",
-                                )?;
-                                expected.push(((edge, ordinal), cleanup));
+                let mut push_terminator =
+                    |terminator: &terminal_psi::Terminator| -> Result<(), &'static str> {
+                        for (edge, actions) in terminator.cleanup_rosters() {
+                            for (ordinal, action) in actions.iter().enumerate() {
+                                if let InvokeOwned(cleanup) = action {
+                                    let ordinal = u32::try_from(ordinal).map_err(
+                                        |_| "source cleanup ordinal exceeds canonical bound",
+                                    )?;
+                                    expected.push(((edge, ordinal), cleanup.clone()));
+                                }
                             }
                         }
+                        Ok(())
+                    };
+                if let Some((slab, span)) = module.machine_body(source_slot) {
+                    for block_row in slab.blocks(span) {
+                        let terminator = slab.terminator(block_row).decode_terminator(slab);
+                        push_terminator(&terminator)?;
+                    }
+                } else {
+                    for block in &source.blocks {
+                        push_terminator(&block.terminator)?;
                     }
                 }
                 if expected.len() > 1 && !expected.is_sorted_by_key(|(key, _)| *key) {
@@ -229,7 +244,7 @@ fn validate_cleanup_source<Workers: optimization_unit::function_ranges::Function
                                     let ordinal = u32::try_from(ordinal).map_err(
                                         |_| "lowered cleanup ordinal exceeds canonical bound",
                                     )?;
-                                    actual.push(((edge, ordinal), cleanup));
+                                    actual.push(((edge, ordinal), cleanup.clone()));
                                 }
                             }
                         }

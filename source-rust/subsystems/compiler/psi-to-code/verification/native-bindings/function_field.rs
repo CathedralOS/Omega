@@ -365,20 +365,38 @@ impl TableProvenanceIndex {
     ) -> bool {
         let referents = self.local_established_referents.get_or_insert_with(|| {
             let mut found = Vec::new();
-            for machine in &module.machines {
-                for block in &machine.blocks {
-                    for operation in &block.operations {
-                        if !matches!(
-                            operation.kind,
-                            terminal_psi::OperationKind::EstablishAccessReference { .. }
-                        ) {
+            for (machine_slot, machine) in module.machines.iter().enumerate() {
+                if let Some((slab, span)) = module.machine_body(machine_slot) {
+                    for op_row in slab.ops(span) {
+                        if op_row.op_tag()
+                            != Some(
+                                terminal_psi::machines::body_slab::OpTag::EstablishAccessReference,
+                            )
+                        {
                             continue;
                         }
-                        if let Some(result) = operation.result.structural()
+                        if let Some(result) = op_row.structural_result(slab)
                             && let Some(ty) = module.structural_type(result.structural_type)
                             && let StructuralTypeShape::Reference { referent, .. } = ty.shape
                         {
                             found.push(referent);
+                        }
+                    }
+                } else {
+                    for block in &machine.blocks {
+                        for operation in &block.operations {
+                            if !matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::EstablishAccessReference { .. }
+                            ) {
+                                continue;
+                            }
+                            if let Some(result) = operation.result.structural()
+                                && let Some(ty) = module.structural_type(result.structural_type)
+                                && let StructuralTypeShape::Reference { referent, .. } = ty.shape
+                            {
+                                found.push(referent);
+                            }
                         }
                     }
                 }
@@ -1328,207 +1346,233 @@ fn wrapper_closure_only_views_input_extent(
         if !visited.insert(machine_id) {
             continue;
         }
-        let Some(machine) = module.machine(machine_id) else {
+        let Some(machine_slot) = module
+            .machines
+            .iter()
+            .position(|candidate| candidate.id == machine_id)
+        else {
             return false;
         };
-        for block in &machine.blocks {
-            for operation in &block.operations {
-                // Only invocation and structural-establishment operations affect reachability/construction.
-                match &operation.kind {
-                    terminal_psi::OperationKind::CallMachine { .. }
-                    | terminal_psi::OperationKind::BorrowAt { .. } => {
+        let machine = &module.machines[machine_slot];
+        let mut inspect_operation = |operation: &terminal_psi::Operation,
+                                     stack: &mut Vec<semantic_vocabulary::MachineId>|
+         -> bool {
+            // Only invocation and structural-establishment operations affect reachability/construction.
+            match &operation.kind {
+                terminal_psi::OperationKind::CallMachine { .. }
+                | terminal_psi::OperationKind::BorrowAt { .. } => {
+                    return false;
+                }
+                terminal_psi::OperationKind::Call { callee, .. }
+                | terminal_psi::OperationKind::CallUnit { callee, .. }
+                | terminal_psi::OperationKind::CallStructuralScalar { callee, .. }
+                | terminal_psi::OperationKind::CallStructural { callee, .. }
+                | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
+                    callee, ..
+                } => {
+                    if !visited.contains(*callee) {
+                        stack.push(*callee);
+                    }
+                }
+                terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
+                    let Some(decl) = module.boundary_machine(*boundary) else {
+                        return false;
+                    };
+                    if let terminal_psi::BoundaryMachineResult::Structural(result) = &decl.result {
+                        let (contains_extent, contains_carrier) = structural_type_contains_pair(
+                            module,
+                            result.structural_type,
+                            extent_carrier,
+                            carrier,
+                            &mut type_search,
+                        );
+                        if contains_extent {
+                            return false;
+                        }
+                        if contains_carrier {
+                            if contains_allowed_boundary(allowed_view_boundaries, boundary) {
+                                invoked_view_boundary = true;
+                            } else {
+                                return false;
+                            }
+                        }
+                    } else if contains_allowed_boundary(allowed_view_boundaries, boundary) {
+                        invoked_view_boundary = true;
+                    }
+                }
+                // A target-laid record is constructible. A legitimate view
+                // elsewhere in the wrapper cannot justify a separate table
+                // built locally or reinterpreted from unrelated storage.
+                terminal_psi::OperationKind::EstablishReference {
+                    storage: Some(_), ..
+                }
+                | terminal_psi::OperationKind::EstablishAccessReference { .. } => {
+                    if let Some(result) = operation.result.structural()
+                        && structural_type_contains(
+                            module,
+                            result.structural_type,
+                            carrier,
+                            &mut type_search,
+                        )
+                    {
                         return false;
                     }
-                    terminal_psi::OperationKind::Call { callee, .. }
-                    | terminal_psi::OperationKind::CallUnit { callee, .. }
-                    | terminal_psi::OperationKind::CallStructuralScalar { callee, .. }
-                    | terminal_psi::OperationKind::CallStructural { callee, .. }
-                    | terminal_psi::OperationKind::CallStructuralWithScalarArguments {
-                        callee,
-                        ..
-                    } => {
-                        if !visited.contains(*callee) {
-                            stack.push(*callee);
-                        }
-                    }
-                    terminal_psi::OperationKind::BoundaryCall { boundary, .. } => {
-                        let Some(decl) = module.boundary_machine(*boundary) else {
-                            return false;
-                        };
-                        if let terminal_psi::BoundaryMachineResult::Structural(result) =
-                            &decl.result
-                        {
-                            let (contains_extent, contains_carrier) = structural_type_contains_pair(
+                }
+                terminal_psi::OperationKind::EstablishRecord { .. }
+                | terminal_psi::OperationKind::EstablishZeroedStructural {}
+                | terminal_psi::OperationKind::EstablishStructuralLocal {}
+                | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
+                | terminal_psi::OperationKind::EstablishStructuralCase { .. }
+                | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
+                    if let Some(result) = operation.result.structural()
+                        && (result.structural_type == carrier
+                            || structural_type_contains(
                                 module,
                                 result.structural_type,
                                 extent_carrier,
-                                carrier,
                                 &mut type_search,
-                            );
-                            if contains_extent {
-                                return false;
-                            }
-                            if contains_carrier {
-                                if contains_allowed_boundary(allowed_view_boundaries, boundary) {
-                                    invoked_view_boundary = true;
-                                } else {
-                                    return false;
-                                }
-                            }
-                        } else if contains_allowed_boundary(allowed_view_boundaries, boundary) {
-                            invoked_view_boundary = true;
-                        }
+                            ))
+                    {
+                        return false;
                     }
-                    // A target-laid record is constructible. A legitimate view
-                    // elsewhere in the wrapper cannot justify a separate table
-                    // built locally or reinterpreted from unrelated storage.
-                    terminal_psi::OperationKind::EstablishReference {
-                        storage: Some(_), ..
+                }
+                terminal_psi::OperationKind::EstablishReference { storage: None, .. }
+                | terminal_psi::OperationKind::ReleaseReference { .. }
+                | terminal_psi::OperationKind::UpgradeMutability { .. }
+                | terminal_psi::OperationKind::CpuSupports { .. }
+                | terminal_psi::OperationKind::ActivateTaskRegister { .. }
+                | terminal_psi::OperationKind::PackedIntegerUnary { .. }
+                | terminal_psi::OperationKind::PackedIntegerBinary { .. }
+                | terminal_psi::OperationKind::PackedIntegerTernary { .. }
+                | terminal_psi::OperationKind::PackedFloatUnary { .. }
+                | terminal_psi::OperationKind::PackedFloatBinary { .. }
+                | terminal_psi::OperationKind::PackedFloatTernary { .. }
+                | terminal_psi::OperationKind::ReadTaskRegister { .. }
+                | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
+                | terminal_psi::OperationKind::ReadSegmentSelector { .. }
+                | terminal_psi::OperationKind::ReadScalarApplication { .. }
+                | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
+                | terminal_psi::OperationKind::MachineAddress { .. }
+                | terminal_psi::OperationKind::StorageAddress { .. }
+                | terminal_psi::OperationKind::StorageAlignment { .. }
+                | terminal_psi::OperationKind::FixedArrayLength { .. }
+                | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
+                | terminal_psi::OperationKind::FxState { .. }
+                | terminal_psi::OperationKind::EstablishScalarArray { .. }
+                | terminal_psi::OperationKind::EstablishActivationClaim { .. }
+                | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
+                | terminal_psi::OperationKind::SplitActivationClaim { .. }
+                | terminal_psi::OperationKind::MergeActivationClaim { .. }
+                | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
+                | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore { .. }
+                | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
+                | terminal_psi::OperationKind::ByteSequenceStore { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
+                | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
+                | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
+                | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
+                | terminal_psi::OperationKind::MoveStructuralField { .. }
+                | terminal_psi::OperationKind::StoreStructuralField { .. }
+                | terminal_psi::OperationKind::EstablishScalarCase { .. }
+                | terminal_psi::OperationKind::StructuralCaseMembership { .. }
+                | terminal_psi::OperationKind::MoveStructuralValue { .. }
+                | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
+                | terminal_psi::OperationKind::TransformContent { .. }
+                | terminal_psi::OperationKind::StructuralLeafCopy { .. }
+                | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
+                | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
+                | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
+                | terminal_psi::OperationKind::ByteSequenceLength { .. }
+                | terminal_psi::OperationKind::ByteSequenceRead { .. }
+                | terminal_psi::OperationKind::ByteSequenceWrite { .. }
+                | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
+                | terminal_psi::OperationKind::ByteSequencePredicate { .. }
+                | terminal_psi::OperationKind::ByteSequenceEqual { .. }
+                | terminal_psi::OperationKind::EstablishElementView { .. }
+                | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                | terminal_psi::OperationKind::ElementViewLength { .. }
+                | terminal_psi::OperationKind::ElementViewRead { .. }
+                | terminal_psi::OperationKind::ElementViewSubslice { .. }
+                | terminal_psi::OperationKind::ElementViewFixedArray { .. }
+                | terminal_psi::OperationKind::ElementViewWrite { .. }
+                | terminal_psi::OperationKind::SelectMachine { .. }
+                | terminal_psi::OperationKind::PortWrite { .. }
+                | terminal_psi::OperationKind::RegisterAccess { .. }
+                | terminal_psi::OperationKind::IntegerConstant { .. }
+                | terminal_psi::OperationKind::BooleanConstant { .. }
+                | terminal_psi::OperationKind::IeeeFloatConstant { .. }
+                | terminal_psi::OperationKind::FloatResultPolicy { .. }
+                | terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                | terminal_psi::OperationKind::ScalarRepresentationView { .. }
+                | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | terminal_psi::OperationKind::ScalarStructuralField { .. }
+                | terminal_psi::OperationKind::BooleanNot { .. }
+                | terminal_psi::OperationKind::BooleanEqual { .. }
+                | terminal_psi::OperationKind::IntegerEqual { .. }
+                | terminal_psi::OperationKind::IntegerLessThan { .. }
+                | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
+                | terminal_psi::OperationKind::IntegerBitOp { .. }
+                | terminal_psi::OperationKind::IntegerWiden { .. }
+                | terminal_psi::OperationKind::IntegerExactCast { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
+                | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
+                | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
+                | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
+                | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
+                | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
+                | terminal_psi::OperationKind::ExactIntegerAdd { .. }
+                | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
+                | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
+                | terminal_psi::OperationKind::ExactIntegerDivide { .. }
+                | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
+                | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
+                | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
+                | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
+                | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
+                | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
+                | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
+                | terminal_psi::OperationKind::TrappingInteger { .. }
+                | terminal_psi::OperationKind::AtomicAccess { .. }
+                | terminal_psi::OperationKind::AtomicFence { .. } => {}
+            };
+            true
+        };
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for block_row in slab.blocks(span) {
+                for op_row in slab.block_ops(block_row) {
+                    let operation = op_row.decode_operation(slab);
+                    if !inspect_operation(&operation, &mut stack) {
+                        return false;
                     }
-                    | terminal_psi::OperationKind::EstablishAccessReference { .. } => {
-                        if let Some(result) = operation.result.structural()
-                            && structural_type_contains(
-                                module,
-                                result.structural_type,
-                                carrier,
-                                &mut type_search,
-                            )
-                        {
-                            return false;
-                        }
-                    }
-                    terminal_psi::OperationKind::EstablishRecord { .. }
-                    | terminal_psi::OperationKind::EstablishZeroedStructural {}
-                    | terminal_psi::OperationKind::EstablishStructuralLocal {}
-                    | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
-                    | terminal_psi::OperationKind::EstablishStructuralCase { .. }
-                    | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
-                        if let Some(result) = operation.result.structural()
-                            && (result.structural_type == carrier
-                                || structural_type_contains(
-                                    module,
-                                    result.structural_type,
-                                    extent_carrier,
-                                    &mut type_search,
-                                ))
-                        {
-                            return false;
-                        }
-                    }
-                    terminal_psi::OperationKind::EstablishReference { storage: None, .. }
-                    | terminal_psi::OperationKind::ReleaseReference { .. }
-                    | terminal_psi::OperationKind::UpgradeMutability { .. }
-                    | terminal_psi::OperationKind::CpuSupports { .. }
-                    | terminal_psi::OperationKind::ActivateTaskRegister { .. }
-                    | terminal_psi::OperationKind::PackedIntegerUnary { .. }
-                    | terminal_psi::OperationKind::PackedIntegerBinary { .. }
-                    | terminal_psi::OperationKind::PackedIntegerTernary { .. }
-                    | terminal_psi::OperationKind::PackedFloatUnary { .. }
-                    | terminal_psi::OperationKind::PackedFloatBinary { .. }
-                    | terminal_psi::OperationKind::PackedFloatTernary { .. }
-                    | terminal_psi::OperationKind::ReadTaskRegister { .. }
-                    | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. }
-                    | terminal_psi::OperationKind::ReadSegmentSelector { .. }
-                    | terminal_psi::OperationKind::ReadScalarApplication { .. }
-                    | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. }
-                    | terminal_psi::OperationKind::MachineAddress { .. }
-                    | terminal_psi::OperationKind::StorageAddress { .. }
-                    | terminal_psi::OperationKind::StorageAlignment { .. }
-                    | terminal_psi::OperationKind::FixedArrayLength { .. }
-                    | terminal_psi::OperationKind::GlobalDescriptorTable { .. }
-                    | terminal_psi::OperationKind::FxState { .. }
-                    | terminal_psi::OperationKind::EstablishScalarArray { .. }
-                    | terminal_psi::OperationKind::EstablishActivationClaim { .. }
-                    | terminal_psi::OperationKind::ReleaseActivationClaim { .. }
-                    | terminal_psi::OperationKind::SplitActivationClaim { .. }
-                    | terminal_psi::OperationKind::MergeActivationClaim { .. }
-                    | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. }
-                    | terminal_psi::OperationKind::PrimitiveScalarRead { .. }
-                    | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. }
-                    | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore {
-                        ..
-                    }
-                    | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. }
-                    | terminal_psi::OperationKind::ByteSequenceStore { .. }
-                    | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. }
-                    | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. }
-                    | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. }
-                    | terminal_psi::OperationKind::StructuralScalarFieldStore { .. }
-                    | terminal_psi::OperationKind::MoveStructuralField { .. }
-                    | terminal_psi::OperationKind::StoreStructuralField { .. }
-                    | terminal_psi::OperationKind::EstablishScalarCase { .. }
-                    | terminal_psi::OperationKind::StructuralCaseMembership { .. }
-                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
-                    | terminal_psi::OperationKind::DecomposeStructuralValue { .. }
-                    | terminal_psi::OperationKind::TransformContent { .. }
-                    | terminal_psi::OperationKind::StructuralLeafCopy { .. }
-                    | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. }
-                    | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. }
-                    | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. }
-                    | terminal_psi::OperationKind::ByteSequenceLength { .. }
-                    | terminal_psi::OperationKind::ByteSequenceRead { .. }
-                    | terminal_psi::OperationKind::ByteSequenceWrite { .. }
-                    | terminal_psi::OperationKind::ByteSequenceSubslice { .. }
-                    | terminal_psi::OperationKind::ByteSequencePredicate { .. }
-                    | terminal_psi::OperationKind::ByteSequenceEqual { .. }
-                    | terminal_psi::OperationKind::EstablishElementView { .. }
-                    | terminal_psi::OperationKind::EstablishMutableElementView { .. }
-                    | terminal_psi::OperationKind::ElementViewLength { .. }
-                    | terminal_psi::OperationKind::ElementViewRead { .. }
-                    | terminal_psi::OperationKind::ElementViewSubslice { .. }
-                    | terminal_psi::OperationKind::ElementViewFixedArray { .. }
-                    | terminal_psi::OperationKind::ElementViewWrite { .. }
-                    | terminal_psi::OperationKind::SelectMachine { .. }
-                    | terminal_psi::OperationKind::PortWrite { .. }
-                    | terminal_psi::OperationKind::RegisterAccess { .. }
-                    | terminal_psi::OperationKind::IntegerConstant { .. }
-                    | terminal_psi::OperationKind::BooleanConstant { .. }
-                    | terminal_psi::OperationKind::IeeeFloatConstant { .. }
-                    | terminal_psi::OperationKind::FloatResultPolicy { .. }
-                    | terminal_psi::OperationKind::IeeeFloatCompare { .. }
-                    | terminal_psi::OperationKind::ScalarRepresentationView { .. }
-                    | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                    | terminal_psi::OperationKind::ScalarStructuralField { .. }
-                    | terminal_psi::OperationKind::BooleanNot { .. }
-                    | terminal_psi::OperationKind::BooleanEqual { .. }
-                    | terminal_psi::OperationKind::IntegerEqual { .. }
-                    | terminal_psi::OperationKind::IntegerLessThan { .. }
-                    | terminal_psi::OperationKind::IntegerLessOrEqual { .. }
-                    | terminal_psi::OperationKind::IntegerBitwiseNot { .. }
-                    | terminal_psi::OperationKind::IntegerBitOp { .. }
-                    | terminal_psi::OperationKind::IntegerWiden { .. }
-                    | terminal_psi::OperationKind::IntegerExactCast { .. }
-                    | terminal_psi::OperationKind::IntegerBitwiseAnd { .. }
-                    | terminal_psi::OperationKind::IntegerBitwiseOr { .. }
-                    | terminal_psi::OperationKind::IntegerBitwiseXor { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. }
-                    | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. }
-                    | terminal_psi::OperationKind::ExactIntegerShiftRight { .. }
-                    | terminal_psi::OperationKind::ExactIntegerAdd { .. }
-                    | terminal_psi::OperationKind::ExactIntegerSubtract { .. }
-                    | terminal_psi::OperationKind::ExactIntegerMultiply { .. }
-                    | terminal_psi::OperationKind::ExactIntegerDivide { .. }
-                    | terminal_psi::OperationKind::ExactIntegerRemainder { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerDivide { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerRemainder { .. }
-                    | terminal_psi::OperationKind::SaturatingIntegerDivide { .. }
-                    | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerAdd { .. }
-                    | terminal_psi::OperationKind::SaturatingIntegerAdd { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerSubtract { .. }
-                    | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. }
-                    | terminal_psi::OperationKind::WrappingIntegerMultiply { .. }
-                    | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. }
-                    | terminal_psi::OperationKind::TrappingInteger { .. }
-                    | terminal_psi::OperationKind::AtomicAccess { .. }
-                    | terminal_psi::OperationKind::AtomicFence { .. } => {}
+                }
+                if let Some(callee) = slab.terminator(block_row).direct_callee(slab)
+                    && slab.terminator(block_row).term_tag()
+                        == Some(terminal_psi::machines::body_slab::TermTag::InvokeNoNormal)
+                    && !visited.contains(callee)
+                {
+                    stack.push(callee);
                 }
             }
-            if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator
-                && !visited.contains(*callee)
-            {
-                stack.push(*callee);
+        } else {
+            for block in &machine.blocks {
+                for operation in &block.operations {
+                    if !inspect_operation(operation, &mut stack) {
+                        return false;
+                    }
+                }
+                if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator
+                    && !visited.contains(*callee)
+                {
+                    stack.push(*callee);
+                }
             }
         }
     }

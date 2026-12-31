@@ -107,10 +107,8 @@ impl FoldedEntryReach {
                 Ok(_) => {}
                 Err(_)
                     if module.interfaces.program_entry_contracts.is_empty()
-                        && module
-                            .machines
-                            .iter()
-                            .any(|machine| !machine.blocks.is_empty()) => {}
+                        && (0..module.machines.len()).any(|slot| module.machine_has_body(slot)) => {
+                }
                 Err(reason) => return Err(reason),
             }
         } else {
@@ -121,8 +119,9 @@ impl FoldedEntryReach {
                         let executable: Vec<_> = module
                             .machines
                             .iter()
-                            .filter(|machine| !machine.blocks.is_empty())
-                            .map(|machine| machine.id)
+                            .enumerate()
+                            .filter(|(slot, _)| module.machine_has_body(*slot))
+                            .map(|(_, machine)| machine.id)
                             .collect();
                         if executable.is_empty() {
                             return Err(reason);
