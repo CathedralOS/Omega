@@ -207,7 +207,7 @@ Startup and dispatch live in `src/main.rs`; typed invocations are parsed in
 
 ```text
 omega --check [<root.omg>]
-omega build [--offline] [--timings] [--timings-tsv]
+omega build [--offline]
       [--report-file <path>]
       [--build-input <path>]... [--optional-build-input <path>]...
       [--build-dir <dir>] [--target <name>]... <root.omg>
@@ -272,14 +272,6 @@ separately produced components is refused during compilation for interpretation
 native images. Streams are forwarded afterwards, not live.
 
 Compilation emits requested products and diagnostics, not debug dumps.
-`--timings` prints the command timeline and total elapsed time to stderr.
-For source builds it also prints the measured Product stages with their input
-and output forms, boundary work counts, and throughput rates. Each phase row
-sums its recorded durations and gives the number of measurements in `[n=…]`.
-`--timings-tsv` prints the same measured phases as tab-separated values to
-stderr starting with a `# omega-timings-tsv/1` header row. Nested phases and
-parallel workers can cover the same elapsed interval. Use the command timeline
-for wall time.
 `--report-file <path>` writes the compile report (product, target, summary and
 publication lines) to a plain-text file. For a native publication, it includes
 the launchable executable path, the program’s process-exit capability and the
@@ -320,10 +312,10 @@ with status 1. When supplied, `--max-psi-input-bytes` applies to each input file
 ### Process counters
 
 Run `./target/release/xtask bench stats --only source/foundation/arena/build.omg --runs 3`
-to print each build's `--stats` report, including stage timings and, on Linux
-with procfs, peak RSS and minor and major faults. Each run starts a new
-compiler process. Output goes under `build/bench-out/stats-<run>` by default.
-Use a fresh `--out-dir` to avoid reusing previous outputs.
+to print each build's timing and, on Linux with procfs, peak RSS and minor and
+major faults. Each run starts a new compiler process. Output goes under
+`build/bench-out/stats-<run>` by default. Use a fresh `--out-dir` to avoid
+reusing previous outputs.
 
 ## Bundled Psi proofs
 
