@@ -17,6 +17,8 @@
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
@@ -1151,6 +1153,611 @@ public machine snapshot_block_trail_bounds_hints(
     }
 }
 
+public data ValueBoundRow [copy] {
+    min_val: i128;
+    max_val: i128;
+}
+
+public data ScalarEvalResult [copy] {
+    known: bool8;
+    min_val: i128;
+    max_val: i128;
+}
+
+const INVAR_INTERVAL_SAFE_LIM: i128 = 1000000000000000000000000000000i128;
+const CALL_RESULT_PLACE_ID: u32 = 2147483640u32;
+const U64_MAX_I128: i128 = 18446744073709551615i128;
+
+data ResultIntervalAcc [copy] {
+    has_min: bool8;
+    has_max: bool8;
+    min_val: i128;
+    max_val: i128;
+}
+
+data ResultEndpoint [copy] {
+    kind: u8;
+    literal_val: i128;
+}
+
+const RESULT_EP_NONE: u8 = 0u8;
+const RESULT_EP_RESULT: u8 = 1u8;
+const RESULT_EP_LITERAL: u8 = 2u8;
+
+machine bit_fill_below_msb(
+    value: u64
+) -> u64
+    reaches none
+{
+    let step1: u64 = value | (value >> 1u64);
+    let step2: u64 = step1 | (step1 >> 2u64);
+    let step3: u64 = step2 | (step2 >> 4u64);
+    let step4: u64 = step3 | (step3 >> 8u64);
+    let step5: u64 = step4 | (step4 >> 16u64);
+    step5 | (step5 >> 32u64)
+}
+
+// Sound non-negative interval propagation for `OP_BIT_OR`, `OP_BIT_AND`, and `OP_BIT_XOR`.
+// For any `0 <= a <= a_max` and `0 <= b <= b_max`:
+//   - `a | b` is in `[max(a_min, b_min), bit_fill_below_msb(a_max | b_max)]` (and never
+//     sets any bit above `msb(a_max | b_max)`, so signed `INT_MAX` bounds cannot overflow).
+//   - `a & b` is in `[0, min(a_max, b_max)]`.
+//   - `a ^ b` is in `[0, bit_fill_below_msb(a_max | b_max)]`.
+// Negative bounds, inverted bounds, or values exceeding `u64::MAX` fail closed.
+public machine eval_bitwise_interval(
+    op: u8,
+    left: ValueBoundRow,
+    right: ValueBoundRow
+) -> ScalarEvalResult
+    reaches none
+{
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let valid_nonneg: bool8 = left.min_val >= 0i128 && right.min_val >= 0i128 && left.min_val <= left.max_val && right.min_val <= right.max_val
+        && left.max_val <= U64_MAX_I128 && right.max_val <= U64_MAX_I128;
+    let outcome: ScalarEvalResult = match !valid_nonneg {
+        true -> unknown,
+        false -> {
+            let exact: bool8 = left.min_val == left.max_val && right.min_val == right.max_val;
+            let l_lo: u64 = left.min_val as u64;
+            let l_hi: u64 = left.max_val as u64;
+            let r_lo: u64 = right.min_val as u64;
+            let r_hi: u64 = right.max_val as u64;
+            match {
+                op == |lp_ir|::OP_BIT_OR ->
+                    match exact {
+                        true -> {
+                            let val: i128 = (l_lo | r_lo) as i128;
+                            ScalarEvalResult { known: true, min_val: val, max_val: val }
+                        },
+                        false -> {
+                            let min_out: i128 = match left.min_val >= right.min_val {
+                                true -> left.min_val,
+                                false -> right.min_val
+                            };
+                            let max_out: i128 = bit_fill_below_msb(l_hi | r_hi) as i128;
+                            ScalarEvalResult { known: true, min_val: min_out, max_val: max_out }
+                        }
+                    },
+                op == |lp_ir|::OP_BIT_AND ->
+                    match exact {
+                        true -> {
+                            let val: i128 = (l_lo & r_lo) as i128;
+                            ScalarEvalResult { known: true, min_val: val, max_val: val }
+                        },
+                        false -> {
+                            let max_out: i128 = match left.max_val <= right.max_val {
+                                true -> left.max_val,
+                                false -> right.max_val
+                            };
+                            ScalarEvalResult { known: true, min_val: 0i128, max_val: max_out }
+                        }
+                    },
+                op == |lp_ir|::OP_BIT_XOR ->
+                    match exact {
+                        true -> {
+                            let val: i128 = (l_lo ^ r_lo) as i128;
+                            ScalarEvalResult { known: true, min_val: val, max_val: val }
+                        },
+                        false -> {
+                            let max_out: i128 = bit_fill_below_msb(l_hi | r_hi) as i128;
+                            ScalarEvalResult { known: true, min_val: 0i128, max_val: max_out }
+                        }
+                    },
+                _ -> unknown
+            }
+        }
+    };
+    outcome
+}
+
+machine result_interval_unconstrained(
+) -> ResultIntervalAcc
+    reaches none
+{
+    ResultIntervalAcc {
+        has_min: false,
+        has_max: false,
+        min_val: 0i128,
+        max_val: 0i128
+    }
+}
+
+machine result_interval_intersect(
+    first: ResultIntervalAcc,
+    second: ResultIntervalAcc
+) -> ResultIntervalAcc
+    reaches none
+{
+    let next_has_min: bool8 = first.has_min || second.has_min;
+    let next_min: i128 = match {
+        first.has_min && second.has_min ->
+            match first.min_val >= second.min_val {
+                true -> first.min_val,
+                false -> second.min_val
+            },
+        first.has_min -> first.min_val,
+        second.has_min -> second.min_val,
+        _ -> 0i128
+    };
+    let next_has_max: bool8 = first.has_max || second.has_max;
+    let next_max: i128 = match {
+        first.has_max && second.has_max ->
+            match first.max_val <= second.max_val {
+                true -> first.max_val,
+                false -> second.max_val
+            },
+        first.has_max -> first.max_val,
+        second.has_max -> second.max_val,
+        _ -> 0i128
+    };
+    ResultIntervalAcc {
+        has_min: next_has_min,
+        has_max: next_has_max,
+        min_val: next_min,
+        max_val: next_max
+    }
+}
+
+machine result_interval_hull(
+    first: ResultIntervalAcc,
+    second: ResultIntervalAcc
+) -> ResultIntervalAcc
+    reaches none
+{
+    let next_has_min: bool8 = first.has_min && second.has_min;
+    let next_min: i128 = match next_has_min {
+        true ->
+            match first.min_val <= second.min_val {
+                true -> first.min_val,
+                false -> second.min_val
+            },
+        false -> 0i128
+    };
+    let next_has_max: bool8 = first.has_max && second.has_max;
+    let next_max: i128 = match next_has_max {
+        true ->
+            match first.max_val >= second.max_val {
+                true -> first.max_val,
+                false -> second.max_val
+            },
+        false -> 0i128
+    };
+    ResultIntervalAcc {
+        has_min: next_has_min,
+        has_max: next_has_max,
+        min_val: next_min,
+        max_val: next_max
+    }
+}
+
+machine unwrap_value_preserving_scalar(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_id: u32,
+    budget: u32
+) -> u32
+    terminates by budget
+    reaches none
+{
+    let outcome: u32 = match budget == 0u32 || scalar_id == |sa|::SYMBOLIC_NONE {
+        true -> scalar_id,
+        false -> {
+            let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, scalar_id);
+            match !lk.found {
+                true -> scalar_id,
+                false ->
+                    match lk.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || lk.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST {
+                        true -> unwrap_value_preserving_scalar(arena, lk.node.a, budget - 1u32),
+                        false -> scalar_id
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_scalar_result_endpoint(
+    arena: @|sa|::SymbolicPropArena,
+    scalar_id: u32
+) -> ResultEndpoint
+    reaches none
+{
+    let none_ep: ResultEndpoint = ResultEndpoint { kind: RESULT_EP_NONE, literal_val: 0i128 };
+    let unwrapped: u32 = unwrap_value_preserving_scalar(arena, scalar_id, 16u32);
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped);
+    let outcome: ResultEndpoint = match !lk.found {
+        true -> none_ep,
+        false -> {
+            let node: |sa|::ScalarTermNode = lk.node;
+            match {
+                node.kind == |st|::SCALAR_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID -> ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
+                node.kind == |st|::SCALAR_KIND_INTEGER -> {
+                    let mag: u64 = (node.b as u64) | ((node.aux as u64) << 32u64);
+                    let signed_v: i128 = match node.flags != 0u16 {
+                        true -> 0i128 -| (mag as i128),
+                        false -> mag as i128
+                    };
+                    ResultEndpoint { kind: RESULT_EP_LITERAL, literal_val: signed_v }
+                },
+                node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
+                    let b_val: i128 = match node.flags != 0u16 || node.a != 0u32 {
+                        true -> 1i128,
+                        false -> 0i128
+                    };
+                    ResultEndpoint { kind: RESULT_EP_LITERAL, literal_val: b_val }
+                },
+                _ -> none_ep
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_math_result_endpoint(
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> ResultEndpoint
+    reaches none
+{
+    let none_ep: ResultEndpoint = ResultEndpoint { kind: RESULT_EP_NONE, literal_val: 0i128 };
+    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+    let outcome: ResultEndpoint = match !lk.found {
+        true -> none_ep,
+        false -> {
+            let node: |sa|::MathTermNode = lk.node;
+            match {
+                node.kind == |st|::MATH_KIND_VALUE && node.a == CALL_RESULT_PLACE_ID -> ResultEndpoint { kind: RESULT_EP_RESULT, literal_val: 0i128 },
+                node.kind == |st|::MATH_KIND_LITERAL && node.flags == |sa|::MATH_LIT_INLINE -> {
+                    let mag: u64 = (node.a as u64) | ((node.b as u64) << 32u64);
+                    let signed_v: i128 = match node.sign_flag != 0u8 {
+                        true -> 0i128 -| (mag as i128),
+                        false -> mag as i128
+                    };
+                    ResultEndpoint { kind: RESULT_EP_LITERAL, literal_val: signed_v }
+                },
+                node.kind == |st|::MATH_KIND_EMBED -> decode_scalar_result_endpoint(arena, node.a),
+                _ -> none_ep
+            }
+        }
+    };
+    outcome
+}
+
+machine interval_from_comparison_endpoints(
+    cmp_kind: u8,
+    lhs: ResultEndpoint,
+    rhs: ResultEndpoint
+) -> ResultIntervalAcc
+    reaches none
+{
+    let unc: ResultIntervalAcc = result_interval_unconstrained();
+    let outcome: ResultIntervalAcc = match {
+        lhs.kind == RESULT_EP_RESULT && rhs.kind == RESULT_EP_LITERAL -> {
+            let bound: i128 = rhs.literal_val;
+            match {
+                cmp_kind == 0u8 -> ResultIntervalAcc { has_min: true, has_max: true, min_val: bound, max_val: bound },
+                cmp_kind == 2u8 -> ResultIntervalAcc {
+                        has_min: false,
+                        has_max: true,
+                        min_val: 0i128,
+                        max_val: bound
+                    },
+                cmp_kind == 1u8 && bound >(0i128 -| INVAR_INTERVAL_SAFE_LIM) ->
+                    ResultIntervalAcc {
+                        has_min: false,
+                        has_max: true,
+                        min_val: 0i128,
+                        max_val: bound -| 1i128
+                    },
+                _ -> unc
+            }
+        },
+        lhs.kind == RESULT_EP_LITERAL && rhs.kind == RESULT_EP_RESULT -> {
+            let bound: i128 = lhs.literal_val;
+            match {
+                cmp_kind == 0u8 -> ResultIntervalAcc { has_min: true, has_max: true, min_val: bound, max_val: bound },
+                cmp_kind == 2u8 -> ResultIntervalAcc {
+                        has_min: true,
+                        has_max: false,
+                        min_val: bound,
+                        max_val: 0i128
+                    },
+                cmp_kind == 1u8 && bound < INVAR_INTERVAL_SAFE_LIM ->
+                    ResultIntervalAcc {
+                        has_min: true,
+                        has_max: false,
+                        min_val: bound +| 1i128,
+                        max_val: 0i128
+                    },
+                _ -> unc
+            }
+        },
+        _ -> unc
+    };
+    outcome
+}
+
+machine extract_prop_result_leaf(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> ResultIntervalAcc
+    reaches none
+{
+    let unc: ResultIntervalAcc = result_interval_unconstrained();
+    let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: ResultIntervalAcc = match !lk.found {
+        true -> unc,
+        false -> {
+            let node: |sa|::PropositionNode = lk.node;
+            match {
+                node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                    let ck: u8 = match {
+                        node.kind == |sa|::PROP_NODE_EQUAL -> 0u8,
+                        node.kind == |sa|::PROP_NODE_LESS_THAN -> 1u8,
+                        _ -> 2u8
+                    };
+                    interval_from_comparison_endpoints(ck, decode_scalar_result_endpoint(arena, node.a), decode_scalar_result_endpoint(arena, node.b))
+                },
+                node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                    let ck: u8 = match {
+                        node.kind == |sa|::PROP_NODE_MATH_EQUAL -> 0u8,
+                        node.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> 1u8,
+                        _ -> 2u8
+                    };
+                    interval_from_comparison_endpoints(ck, decode_math_result_endpoint(arena, node.a), decode_math_result_endpoint(arena, node.b))
+                },
+                _ -> unc
+            }
+        }
+    };
+    outcome
+}
+
+machine extract_prop_result_inner(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> ResultIntervalAcc
+    reaches none
+{
+    let unc: ResultIntervalAcc = result_interval_unconstrained();
+    let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: ResultIntervalAcc = match !lk.found {
+        true -> unc,
+        false -> {
+            let node: |sa|::PropositionNode = lk.node;
+            match {
+                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_leaf(arena, node, 0u32, unc),
+                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_leaf(arena, node, 0u32, false, unc),
+                _ -> extract_prop_result_leaf(arena, prop_id)
+            }
+        }
+    };
+    outcome
+
+    machine fold_conj_leaf(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        cursor: u32,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches none
+    {
+        let out: ResultIntervalAcc = match cursor == node.b {
+            true -> acc,
+            false -> {
+                let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+                let next_acc: ResultIntervalAcc = match m_lk.found {
+                    true -> result_interval_intersect(acc, extract_prop_result_leaf(arena, m_lk.handle)),
+                    false -> acc
+                };
+                fold_conj_leaf(arena, node, cursor + 1u32, next_acc)
+            }
+        };
+        out
+    }
+
+    machine fold_disj_leaf(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        cursor: u32,
+        has_seed: bool8,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches none
+    {
+        let out: ResultIntervalAcc = match cursor == node.b {
+            true ->
+                match has_seed {
+                    true -> acc,
+                    false -> result_interval_unconstrained()
+                },
+            false -> {
+                let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+                let sub: ResultIntervalAcc = match m_lk.found {
+                    true -> extract_prop_result_leaf(arena, m_lk.handle),
+                    false -> result_interval_unconstrained()
+                };
+                let next_acc: ResultIntervalAcc = match has_seed {
+                    true -> result_interval_hull(acc, sub),
+                    false -> sub
+                };
+                fold_disj_leaf(arena, node, cursor + 1u32, true, next_acc)
+            }
+        };
+        out
+    }
+}
+
+machine extract_prop_result_outer(
+    arena: @|sa|::SymbolicPropArena,
+    prop_id: u32
+) -> ResultIntervalAcc
+    reaches none
+{
+    let unc: ResultIntervalAcc = result_interval_unconstrained();
+    let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: ResultIntervalAcc = match !lk.found {
+        true -> unc,
+        false -> {
+            let node: |sa|::PropositionNode = lk.node;
+            match {
+                node.kind == |sa|::PROP_NODE_CONJUNCTION -> fold_conj_inner(arena, node, 0u32, unc),
+                node.kind == |sa|::PROP_NODE_DISJUNCTION && node.b > 0u32 -> fold_disj_inner(arena, node, 0u32, false, unc),
+                _ -> extract_prop_result_inner(arena, prop_id)
+            }
+        }
+    };
+    outcome
+
+    machine fold_conj_inner(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        cursor: u32,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches none
+    {
+        let out: ResultIntervalAcc = match cursor == node.b {
+            true -> acc,
+            false -> {
+                let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+                let next_acc: ResultIntervalAcc = match m_lk.found {
+                    true -> result_interval_intersect(acc, extract_prop_result_inner(arena, m_lk.handle)),
+                    false -> acc
+                };
+                fold_conj_inner(arena, node, cursor + 1u32, next_acc)
+            }
+        };
+        out
+    }
+
+    machine fold_disj_inner(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        cursor: u32,
+        has_seed: bool8,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires cursor <= node.b
+        terminates by node.b - cursor
+        reaches none
+    {
+        let out: ResultIntervalAcc = match cursor == node.b {
+            true ->
+                match has_seed {
+                    true -> acc,
+                    false -> result_interval_unconstrained()
+                },
+            false -> {
+                let m_lk: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, cursor);
+                let sub: ResultIntervalAcc = match m_lk.found {
+                    true -> extract_prop_result_inner(arena, m_lk.handle),
+                    false -> result_interval_unconstrained()
+                };
+                let next_acc: ResultIntervalAcc = match has_seed {
+                    true -> result_interval_hull(acc, sub),
+                    false -> sub
+                };
+                fold_disj_inner(arena, node, cursor + 1u32, true, next_acc)
+            }
+        };
+        out
+    }
+}
+
+// Extracts a sound closed interval `[min_val, max_val]` on a callee's `result`
+// from its `symbolic_catalog.machine_ensures` clauses (supporting conjunctions
+// via intersection and complete disjunctions via interval hull). Fails closed
+// whenever either bound is missing or any disjunct does not constrain `result`.
+public machine extract_call_result_interval(
+    program: @|lp_ir|::LoweredProgram,
+    callee_raw: u32
+) -> ScalarEvalResult
+    reaches none
+{
+    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let callee_mid: u32 = |lp_ir|::find_machine_by_spec(program, callee_raw);
+    let outcome: ScalarEvalResult = match callee_mid == |lp_ir|::MACHINE_NONE {
+        true -> unknown,
+        false -> {
+            let span_lk: |sym_tables|::MachineContractSpanLookup = |sym_tables|::machine_contract_span_lookup(@program.symbolic_catalog, callee_mid);
+            let ens_rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@program.symbolic_catalog.machine_ensures);
+            let e_start: u64 = span_lk.span.ensures_start as u64;
+            let e_len: u64 = span_lk.span.ensures_len as u64;
+            match !span_lk.found || e_len == 0u64 || e_start > ens_rows.length || e_len > ens_rows.length - e_start {
+                true -> unknown,
+                false -> {
+                    let folded: ResultIntervalAcc = fold_ensures(
+                        @program.symbolic_catalog.contract_props,
+                        ens_rows,
+                        e_start,
+                        e_len,
+                        0u64,
+                        result_interval_unconstrained()
+                    );
+                    match folded.has_min && folded.has_max && folded.min_val <= folded.max_val {
+                        true -> ScalarEvalResult {
+                                known: true,
+                                min_val: folded.min_val,
+                                max_val: folded.max_val
+                            },
+                        false -> unknown
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine fold_ensures(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|sym_tables|::ContractClauseRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        acc: ResultIntervalAcc
+    ) -> ResultIntervalAcc
+        requires start <= rows.length && count <= rows.length - start && offset <= count
+        terminates by count - offset
+        reaches none
+    {
+        let out: ResultIntervalAcc = match offset == count {
+            true -> acc,
+            false -> {
+                let row: |sym_tables|::ContractClauseRow = rows[start + offset];
+                let clause_bound: ResultIntervalAcc = extract_prop_result_outer(arena, row.prop_id);
+                fold_ensures(arena, rows, start, count, offset + 1u64, result_interval_intersect(acc, clause_bound))
+            }
+        };
+        out
+    }
+}
+
 // Projects Bucket C hints (`WaveSlotHintRow`) for one accepted machine into `out_hints`:
 // preserves any DFS-snapshotted `DominatorTrailState` bounds already in `out_hints`, and
 // adds exact constant/layout ranges, carrier ranges, `exact_arithmetic_proved`, `bounded_sum`,
@@ -1171,26 +1778,162 @@ public machine project_machine_slot_hints(
 {
     let block_start: u64 = lowered_machine.block_start as u64;
     let block_count: u64 = lowered_machine.block_count as u64;
+    let trail_ok: bool8 = emit_trail_bounds_hints(
+        insts,
+        |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
+        wave_inst_base,
+        wave_span,
+        trail_state,
+        0u64,
+        out_hints
+    );
     let preexisting_len: u64 = |dynamic_buffer|::len::<|bridge|::WaveSlotHintRow>(@$out_hints);
-    let inst_ok: bool8 = emit_block_instruction_hints(program, blocks, insts, wave_inst_base, block_start, block_count, 0u64, preexisting_len, out_hints);
-    let obl_ok: bool8 = match inst_ok {
+    let inst_ok: bool8 = match trail_ok {
+        false -> false,
+        true -> emit_block_instruction_hints(program, blocks, insts, wave_inst_base, block_start, block_count, 0u64, preexisting_len, out_hints)
+    };
+    let outcome: bool8 = match inst_ok {
         false -> false,
         true -> emit_obligation_hints(program, insts, wave_inst_base, discharged, 0u64, out_hints)
     };
-    let outcome: bool8 = match obl_ok {
-        false -> false,
-        true ->
-            emit_trail_bounds_hints(
-                insts,
-                |dynamic_buffer|::as_slice::<|lp_val|::ValueRow>(@program.wave_tables.values),
-                wave_inst_base,
-                wave_span,
-                trail_state,
-                0u64,
-                out_hints
-            )
-    };
     outcome
+
+    machine lookup_hint_range_for_slot(
+        hints: @[|bridge|::WaveSlotHintRow],
+        target_slot: u64,
+        idx: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires idx <= hints.length
+        reaches none
+        terminates by hints.length - idx
+    {
+        let out: |cverdict|::Interval = match idx == hints.length {
+            true -> acc,
+            false -> {
+                let row: |bridge|::WaveSlotHintRow = hints[idx];
+                let next_acc: |cverdict|::Interval = match row.slot == target_slot && row.has_range && row.range.known {
+                    false -> acc,
+                    true ->
+                        match !acc.known {
+                            true -> row.range,
+                            false ->
+                                |cverdict|::Interval {
+                                    known: true,
+                                    minimum: match row.range.minimum > acc.minimum {
+                                        true -> row.range.minimum,
+                                        false -> acc.minimum
+                                    },
+                                    maximum: match row.range.maximum < acc.maximum {
+                                        true -> row.range.maximum,
+                                        false -> acc.maximum
+                                    }
+                                }
+                        }
+                };
+                lookup_hint_range_for_slot(hints, target_slot, idx + 1u64, next_acc)
+            }
+        };
+        out
+    }
+
+    machine resolve_local_root_for_inst(
+        insts: @[|lp_ir|::LoweredInst],
+        inst_id: u32
+    ) -> u32
+        reaches none
+    {
+        let slot: u64 = (inst_id as u64) -| 1u64;
+        let out: u32 = match inst_id > 0u32 && slot < insts.length {
+            false -> 0u32,
+            true -> {
+                let row: |lp_ir|::LoweredInst = insts[slot];
+                match row.op == |lp_ir|::OP_LOAD_LOCAL || row.op == |lp_ir|::OP_PARAM {
+                    true -> row.arg_a,
+                    false -> 0u32
+                }
+            }
+        };
+        out
+    }
+
+    machine call_args_may_mutate(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        arg_base: u64,
+        arg_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= arg_count
+        reaches none
+        terminates by arg_count - offset
+    {
+        let out: bool8 = match offset == arg_count {
+            true -> false,
+            false -> {
+                let arg_pos: u64 = arg_base +| offset;
+                let mutates: bool8 = match arg_pos < program.args.length && arg_pos < (program.arg_count as u64) {
+                    false -> true,
+                    true -> {
+                        let arg_ssa: u32 = |lp_ir|::args_at(program, arg_pos);
+                        let src_slot: u64 = (arg_ssa as u64) -| 1u64;
+                        match arg_ssa > 0u32 && src_slot < insts.length {
+                            false -> false,
+                            true -> {
+                                let tid: u32 = insts[src_slot].type_id;
+                                let tk: u8 = |lowered_types|::type_kind(@program.types.pool, tid);
+                                tk == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@program.types.pool, tid) != 0u32
+                            }
+                        }
+                    }
+                };
+                match mutates {
+                    true -> true,
+                    false -> call_args_may_mutate(program, insts, arg_base, arg_count, offset + 1u64)
+                }
+            }
+        };
+        out
+    }
+
+    // Intra-block backward scan from `pos` for the most recent `OP_FIELD_WRITE`
+    // targeting `(target_local, target_field)` with no intervening `OP_STORE_LOCAL`
+    // to `target_local` or mutating call. Fails closed at block entry or any alias.
+    machine find_intrablock_field_write_rhs(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        inst_start: u64,
+        remaining: u64,
+        target_local: u32,
+        target_field: u64
+    ) -> u32
+        requires remaining <= insts.length && inst_start <= insts.length - remaining
+        reaches none
+        terminates by remaining
+    {
+        let out: u32 = match remaining == 0u64 || target_local == 0u32 {
+            true -> 0u32,
+            false -> {
+                let prev_gidx: u64 = inst_start + (remaining - 1u64);
+                let prev: |lp_ir|::LoweredInst = insts[prev_gidx];
+                match {
+                    prev.op == |lp_ir|::OP_FIELD_WRITE -> {
+                        let w_local: u32 = resolve_local_root_for_inst(insts, prev.arg_a);
+                        match {
+                            w_local == target_local && prev.imm_u64 == target_field -> prev.arg_b,
+                            w_local == 0u32 -> 0u32,
+                            _ -> find_intrablock_field_write_rhs(program, insts, inst_start, remaining - 1u64, target_local, target_field)
+                        }
+                    },
+                    prev.op == |lp_ir|::OP_STORE_LOCAL && prev.arg_a == target_local -> 0u32,
+                    (prev.op == |lp_ir|::OP_CALL || prev.op == |lp_ir|::OP_BOUNDARY_CALL || prev.op == |lp_ir|::OP_INDIRECT_CALL) && call_args_may_mutate(program, insts, prev.arg_b as u64, prev.imm_u64, 0u64) ->
+                        0u32,
+                    _ -> find_intrablock_field_write_rhs(program, insts, inst_start, remaining - 1u64, target_local, target_field)
+                }
+            }
+        };
+        out
+    }
 
     machine has_existing_range_for_slot(
         hints: @[|bridge|::WaveSlotHintRow],
@@ -1299,6 +2042,83 @@ public machine project_machine_slot_hints(
                                 hint.has_range = true;
                                 hint.range = layout_query_interval(@program.types, op, inst.arg_a);
                                 any_self = true;
+                            },
+                            op == |lp_ir|::OP_CALL -> {
+                                let call_bound: ScalarEvalResult = extract_call_result_interval(program, inst.arg_a);
+                                match call_bound.known {
+                                    true -> {
+                                        hint.has_range = true;
+                                        hint.range = |cverdict|::Interval {
+                                            known: true,
+                                            minimum: call_bound.min_val,
+                                            maximum: call_bound.max_val
+                                        };
+                                        any_self = true;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            op == |lp_ir|::OP_BIT_OR || op == |lp_ir|::OP_BIT_AND || op == |lp_ir|::OP_BIT_XOR -> {
+                                let a_gidx: u64 = (inst.arg_a as u64) -| 1u64;
+                                let b_gidx: u64 = (inst.arg_b as u64) -| 1u64;
+                                match inst.arg_a > 0u32 && inst.arg_b > 0u32 && a_gidx >= wave_inst_base && b_gidx >= wave_inst_base {
+                                    true -> {
+                                        let hints_ro: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@$out_hints);
+                                        let empty_iv: |cverdict|::Interval = |cverdict|::Interval { known: false, minimum: 0i128, maximum: 0i128 };
+                                        let a_iv: |cverdict|::Interval = lookup_hint_range_for_slot(hints_ro, a_gidx - wave_inst_base, 0u64, empty_iv);
+                                        let b_iv: |cverdict|::Interval = lookup_hint_range_for_slot(hints_ro, b_gidx - wave_inst_base, 0u64, empty_iv);
+                                        match a_iv.known && b_iv.known {
+                                            true -> {
+                                                let bw: ScalarEvalResult = eval_bitwise_interval(
+                                                    op,
+                                                    ValueBoundRow { min_val: a_iv.minimum, max_val: a_iv.maximum },
+                                                    ValueBoundRow { min_val: b_iv.minimum, max_val: b_iv.maximum }
+                                                );
+                                                match bw.known {
+                                                    true -> {
+                                                        hint.has_range = true;
+                                                        hint.range = |cverdict|::Interval { known: true, minimum: bw.min_val, maximum: bw.max_val };
+                                                        any_self = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            op == |lp_ir|::OP_FIELD_READ -> {
+                                let recv_local: u32 = resolve_local_root_for_inst(insts, inst.arg_a);
+                                match recv_local != 0u32 && pos <= insts.length && inst_start <= insts.length - pos {
+                                    true -> {
+                                        let rhs_inst: u32 = find_intrablock_field_write_rhs(program, insts, inst_start, pos, recv_local, inst.arg_b as u64);
+                                        let rhs_gidx: u64 = (rhs_inst as u64) -| 1u64;
+                                        match rhs_inst > 0u32 && rhs_gidx >= wave_inst_base {
+                                            true -> {
+                                                let hints_ro: @[|bridge|::WaveSlotHintRow] = |dynamic_buffer|::as_slice::<|bridge|::WaveSlotHintRow>(@$out_hints);
+                                                let empty_iv: |cverdict|::Interval = |cverdict|::Interval { known: false, minimum: 0i128, maximum: 0i128 };
+                                                let rhs_iv: |cverdict|::Interval = lookup_hint_range_for_slot(
+                                                    hints_ro,
+                                                    rhs_gidx - wave_inst_base,
+                                                    0u64,
+                                                    empty_iv
+                                                );
+                                                match rhs_iv.known {
+                                                    true -> {
+                                                        hint.has_range = true;
+                                                        hint.range = rhs_iv;
+                                                        any_self = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
                             },
                             op == |lp_ir|::OP_COLLECTION_WINDOW -> {
                                 hint.has_window_origin = true;
