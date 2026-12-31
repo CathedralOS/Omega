@@ -5533,8 +5533,10 @@ machine run_dominator_dfs_discharge(
                                 match !blk_stats.ok {
                                     true -> blk_stats,
                                     false -> {
-                                        // RC-S4-10: Snapshot live dominator-trail bounds for instructions defined
-                                        // in `frame.block_slot` BEFORE entering narrower children or popping scope.
+                                        // RC-S4-10: Relax block-local equalities/watches and snapshot live
+                                        // dominator-trail bounds for instructions defined in `frame.block_slot`
+                                        // BEFORE entering narrower children or popping scope.
+                                        |trail|::trail_relax(@mutable prover_pool.trail_state);
                                         _ = |sem_facts|::snapshot_block_trail_bounds_hints(
                                             |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks),
                                             |dynamic_buffer|::as_slice::<|lp_ir|::LoweredInst>(@program.insts),

@@ -1016,7 +1016,8 @@ public machine snapshot_block_trail_bounds_hints(
             let blk: |lp_ir|::LoweredBlock = blocks[b_idx];
             let blk_inst_start: u64 = blk.inst_start as u64;
             let blk_inst_end: u64 = blk_inst_start +| (blk.inst_count as u64);
-            scan_values(insts, values, wave_inst_base, v_start, v_len, blk_inst_start, blk_inst_end, trail_state, 0u64, out_hints)
+            let block_id: u64 = b_idx +| 1u64;
+            scan_values(insts, values, wave_inst_base, v_start, v_len, block_id, blk_inst_start, blk_inst_end, trail_state, 0u64, out_hints)
         }
     };
     outcome
@@ -1045,12 +1046,37 @@ public machine snapshot_block_trail_bounds_hints(
         res
     }
 
+    machine find_block_param_inst_in_block(
+        insts: @[|lp_ir|::LoweredInst],
+        blk_start: u64,
+        blk_end: u64,
+        param_index: u32,
+        cursor: u64
+    ) -> u64
+        requires cursor <= blk_end
+        reaches none
+        terminates by blk_end - cursor
+    {
+        let res: u64 = match cursor >= blk_end || cursor >= insts.length {
+            true -> 18446744073709551615u64,
+            false -> {
+                let row: |lp_ir|::LoweredInst = insts[cursor];
+                match row.op == |lp_ir|::OP_BLOCK_PARAM && row.arg_a == param_index {
+                    true -> cursor,
+                    false -> find_block_param_inst_in_block(insts, blk_start, blk_end, param_index, cursor + 1u64)
+                }
+            }
+        };
+        res
+    }
+
     machine scan_values(
         insts: @[|lp_ir|::LoweredInst],
         values: @[|lp_val|::ValueRow],
         wave_inst_base: u64,
         v_start: u64,
         v_len: u64,
+        block_id: u64,
         blk_inst_start: u64,
         blk_inst_end: u64,
         trail_state: @|trail|::DominatorTrailState,
@@ -1067,8 +1093,11 @@ public machine snapshot_block_trail_bounds_hints(
                 let vrow: |lp_val|::ValueRow = values[v_start + val_offset];
                 let global_slot: u64 = match {
                     vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 -> vrow.origin.primary_id - 1u64,
+                    vrow.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT && vrow.origin.secondary_id > 0u64 -> vrow.origin.secondary_id - 1u64,
                     vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && vrow.origin.primary_id > 0u64 && blk_inst_start <= blk_inst_end ->
                         find_param_inst_in_block(insts, blk_inst_start, blk_inst_end, (vrow.origin.primary_id & 4294967295u64) as u32, blk_inst_start),
+                    vrow.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER && vrow.origin.primary_id == block_id && blk_inst_start <= blk_inst_end ->
+                        find_block_param_inst_in_block(insts, blk_inst_start, blk_inst_end, (vrow.origin.secondary_id & 4294967295u64) as u32, blk_inst_start),
                     _ -> 18446744073709551615u64
                 };
                 let pushed: bool8 = match global_slot >= blk_inst_start && global_slot < blk_inst_end && global_slot < insts.length && global_slot >= wave_inst_base
@@ -1101,7 +1130,20 @@ public machine snapshot_block_trail_bounds_hints(
                 };
                 match pushed {
                     false -> false,
-                    true -> scan_values(insts, values, wave_inst_base, v_start, v_len, blk_inst_start, blk_inst_end, trail_state, val_offset + 1u64, out_hints)
+                    true ->
+                        scan_values(
+                            insts,
+                            values,
+                            wave_inst_base,
+                            v_start,
+                            v_len,
+                            block_id,
+                            blk_inst_start,
+                            blk_inst_end,
+                            trail_state,
+                            val_offset + 1u64,
+                            out_hints
+                        )
                 }
             }
         };
@@ -1535,11 +1577,14 @@ public machine project_machine_slot_hints(
                             let bounds: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(trail_state, slot_opt);
                             let has_proved_bound: bool8 = bounds.lower_step != |trail|::TRAIL_NONE || bounds.upper_step != |trail|::TRAIL_NONE;
                             let vrow: |lp_val|::ValueRow = values[v_start + off];
-                            match bounds.valid && has_proved_bound && bounds.lower <= bounds.upper && vrow.origin.kind == |lp_val|::ORIGIN_OPERATION
-                                    && vrow.origin.primary_id > 0u64 {
+                            let global_slot: u64 = match {
+                                vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 -> vrow.origin.primary_id - 1u64,
+                                vrow.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT && vrow.origin.secondary_id > 0u64 -> vrow.origin.secondary_id - 1u64,
+                                _ -> 18446744073709551615u64
+                            };
+                            match bounds.valid && has_proved_bound && bounds.lower <= bounds.upper && global_slot != 18446744073709551615u64 {
                                 false -> true,
                                 true -> {
-                                    let global_slot: u64 = vrow.origin.primary_id - 1u64;
                                     match global_slot < insts.length && global_slot >= wave_inst_base && (global_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         false -> true,
                                         true -> {
