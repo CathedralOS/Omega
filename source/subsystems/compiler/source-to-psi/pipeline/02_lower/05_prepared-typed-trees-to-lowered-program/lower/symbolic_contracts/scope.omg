@@ -6,6 +6,7 @@
 // in growable `DynamicBuffer<T>` scratch recycled across clauses.
 
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_side;
@@ -102,8 +103,10 @@ public data SubstitutionFramesCreateOutcome {
 public data ClauseScope [linear] {
     bindings: |dynamic_buffer|::DynamicBuffer<ClauseBindingRow>;
     substitutions: SubstitutionFrames;
+    predicate_summaries: |dynamic_buffer|::DynamicBuffer<|lowered_program|::PredicateSummary>;
     owner_kind: u8;
     owner_symbol: u32;
+    spec_id: u32;
     result_symbol: u32;
     result_place_id: u32;
     result_type_id: u32;
@@ -294,23 +297,33 @@ public machine clause_scope_create(
                     ClauseScopeCreateOutcome::Failed
                 },
                 SubstitutionFramesCreateOutcome::Ok { frames as substitutions } ->
-                    ClauseScopeCreateOutcome::Ok {
-                        scope: ClauseScope {
-                            bindings: move bindings,
-                            substitutions: move substitutions,
-                            owner_kind: CLAUSE_OWNER_MACHINE_REQUIRES,
-                            owner_symbol: 0u32,
-                            result_symbol: 0u32,
-                            result_place_id: PLACE_ID_RESULT_BASE,
-                            result_type_id: |typed_side|::TYPE_NONE,
-                            self_symbol: 0u32,
-                            self_place_id: PLACE_ID_SELF_BASE,
-                            self_type_id: |typed_side|::TYPE_NONE,
-                            generation: 0u32,
-                            in_old_version: false,
-                            allow_result: false,
-                            allow_old: false
-                        }
+                    match |dynamic_buffer|::allocate::<|lowered_program|::PredicateSummary>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            substitution_frames_release(move substitutions);
+                            |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
+                            ClauseScopeCreateOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as predicate_summaries } ->
+                            ClauseScopeCreateOutcome::Ok {
+                                scope: ClauseScope {
+                                    bindings: move bindings,
+                                    substitutions: move substitutions,
+                                    predicate_summaries: move predicate_summaries,
+                                    owner_kind: CLAUSE_OWNER_MACHINE_REQUIRES,
+                                    owner_symbol: 0u32,
+                                    spec_id: 0u32,
+                                    result_symbol: 0u32,
+                                    result_place_id: PLACE_ID_RESULT_BASE,
+                                    result_type_id: |typed_side|::TYPE_NONE,
+                                    self_symbol: 0u32,
+                                    self_place_id: PLACE_ID_SELF_BASE,
+                                    self_type_id: |typed_side|::TYPE_NONE,
+                                    generation: 0u32,
+                                    in_old_version: false,
+                                    allow_result: false,
+                                    allow_old: false
+                                }
+                            }
                     }
             }
     };
@@ -325,8 +338,10 @@ public machine clause_scope_release(
     let {
         bindings,
         substitutions,
+        predicate_summaries,
         owner_kind as _,
         owner_symbol as _,
+        spec_id as _,
         result_symbol as _,
         result_place_id as _,
         result_type_id as _,
@@ -338,6 +353,7 @@ public machine clause_scope_release(
         allow_result as _,
         allow_old as _
     } = move scope;
+    |dynamic_buffer|::release::<|lowered_program|::PredicateSummary>(move predicate_summaries);
     substitution_frames_release(move substitutions);
     |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
 }
@@ -352,8 +368,10 @@ public machine clause_scope_reset(
 {
     |dynamic_buffer|::clear::<ClauseBindingRow>(@mutable scope.bindings);
     substitution_frames_clear(@mutable scope.substitutions);
+    |dynamic_buffer|::clear::<|lowered_program|::PredicateSummary>(@mutable scope.predicate_summaries);
     scope.owner_kind = owner_kind;
     scope.owner_symbol = owner_symbol;
+    scope.spec_id = 0u32;
     scope.result_symbol = 0u32;
     scope.result_place_id = PLACE_ID_RESULT_BASE;
     scope.result_type_id = |typed_side|::TYPE_NONE;
@@ -395,6 +413,63 @@ public machine clause_scope_bind(
         false -> {}
     };
     ok
+}
+
+public machine clause_scope_load_predicate_summaries(
+    scope: @mutable ClauseScope,
+    summaries: @[|lowered_program|::PredicateSummary]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|lowered_program|::PredicateSummary>(@mutable scope.predicate_summaries);
+    copy_summaries_loop(@mutable scope.predicate_summaries, summaries, 0u64)
+
+    machine copy_summaries_loop(
+        dst: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_program|::PredicateSummary>,
+        src: @[|lowered_program|::PredicateSummary],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= src.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by src.length - cursor
+    {
+        let outcome: bool8 = match cursor == src.length {
+            true -> true,
+            false ->
+                match |dynamic_buffer|::push_in_place::<|lowered_program|::PredicateSummary>(dst, src[cursor]) {
+                    false -> false,
+                    true -> copy_summaries_loop(dst, src, cursor + 1u64)
+                }
+        };
+        outcome
+    }
+}
+
+public machine clause_scope_lookup_predicate_summary(
+    scope: @ClauseScope,
+    machine_symbol: u32
+) -> |lowered_program|::PredicateSummary
+    reaches none
+{
+    let rows: @[|lowered_program|::PredicateSummary] = |dynamic_buffer|::as_slice::<|lowered_program|::PredicateSummary>(@scope.predicate_summaries);
+    scan_summaries_loop(rows, machine_symbol, 0u64)
+
+    machine scan_summaries_loop(
+        rows: @[|lowered_program|::PredicateSummary],
+        target_symbol: u32,
+        cursor: u64
+    ) -> |lowered_program|::PredicateSummary
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        transition {
+            target_symbol == 0u32 || cursor == rows.length -> |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. },
+            rows[cursor].machine_symbol == target_symbol && rows[cursor].result_field == 0u32 && rows[cursor].kind != |lowered_program|::PRED_KIND_NONE ->
+                rows[cursor],
+            _ -> scan_summaries_loop(rows, target_symbol, cursor + 1u64)
+        }
+    }
 }
 
 public machine clause_scope_lookup_symbol(
@@ -1333,6 +1408,28 @@ public machine resolve_contract_place(
                                             raw_type_id: leaf_type_id,
                                             is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
                                             bare_value_id: (subst_hit.entry.place_root_id & 4294967295u64) as u32
+                                        }
+                                    }
+                                }
+                            },
+                            binding_hit.found && !binding_hit.row.is_result && !binding_hit.row.is_self -> {
+                                let path_start: u64 = scratch.path_segments.length;
+                                let step_count: u64 = scratch.place_walk.length -| walk_mark;
+                                match push_reversed_segments(scratch, walk_mark, step_count) {
+                                    false -> place_error(SYM_LOWER_ERR_CAPACITY),
+                                    true -> {
+                                        let path_len: u64 = scratch.path_segments.length -| path_start;
+                                        ResolvedContractPlace {
+                                            ok: true,
+                                            error_kind: SYM_LOWER_OK,
+                                            root_place: binding_hit.row.place_id as u64,
+                                            version: version,
+                                            path_start: path_start,
+                                            path_len: path_len,
+                                            has_extent: saw_extent,
+                                            raw_type_id: leaf_type_id,
+                                            is_bare_value: path_len == 0u64 && !saw_extent && version == |st|::PLACE_VERSION_CURRENT,
+                                            bare_value_id: binding_hit.row.place_id
                                         }
                                     }
                                 }

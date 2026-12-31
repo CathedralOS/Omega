@@ -41,6 +41,25 @@ use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use driver/source_batch/support/adapter_requests.omg;
 use driver/source_batch/wave_limits.omg;
 
+machine record_symbolic_catalog_error(
+    program: @mutable |lowered_program|::LoweredProgram,
+    owner_symbol: u32,
+    outcome: |symbolic_catalog_lower|::CatalogLowerOutcome
+)
+    reaches none
+{
+    match !outcome.ok && |symbolic_catalog_lower|::is_hard_lowering_error(outcome.error_kind) {
+        true -> {
+            let refusal: u8 = match outcome.error_kind == |symbolic_catalog_lower|::CATALOG_ERR_CAPACITY {
+                true -> |lowered_program|::LOWER_REFUSAL_CAPACITY,
+                false -> |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE
+            };
+            |lowered_program|::record_refusal(program, refusal, 0u64, 0u64, owner_symbol);
+        },
+        false -> {}
+    };
+}
+
 // A proved default only needs the active case. Explicit construction
 // requires a supported representation for every field and case.
 public machine direct_storage(
@@ -258,7 +277,7 @@ machine emit(
                                                 |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
                                                 program
                                             );
-                                            _ = |symbolic_catalog_lower|::lower_data_symbolic_invariants(
+                                            let data_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_data_symbolic_invariants_from_buffer(
                                                 @roots.tables,
                                                 @roots.clauses,
                                                 resolved,
@@ -266,8 +285,11 @@ machine emit(
                                                 prepared,
                                                 definition,
                                                 symbol,
+                                                @program.predicate_summaries,
+                                                program.predicate_summary_count,
                                                 @mutable program.symbolic_catalog
                                             );
+                                            record_symbolic_catalog_error(program, symbol, data_sym_outcome);
                                         },
                                         false -> {}
                                     };
@@ -384,7 +406,7 @@ machine emit(
                                             };
                                         }
                                     };
-                                    _ = |symbolic_catalog_lower|::lower_domain_symbolic_predicate(
+                                    let dom_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_domain_symbolic_predicate_from_buffer(
                                         @roots.tables,
                                         @roots.clauses,
                                         resolved,
@@ -392,8 +414,11 @@ machine emit(
                                         prepared,
                                         declaration,
                                         symbol,
+                                        @program.predicate_summaries,
+                                        program.predicate_summary_count,
                                         @mutable program.symbolic_catalog
                                     );
+                                    record_symbolic_catalog_error(program, symbol, dom_sym_outcome);
                                 },
                                 false -> {}
                             };
@@ -452,7 +477,7 @@ machine emit(
                                                 member,
                                                 program
                                             );
-                                            _ = |symbolic_catalog_lower|::lower_boundary_symbolic_contract(
+                                            let bnd_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_boundary_symbolic_contract_from_buffer(
                                                 @roots.tables,
                                                 @roots.parameters,
                                                 @roots.clauses,
@@ -462,8 +487,11 @@ machine emit(
                                                 declaration,
                                                 member,
                                                 |lowered_types|::boundary_crash_at(@program.types, member_id - 1u64),
+                                                @program.predicate_summaries,
+                                                program.predicate_summary_count,
                                                 @mutable program.symbolic_catalog
                                             );
+                                            record_symbolic_catalog_error(program, member, bnd_sym_outcome);
                                         },
                                         false -> {}
                                     };
@@ -556,7 +584,7 @@ machine emit(
                                     );
                                     let requirement_symbol: u32 = satisfied_requirement_symbol(source, roots, resolved, declaration.satisfies_clause);
                                     |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
-                                    |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                    let machine_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts_checked(
                                         @roots.tables,
                                         @roots.parameters,
                                         @roots.clauses,
@@ -568,8 +596,12 @@ machine emit(
                                         before,
                                         program.machine_count,
                                         requirement_symbol,
+                                        @program.machines,
+                                        @program.predicate_summaries,
+                                        program.predicate_summary_count,
                                         @mutable program.symbolic_catalog
                                     );
+                                    record_symbolic_catalog_error(program, symbol, machine_sym_outcome);
                                     let symbol_slot: u64 = (symbol as u64) -| 1u64;
                                     match symbol > 0u32 && symbol_slot < typed.result_lifetime_deps.length {
                                         true -> {
@@ -848,7 +880,7 @@ machine emit(
                                     member,
                                     program
                                 );
-                                _ = |symbolic_catalog_lower|::lower_boundary_symbolic_contract(
+                                let trait_bnd_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_boundary_symbolic_contract_from_buffer(
                                     @roots.tables,
                                     @roots.parameters,
                                     @roots.clauses,
@@ -858,8 +890,11 @@ machine emit(
                                     signature_item,
                                     member,
                                     |typed_syntax_side_table|::boundary_crashes_get(typed, member_id - 1u64),
+                                    @program.predicate_summaries,
+                                    program.predicate_summary_count,
                                     @mutable program.symbolic_catalog
                                 );
+                                record_symbolic_catalog_error(program, member, trait_bnd_outcome);
                             },
                             false -> {}
                         };
@@ -1248,7 +1283,7 @@ machine emit(
                             values,
                             program
                         );
-                        |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                        let default_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts_checked(
                             @roots.tables,
                             @roots.parameters,
                             @roots.clauses,
@@ -1260,8 +1295,12 @@ machine emit(
                             before,
                             program.machine_count,
                             member,
+                            @program.machines,
+                            @program.predicate_summaries,
+                            program.predicate_summary_count,
                             @mutable program.symbolic_catalog
                         );
+                        record_symbolic_catalog_error(program, member, default_sym_outcome);
                     }
                 };
                 lower_defaults(source, decoded, roots, resolved, typed, prepared, signatures, owner, values, program, offset + 1)
@@ -1351,7 +1390,7 @@ machine emit(
                                                     |resolved_syntax_side_table|::KIND_STATE
                                                 );
                                                 |lowered_program|::record_machine_requirement(program, before, requirement_symbol);
-                                                |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                                let conf_sym_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts_checked(
                                                     @roots.tables,
                                                     @roots.parameters,
                                                     @roots.clauses,
@@ -1363,8 +1402,12 @@ machine emit(
                                                     before,
                                                     program.machine_count,
                                                     requirement_symbol,
+                                                    @program.machines,
+                                                    @program.predicate_summaries,
+                                                    program.predicate_summary_count,
                                                     @mutable program.symbolic_catalog
                                                 );
+                                                record_symbolic_catalog_error(program, member_symbol, conf_sym_outcome);
                                                 match requirement_symbol != |resolved_syntax_side_table|::SYMBOL_NONE && program.trait_crash_template_count > 0u64
                                                         && before < program.machine_count {
                                                     true ->

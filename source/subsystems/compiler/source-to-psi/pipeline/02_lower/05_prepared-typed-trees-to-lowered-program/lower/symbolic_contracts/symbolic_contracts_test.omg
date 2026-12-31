@@ -11,6 +11,9 @@
 //   `ensures`/`crashes?`/`terminates by`/`satisfies`, and `clear_wave` survival)
 // - Fail-closed negative twins on every invalid/malformed/non-integer-embed case.
 
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/bundled_files.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocab;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as num_lit;
@@ -2427,6 +2430,919 @@ public machine test_lower_catalog_projections_round_trip_and_twins()
                                                             |resolved_side|::resolved_syntax_side_table_release(move resolved);
                                                             |trees|::syntax_tree_tables_release(move tables);
                                                             ok_p
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    assert_true(ok);
+}
+
+machine verify_w3a_p1_cases(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    params: @|machine_decl|::ParameterPage,
+    clauses: @mutable |machine_decl|::ClausePage,
+    catalog: @mutable |sym_tables|::SymbolicCatalog,
+    result_param_sym: u32,
+    pos_i32_sym: u32,
+    len_u64_sym: u32,
+    flag_sym: u32,
+    ready_sym: u32,
+    off_sym: u32,
+    bad_machine_sym: u32,
+    h_shadowed_res: |reloc|::PageHandle,
+    h_promised: |reloc|::PageHandle,
+    h_ci_true: |reloc|::PageHandle,
+    h_ci_false: |reloc|::PageHandle,
+    h_ci_open: |reloc|::PageHandle,
+    h_ci_unauth: |reloc|::PageHandle,
+    h_id_ok: |reloc|::PageHandle,
+    h_id_bad: |reloc|::PageHandle,
+    h_mixed_lt: |reloc|::PageHandle,
+    h_ready_call: |reloc|::PageHandle,
+    h_off_call: |reloc|::PageHandle,
+    h_unsupported: |reloc|::PageHandle
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: bool8 = match |sc|::clause_scope_create() {
+        |sc|::ClauseScopeCreateOutcome::Failed -> false,
+        |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
+            match |sc|::symbolic_contract_scratch_create() {
+                |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+                    |sc|::clause_scope_release(move scope_init);
+                    false
+                },
+                |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                    mutable scope: |sc|::ClauseScope = move scope_init;
+                    mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
+                    |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_ENSURES, bad_machine_sym, 1u32);
+                    assert_true(|sc|::clause_scope_bind(
+                        @mutable scope,
+                        |sc|::ClauseBindingRow {
+                            symbol_id: result_param_sym,
+                            place_id: result_param_sym,
+                            type_id: |typed_side|::TYPE_U64,
+                            param_position: 0u32,
+                            is_result: false,
+                            is_self: false,
+                            is_mutable: false
+                        }
+                    ));
+                    assert_true(|sc|::clause_scope_bind(
+                        @mutable scope,
+                        |sc|::ClauseBindingRow {
+                            symbol_id: pos_i32_sym,
+                            place_id: pos_i32_sym,
+                            type_id: |typed_side|::TYPE_I32,
+                            param_position: 1u32,
+                            is_result: false,
+                            is_self: false,
+                            is_mutable: false
+                        }
+                    ));
+                    assert_true(|sc|::clause_scope_bind(
+                        @mutable scope,
+                        |sc|::ClauseBindingRow {
+                            symbol_id: len_u64_sym,
+                            place_id: len_u64_sym,
+                            type_id: |typed_side|::TYPE_U64,
+                            param_position: 2u32,
+                            is_result: false,
+                            is_self: false,
+                            is_mutable: false
+                        }
+                    ));
+                    assert_true(|sc|::clause_scope_bind(
+                        @mutable scope,
+                        |sc|::ClauseBindingRow {
+                            symbol_id: flag_sym,
+                            place_id: flag_sym,
+                            type_id: |typed_side|::TYPE_BOOL,
+                            param_position: 3u32,
+                            is_result: false,
+                            is_self: false,
+                            is_mutable: false
+                        }
+                    ));
+                    let preds: [|lowered_program|::PredicateSummary; 2] = [
+                        |lowered_program|::PredicateSummary {
+                            machine_symbol: ready_sym,
+                            kind: |lowered_program|::PRED_KIND_BOOL_PARAM,
+                            expected_bool: true,
+                            ..
+                        },
+                        |lowered_program|::PredicateSummary {
+                            machine_symbol: off_sym,
+                            kind: |lowered_program|::PRED_KIND_BOOL_PARAM,
+                            expected_bool: false,
+                            ..
+                        }
+                    ];
+                    assert_true(|sc|::clause_scope_load_predicate_summaries(@mutable scope, @preds[..]));
+
+                    let r_shadow: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @scope,
+                        @mutable scratch,
+                        h_shadowed_res
+                    );
+                    let ok_a: bool8 = r_shadow.ok && r_shadow.root_place == (result_param_sym as u64) && r_shadow.bare_value_id == result_param_sym;
+
+                    let s_prom: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_promised
+                    );
+                    let s_prom_lu: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@catalog.contract_props, s_prom.term_id);
+                    let ok_e: bool8 = s_prom.ok && s_prom_lu.found && s_prom_lu.node.kind == |st|::SCALAR_KIND_DECL_APP;
+
+                    let p_ci_true: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_ci_true
+                    );
+                    let p_ci_false: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_ci_false
+                    );
+                    let p_ci_open: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_ci_open
+                    );
+                    let p_ci_unauth: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_ci_unauth
+                    );
+                    let lu_ci_true: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, p_ci_true.prop_id);
+                    let lu_ci_false: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, p_ci_false.prop_id);
+                    let lu_ci_unauth: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, p_ci_unauth.prop_id);
+                    let ok_c: bool8 = p_ci_true.ok && lu_ci_true.found && lu_ci_true.node.kind == |sa|::PROP_NODE_TRUTH && p_ci_false.ok && lu_ci_false.found
+                        && lu_ci_false.node.kind == |sa|::PROP_NODE_FALSEHOOD && !p_ci_open.ok && p_ci_open.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR
+                        && p_ci_unauth.ok && lu_ci_unauth.found && lu_ci_unauth.node.kind == |sa|::PROP_NODE_EQUAL;
+
+                    let p_id_ok: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_id_ok
+                    );
+                    let p_id_bad: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_id_bad
+                    );
+                    let lu_id_ok: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, p_id_ok.prop_id);
+                    let ok_d: bool8 = p_id_ok.ok && lu_id_ok.found && lu_id_ok.node.kind == |sa|::PROP_NODE_EQUAL && !p_id_bad.ok && p_id_bad.error_kind == |sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR;
+
+                    let p_mixed: |props|::PropLowerResult = |props|::lower_proposition(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_mixed_lt
+                    );
+                    let lu_mixed: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, p_mixed.prop_id);
+                    let ok_f: bool8 = p_mixed.ok && lu_mixed.found && lu_mixed.node.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+
+                    let s_ready: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_ready_call
+                    );
+                    let s_off: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        @mutable scope,
+                        @mutable scratch,
+                        @mutable catalog.contract_props,
+                        h_off_call
+                    );
+                    let lu_ready: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@catalog.contract_props, s_ready.term_id);
+                    let lu_off: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@catalog.contract_props, s_off.term_id);
+                    let ok_g: bool8 = s_ready.ok && lu_ready.found && lu_ready.node.kind != |st|::SCALAR_KIND_DECL_APP && s_off.ok && lu_off.found
+                        && lu_off.node.kind == |st|::SCALAR_KIND_BOOLEAN_NOT;
+
+                    |machine_decl|::clause_facts_set(clauses, 0u64, |machine_decl|::ProofFact::Expression { value: h_unsupported });
+                    |machine_decl|::clause_facts_set(clauses, 1u64, |machine_decl|::ProofFact::Expression { value: h_unsupported });
+                    clauses.fact_count = 2u32;
+                    |machine_decl|::clause_items_set(
+                        clauses,
+                        0u64,
+                        |machine_decl|::OperationalClause {
+                            kind: |machine_decl|::ClauseKind::Requires,
+                            keyword: |reloc|::SyntaxSourceSpan { .. },
+                            binding: |idents|::ident_missing(),
+                            facts: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 }
+                        }
+                    );
+                    |machine_decl|::clause_items_set(
+                        clauses,
+                        1u64,
+                        |machine_decl|::OperationalClause {
+                            kind: |machine_decl|::ClauseKind::Ensures,
+                            keyword: |reloc|::SyntaxSourceSpan { .. },
+                            binding: |idents|::ident_missing(),
+                            facts: |reloc|::PageHandleSpan { start: make_expr_handle(2u32), count: 1u32 }
+                        }
+                    );
+                    clauses.used = 2u32;
+                    let fail_machine: |machine_decl|::Machine = |machine_decl|::Machine {
+                        clauses: |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 2u32 },
+                        ..
+                    };
+                    let cat_res: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+                        tables,
+                        params,
+                        @$clauses,
+                        resolved,
+                        typed,
+                        prepared,
+                        fail_machine,
+                        bad_machine_sym,
+                        11u32,
+                        0u32,
+                        catalog
+                    );
+                    let req_rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires);
+                    let ens_rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_ensures);
+                    let ok_b: bool8 = match req_rows.length == 1u64 && ens_rows.length == 1u64 {
+                        false -> false,
+                        true -> {
+                            let req_lu: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, req_rows[0u64].prop_id);
+                            let ens_lu: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@catalog.contract_props, ens_rows[0u64].prop_id);
+                            !cat_res.ok && cat_res.failed_clauses == 2u32 && req_lu.found && ens_lu.found && req_lu.node.kind == |sa|::PROP_NODE_ATOM
+                                && ens_lu.node.kind == |sa|::PROP_NODE_ATOM && (req_lu.node.b & 2147483648u32) != 0u32 && (ens_lu.node.b & 2147483648u32) != 0u32
+                                && (req_lu.node.b != ens_lu.node.b || req_lu.node.a != ens_lu.node.a)
+                        }
+                    };
+
+                    |sc|::symbolic_contract_scratch_release(move scratch);
+                    |sc|::clause_scope_release(move scope);
+                    ok_a && ok_b && ok_c && ok_d && ok_e && ok_f && ok_g
+                }
+            }
+    };
+    outcome
+}
+
+// Test 6: Wave-3A contracts parity & fail-closed soundness twins:
+//   (a) Shadowed `result` parameter resolves to parameter place, NOT return value;
+//   (b) Failed clause lowering emits unique bit-63 opaque `PROP_NODE_ATOM` (never dropped);
+//   (c) Authenticated vs unauthenticated `CV_INTEGER_CARRIER` (`i8` -> TRUTH, `bool8` -> FALSEHOOD,
+//       unresolved `T` -> fail-closed, unauthenticated user machine -> 0-arg `SCALAR_KIND_DECL_APP`);
+//   (d) Authenticated vs unauthenticated `Core::Identity` (`x == y` vs fail-closed);
+//   (e) 0-arg call emits `SCALAR_KIND_DECL_APP` (NOT `SCALAR_KIND_APPLICATION`);
+//   (f) Mixed-width fixed-int comparison (`i32 < u64`) embeds into `PROP_NODE_MATH_LESS_THAN`;
+//   (g) Summarized pure boolean predicates (`ready(flag)`, `off(flag)`) inline cleanly.
+public machine test_w3a_p1_contracts_parity_and_fail_closed_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> false,
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as t0 } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move t0);
+                    false
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as r0 } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                            |trees|::syntax_tree_tables_release(move t0);
+                            false
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as y0 } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move y0);
+                                    |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                    |trees|::syntax_tree_tables_release(move t0);
+                                    false
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as pr0 } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                            |typed_side|::typed_syntax_side_table_release(move y0);
+                                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                            |trees|::syntax_tree_tables_release(move t0);
+                                            false
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as pg0 } ->
+                                            match |machine_decl|::clause_page_create() {
+                                                |machine_decl|::ClausePageCreateOutcome::Failed -> {
+                                                    |lowered_program|::lowered_program_release(move pg0);
+                                                    |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                                    |typed_side|::typed_syntax_side_table_release(move y0);
+                                                    |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                                    |trees|::syntax_tree_tables_release(move t0);
+                                                    false
+                                                },
+                                                |machine_decl|::ClausePageCreateOutcome::Ok { value as cl0 } ->
+                                                    match |machine_decl|::parameter_page_create() {
+                                                        |machine_decl|::ParameterPageCreateOutcome::Failed -> {
+                                                            |machine_decl|::clause_page_release(move cl0);
+                                                            |lowered_program|::lowered_program_release(move pg0);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move pr0);
+                                                            |typed_side|::typed_syntax_side_table_release(move y0);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move r0);
+                                                            |trees|::syntax_tree_tables_release(move t0);
+                                                            false
+                                                        },
+                                                        |machine_decl|::ParameterPageCreateOutcome::Ok { value as pa0 } -> {
+                                                            mutable tables: |trees|::SyntaxTreeTables = move t0;
+                                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move r0;
+                                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move y0;
+                                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move pr0;
+                                                            mutable program: |lowered_program|::LoweredProgram = move pg0;
+                                                            mutable clauses: |machine_decl|::ClausePage = move cl0;
+                                                            mutable params: |machine_decl|::ParameterPage = move pa0;
+
+                                                            |resolved_side|::init_side_table(@mutable resolved);
+                                                            |typed_side|::init_typed_side_table(@mutable typed);
+                                                            |prepared_side|::init_prepared_side_table(@mutable prepared);
+                                                            |lowered_program|::init_lowered_program(@mutable program);
+                                                            tables.text.count = 1u64;
+                                                            tables.text.sources[0u64].generation = 1u32;
+
+                                                            let result_param_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "result",
+                                                                |resolved_side|::KIND_PARAMETER,
+                                                                1u32,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let pos_i32_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "position",
+                                                                |resolved_side|::KIND_PARAMETER,
+                                                                2u32,
+                                                                |typed_side|::TYPE_I32
+                                                            );
+                                                            let len_u64_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "length",
+                                                                |resolved_side|::KIND_PARAMETER,
+                                                                3u32,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let flag_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "flag",
+                                                                |resolved_side|::KIND_PARAMETER,
+                                                                4u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let promised_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "promised",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                5u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let auth_carrier_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "is_fixed_width_integer",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                6u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let user_carrier_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "is_fixed_width_integer",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                7u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let ready_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "ready",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                8u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let off_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "off",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                9u32,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let bad_machine_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                0u32,
+                                                                "bad_fn",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                10u32,
+                                                                |typed_side|::TYPE_NONE
+                                                            );
+
+                                                            assert_true(|resolved_side|::ensure_symbol_len(@mutable resolved, 128u64));
+                                                            assert_true(|typed_side|::ensure_symbol_len(@mutable typed, 128u64));
+                                                            assert_true(|prepared_side|::ensure_sym_len(@mutable prepared, 128u64));
+                                                            assert_true(|typed_side|::ensure_static_len(@mutable typed, 16u64));
+                                                            resolved.symbol_count = 128u32;
+
+                                                            // Reserve fixed core block at symbol 80 for `Core::Type` (81) and `Core::Identity` (84).
+                                                            let core_base: u32 = 80u32;
+                                                            resolved.first_fixed_core = core_base;
+                                                            let universe_sym: u32 = core_base +| (|builtin|::CORE_TYPE as u32);
+                                                            let identity_sym: u32 = core_base +| (|builtin|::CORE_IDENTITY as u32);
+                                                            |resolved_side|::symbol_kind_set(
+                                                                @mutable resolved,
+                                                                (universe_sym -| 1u32) as u64,
+                                                                |resolved_side|::KIND_MATHEMATICAL_DEFINITION
+                                                            );
+                                                            |resolved_side|::symbol_kind_set(
+                                                                @mutable resolved,
+                                                                (identity_sym -| 1u32) as u64,
+                                                                |resolved_side|::KIND_MATHEMATICAL_DEFINITION
+                                                            );
+
+                                                            |resolved_side|::core_vocabulary_set(
+                                                                @mutable resolved,
+                                                                (auth_carrier_sym -| 1u32) as u64,
+                                                                |vocab|::core_vocabulary_classify_bundled(
+                                                                    |bundled_files|::BF_CORE_INTEGER,
+                                                                    "is_fixed_width_integer"
+                                                                )
+                                                            );
+
+                                                            // (a) Shadowed `result` parameter resolves to parameter place, NOT synthetic return (`PLACE_ID_RESULT_BASE`).
+                                                            let h_shadowed_res: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                result_param_sym,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+
+                                                            // (e) 0-arg call `promised()` -> `SCALAR_KIND_DECL_APP` (NOT `SCALAR_KIND_APPLICATION`).
+                                                            let c_promised: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    callee: |reloc|::PageHandle { .. },
+                                                                    receiver: |reloc|::PageHandle { .. },
+                                                                    target: |idents|::ident_missing(),
+                                                                    target_is_static: false,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    arguments: |reloc|::PageHandleSpan { .. },
+                                                                    machine_arguments: |reloc|::PageHandleSpan { .. },
+                                                                    lifetime_arguments: |reloc|::PageHandleSpan { .. },
+                                                                    evidence_arguments: |reloc|::PageHandleSpan { .. },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_promised: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_promised },
+                                                                promised_sym,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(
+                                                                @mutable typed,
+                                                                (h_promised.arena_index -| 1u32) as u64,
+                                                                promised_sym
+                                                            );
+
+                                                            // (c) `CV_INTEGER_CARRIER`: authenticated `i8`, authenticated `bool8`, authenticated open `T`, unauthenticated `i8`.
+                                                            let sa_i8: |reloc|::PageHandle = |exprs|::insert_static_argument(
+                                                                @mutable tables.expressions,
+                                                                1u32,
+                                                                |exprs|::StaticMachineArgument::Name { .. }
+                                                            );
+                                                            let sa_bool: |reloc|::PageHandle = |exprs|::insert_static_argument(
+                                                                @mutable tables.expressions,
+                                                                1u32,
+                                                                |exprs|::StaticMachineArgument::Name { .. }
+                                                            );
+                                                            let sa_gen: |reloc|::PageHandle = |exprs|::insert_static_argument(
+                                                                @mutable tables.expressions,
+                                                                1u32,
+                                                                |exprs|::StaticMachineArgument::Name { .. }
+                                                            );
+                                                            let gen_t: u32 = |typed_side|::intern_type(
+                                                                @mutable typed.pool,
+                                                                |typed_side|::TY_KIND_GENERIC_PARAM,
+                                                                99u32,
+                                                                0u32,
+                                                                0u32
+                                                            );
+                                                            |typed_side|::static_types_set(
+                                                                @mutable typed,
+                                                                (sa_i8.arena_index -| 1u32) as u64,
+                                                                |typed_side|::TYPE_I8
+                                                            );
+                                                            |typed_side|::static_types_set(
+                                                                @mutable typed,
+                                                                (sa_bool.arena_index -| 1u32) as u64,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            |typed_side|::static_types_set(@mutable typed, (sa_gen.arena_index -| 1u32) as u64, gen_t);
+
+                                                            let c_ci_true: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_i8, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_ci_true: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_ci_true },
+                                                                auth_carrier_sym,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(
+                                                                @mutable typed,
+                                                                (h_ci_true.arena_index -| 1u32) as u64,
+                                                                auth_carrier_sym
+                                                            );
+
+                                                            let c_ci_false: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_bool, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_ci_false: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_ci_false },
+                                                                auth_carrier_sym,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(
+                                                                @mutable typed,
+                                                                (h_ci_false.arena_index -| 1u32) as u64,
+                                                                auth_carrier_sym
+                                                            );
+
+                                                            let c_ci_open: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_gen, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_ci_open: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_ci_open },
+                                                                auth_carrier_sym,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(
+                                                                @mutable typed,
+                                                                (h_ci_open.arena_index -| 1u32) as u64,
+                                                                auth_carrier_sym
+                                                            );
+
+                                                            let c_ci_unauth: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_i8, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_ci_unauth: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_ci_unauth },
+                                                                user_carrier_sym,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(
+                                                                @mutable typed,
+                                                                (h_ci_unauth.arena_index -| 1u32) as u64,
+                                                                user_carrier_sym
+                                                            );
+
+                                                            // (d) Authenticated vs unauthenticated `Core::Identity(x, y)`.
+                                                            let h_pos: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                pos_i32_sym,
+                                                                |typed_side|::TYPE_I32
+                                                            );
+                                                            let h_len: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                len_u64_sym,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let h_len2: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                len_u64_sym,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let h_id_head_ok: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                identity_sym,
+                                                                |typed_side|::TYPE_NONE
+                                                            );
+                                                            let h_id_head_bad: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                core_base,
+                                                                |typed_side|::TYPE_NONE
+                                                            );
+                                                            let sa_u64: |reloc|::PageHandle = |exprs|::insert_static_argument(
+                                                                @mutable tables.expressions,
+                                                                1u32,
+                                                                |exprs|::StaticMachineArgument::Name { .. }
+                                                            );
+                                                            |typed_side|::static_types_set(
+                                                                @mutable typed,
+                                                                (sa_u64.arena_index -| 1u32) as u64,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let id_arg_first: u32 = tables.expressions.handle_count;
+                                                            assert_true(|exprs|::reserve_handles(@mutable tables.expressions, 2u64));
+                                                            |exprs|::expr_expression_handles_set(@mutable tables.expressions, id_arg_first as u64, h_len);
+                                                            |exprs|::expr_expression_handles_set(
+                                                                @mutable tables.expressions,
+                                                                (id_arg_first as u64) +| 1u64,
+                                                                h_len2
+                                                            );
+                                                            tables.expressions.handle_count = id_arg_first +| 2u32;
+                                                            let id_args_span: |reloc|::PageHandleSpan = |reloc|::page_handle_span(
+                                                                id_arg_first,
+                                                                id_arg_first +| 2u32,
+                                                                1u32
+                                                            );
+                                                            let math_sort_ty: u32 = |typed_side|::intern_type(
+                                                                @mutable typed.pool,
+                                                                |typed_side|::TY_KIND_MATHEMATICAL_SORT,
+                                                                universe_sym,
+                                                                0u32,
+                                                                0u32
+                                                            );
+                                                            let c_id_ok: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    callee: h_id_head_ok,
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    arguments: id_args_span,
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_u64, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_id_ok: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_id_ok },
+                                                                identity_sym,
+                                                                math_sort_ty,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(@mutable typed, (h_id_ok.arena_index -| 1u32) as u64, identity_sym);
+                                                            let c_id_bad: u32 = |exprs|::store_call(
+                                                                @mutable tables.expressions,
+                                                                |exprs|::TableCallExpression {
+                                                                    callee: h_id_head_bad,
+                                                                    target_is_static: true,
+                                                                    operational_acknowledgement: |semantics|::ack_default(),
+                                                                    arguments: id_args_span,
+                                                                    machine_arguments: |reloc|::PageHandleSpan { start: sa_u64, count: 1u32 },
+                                                                    ..
+                                                                }
+                                                            );
+                                                            let h_id_bad: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::Call { slot: c_id_bad },
+                                                                identity_sym,
+                                                                math_sort_ty,
+                                                                |prepared_side|::const_none()
+                                                            );
+                                                            |typed_side|::call_targets_set(@mutable typed, (h_id_bad.arena_index -| 1u32) as u64, identity_sym);
+
+                                                            // (f) Mixed-width `position (i32) < length (u64)`.
+                                                            let h_mixed_lt: |reloc|::PageHandle = push_binary_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                h_pos,
+                                                                |exprs|::BinaryOperator::Less,
+                                                                h_len,
+                                                                0u8,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+
+                                                            // (g) Summarized predicates `ready(flag)` & `off(flag)`.
+                                                            let h_flag: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                flag_sym,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            let h_ready_call: |reloc|::PageHandle = push_call_1_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                ready_sym,
+                                                                h_flag,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            |typed_side|::call_targets_set(@mutable typed, (h_ready_call.arena_index -| 1u32) as u64, ready_sym);
+                                                            let h_off_call: |reloc|::PageHandle = push_call_1_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                off_sym,
+                                                                h_flag,
+                                                                |typed_side|::TYPE_BOOL
+                                                            );
+                                                            |typed_side|::call_targets_set(@mutable typed, (h_off_call.arena_index -| 1u32) as u64, off_sym);
+
+                                                            // (b) Unsupported clause expression (`StructLiteral`) for fail-closed opaque atom test.
+                                                            let h_unsupported: |reloc|::PageHandle = push_expr_node(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                |exprs|::ExpressionNode::StructLiteral { slot: 0u32 },
+                                                                0u32,
+                                                                |typed_side|::TYPE_BOOL,
+                                                                |prepared_side|::const_none()
+                                                            );
+
+                                                            let checks_ok: bool8 = verify_w3a_p1_cases(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @params,
+                                                                @mutable clauses,
+                                                                @mutable program.symbolic_catalog,
+                                                                result_param_sym,
+                                                                pos_i32_sym,
+                                                                len_u64_sym,
+                                                                flag_sym,
+                                                                ready_sym,
+                                                                off_sym,
+                                                                bad_machine_sym,
+                                                                h_shadowed_res,
+                                                                h_promised,
+                                                                h_ci_true,
+                                                                h_ci_false,
+                                                                h_ci_open,
+                                                                h_ci_unauth,
+                                                                h_id_ok,
+                                                                h_id_bad,
+                                                                h_mixed_lt,
+                                                                h_ready_call,
+                                                                h_off_call,
+                                                                h_unsupported
+                                                            );
+                                                            |machine_decl|::parameter_page_release(move params);
+                                                            |machine_decl|::clause_page_release(move clauses);
+                                                            |lowered_program|::lowered_program_release(move program);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                                            |trees|::syntax_tree_tables_release(move tables);
+                                                            checks_ok
                                                         }
                                                     }
                                             }

@@ -5,7 +5,10 @@
 // Zero fixed capacity caps, zero stack-sized scratch arrays, zero non-tail
 // recursion, strict fail-closed on unsupported expressions or non-integer embeds.
 
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocab;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {stage05_instance_types}/instance_types.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
@@ -20,6 +23,114 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use lower/symbolic_contracts/scope.omg as sc;
+
+// Tri-state evaluation result for authenticated `CV_INTEGER_CARRIER` queries
+// (`is_fixed_width_integer`, `is_integer`, `is_signed_integer`, `is_unsigned_integer`).
+public const CARRIER_EVAL_NOT_CARRIER: u8 = 0u8;
+public const CARRIER_EVAL_TRUE: u8 = 1u8;
+public const CARRIER_EVAL_FALSE: u8 = 2u8;
+public const CARRIER_EVAL_UNRESOLVED: u8 = 3u8;
+
+machine substitute_scope_generic_type(
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    specs: @|prepared_side|::SpecializationTable,
+    scope: @|sc|::ClauseScope,
+    declared: u32
+) -> u32
+    reaches none
+{
+    let instance: u64 = scope.spec_id as u64;
+    let outcome: u32 = match {
+        |typed_side|::type_kind(@typed.pool, declared) != |typed_side|::TY_KIND_GENERIC_PARAM -> declared,
+        instance == 0u64 || instance >(specs.count as u64) || instance > |prepared_side|::SPEC_HANDLE_LIMIT || |prepared_side|::spec_template_sym_get(specs, instance - 1u64) != scope.owner_symbol ->
+            |typed_side|::TYPE_NONE,
+        _ -> {
+            let binder: u32 = |typed_side|::type_data_a(@typed.pool, declared);
+            let position: u64 = |instance_types|::argument_position(resolved, specs, instance - 1u64, binder);
+            |prepared_side|::argument_type(specs, position, |typed_side|::sym_types_slice(typed))
+        }
+    };
+    outcome
+}
+
+machine eval_integer_carrier_type(
+    pool: @|typed_side|::TypePool,
+    resolved_type: u32,
+    query: u8
+) -> u8
+    reaches none
+{
+    let raw_kind: u8 = |typed_side|::type_kind(pool, resolved_type);
+    let carrier: u32 = match raw_kind == |typed_side|::TY_KIND_POLICY_INTEGER {
+        true -> |typed_side|::type_data_a(pool, resolved_type),
+        false -> resolved_type
+    };
+    let carrier_kind: u8 = |typed_side|::type_kind(pool, carrier);
+    let outcome: u8 = match {
+        resolved_type == |typed_side|::TYPE_NONE || raw_kind == |typed_side|::TY_KIND_GENERIC_PARAM -> CARRIER_EVAL_UNRESOLVED,
+        carrier == |typed_side|::TYPE_NONE || carrier_kind == |typed_side|::TY_KIND_GENERIC_PARAM -> CARRIER_EVAL_UNRESOLVED,
+        carrier == |typed_side|::TYPE_ADDRESS || carrier_kind == |typed_side|::TY_KIND_MATHEMATICAL_INTEGER -> CARRIER_EVAL_UNRESOLVED,
+        carrier_kind == |typed_side|::TY_KIND_INT && |typed_side|::type_data_b(pool, carrier) == 0u32 -> CARRIER_EVAL_UNRESOLVED,
+        carrier_kind == |typed_side|::TY_KIND_INT ->
+            match {
+                query == |vocab|::INT_CARRIER_IS_SIGNED ->
+                    match |typed_side|::type_data_a(pool, carrier) == 1u32 {
+                        true -> CARRIER_EVAL_TRUE,
+                        false -> CARRIER_EVAL_FALSE
+                    },
+                query == |vocab|::INT_CARRIER_IS_UNSIGNED ->
+                    match |typed_side|::type_data_a(pool, carrier) == 0u32 {
+                        true -> CARRIER_EVAL_TRUE,
+                        false -> CARRIER_EVAL_FALSE
+                    },
+                query == |vocab|::INT_CARRIER_IS_INTEGER || query == |vocab|::INT_CARRIER_IS_FIXED -> CARRIER_EVAL_TRUE,
+                _ -> CARRIER_EVAL_UNRESOLVED
+            },
+        _ -> CARRIER_EVAL_FALSE
+    };
+    outcome
+}
+
+// Authenticate and fold a bundled `CV_INTEGER_CARRIER` predicate call
+// (`is_fixed_width_integer`, `is_integer`, `is_signed_integer`, `is_unsigned_integer`).
+// Unauthenticated user functions with the same spelling return `CARRIER_EVAL_NOT_CARRIER`.
+public machine try_eval_integer_carrier_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @|sc|::ClauseScope,
+    slot: u64,
+    call_expr: |exprs|::TableCallExpression
+) -> u8
+    reaches none
+{
+    let first: u64 = call_expr.machine_arguments.start.arena_index as u64;
+    let outcome: u8 = match {
+        slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> CARRIER_EVAL_NOT_CARRIER,
+        |typed_side|::call_targets_get(typed, slot) != |resolved_side|::expr_syms_get(resolved, slot) -> CARRIER_EVAL_NOT_CARRIER,
+        _ -> {
+            let decl_sym: u32 = |typed_side|::call_targets_get(typed, slot);
+            let decl_vocab: |vocab|::CoreVocabularyResult = |resolved_side|::symbol_vocabulary(resolved, decl_sym);
+            let is_pred_query: bool8 = decl_vocab.found && decl_vocab.vocab.tag == |vocab|::CV_INTEGER_CARRIER && (decl_vocab.vocab.sub == |vocab|::INT_CARRIER_IS_INTEGER
+                || decl_vocab.vocab.sub == |vocab|::INT_CARRIER_IS_SIGNED || decl_vocab.vocab.sub == |vocab|::INT_CARRIER_IS_UNSIGNED || decl_vocab.vocab.sub == |vocab|::INT_CARRIER_IS_FIXED);
+            match {
+                !is_pred_query -> CARRIER_EVAL_NOT_CARRIER,
+                call_expr.receiver.arena_index != 0u32 || call_expr.arguments.count != 0u32 || call_expr.machine_arguments.count != 1u32 || call_expr.lifetime_arguments.count != 0u32 || call_expr.evidence_arguments.count != 0u32 || |semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement) ->
+                    CARRIER_EVAL_UNRESOLVED,
+                first == 0u64 || first >(tables.expressions.static_count as u64) || first > typed.static_types.length || call_expr.machine_arguments.start.generation != scope.generation ->
+                    CARRIER_EVAL_UNRESOLVED,
+                _ -> {
+                    let declared_type: u32 = |typed_side|::static_types_get(typed, first - 1u64);
+                    let resolved_type: u32 = substitute_scope_generic_type(resolved, typed, @prepared.specs, scope, declared_type);
+                    eval_integer_carrier_type(@typed.pool, resolved_type, decl_vocab.vocab.sub)
+                }
+            }
+        }
+    };
+    outcome
+}
 
 // Result of lowering a scalar contract expression into `SymbolicPropArena`.
 public data ScalarLowerResult [copy] {
@@ -813,16 +924,12 @@ public machine lower_scalar_term(
                                 let built_id: u32 = match collected && scalar_type_id != |sa|::SYMBOLIC_NONE && mark <= children_all.length {
                                     false -> |sa|::SYMBOLIC_NONE,
                                     true ->
-                                        match arg_count == 0u64 {
-                                            true -> |sa|::symbolic_arena_intern_scalar_application(arena, item.aux_u64, scalar_type_id),
-                                            false ->
-                                                |sa|::symbolic_arena_intern_scalar_decl_app(
-                                                    arena,
-                                                    item.aux_u64,
-                                                    scalar_type_id,
-                                                    @children_all[mark..children_all.length]
-                                                )
-                                        }
+                                        |sa|::symbolic_arena_intern_scalar_decl_app(
+                                            arena,
+                                            item.aux_u64,
+                                            scalar_type_id,
+                                            @children_all[mark..children_all.length]
+                                        )
                                 };
                                 |dynamic_buffer|::truncate::<u32>(@mutable scratch.child_handles, mark);
                                 match built_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
@@ -1536,7 +1643,140 @@ public machine lower_scalar_term(
                                             callee_sym,
                                             "old"
                                         ) || |sc|::identifier_matches_text(tables, call_expr.target, "old"));
+                                        let carrier_eval: u8 = try_eval_integer_carrier_call(tables, resolved, typed, prepared, @$scope, slot, call_expr);
+                                        let pred_summary: |lowered_program|::PredicateSummary = match call_expr.receiver.arena_index == 0u32 && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement) {
+                                            true -> |sc|::clause_scope_lookup_predicate_summary(@$scope, callee_sym),
+                                            false -> |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. }
+                                        };
                                         match {
+                                            carrier_eval != CARRIER_EVAL_NOT_CARRIER ->
+                                                match carrier_eval {
+                                                    CARRIER_EVAL_TRUE -> {
+                                                        let tid: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, true);
+                                                        match tid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                                eval_stack,
+                                                                ScalarEvalSlot { term_id: tid, type_id: |typed_side|::TYPE_BOOL }
+                                                            ) {
+                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_scalar_worklist(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    CARRIER_EVAL_FALSE -> {
+                                                        let tid: u32 = |sa|::symbolic_arena_intern_scalar_bool(arena, false);
+                                                        match tid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                                eval_stack,
+                                                                ScalarEvalSlot { term_id: tid, type_id: |typed_side|::TYPE_BOOL }
+                                                            ) {
+                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_scalar_worklist(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    },
+                                                    _ -> scalar_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
+                                                },
+                                            pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_TRUE || pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_FALSE -> {
+                                                let tid: u32 = |sa|::symbolic_arena_intern_scalar_bool(
+                                                    arena,
+                                                    pred_summary.kind == |lowered_program|::PRED_KIND_ALWAYS_TRUE
+                                                );
+                                                match tid == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                        eval_stack,
+                                                        ScalarEvalSlot { term_id: tid, type_id: |typed_side|::TYPE_BOOL }
+                                                    ) {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                    false ->
+                                                        run_scalar_worklist(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
+                                            pred_summary.kind == |lowered_program|::PRED_KIND_BOOL_PARAM && call_expr.arguments.count == 1u32 -> {
+                                                let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let arg_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
+                                                        let ok_not: bool8 = match pred_summary.expected_bool {
+                                                            true -> true,
+                                                            false ->
+                                                                |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                                    work_stack,
+                                                                    ScalarWorkItem {
+                                                                        kind: SCALAR_WORK_UNARY,
+                                                                        expr_handle: item.expr_handle,
+                                                                        op_tag: |st|::SCALAR_KIND_BOOLEAN_NOT,
+                                                                        policy: 0u8,
+                                                                        aux_type_id: |typed_side|::TYPE_BOOL,
+                                                                        aux_u32: 0u32,
+                                                                        aux_u64: 0u64,
+                                                                        saved_flag: false
+                                                                    }
+                                                                )
+                                                        };
+                                                        let ok_arg: bool8 = ok_not && |dynamic_buffer|::push_in_place::<ScalarWorkItem>(
+                                                            work_stack,
+                                                            ScalarWorkItem {
+                                                                kind: SCALAR_WORK_VISIT,
+                                                                expr_handle: arg_handle,
+                                                                op_tag: 0u8,
+                                                                policy: 0u8,
+                                                                aux_type_id: 0u32,
+                                                                aux_u32: 0u32,
+                                                                aux_u64: 0u64,
+                                                                saved_flag: false
+                                                            }
+                                                        );
+                                                        match !ok_arg {
+                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                            false ->
+                                                                run_scalar_worklist(
+                                                                    tables,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    scope,
+                                                                    scratch,
+                                                                    arena,
+                                                                    work_stack,
+                                                                    eval_stack,
+                                                                    fuel - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            },
                                             // Prepared folded constant (e.g. `size_of::<T>()`, `align_of::<T>()`, const helper).
                                             expr_const.kind != |prepared_side|::CONST_NONE -> {
                                                 let folded: ScalarLowerResult = intern_const_value_scalar(arena, @typed.pool, expr_const, expr_type);
