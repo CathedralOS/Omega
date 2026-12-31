@@ -4662,6 +4662,36 @@ public machine test_simd_cpu_supports_and_atomic_bridge_lowering_twins(
     require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_BINARY);
     require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY && bufs.ad_ops[6u64].third_value_id == 3u64);
 
+    // Wasm targets also admit all 6 packed SIMD operations as first-class REG_CLASS_VEC128 ops.
+    let ok_wasm: |bridge|::BlockTranslationStatus = lower_test_input(
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        @mutable bufs.program,
+        @bufs.machines[..],
+        imports,
+        @mutable bufs.parameters[..],
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..],
+        @mutable bufs.block_rows[..],
+        @mutable bufs.block_params[..],
+        @bufs.block_literals[..],
+        @bufs.record_rows[..],
+        @bufs.proof_rows[..],
+        @mutable bufs.rt_rows[..],
+        @bufs.rr_rows[..],
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..]
+    );
+    require_ok(ok_wasm.ok && ok_wasm.total_ops == 7u64);
+    require_ok(bufs.ad_ops[1u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY && bufs.ad_ops[1u64].register_class == |abstract_ir|::REG_CLASS_VEC128);
+    require_ok(bufs.ad_ops[6u64].operation_kind == |abstract_ir|::ADMIT_OP_PACKED_FLOAT_TERNARY && bufs.ad_ops[6u64].third_value_id == 3u64);
+
     // 3. Fail-closed negative twins: invalid feature tag, Alpha target, restricted load, illegal CAS ordering, bad packed selector.
     bufs.machines[0u64].body.operation_count = 1u64;
     bufs.block_rows[0u64].op_count = 1u64;

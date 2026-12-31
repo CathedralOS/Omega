@@ -868,7 +868,8 @@ machine lower_one_scalar_op(
             }
         },
         |packed_sel|::is_packed_operation(operation_kind) -> {
-            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let target_ok: bool8 = output_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || output_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
+                || output_input.target_arch == |abstract_ir|::TARGET_ARCH_WASM;
             let admit_packed_kind: u8 = match operation_kind == |packed_sel|::OP_PACKED_INTEGER_UNARY {
                 true -> |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
                 false ->
