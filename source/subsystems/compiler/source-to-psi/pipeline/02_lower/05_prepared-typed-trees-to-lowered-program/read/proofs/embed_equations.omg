@@ -4174,20 +4174,28 @@ machine retain_boundary_embed_comparison_tagged(
                         false -> ParsedPoly { valid: false, .. }
                     };
                     let both_embed: bool8 = lhs_embed.valid && rhs_embed.valid;
-                    let lhs: ParsedPoly = match both_embed {
-                        true -> lhs_embed,
-                        false -> {
+                    let member_slot: u64 = (member as u64) -| 1u64;
+                    let member_parent: u32 = match member > 0u32 && member_slot < resolved.symbol_parent.length {
+                        true -> |resolved_syntax_side_table|::symbol_parent_get(resolved, member_slot),
+                        false -> 0u32
+                    };
+                    let is_trait_member: bool8 = member_parent > 0u32 && (member_parent as u64) <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                        resolved,
+                        (member_parent as u64) - 1u64
+                    ) == |resolved_syntax_side_table|::KIND_TRAIT;
+                    let lhs: ParsedPoly = match {
+                        both_embed -> lhs_embed,
+                        is_trait_member -> ParsedPoly { valid: false, .. },
+                        _ -> {
                             |dynamic_buffer|::clear::<|lowered_program|::EmbedMonomial>(@mutable program.pending_embed_terms);
                             parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, left_slot, program)
                         }
                     };
-                    let rhs: ParsedPoly = match both_embed {
-                        true -> rhs_embed,
-                        false ->
-                            match lhs.valid {
-                                true -> parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, right_slot, program),
-                                false -> ParsedPoly { valid: false, .. }
-                            }
+                    let rhs: ParsedPoly = match {
+                        both_embed -> rhs_embed,
+                        is_trait_member -> ParsedPoly { valid: false, .. },
+                        lhs.valid -> parse_boundary_plain_poly(tables, resolved, typed, prepared, parameters, member, right_slot, program),
+                        _ -> ParsedPoly { valid: false, .. }
                     };
                     match !lhs.valid || !rhs.valid {
                         true -> false,
