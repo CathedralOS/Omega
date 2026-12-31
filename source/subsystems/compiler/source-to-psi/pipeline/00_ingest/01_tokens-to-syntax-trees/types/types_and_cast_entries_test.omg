@@ -1325,3 +1325,43 @@ public machine test_simple_type_rollbacks_restore_qualified_count()
         }
     };
 }
+
+public machine test_mathematical_field_projection_type()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "pkg.T";
+    match |tokens|::compact_token_stream_create() {
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable stream: |tokens|::CompactTokenStream = move stream_init;
+            |tokens|::stream_init(@mutable stream, source.length as u32);
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT, 3u32));
+            assert_true(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
+            |tokens|::stream_finish(@mutable stream);
+            match |trees|::syntax_tree_tables_create() {
+                |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+                    |tokens|::compact_token_stream_release(move stream);
+                    crash Trap;
+                },
+                |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+                    mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                    |trees|::clear(@mutable tables);
+                    let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+                    let parsed: |math_types|::Read = |math_types|::annotation(source, @stream, cursor, 1u32, @mutable tables);
+                    assert_true(
+                        match parsed {
+                            |math_types|::Read::Parsed { rest,.. } -> rest.pos == cursor.end,
+                            _ -> false
+                        }
+                    );
+                    |tokens|::compact_token_stream_release(move stream);
+                    |trees|::syntax_tree_tables_release(move tables);
+                }
+            };
+        }
+    };
+}

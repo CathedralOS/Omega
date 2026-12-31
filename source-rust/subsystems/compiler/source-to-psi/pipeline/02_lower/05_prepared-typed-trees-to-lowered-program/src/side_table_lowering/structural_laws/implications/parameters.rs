@@ -8,6 +8,8 @@ use syntax_trees::item::{TypeParameter, TypeParameterKind};
 pub(super) enum Parameter {
     Level,
     SortBinder(Option<u32>),
+    TermBinder,
+    ImplicitTypeLevel,
 }
 
 pub(super) struct Definition {
@@ -19,25 +21,74 @@ pub(super) fn has_sort_or_level_parameter(
     context: &SideTableContext<'_>,
     parameters: &[TypeParameter],
 ) -> bool {
-    parameters.iter().any(|parameter| {
-        let TypeParameterKind::Value { type_reference } = parameter.kind else {
-            return false;
-        };
-        matches!(
+    parameters.iter().any(|parameter| match &parameter.kind {
+        TypeParameterKind::Value { type_reference } => matches!(
             context
                 .resolved
-                .type_symbol(context.dense_index, type_reference)
+                .type_symbol(context.dense_index, *type_reference)
                 .and_then(|symbol| context.resolved.intrinsic(symbol.raw())),
             Some(
                 IntrinsicDeclaration::UniverseLevel
                     | IntrinsicDeclaration::TypeWitness
                     | IntrinsicDeclaration::Strict
             )
-        )
+        ),
+        TypeParameterKind::Proposition {
+            contract: Some(prop_sig),
+        } => matches!(
+            context
+                .resolved
+                .type_symbol(context.dense_index, prop_sig.result)
+                .and_then(|symbol| context.resolved.intrinsic(symbol.raw())),
+            Some(IntrinsicDeclaration::TypeWitness | IntrinsicDeclaration::Strict)
+        ),
+        _ => false,
     })
 }
 
 impl<'syntax> Reader<'_, 'syntax> {
+    pub(super) fn proposition_signature_ty(
+        &mut self,
+        binders: &mut Vec<Binder<'syntax>>,
+        prop_sig: &syntax_trees::item::PropositionParameterSignature,
+    ) -> Option<TermHandle> {
+        let syntax = self.context.syntax;
+        let saved_len = binders.len();
+        let saved_scope = self.scope;
+        let mut param_domains = Vec::new();
+        for &handle in syntax.items.state_parameters(prop_sig.parameters) {
+            let param = syntax.items.state_parameter(handle);
+            let Some(domain) = self.reference_ty(binders, param.type_reference) else {
+                binders.truncate(saved_len);
+                self.scope = saved_scope;
+                return None;
+            };
+            let param_sym = self
+                .context
+                .resolved
+                .parameter_symbol(param.name.source_span());
+            binders.push(Binder {
+                symbol: param_sym,
+                pattern_name: Some(param.name.as_str(syntax)),
+                ty: domain,
+                kind: BinderKind::Parameter,
+            });
+            self.bind_name(domain, Some(param.name.as_str(syntax)));
+            param_domains.push(domain);
+        }
+        let codomain = self.reference_ty(binders, prop_sig.result);
+        binders.truncate(saved_len);
+        self.scope = saved_scope;
+        let mut result = codomain?;
+        for domain in param_domains.into_iter().rev() {
+            result = self.signature.arena.insert(Term::Pi {
+                domain,
+                codomain: result,
+            });
+        }
+        Some(result)
+    }
+
     pub(super) fn parameters(
         &mut self,
         binders: &mut Vec<Binder<'syntax>>,
@@ -47,34 +98,68 @@ impl<'syntax> Reader<'_, 'syntax> {
         let start = self.layouts.len();
         let resolved = self.context.resolved;
         for parameter in parameters {
-            let TypeParameterKind::Value { type_reference } = parameter.kind else {
-                return None;
-            };
             let symbol = resolved.parameter_symbol(parameter.name.source_span())?;
-            let domain = resolved.type_symbol(self.context.dense_index, type_reference)?;
-            match resolved.intrinsic(domain.raw())? {
-                IntrinsicDeclaration::UniverseLevel => {
-                    self.levels.push(symbol);
-                    self.layouts.push(Parameter::Level);
+            match &parameter.kind {
+                TypeParameterKind::Value { type_reference } => {
+                    let domain = resolved.type_symbol(self.context.dense_index, *type_reference);
+                    match domain.and_then(|sym| resolved.intrinsic(sym.raw())) {
+                        Some(IntrinsicDeclaration::UniverseLevel) => {
+                            self.levels.push(symbol);
+                            self.layouts.push(Parameter::Level);
+                        }
+                        Some(
+                            intrinsic @ (IntrinsicDeclaration::TypeWitness
+                            | IntrinsicDeclaration::Strict),
+                        ) => {
+                            let sort = self.sort(*type_reference, intrinsic)?;
+                            let level_index = match sort.level_ref() {
+                                Level::Parameter(index) => Some(*index),
+                                _ => None,
+                            };
+                            self.sort_binders.push((symbol, sort.level()));
+                            let sort_term = self.signature.arena.insert(Term::Sort(sort));
+                            domains.push(sort_term);
+                            binders.push(Binder {
+                                symbol: Some(symbol),
+                                pattern_name: None,
+                                ty: sort_term,
+                                kind: BinderKind::Parameter,
+                            });
+                            self.bind_name(
+                                sort_term,
+                                Some(parameter.name.as_str(self.context.syntax)),
+                            );
+                            self.layouts.push(Parameter::SortBinder(level_index));
+                        }
+                        _ => {
+                            let ty = self.reference_ty(binders, *type_reference)?;
+                            domains.push(ty);
+                            binders.push(Binder {
+                                symbol: Some(symbol),
+                                pattern_name: None,
+                                ty,
+                                kind: BinderKind::Parameter,
+                            });
+                            self.bind_name(ty, Some(parameter.name.as_str(self.context.syntax)));
+                            self.layouts.push(Parameter::TermBinder);
+                        }
+                    }
                 }
-                intrinsic => {
-                    let sort = self.sort(type_reference, intrinsic)?;
-                    let level_index = match sort.level_ref() {
-                        Level::Parameter(index) => Some(*index),
-                        _ => None,
-                    };
-                    self.sort_binders.push((symbol, sort.level()));
-                    let sort_term = self.signature.arena.insert(Term::Sort(sort));
-                    domains.push(sort_term);
+                TypeParameterKind::Proposition {
+                    contract: Some(prop_sig),
+                } => {
+                    let prop_ty = self.proposition_signature_ty(binders, prop_sig)?;
+                    domains.push(prop_ty);
                     binders.push(Binder {
                         symbol: Some(symbol),
                         pattern_name: None,
-                        ty: sort_term,
+                        ty: prop_ty,
                         kind: BinderKind::Parameter,
                     });
-                    self.bind_name(sort_term, Some(parameter.name.as_str(self.context.syntax)));
-                    self.layouts.push(Parameter::SortBinder(level_index));
+                    self.bind_name(prop_ty, Some(parameter.name.as_str(self.context.syntax)));
+                    self.layouts.push(Parameter::TermBinder);
                 }
+                _ => return None,
             }
         }
         Some(start..self.layouts.len())
@@ -191,7 +276,10 @@ impl<'syntax> Reader<'_, 'syntax> {
         binders: &[Binder<'syntax>],
         argument: &StaticMachineArgument,
     ) -> Option<TermHandle> {
-        if argument.evidence_projection.is_some() || argument.const_literal.is_some() {
+        if let Some(projection) = &argument.evidence_projection {
+            return self.project_static_evidence_argument(binders, argument, projection);
+        }
+        if argument.const_literal.is_some() {
             return None;
         }
         if argument.type_reference.is_valid() {
@@ -277,25 +365,39 @@ impl<'syntax> Reader<'_, 'syntax> {
                     }
                     argument_terms.push(argument_term);
                 }
+                Parameter::TermBinder => {
+                    let argument_term = self.static_carrier_type(binders, argument)?;
+                    argument_terms.push(argument_term);
+                }
+                Parameter::ImplicitTypeLevel => {
+                    let argument_term = self.static_carrier_type(binders, argument)?;
+                    let kernel_context = self.kernel_context(binders)?;
+                    let Sort::Type(level) = mathematical_kernel::infer_sort(
+                        &mut self.signature.arena,
+                        &kernel_context,
+                        argument_term,
+                        &mut Default::default(),
+                    )
+                    .ok()?
+                    else {
+                        return None;
+                    };
+                    levels.push(Some(level));
+                    argument_terms.push(argument_term);
+                }
             }
         }
         let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
         Some((levels, argument_terms))
     }
 
-    pub(super) fn instantiate_type_references(
+    pub(super) fn instantiate_layout_type_references(
         &mut self,
         binders: &[Binder<'syntax>],
-        symbol: SymbolId,
+        layout_range: std::ops::Range<usize>,
         arguments: &[TypeReferenceHandle],
-    ) -> Option<TermHandle> {
-        let position = self
-            .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
-            .ok()?;
-        let definition = self.definitions[position].1.as_ref()?;
-        let declaration = definition.index;
-        let layout: Vec<Parameter> = self.layouts[definition.layout.clone()].to_vec();
+    ) -> Option<(Vec<Level>, Vec<TermHandle>)> {
+        let layout: Vec<Parameter> = self.layouts[layout_range].to_vec();
         let omitted = layout.len().checked_sub(arguments.len())?;
         if !layout[..omitted]
             .iter()
@@ -329,9 +431,47 @@ impl<'syntax> Reader<'_, 'syntax> {
                     }
                     argument_terms.push(argument_term);
                 }
+                Parameter::TermBinder => {
+                    let argument_term = self.reference_ty(binders, argument_ref)?;
+                    argument_terms.push(argument_term);
+                }
+                Parameter::ImplicitTypeLevel => {
+                    let argument_term = self.reference_ty(binders, argument_ref)?;
+                    let kernel_context = self.kernel_context(binders)?;
+                    let Sort::Type(level) = mathematical_kernel::infer_sort(
+                        &mut self.signature.arena,
+                        &kernel_context,
+                        argument_term,
+                        &mut Default::default(),
+                    )
+                    .ok()?
+                    else {
+                        return None;
+                    };
+                    levels.push(Some(level));
+                    argument_terms.push(argument_term);
+                }
             }
         }
         let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
+        Some((levels, argument_terms))
+    }
+
+    pub(super) fn instantiate_type_references(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        symbol: SymbolId,
+        arguments: &[TypeReferenceHandle],
+    ) -> Option<TermHandle> {
+        let position = self
+            .definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()?;
+        let definition = self.definitions[position].1.as_ref()?;
+        let declaration = definition.index;
+        let layout_range = definition.layout.clone();
+        let (levels, argument_terms) =
+            self.instantiate_layout_type_references(binders, layout_range, arguments)?;
         let function = self.signature.arena.insert(Term::Constant {
             declaration,
             levels,

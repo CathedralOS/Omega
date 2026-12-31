@@ -2388,7 +2388,9 @@ fn index_type_parameters(
             );
             continue;
         }
-        let parameter_kind = if parameter.kind.is_const_or_value() {
+        let parameter_kind = if parameter.kind.is_const_or_value()
+            || matches!(parameter.kind, TypeParameterKind::Proposition { .. })
+        {
             SideTableSymbolKind::GenericConstParam
         } else {
             SideTableSymbolKind::GenericParam
