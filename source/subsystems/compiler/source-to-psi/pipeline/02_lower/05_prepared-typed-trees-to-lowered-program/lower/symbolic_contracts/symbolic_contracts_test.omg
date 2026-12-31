@@ -6008,3 +6008,202 @@ public machine test_inherited_boundary_contract_remaps_parameters_and_swaps_safe
             }
     };
 }
+
+// Positive and fail-closed negative twins for `const` generic parameter
+// substitution in scalar and math contract terms (`terms.omg` using
+// `|instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, sym_id)`).
+public machine test_const_generic_param_substituted_in_scalar_and_math_contracts()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_init);
+                    crash Trap;
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                            |trees|::syntax_tree_tables_release(move tables_init);
+                            crash Trap;
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                    crash Trap;
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as prepared_init } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                            crash Trap;
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } ->
+                                            match |sc|::clause_scope_create() {
+                                                |sc|::ClauseScopeCreateOutcome::Failed -> {
+                                                    |lowered_program|::lowered_program_release(move program_init);
+                                                    |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                                    crash Trap;
+                                                },
+                                                |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
+                                                    match |sc|::symbolic_contract_scratch_create() {
+                                                        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+                                                            |sc|::clause_scope_release(move scope_init);
+                                                            |lowered_program|::lowered_program_release(move program_init);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                                            crash Trap;
+                                                        },
+                                                        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                                                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move resolved_init;
+                                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
+                                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move prepared_init;
+                                                            mutable program: |lowered_program|::LoweredProgram = move program_init;
+                                                            mutable scope: |sc|::ClauseScope = move scope_init;
+                                                            mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
+                                                            |resolved_side|::init_side_table(@mutable resolved);
+                                                            |typed_side|::init_typed_side_table(@mutable typed);
+                                                            |prepared_side|::init_prepared_side_table(@mutable prepared);
+                                                            |lowered_program|::init_lowered_program(@mutable program);
+
+                                                            let query_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                1u32,
+                                                                "query_procargs2",
+                                                                |resolved_side|::KIND_MACHINE,
+                                                                0u32,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            let cap_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                query_sym,
+                                                                "Capacity",
+                                                                |resolved_side|::KIND_GENERIC_PARAM,
+                                                                0u32,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+                                                            assert_true(query_sym > 0u32 && (query_sym as u64) <= resolved.type_parameters.length);
+                                                            |resolved_side|::type_parameters_set(
+                                                                @mutable resolved,
+                                                                (query_sym - 1u32) as u64,
+                                                                |reloc|::PageHandleSpan { start: make_expr_handle(1u32), count: 1u32 }
+                                                            );
+
+                                                            let type_args: [u32; 1] = [0u32];
+                                                            let structures: [u32; 1] = [0u32];
+                                                            let const_vals: [|prepared_side|::ConstValue; 1] = [|prepared_side|::const_uint(4096u64)];
+                                                            let spec_id: u32 = |prepared_side|::register_specialization_const_values(
+                                                                @mutable prepared,
+                                                                |prepared_side|::MachineTemplate { symbol: query_sym, provider: 0u32 },
+                                                                0u32,
+                                                                false,
+                                                                4096u64,
+                                                                @type_args[..],
+                                                                @structures[..],
+                                                                @const_vals[..]
+                                                            );
+                                                            assert_true(spec_id != |prepared_side|::SPEC_NONE);
+
+                                                            let h_cap: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                cap_sym,
+                                                                |typed_side|::TYPE_U64
+                                                            );
+
+                                                            scope.owner_symbol = query_sym;
+                                                            scope.owner_kind = |sc|::CLAUSE_OWNER_MACHINE_ENSURES;
+                                                            scope.generation = 1u32;
+                                                            scope.spec_id = spec_id;
+
+                                                            // Positive twin 1: scalar lowering resolves `Capacity` to `SCALAR_KIND_INTEGER` (`4096u64`).
+                                                            let s_res: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @mutable scope,
+                                                                @mutable scratch,
+                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                h_cap
+                                                            );
+                                                            assert_true(s_res.ok && s_res.term_id != |sa|::SYMBOLIC_NONE);
+                                                            let s_lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(
+                                                                @program.symbolic_catalog.contract_props,
+                                                                s_res.term_id
+                                                            );
+                                                            assert_true(s_lk.found && s_lk.node.kind == |st|::SCALAR_KIND_INTEGER && s_lk.node.b == 4096u32);
+
+                                                            // Positive twin 2: math lowering resolves `Capacity` to `MATH_KIND_LITERAL` (`4096u64`).
+                                                            let m_res: |terms|::MathLowerResult = |terms|::lower_integer_math_term(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @mutable scope,
+                                                                @mutable scratch,
+                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                h_cap
+                                                            );
+                                                            assert_true(m_res.ok && m_res.math_id != |sa|::SYMBOLIC_NONE);
+                                                            let m_lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(
+                                                                @program.symbolic_catalog.contract_props,
+                                                                m_res.math_id
+                                                            );
+                                                            assert_true(m_lk.found && m_lk.node.kind == |st|::MATH_KIND_LITERAL && m_lk.node.a == 4096u32);
+
+                                                            // Negative fail-closed twin: unspecialized `spec_id == 0u32` does NOT fabricate a constant.
+                                                            scope.spec_id = 0u32;
+                                                            let s_unspec: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @mutable scope,
+                                                                @mutable scratch,
+                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                h_cap
+                                                            );
+                                                            assert_true(!s_unspec.ok);
+
+                                                            |sc|::symbolic_contract_scratch_release(move scratch);
+                                                            |sc|::clause_scope_release(move scope);
+                                                            |lowered_program|::lowered_program_release(move program);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                                            |trees|::syntax_tree_tables_release(move tables);
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+}

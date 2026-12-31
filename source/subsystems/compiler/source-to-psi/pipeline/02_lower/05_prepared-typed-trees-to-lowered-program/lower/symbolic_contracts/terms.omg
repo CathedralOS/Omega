@@ -1438,7 +1438,7 @@ public machine lower_scalar_term(
                                         let sym_id: u32 = |sc|::expr_symbol_at(resolved, slot);
                                         let subst: |sc|::SubstitutionLookup = |sc|::substitution_frames_lookup(@scope.substitutions, sym_id);
                                         let sym_const: |prepared_side|::ConstValue = match sym_id != |resolved_side|::SYMBOL_NONE {
-                                            true -> |prepared_side|::get_sym_const(prepared, sym_id),
+                                            true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, sym_id),
                                             false -> |prepared_side|::const_none()
                                         };
                                         let res: ScalarLowerResult = match {
@@ -2734,7 +2734,7 @@ public machine lower_integer_math_term(
                                         let sym_id: u32 = |sc|::expr_symbol_at(resolved, slot);
                                         let subst: |sc|::SubstitutionLookup = |sc|::substitution_frames_lookup(@scope.substitutions, sym_id);
                                         let sym_const: |prepared_side|::ConstValue = match sym_id != |resolved_side|::SYMBOL_NONE {
-                                            true -> |prepared_side|::get_sym_const(prepared, sym_id),
+                                            true -> |instance_types|::name_constant(resolved, typed, prepared, scope.spec_id, sym_id),
                                             false -> |prepared_side|::const_none()
                                         };
                                         let mres: MathLowerResult = match {

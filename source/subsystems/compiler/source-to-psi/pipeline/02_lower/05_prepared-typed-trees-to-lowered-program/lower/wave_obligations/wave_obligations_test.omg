@@ -10,6 +10,7 @@
 // - Fail-closed negative twins for invalid machine range, invalid opcode, and
 //   invalid terminator.
 
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg;
@@ -1193,4 +1194,285 @@ public machine test_boundary_call_requires_zero_based_secondary_id()
             |lowered_program|::lowered_program_release(move program);
         }
     };
+}
+
+// Positive and fail-closed soundness twins for mutable scalar local identity
+// across branches and multi-predecessor joins (`OP_STORE_LOCAL`, `OP_LOAD_LOCAL`,
+// and `walk_locals_for_merge_edge` in `wave_obligations/builder.omg`).
+public machine test_mutable_scalar_local_equated_across_branch_and_join_edge_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            // Local 1: `cond: bool8` (param), Local 2: `mutable size: u64`.
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: |typed_side|::TYPE_BOOL, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal {
+                    type_id: |typed_side|::TYPE_U64,
+                    is_mutable: true,
+                    is_param: false,
+                    ..
+                }
+            ));
+            program.local_count = 2u32;
+
+            // Block 1 (entry): `cond = param(1); c64 = 64u64; store(size=2, c64); v1 = load(size=2); branch(cond, 2, 3)`
+            let inst_cond: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, |typed_side|::TYPE_BOOL, 1u32, 0u32, 0u64);
+            let inst_c64: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                64u64
+            );
+            let inst_s1: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_STORE_LOCAL,
+                |typed_side|::TYPE_U64,
+                2u32,
+                inst_c64,
+                0u64
+            );
+            let _inst_v1: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_LOAD_LOCAL,
+                |typed_side|::TYPE_U64,
+                2u32,
+                0u32,
+                0u64
+            );
+            // Block 2 (then, single pred 1): `v2 = load(size=2); jump(4)`
+            let inst_v2: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                2u32,
+                |lowered_program|::OP_LOAD_LOCAL,
+                |typed_side|::TYPE_U64,
+                2u32,
+                0u32,
+                0u64
+            );
+            // Block 3 (else, single pred 1): `c10 = 10u64; store(size=2, c10); jump(4)`
+            let inst_c10: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                3u32,
+                |lowered_program|::OP_CONST_UINT,
+                |typed_side|::TYPE_U64,
+                0u32,
+                0u32,
+                10u64
+            );
+            let inst_s2: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                3u32,
+                |lowered_program|::OP_STORE_LOCAL,
+                |typed_side|::TYPE_U64,
+                2u32,
+                inst_c10,
+                0u64
+            );
+            // Block 4 (join, 2 preds 2 & 3): `v3 = load(size=2); return(v3)`
+            let inst_v3: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                4u32,
+                |lowered_program|::OP_LOAD_LOCAL,
+                |typed_side|::TYPE_U64,
+                2u32,
+                0u32,
+                0u64
+            );
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 4u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: inst_cond,
+                    term_target_true: 2u32,
+                    term_target_false: 3u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 4u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_JUMP,
+                    term_target_true: 4u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 5u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_JUMP,
+                    term_target_true: 4u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 7u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: inst_v3,
+                    ..
+                }
+            ));
+            program.block_count = 4u32;
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                @mutable program.machines,
+                |lowered_program|::LoweredMachine {
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    param_count: 1u32,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 4u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    ..
+                }
+            ));
+            program.machine_count = 1u32;
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let k_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let s1_place: u64 = find_scalar_field_place_for_op(@program.wave_tables.body_props, k_rows, inst_s1 as u64, 0u64);
+            let s2_place: u64 = find_scalar_field_place_for_op(@program.wave_tables.body_props, k_rows, inst_s2 as u64, 0u64);
+            let v2_place: u64 = find_scalar_field_place_for_op(@program.wave_tables.body_props, k_rows, inst_v2 as u64, 0u64);
+            let v3_place: u64 = find_scalar_field_place_for_op(@program.wave_tables.body_props, k_rows, inst_v3 as u64, 0u64);
+
+            // Positive 1: stores emit `Field(POST_WRITE_place, [REFERENT]) == rhs` and distinct writes get distinct places.
+            assert_true(s1_place != 0u64 && s2_place != 0u64 && s1_place != s2_place);
+            // Positive 2: load `v2` in successor block 2 equates to the EXACT same versioned place as `s1` (identity preserved across branch!).
+            assert_true(v2_place == s1_place);
+            // Negative / soundness twin: join block 4 load `v3` uses a fresh `merge_p` distinct from BOTH `s1_place` and `s2_place`.
+            assert_true(v3_place != 0u64 && v3_place != s1_place && v3_place != s2_place);
+            // Positive 3: incoming edges into join block 4 equate `Field(merge_p)` to `Field(s1_place)` (from blk 2) and `Field(s2_place)` (from blk 3).
+            assert_true(has_edge_scalar_transfer(@program.wave_tables.body_props, k_rows, v3_place, s1_place, 0u64));
+            assert_true(has_edge_scalar_transfer(@program.wave_tables.body_props, k_rows, v3_place, s2_place, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine scalar_field_root_place(
+        arena: @|sa|::SymbolicPropArena,
+        term_id: u32
+    ) -> u64
+        reaches none
+    {
+        let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+        let place_out: u64 = match lk.found && lk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD {
+            false -> 0u64,
+            true -> {
+                let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lk.node.a);
+                match clk.found {
+                    true -> clk.row.primary_id,
+                    false -> 0u64
+                }
+            }
+        };
+        place_out
+    }
+
+    machine find_scalar_field_place_for_op(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: u64 = match cursor == rows.length {
+            true -> 0u64,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: u64 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> 0u64,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> 0u64,
+                            true -> {
+                                let lp: u64 = scalar_field_root_place(arena, plk.node.a);
+                                match lp != 0u64 {
+                                    true -> lp,
+                                    false -> scalar_field_root_place(arena, plk.node.b)
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit != 0u64 {
+                    true -> hit,
+                    false -> find_scalar_field_place_for_op(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine has_edge_scalar_transfer(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        dst_place: u64,
+        src_place: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let outcome: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let matched: bool8 = match row.available_from.kind == |lp_obl|::PT_EDGE {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> false,
+                            true -> {
+                                let lp: u64 = scalar_field_root_place(arena, plk.node.a);
+                                let rp: u64 = scalar_field_root_place(arena, plk.node.b);
+                                (lp == dst_place && rp == src_place) || (lp == src_place && rp == dst_place)
+                            }
+                        }
+                    }
+                };
+                match matched {
+                    true -> true,
+                    false -> has_edge_scalar_transfer(arena, rows, dst_place, src_place, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 }
