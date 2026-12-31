@@ -61,13 +61,13 @@ public machine test_request_alignment_and_service_audit_admission()
         }
     ];
 
-    // Wire compatibility request is refused
+    // Declared-only wire compatibility requests demand nothing and pass alignment
     let wire_ops: [u8; 1] = [|product_declarations|::OP_WIRE_COMPATIBILITY];
     let ok_ops: [u8; 2] = [
         |product_declarations|::OP_SERVICE_AUDIT,
         |product_declarations|::OP_SERVICE_AUDIT
     ];
-    require_true(|product_declarations|::check_declaration_request_alignment(wire_ops[0u64..1u64], ok_ops[0u64..0u64], formations[0u64..0u64]) == |product_declarations|::DECL_UNSUPPORTED_OPERATION);
+    require_true(|product_declarations|::check_declaration_request_alignment(wire_ops[0u64..1u64], ok_ops[0u64..0u64], formations[0u64..0u64]) == |product_declarations|::DECL_OK);
     // Mismatched formation count is refused
     require_true(|product_declarations|::check_declaration_request_alignment(ok_ops[0u64..2u64], ok_ops[0u64..0u64], formations[0u64..1u64]) == |product_declarations|::DECL_FORMATION_MISSING);
     // Exact alignment passes
@@ -869,4 +869,107 @@ public machine test_mathematics_export_admission_positive_and_negative_twins()
         @mutable exports[0u64..0u64]
     );
     require_true(no_room.status == |product_declarations|::DECL_CAPACITY_EXCEEDED && no_room.count == 0u64);
+}
+
+public machine test_wire_compatibility_admission_and_negative_twins()
+    satisfies CompilerDriverProductDeclarationsTests::run
+    crashes? Trap
+{
+    let demanded_mask: u8 = |product_declarations|::WIRE_FACT_MASK_READABLE | |product_declarations|::WIRE_FACT_MASK_PRESERVE_UNKNOWN | |product_declarations|::WIRE_FACT_MASK_COMPLETE_MIGRATION;
+    let valid_row: |product_declarations|::WireCompatibilityFormationRow = |product_declarations|::WireCompatibilityFormationRow {
+        occurrence: |product_declarations|::DeclarationOccurrenceKey { source_id: 2u64, span_start: 10u64, span_end: 40u64 },
+        author_symbol_id: 90u64,
+        request_signature_id: 4001u64,
+        operand_count: 7u64,
+        edge_symbol_id: 101u64,
+        lineage_symbol_id: 102u64,
+        local_symbol_id: 103u64,
+        peer_symbol_id: 104u64,
+        demanded_facts_mask: demanded_mask,
+        author_in_root_build: true,
+        shape_valid: true,
+        operands_are_unique_product_data: true
+    };
+    let formations: [|product_declarations|::WireCompatibilityFormationRow; 1] = [valid_row];
+    let executed: [|product_declarations|::ExecutedDeclarationEvent; 2] = [
+        |product_declarations|::ExecutedDeclarationEvent {
+            occurrence: valid_row.occurrence,
+            request_signature_id: 4001u64,
+            author_symbol_id: 90u64,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            operation: |product_declarations|::OP_WIRE_COMPATIBILITY,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            closed_requirement_valid: false,
+            has_evaluated_configuration: false
+        },
+        |product_declarations|::ExecutedDeclarationEvent {
+            occurrence: valid_row.occurrence,
+            request_signature_id: 4001u64,
+            author_symbol_id: 90u64,
+            closed_requirement_template_id: 0u64,
+            closed_requirement_symbol_id: 0u64,
+            operation: |product_declarations|::OP_WIRE_COMPATIBILITY,
+            has_target_or_composition: false,
+            has_valid_author: true,
+            closed_requirement_valid: false,
+            has_evaluated_configuration: false
+        }
+    ];
+    mutable demands: [|product_declarations|::AdmittedWireCompatibilityRow; 2];
+
+    // Positive twin 1: unexecuted declared formation registers zero demands.
+    let unexecuted_only: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_wire_compatibility_demands(
+        true,
+        formations[..],
+        executed[0u64..0u64],
+        @mutable demands[..]
+    );
+    require_true(unexecuted_only.status == |product_declarations|::DECL_OK && unexecuted_only.count == 0u64);
+
+    // Positive twin 2: executed demand resolves (Edge, Lineage, Local, Peer, mask) and deduplicates.
+    let admitted: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_wire_compatibility_demands(
+        true,
+        formations[..],
+        executed[..],
+        @mutable demands[..]
+    );
+    require_true(admitted.status == |product_declarations|::DECL_OK && admitted.count == 1u64);
+    require_true(demands[0u64].edge_symbol_id == 101u64 && demands[0u64].lineage_symbol_id == 102u64);
+    require_true(demands[0u64].local_symbol_id == 103u64 && demands[0u64].peer_symbol_id == 104u64);
+    require_true(demands[0u64].demanded_facts_mask == demanded_mask);
+
+    // Negative twin: non-root dependency author refused.
+    mutable non_root_row: |product_declarations|::WireCompatibilityFormationRow = valid_row;
+    non_root_row.author_in_root_build = false;
+    require_true(|product_declarations|::validate_wire_compatibility_formation(non_root_row) == |product_declarations|::DECL_AUTHOR_INVALID);
+
+    // Negative twin: <5 operands refused.
+    mutable too_few_row: |product_declarations|::WireCompatibilityFormationRow = valid_row;
+    too_few_row.operand_count = 4u64;
+    require_true(|product_declarations|::validate_wire_compatibility_formation(too_few_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: zero or unknown high fact bits refused.
+    mutable empty_facts_row: |product_declarations|::WireCompatibilityFormationRow = valid_row;
+    empty_facts_row.demanded_facts_mask = 0u8;
+    require_true(|product_declarations|::validate_wire_compatibility_formation(empty_facts_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    mutable unknown_fact_row: |product_declarations|::WireCompatibilityFormationRow = valid_row;
+    unknown_fact_row.demanded_facts_mask = 32u8;
+    require_true(|product_declarations|::validate_wire_compatibility_formation(unknown_fact_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: non-Data or unresolved operand refused.
+    mutable bad_data_row: |product_declarations|::WireCompatibilityFormationRow = valid_row;
+    bad_data_row.operands_are_unique_product_data = false;
+    require_true(|product_declarations|::validate_wire_compatibility_formation(bad_data_row) == |product_declarations|::DECL_OPERAND_INVALID);
+
+    // Negative twin: missing Build activation refused.
+    let no_activation: |product_declarations|::DeclarationAdmission = |product_declarations|::admit_wire_compatibility_demands(
+        false,
+        formations[..],
+        executed[0u64..1u64],
+        @mutable demands[..]
+    );
+    require_true(no_activation.status == |product_declarations|::DECL_ACTIVATION_MISSING && no_activation.count == 0u64);
 }
