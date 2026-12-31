@@ -3741,8 +3741,36 @@ machine ingest_arith_definition(
                                                     let in_slot: u32 = trail_register_term(state, arena, rhs_node.a);
                                                     match div_lit.present && div_lit.value >= 1i128 && div_lit.value <= U64_MAX_I128 && in_slot != TRAIL_NONE {
                                                         true -> {
+                                                            let div_u64: u64 = div_lit.value as u64;
+                                                            let in_bv: TrailBoundsView = trail_slot_bounds(@$state, in_slot);
+                                                            match in_bv.valid && in_bv.lower >= 0i128 && in_bv.lower <= U64_MAX_I128 && in_bv.upper >= 0i128
+                                                                    && in_bv.upper <= U64_MAX_I128 {
+                                                                true -> {
+                                                                    let lo_div: u64 = (in_bv.lower as u64) / div_u64;
+                                                                    let hi_div: u64 = (in_bv.upper as u64) / div_u64;
+                                                                    trail_tighten(
+                                                                        state,
+                                                                        res_slot,
+                                                                        false,
+                                                                        lo_div as i128,
+                                                                        source_id,
+                                                                        in_bv.lower_step,
+                                                                        TRAIL_NONE
+                                                                    );
+                                                                    trail_tighten(
+                                                                        state,
+                                                                        res_slot,
+                                                                        true,
+                                                                        hi_div as i128,
+                                                                        source_id,
+                                                                        in_bv.upper_step,
+                                                                        TRAIL_NONE
+                                                                    );
+                                                                },
+                                                                false -> {}
+                                                            };
                                                             trail_record_relation(state, arena, result_term, rhs_node.a, source_id, false);
-                                                            trail_add_watch(state, in_slot, DEP_IMAGE_DIVIDE, 0u32, res_slot, div_lit.value as u64, source_id);
+                                                            trail_add_watch(state, in_slot, DEP_IMAGE_DIVIDE, 0u32, res_slot, div_u64, source_id);
                                                         },
                                                         false -> {}
                                                     };
@@ -3754,16 +3782,36 @@ machine ingest_arith_definition(
                                                             let in_slot: u32 = trail_register_term(state, arena, rhs_node.a);
                                                             match shift_lit.present && shift_lit.value >= 0i128 && shift_lit.value < 64i128 && in_slot != TRAIL_NONE {
                                                                 true -> {
+                                                                    let shift_u64: u64 = shift_lit.value as u64;
+                                                                    let in_bv: TrailBoundsView = trail_slot_bounds(@$state, in_slot);
+                                                                    match in_bv.valid && in_bv.lower >= 0i128 && in_bv.lower <= U64_MAX_I128 && in_bv.upper >= 0i128
+                                                                            && in_bv.upper <= U64_MAX_I128 {
+                                                                        true -> {
+                                                                            let lo_sh: u64 = (in_bv.lower as u64) >> shift_u64;
+                                                                            let hi_sh: u64 = (in_bv.upper as u64) >> shift_u64;
+                                                                            trail_tighten(
+                                                                                state,
+                                                                                res_slot,
+                                                                                false,
+                                                                                lo_sh as i128,
+                                                                                source_id,
+                                                                                in_bv.lower_step,
+                                                                                TRAIL_NONE
+                                                                            );
+                                                                            trail_tighten(
+                                                                                state,
+                                                                                res_slot,
+                                                                                true,
+                                                                                hi_sh as i128,
+                                                                                source_id,
+                                                                                in_bv.upper_step,
+                                                                                TRAIL_NONE
+                                                                            );
+                                                                        },
+                                                                        false -> {}
+                                                                    };
                                                                     trail_record_relation(state, arena, result_term, rhs_node.a, source_id, false);
-                                                                    trail_add_watch(
-                                                                        state,
-                                                                        in_slot,
-                                                                        DEP_IMAGE_SHIFT,
-                                                                        0u32,
-                                                                        res_slot,
-                                                                        shift_lit.value as u64,
-                                                                        source_id
-                                                                    );
+                                                                    trail_add_watch(state, in_slot, DEP_IMAGE_SHIFT, 0u32, res_slot, shift_u64, source_id);
                                                                 },
                                                                 false -> {}
                                                             };
@@ -6722,9 +6770,9 @@ public machine trail_check_operation_safety(
                             lo.present && hi.present && lo.value >= ci.lower && hi.value <= ci.upper
                         },
                         op_kind == |st|::SCALAR_KIND_EXACT_MULTIPLY && !ci.is_signed -> {
-                            // Unsigned products are monotone in both factors.
-                            let upper: |ord|::OptI128 = |ord|::checked_mul_i128(l_bv.upper, r_bv.upper);
-                            l_bv.lower >= 0i128 && r_bv.lower >= 0i128 && upper.present && upper.value <= ci.upper
+                            // Unsigned products are monotone in both factors; compare via division
+                            // so `u64` factors above `SQRT_I128_SAFE` (e.g. `(u64::MAX / 8) * 8`) prove cleanly.
+                            l_bv.lower >= 0i128 && r_bv.lower >= 0i128 && l_bv.upper >= 0i128 && r_bv.upper >= 0i128 && (r_bv.upper == 0i128 || l_bv.upper <= ci.upper / r_bv.upper)
                         },
                         op_kind == |st|::SCALAR_KIND_EXACT_DIVIDE || op_kind == |st|::SCALAR_KIND_EXACT_REMAINDER -> {
                             let nonzero: bool8 = r_bv.lower > 0i128 || r_bv.upper < 0i128;
