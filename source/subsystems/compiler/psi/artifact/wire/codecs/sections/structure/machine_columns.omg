@@ -3,6 +3,7 @@
 use {psi_declaration_encoding}/wire.omg as fields;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/operations.omg;
+use {psi_packed_tables}/varint.omg;
 use codecs/sections/structure/structural_columns.omg as results;
 use codecs/sections/structure/machine_body/body_fields.omg as body;
 use codecs/sections/structure/machine_body/terminators_and_exit.omg as exits;
@@ -151,16 +152,81 @@ machine contract(
     read_contract(input, reader) && transfer(input, start, reader.offset, output, writer)
 }
 
+public data BlockLists [copy] {
+    parameters: |results|::Span;
+    scalars: |results|::Span;
+    proofs: |results|::Span;
+    structural: |results|::Span;
+}
+
+machine block_list(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    is_entry: bool8,
+    column: bool8,
+    mask: u64,
+    bit: u64,
+    span: @mutable |results|::Span
+) -> bool8 {
+    let start: u64 = reader.offset;
+    let valid: bool8 = match column && (mask & bit) == 0 {
+        true -> true,
+        false -> {
+            let status: u8 = match {
+                bit == 1 || bit == 2 -> |body|::skip_value_declarations(reader, input),
+                bit == 4 -> |body|::skip_proof_formals(reader, input),
+                bit == 8 -> |catalog|::skip_block_structural_params_pub(reader, input, is_entry),
+                _ -> |err|::CODEC_ERR_INVALID_TAG
+            };
+            match {
+                status != |err|::CODEC_OK -> false,
+                reader.offset -| start == 4 -> !column,
+                _ -> {
+                    $span = |results|::Span { start: start, end: reader.offset };
+                    true
+                }
+            }
+        }
+    };
+    valid
+}
+
+machine block_lists(
+    input: @[u8],
+    reader: @mutable |fields|::WireReader,
+    is_entry: bool8,
+    column: bool8,
+    mask: u64,
+    lists: @mutable BlockLists
+) -> bool8 {
+    block_list(input, reader, is_entry, column, mask, 1, @mutable lists.parameters) && block_list(
+        input,
+        reader,
+        is_entry,
+        column,
+        mask,
+        2,
+        @mutable lists.scalars
+    ) && block_list(input, reader, is_entry, column, mask, 4, @mutable lists.proofs) && block_list(
+        input,
+        reader,
+        is_entry,
+        column,
+        mask,
+        8,
+        @mutable lists.structural
+    )
+}
+
 machine read_block_header(
     input: @[u8],
     reader: @mutable |fields|::WireReader,
-    entry: u64
+    entry: u64,
+    lists: @mutable BlockLists
 ) -> Parent {
     let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
     let outcome: Parent = match {
-        identity.status != |err|::CODEC_OK || |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK -> Parent { .. },
-        |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK || |body|::skip_proof_formals(reader, input) != |err|::CODEC_OK -> Parent { .. },
-        |catalog|::skip_block_structural_params_pub(reader, input, identity.value == entry) != |err|::CODEC_OK -> Parent { .. },
+        identity.status != |err|::CODEC_OK || !block_lists(input, reader, identity.value == entry, false, 0, lists) -> Parent { .. },
         _ -> {
             let count: |fields|::ReadU32Result = |fields|::read_u32(reader, input);
             let valid: bool8 = count.status == |err|::CODEC_OK;
@@ -175,6 +241,36 @@ machine read_block_header(
     outcome
 }
 
+public machine block_prefix(
+    identity: u64,
+    count: u64,
+    lists: @BlockLists,
+    output: @mutable [u8]
+) -> u64 {
+    let after_id: u64 = |varint|::put(output, 0, identity);
+    let parameters: u64 = match lists.parameters.end == 0 {
+        true -> 0,
+        false -> 1
+    };
+    let scalars: u64 = match lists.scalars.end == 0 {
+        true -> 0,
+        false -> 2
+    };
+    let proofs: u64 = match lists.proofs.end == 0 {
+        true -> 0,
+        false -> 4
+    };
+    let structural: u64 = match lists.structural.end == 0 {
+        true -> 0,
+        false -> 8
+    };
+    let mask: u64 = parameters | scalars | proofs | structural;
+    transition after_id == 0 || identity == 0 || count > 4294967295 {
+        true -> 0,
+        false -> |varint|::put(output, after_id, (count * 16) | mask)
+    }
+}
+
 machine block_header(
     input: @[u8],
     reader: @mutable |fields|::WireReader,
@@ -182,13 +278,34 @@ machine block_header(
     writer: @mutable |fields|::WireWriter,
     entry: u64
 ) -> Parent {
-    let start: u64 = reader.offset;
-    let parent: Parent = read_block_header(input, reader, entry);
-    let valid: bool8 = parent.valid && transfer(input, start, reader.offset, output, writer);
-    transition valid {
-        true -> parent,
-        false -> Parent { .. }
-    }
+    let identity: |varint|::Number = |varint|::get(input, reader.offset);
+    let header: |varint|::Number = |varint|::get(input, identity.next);
+    let count: u64 = header.value / 16;
+    mutable lists: BlockLists;
+    let result_row: Parent = match {
+        !identity.ok || identity.value == 0 || !header.ok || count > 4294967295 -> Parent { .. },
+        _ -> {
+            reader.offset = header.next;
+            let valid: bool8 = block_lists(input, reader, identity.value == entry, true, header.value, @mutable lists) && |fields|::write_id(
+                writer,
+                output,
+                identity.value
+            ) == |err|::CODEC_OK && |results|::write_list(input, lists.parameters, writer, output) && |results|::write_list(
+                input,
+                lists.scalars,
+                writer,
+                output
+            ) && |results|::write_list(input, lists.proofs, writer, output) && |results|::write_list(input, lists.structural, writer, output)
+                && |fields|::write_u32(writer, output, count as u32) == |err|::CODEC_OK;
+            Parent {
+                valid: valid,
+                identity: identity.value,
+                entry: entry,
+                count: count
+            }
+        }
+    };
+    result_row
 }
 
 machine read_exit_fields(
@@ -355,11 +472,12 @@ machine join_operation(
     outcome
 }
 
-// All spans refer to the input machine body. Only the operation header
-// and structural result header need to be rebuilt.
+// All spans refer to the input machine body. Block and operation prefixes
+// are rebuilt without copying the variable-length lists.
 public data Fragment [copy] {
     case Invalid;
     case Machine(start: u64, end: u64);
+    case Header(identity: u64, count: u64, lists: BlockLists);
     case Block(start: u64, end: u64);
     case Operation(header: |operations|::OperationHeader, structural: |results|::Result, start: u64, end: u64);
 }
@@ -411,7 +529,8 @@ public machine next(
             }
         },
         cursor.blocks > 0 -> {
-            let block: Parent = read_block_header(input, @mutable reader, cursor.entry);
+            mutable lists: BlockLists;
+            let block: Parent = read_block_header(input, @mutable reader, cursor.entry, @mutable lists);
             match !block.valid || block.identity <= cursor.previous_block {
                 true -> Fragment::Invalid,
                 false -> {
@@ -419,7 +538,7 @@ public machine next(
                     cursor.previous_block = block.identity;
                     cursor.operations = block.count;
                     cursor.in_block = true;
-                    Fragment::Block { start: start, end: reader.offset }
+                    Fragment::Header { identity: block.identity, count: block.count, lists: lists }
                 }
             }
         },
@@ -455,6 +574,17 @@ machine split_fragments(
             let valid: bool8 = match next(input, cursor) {
                 Fragment::Invalid -> false,
                 Fragment::Machine { start, end } -> transfer(input, start, end, machines, parents),
+                Fragment::Header { identity, count, lists } -> {
+                    mutable prefix_bytes: [u8; 16];
+                    let length: u64 = block_prefix(identity, count, @lists, @mutable prefix_bytes[..]);
+                    length != 0 && transfer(@prefix_bytes[..], 0, length, blocks, children) && write_span(input, lists.parameters, blocks, children)
+                        && write_span(input, lists.scalars, blocks, children) && write_span(input, lists.proofs, blocks, children) && write_span(
+                        input,
+                        lists.structural,
+                        blocks,
+                        children
+                    )
+                },
                 Fragment::Block { start, end } -> transfer(input, start, end, blocks, children),
                 Fragment::Operation { header, structural, start, end } -> {
                     let offset: u64 = leaves.offset;

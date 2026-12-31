@@ -113,8 +113,8 @@ pub(crate) const MAGIC: &[u8; 8] = b"PSITERM\0";
 // Marker 331 adds `assembly_verbatim: Flag` on `TerminalMachine` and register event 0x509 (`CpuNop`).
 // Marker 333 distinguishes invocation-entry and current indexed reads.
 // Marker 334 adds the portable ByteContents Identity carrier (tag 4) and operand (tag 9).
-// Marker 335 shares projected qualifications within a machine's operations.
-pub const FORMAT_MARKER: u32 = 335;
+// Marker 336 omits absent parameter lists in block headers.
+pub const FORMAT_MARKER: u32 = 336;
 // The PSITERM header reserves two bytes before the vocabulary marker.
 pub(crate) const WIRE_FORMAT_MARKER: u16 = {
     assert!(FORMAT_MARKER <= u16::MAX as u32);

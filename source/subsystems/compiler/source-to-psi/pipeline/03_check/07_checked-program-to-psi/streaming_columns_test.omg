@@ -64,6 +64,7 @@ machine contract_offset(
                                 false -> 0
                             }
                     },
+                |rows|::Fragment::Header { .. } -> contract_offset(body, cursor, remaining - 1),
                 |rows|::Fragment::Block { .. } -> contract_offset(body, cursor, remaining - 1),
                 |rows|::Fragment::Operation { .. } -> contract_offset(body, cursor, remaining - 1)
             }
