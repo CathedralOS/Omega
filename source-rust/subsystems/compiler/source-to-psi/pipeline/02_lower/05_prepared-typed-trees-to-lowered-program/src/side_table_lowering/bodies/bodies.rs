@@ -855,16 +855,18 @@ pub(super) fn lower_machine_bodies_with_tail(
             }
         }
     }
-    for slot in 0..plan_count {
-        let plan = context.machine_plans[slot];
-        if let Some(tail) = frozen_tail
-            && plan.machine_id >= tail.first_machine_id
-            && plan.machine_id <= tail.last_machine_id
-        {
-            continue;
-        }
-        if let Some(signature) = signatures.get(plan.machine_id) {
-            super::indexed::prepare(context, plan, signature)?;
+    if !context.indexed.records.is_empty() {
+        for slot in 0..plan_count {
+            let plan = context.machine_plans[slot];
+            if let Some(tail) = frozen_tail
+                && plan.machine_id >= tail.first_machine_id
+                && plan.machine_id <= tail.last_machine_id
+            {
+                continue;
+            }
+            if let Some(signature) = signatures.get(plan.machine_id) {
+                super::indexed::prepare(context, plan, signature)?;
+            }
         }
     }
     // Two-phase deterministic body lowering:
@@ -882,10 +884,9 @@ pub(super) fn lower_machine_bodies_with_tail(
             names: crate::MachineNames,
             calls: Vec<SideTableCallSite>,
             qualified_arguments: Vec<(MachineId, usize, ValueType)>,
+            issued_domains: Box<[(crate::body::DomainInstance, Option<ValueType>)]>,
         },
-        DeferredIntern {
-            contract_texts: (Vec<crate::ClauseText>, Vec<crate::ClauseText>),
-        },
+        DeferredIntern,
         Refused(terminal_check_tables::Refusal),
     }
 
@@ -936,22 +937,14 @@ pub(super) fn lower_machine_bodies_with_tail(
                 Some((slot, weight))
             })
             .collect();
-        // Only contract extraction mutates the shared context.
-        let mut tasks: Vec<_> = weighted_slots
-            .into_iter()
-            .map(|(slot, weight)| {
-                let texts =
-                    context.take_machine_contract_texts(context.machine_plans[slot].machine_id);
-                (slot, weight, texts)
-            })
-            .collect();
+        let mut tasks = weighted_slots;
         if tasks.len() >= 32 {
             // Balance heavy bodies across worker lanes by descending statement
             // count (snake-ordered LPT) so stragglers never cluster in one lane.
-            tasks.sort_unstable_by_key(|&(slot, weight, _)| (std::cmp::Reverse(weight), slot));
+            tasks.sort_unstable_by_key(|&(slot, weight)| (std::cmp::Reverse(weight), slot));
             let lane_count = workers.min(tasks.len());
-            let mut lanes: Vec<Vec<_>> = (0..lane_count).map(|_| Vec::new()).collect();
-            for (rank, task) in tasks.into_iter().enumerate() {
+            let mut lanes: Vec<Vec<usize>> = (0..lane_count).map(|_| Vec::new()).collect();
+            for (rank, (slot, _)) in tasks.into_iter().enumerate() {
                 let round = rank / lane_count;
                 let offset = rank % lane_count;
                 let lane = if round % 2 == 0 {
@@ -959,17 +952,18 @@ pub(super) fn lower_machine_bodies_with_tail(
                 } else {
                     lane_count - 1 - offset
                 };
-                lanes[lane].push(task);
+                lanes[lane].push(slot);
             }
             let context_ref: &SideTableContext<'_> = &*context;
             let carriers = context_ref.qualified_scalar_carriers();
             let lane_outputs: Vec<(SideTableScratchStats, Vec<(usize, ParallelSlotResult)>)> = {
                 lanes
                     .into_par_iter()
-                    .map(|lane_tasks| {
+                    .map(|lane_slots| {
                         let mut lane_scratch = BodyLoweringScratch::default();
-                        let mut out = Vec::with_capacity(lane_tasks.len());
-                        for (slot, _, contract_texts) in lane_tasks {
+                        let mut lane_issued_domains = Vec::new();
+                        let mut out = Vec::with_capacity(lane_slots.len());
+                        for slot in lane_slots {
                             let plan = context_ref.machine_plans[slot];
                             let signature = signatures
                                 .get(plan.machine_id)
@@ -986,6 +980,7 @@ pub(super) fn lower_machine_bodies_with_tail(
                                 context_ref.plan_type_arg_refs(Some(plan)),
                                 context_ref.plan_const_overrides(&plan),
                                 &carriers,
+                                &mut lane_issued_domains,
                             );
                             let mut slot_calls = Vec::new();
                             let (needs_serial_intern, qualified_arguments, result) =
@@ -996,24 +991,22 @@ pub(super) fn lower_machine_bodies_with_tail(
                                     signature,
                                     &mut lane_scratch,
                                     &mut slot_calls,
-                                    Some(contract_texts),
                                 );
                             if needs_serial_intern {
-                                let recovered_texts = (
-                                    std::mem::take(&mut lane_scratch.names.requires),
-                                    std::mem::take(&mut lane_scratch.names.ensures),
-                                );
                                 lane_scratch.names = crate::MachineNames::default();
-                                out.push((
-                                    slot,
-                                    ParallelSlotResult::DeferredIntern {
-                                        contract_texts: recovered_texts,
-                                    },
-                                ));
+                                lane_issued_domains.clear();
+                                out.push((slot, ParallelSlotResult::DeferredIntern));
                             } else {
                                 match result {
                                     Ok((body, ranking)) => {
                                         let machine_names = std::mem::take(&mut lane_scratch.names);
+                                        let issued_domains: Box<[_]> =
+                                            if lane_issued_domains.is_empty() {
+                                                Box::default()
+                                            } else {
+                                                std::mem::take(&mut lane_issued_domains)
+                                                    .into_boxed_slice()
+                                            };
                                         out.push((
                                             slot,
                                             ParallelSlotResult::Lowered {
@@ -1022,11 +1015,13 @@ pub(super) fn lower_machine_bodies_with_tail(
                                                 names: machine_names,
                                                 calls: slot_calls,
                                                 qualified_arguments,
+                                                issued_domains,
                                             },
                                         ));
                                     }
                                     Err(refusal) => {
                                         lane_scratch.names = crate::MachineNames::default();
+                                        lane_issued_domains.clear();
                                         out.push((slot, ParallelSlotResult::Refused(refusal)));
                                     }
                                 }
@@ -1065,19 +1060,11 @@ pub(super) fn lower_machine_bodies_with_tail(
                         ParallelSlotResult::Lowered { .. } => {
                             scratch.stats.read_only_completed += 1
                         }
-                        ParallelSlotResult::DeferredIntern { .. } => {
-                            scratch.stats.deferred_count += 1
-                        }
+                        ParallelSlotResult::DeferredIntern => scratch.stats.deferred_count += 1,
                         ParallelSlotResult::Refused(_) => {}
                     }
                     parallel_results[slot] = Some(entry);
                 }
-            }
-        } else if !tasks.is_empty() {
-            parallel_results.resize_with(plan_count, || None);
-            for (slot, _, contract_texts) in tasks {
-                parallel_results[slot] =
-                    Some(ParallelSlotResult::DeferredIntern { contract_texts });
             }
         }
     }
@@ -1108,13 +1095,14 @@ pub(super) fn lower_machine_bodies_with_tail(
             continue;
         }
         let pre_result = parallel_results.get_mut(slot).and_then(Option::take);
-        let recovered_contract_texts = match pre_result {
+        match pre_result {
             Some(ParallelSlotResult::Lowered {
                 body,
                 ranking,
                 names: machine_names,
                 calls,
                 qualified_arguments,
+                issued_domains,
             }) => {
                 if let (Some(ranking_clause), Some(sig_mut)) =
                     (ranking, signatures.get_mut(plan.machine_id))
@@ -1124,6 +1112,9 @@ pub(super) fn lower_machine_bodies_with_tail(
                 let calls_before = collected_calls.len();
                 collected_calls.extend(calls);
                 context.qualified_arguments.extend(qualified_arguments);
+                if !issued_domains.is_empty() {
+                    context.issued_domains.extend_from_slice(&issued_domains);
+                }
                 let pushed_id = bodies.push(body);
                 if let Some((first_id, last_id, cap_names, cap_calls)) = capture_tail.as_mut()
                     && plan.machine_id >= *first_id
@@ -1137,9 +1128,8 @@ pub(super) fn lower_machine_bodies_with_tail(
                 continue;
             }
             Some(ParallelSlotResult::Refused(refusal)) => return Err(refusal),
-            Some(ParallelSlotResult::DeferredIntern { contract_texts }) => Some(contract_texts),
-            None => None,
-        };
+            Some(ParallelSlotResult::DeferredIntern) | None => {}
+        }
         let signature = signatures.get(plan.machine_id).ok_or_else(|| {
             Unserved::Machine("missing lowered signature for planned machine")
                 .at_machine(plan.machine_id)
@@ -1176,7 +1166,6 @@ pub(super) fn lower_machine_bodies_with_tail(
             signature,
             &mut scratch,
             collected_calls,
-            recovered_contract_texts,
         );
         context.active_some_witnesses.truncate(prev_witnesses_len);
         context.active_type_parameters = prev_type_parameters;
@@ -1899,7 +1888,6 @@ fn lower_single_machine(
     signature: &Signature,
     scratch: &mut BodyLoweringScratch,
     collected_calls: &mut Vec<SideTableCallSite>,
-    pre_taken_contract_texts: Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>,
 ) -> (
     bool,
     Vec<(MachineId, usize, ValueType)>,
@@ -1942,12 +1930,14 @@ fn lower_single_machine(
         _ => Box::from(bare_machine_name),
     };
     scratch.names.declared = Some(machine_declaration.name.source_span());
-    let (requires_texts, ensures_texts) = match pre_taken_contract_texts {
-        Some(texts) => texts,
-        None => match context.as_mut_or_defer(plan.machine_id) {
-            Ok(mutable_context) => mutable_context.take_machine_contract_texts(plan.machine_id),
-            Err(err) => return (context.needs_serial_intern(), Vec::new(), Err(err)),
-        },
+    let (requires_texts, ensures_texts) = match &mut context {
+        BodyContext::Mutable(mutable_context) => {
+            mutable_context.take_machine_contract_texts(plan.machine_id)
+        }
+        BodyContext::ReadOnly {
+            context: read_only_context,
+            ..
+        } => read_only_context.clone_machine_contract_texts(plan.machine_id),
     };
     scratch.names.requires = requires_texts;
     scratch.names.ensures = ensures_texts;
@@ -3577,5 +3567,83 @@ mod parallel_tests {
         assert_eq!(stats.read_only_completed, 0);
         bundle.bind_expression_type(inputs[1].1[2], TypeId::new(999999).unwrap());
         assert!(compare(&syntax, &bundle).is_err());
+    }
+
+    #[test]
+    fn parallel_pass4_contracts_and_lock_free_contract_texts_agree_across_workers() {
+        use syntax_trees::item::{CapabilityContract, CapabilityContractKind, ProofFact};
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let scalar = make_named_type(&mut syntax, "u64");
+        let mut inputs = Vec::new();
+        for ordinal in 0..96 {
+            let parameter = make_state_parameter(&mut syntax, "value", 1, scalar);
+            let parameters = push_parameters(&mut syntax, &[parameter]);
+            let left = make_name_expression(&mut syntax, &["value"]);
+            let zero = integer(&mut syntax, 0);
+            let predicate = make_binary(&mut syntax, BinaryOperator::Greater, left, zero);
+            let fact = syntax
+                .items
+                .append_proof_fact(ProofFact::Expression(predicate));
+            let contract = syntax.items.append_capability_contract(CapabilityContract {
+                kind: CapabilityContractKind::Requires,
+                keyword_source_span: None,
+                binding: None,
+                facts: arena::HandleSpan::from_parts(fact, 1),
+            });
+            let mut machine = total_machine(make_identifier(
+                &format!("checked_identity{ordinal}"),
+                ordinal * 32 + 1,
+            ));
+            machine.contracts = arena::HandleSpan::from_parts(contract, 1);
+            let body_value = make_name_expression(&mut syntax, &["value"]);
+            let body = expression_body(&mut syntax, body_value);
+            let item = push_machine(&mut syntax, machine, parameters, scalar, body);
+            inputs.push((item, left, zero, predicate, body_value));
+        }
+        let mut bundle = SideTableBundle::new(&syntax, 256);
+        bundle.bind_type(scalar, TypeId::U64);
+        for (slot, (item, left, zero, predicate, body_value)) in inputs.into_iter().enumerate() {
+            let symbol = SymbolId::new(slot as u32 + 1).unwrap();
+            bundle.bind_item(item, symbol);
+            bundle.bind_expression_type(left, TypeId::U64);
+            bundle.bind_expression_type(zero, TypeId::U64);
+            bundle.bind_expression_type(predicate, TypeId::BOOL);
+            bundle.bind_expression_type(body_value, TypeId::U64);
+            let base = bundle.dense_index.expression_slot(body_value).unwrap();
+            let _ = bundle
+                .prepared
+                .register_specialization(symbol.raw(), slot as u32, false, &[], base, 1)
+                .unwrap();
+        }
+        let run = |workers| {
+            worker_budget::ExecutionBudget::with_workers(workers)
+                .unwrap()
+                .run(|| bundle.lower_compilation(&syntax, None, Default::default()))
+                .unwrap()
+        };
+        let serial = run(1);
+        assert_eq!(serial.elaboration.module.machines.len(), 96);
+        for workers in [4, 8] {
+            let parallel = run(workers);
+            assert_eq!(parallel.elaboration.module, serial.elaboration.module);
+            for slot in 1..=96u64 {
+                let id = MachineId::new(slot).unwrap();
+                assert_eq!(
+                    parallel.elaboration.names.get(id),
+                    serial.elaboration.names.get(id)
+                );
+                assert!(
+                    !parallel
+                        .elaboration
+                        .names
+                        .get(id)
+                        .expect("machine names")
+                        .requires
+                        .is_empty()
+                );
+            }
+            assert_eq!(parallel.scratch_stats.read_only_completed, 96);
+            assert_eq!(parallel.scratch_stats.deferred_count, 0);
+        }
     }
 }

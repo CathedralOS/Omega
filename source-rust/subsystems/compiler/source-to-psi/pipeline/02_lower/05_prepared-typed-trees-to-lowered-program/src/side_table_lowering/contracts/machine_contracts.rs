@@ -11,12 +11,58 @@ pub(crate) struct MachineContractTarget<'a> {
     pub state: Option<&'a State>,
 }
 
+pub(crate) type MachineContractOutput = (
+    Vec<(MachineId, terminal_check_tables::program::ClauseCall)>,
+    Vec<crate::ClauseText>,
+    Vec<crate::ClauseText>,
+);
+
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
     signatures: Option<&arena::IdTable<MachineId, Signature>>,
     target: MachineContractTarget<'_>,
     signature: &mut Signature,
 ) -> Checked<()> {
+    let machine_id = target.machine_id;
+    let mut contract_context = super::ContractContext::Mutable(context);
+    let Some((clause_calls, aligned_requires_texts, aligned_ensures_texts)) =
+        lower_machine_contracts_inner(&mut contract_context, signatures, target, signature)?
+    else {
+        return Ok(());
+    };
+    let super::ContractContext::Mutable(context) = contract_context else {
+        unreachable!("mutable contract context");
+    };
+    context.clause_calls.extend(clause_calls);
+    if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
+        context.set_machine_contract_texts(
+            machine_id,
+            aligned_requires_texts,
+            aligned_ensures_texts,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn lower_machine_contracts_read_only(
+    context: &SideTableContext<'_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    target: MachineContractTarget<'_>,
+    signature: &mut Signature,
+) -> Checked<Option<MachineContractOutput>> {
+    let mut contract_context = super::ContractContext::ReadOnly {
+        context,
+        needs_serial: false,
+    };
+    lower_machine_contracts_inner(&mut contract_context, signatures, target, signature)
+}
+
+fn lower_machine_contracts_inner(
+    context: &mut super::ContractContext<'_, '_>,
+    signatures: Option<&arena::IdTable<MachineId, Signature>>,
+    target: MachineContractTarget<'_>,
+    signature: &mut Signature,
+) -> Checked<Option<MachineContractOutput>> {
     let MachineContractTarget {
         machine_id,
         conformance,
@@ -28,7 +74,7 @@ pub(crate) fn lower_machine_contracts(
     let has_type_params = super::super::declarations::needs_static_arguments(context, machine_decl)
         || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
     if has_type_params && spec_type_args.is_empty() && context.open_callback_binders.is_empty() {
-        return Ok(());
+        return Ok(Some((Vec::new(), Vec::new(), Vec::new())));
     }
     let mut contracts: Vec<CapabilityContract> = context
         .syntax
@@ -72,7 +118,13 @@ pub(crate) fn lower_machine_contracts(
             state,
             signature,
         )?;
-        return Ok(());
+        return Ok(Some((Vec::new(), Vec::new(), Vec::new())));
+    }
+    // Generic machines with contracts, domains, or trait inheritance invoke
+    // downstream helpers that read `context.active_type_parameters`, so defer
+    // those to deterministic serial lowering with active parameters installed.
+    if context.is_read_only() && !spec_type_args.is_empty() {
+        return Ok(None);
     }
 
     let mut requires_scope =
@@ -280,6 +332,10 @@ pub(crate) fn lower_machine_contracts(
             &mut ensures_texts,
             &mut authored_crash_routes,
         )?;
+
+        if context.needs_serial() {
+            return Ok(None);
+        }
     }
     inherit_enclosing_conformance_trait_contracts(
         context,
@@ -294,6 +350,9 @@ pub(crate) fn lower_machine_contracts(
         &mut ensures_texts,
         &mut authored_crash_routes,
     )?;
+    if context.needs_serial() {
+        return Ok(None);
+    }
 
     let evidence_bindings: Vec<(String, String)> = if !spec_type_args.is_empty() {
         context
@@ -346,6 +405,9 @@ pub(crate) fn lower_machine_contracts(
                             expression_handle,
                             &mut requires_scope.layout_queries,
                         )?;
+                        if context.needs_serial() {
+                            return Ok(None);
+                        }
                     }
                     let before = requires_clauses.len();
                     let req_formal_names = requires_scope.formal_names_vec();
@@ -369,6 +431,9 @@ pub(crate) fn lower_machine_contracts(
                         false,
                         &mut requires_clauses,
                     )?;
+                    if context.needs_serial() {
+                        return Ok(None);
+                    }
                     collect_clause_calls_in_fact(
                         context,
                         &requires_scope,
@@ -414,6 +479,9 @@ pub(crate) fn lower_machine_contracts(
                             expression_handle,
                             &mut ensures_scope.layout_queries,
                         )?;
+                        if context.needs_serial() {
+                            return Ok(None);
+                        }
                     }
                     let before = ensures_clauses.len();
                     let rendered = clause_text_from_proof_fact(
@@ -432,6 +500,9 @@ pub(crate) fn lower_machine_contracts(
                         true,
                         &mut ensures_clauses,
                     )?;
+                    if context.needs_serial() {
+                        return Ok(None);
+                    }
                     collect_clause_calls_in_fact(
                         context,
                         &ensures_scope,
@@ -523,8 +594,11 @@ pub(crate) fn lower_machine_contracts(
             .iter()
             .map(|param| param.name.as_str(context.syntax))
             .collect();
-        context.last_boundary_delegation = apply_boundary_delegations(
-            context,
+        let Some(mutable_context) = context.as_mut_or_defer() else {
+            return Ok(None);
+        };
+        mutable_context.last_boundary_delegation = apply_boundary_delegations(
+            mutable_context,
             BoundaryDelegationContext {
                 signatures,
                 type_param_names: &type_param_names,
@@ -625,17 +699,15 @@ pub(crate) fn lower_machine_contracts(
             signature,
         )?;
     }
-    context
-        .clause_calls
-        .extend(clause_calls.into_iter().map(|call| (machine_id, call)));
-    if !aligned_requires_texts.is_empty() || !aligned_ensures_texts.is_empty() {
-        context.set_machine_contract_texts(
-            machine_id,
-            aligned_requires_texts,
-            aligned_ensures_texts,
-        );
-    }
-    Ok(())
+    let tagged_clause_calls = clause_calls
+        .into_iter()
+        .map(|call| (machine_id, call))
+        .collect();
+    Ok(Some((
+        tagged_clause_calls,
+        aligned_requires_texts,
+        aligned_ensures_texts,
+    )))
 }
 
 pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
@@ -1318,8 +1390,9 @@ pub(crate) fn lower_state_signature_contracts(
                             &fact,
                         )
                     });
+                    let mut contract_context = super::ContractContext::Mutable(context);
                     lower_signature_fact(
-                        context,
+                        &mut contract_context,
                         &requires_scope,
                         fact,
                         signature,
@@ -1332,8 +1405,9 @@ pub(crate) fn lower_state_signature_contracts(
             }
             CapabilityContractKind::Ensures => {
                 for fact in facts {
+                    let mut contract_context = super::ContractContext::Mutable(context);
                     lower_signature_fact(
-                        context,
+                        &mut contract_context,
                         &ensures_scope,
                         fact,
                         signature,

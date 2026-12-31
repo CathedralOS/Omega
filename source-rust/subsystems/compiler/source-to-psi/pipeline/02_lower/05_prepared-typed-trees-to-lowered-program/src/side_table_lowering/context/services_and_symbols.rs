@@ -1700,6 +1700,29 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(in super::super) fn lookup_service_key(
+        &self,
+        key: &ServiceKey,
+    ) -> Option<semantic_vocabulary::ServiceId> {
+        if let ServiceKey::Declaration(owner) = key
+            && let Some(marker) = self.core_marker(key)
+            && let Some(position) = self
+                .service_keys
+                .iter()
+                .position(|candidate| self.core_marker(candidate) == Some(marker))
+        {
+            let id = semantic_vocabulary::ServiceId::new(position as u64 + 1)
+                .expect("nonzero service id");
+            if self.service_keys[position] != *key && !self.service_aliases.contains(&(*owner, id))
+            {
+                return None;
+            }
+            return Some(id);
+        }
+        let position = self.service_keys.iter().position(|entry| entry == key)?;
+        semantic_vocabulary::ServiceId::new((position + 1) as u64)
+    }
+
     pub(in super::super) fn intern_service_key(
         &mut self,
         key: ServiceKey,
@@ -1727,6 +1750,13 @@ impl<'a> SideTableContext<'a> {
                 self.service_keys.len() - 1
             });
         semantic_vocabulary::ServiceId::new((position + 1) as u64).expect("nonzero service id")
+    }
+
+    pub(crate) fn lookup_service_reaches(
+        &self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Option<Vec<semantic_vocabulary::ServiceId>> {
+        self.lookup_service_reaches_in_scope(reaches, &[], &[])
     }
 
     pub(crate) fn lower_service_reaches(
@@ -1937,30 +1967,25 @@ impl<'a> SideTableContext<'a> {
         Some((parent_sym, key))
     }
 
-    pub(crate) fn lower_service_reaches_in_scope(
-        &mut self,
+    fn collect_service_reach_keys(
+        &self,
         reaches: arena::HandleSpan<TypeReferenceHandle>,
         parameter_names: &[&str],
         type_arguments: &[u32],
-    ) -> Vec<semantic_vocabulary::ServiceId> {
+    ) -> Vec<ServiceKey> {
         let canonical_env: Vec<ServiceArgKey> = type_arguments
             .iter()
             .map(|&arg| self.canonical_service_arg_from_type_id(arg, 0))
             .collect();
-        let handles: Vec<TypeReferenceHandle> = self
-            .syntax
-            .type_references
-            .type_reference_handles(reaches)
-            .to_vec();
-        let mut services = Vec::with_capacity(handles.len());
-        for handle in handles {
+        let handles = self.syntax.type_references.type_reference_handles(reaches);
+        let mut keys = Vec::with_capacity(handles.len());
+        for &handle in handles {
             if let Some(owner) = self.resolved.type_symbol(self.dense_index, handle) {
                 // Only the resolved builtin grants the intrinsic assembly authority.
                 if self.resolved.intrinsic(owner.raw())
                     == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl)
                 {
-                    let key = self.resolve_assembly_service_key(IntrinsicService::MachineControl);
-                    services.push(self.intern_service_key(key));
+                    keys.push(self.resolve_assembly_service_key(IntrinsicService::MachineControl));
                     continue;
                 }
                 let applied_arguments =
@@ -1975,17 +2000,16 @@ impl<'a> SideTableContext<'a> {
                         Some(args) if !args.is_empty() => ServiceKey::Applied(sym, args.clone()),
                         _ => ServiceKey::Declaration(sym),
                     };
-                    services.push(self.intern_service_key(key));
+                    keys.push(key);
                     if let Some(item) = self.item_for_symbol(sym.raw())
                         && let syntax_trees::item::Item::Trait(trait_def) =
                             self.syntax.items.item(item)
                         && trait_def.is_boundary
                     {
-                        let parent_refs: Vec<_> = self
+                        let parent_refs = self
                             .syntax
                             .type_references
-                            .type_reference_handles(trait_def.parents)
-                            .to_vec();
+                            .type_reference_handles(trait_def.parents);
                         let trait_param_names: Vec<&str> = self
                             .syntax
                             .items
@@ -1994,7 +2018,7 @@ impl<'a> SideTableContext<'a> {
                             .map(|param| param.name.as_str(self.syntax))
                             .collect();
                         let parent_env = sym_args.as_deref().unwrap_or(&[]);
-                        for parent_ref in parent_refs {
+                        for &parent_ref in parent_refs {
                             if let Some((parent_sym, parent_key)) =
                                 self.parent_service_key(parent_ref, &trait_param_names, parent_env)
                             {
@@ -2009,8 +2033,38 @@ impl<'a> SideTableContext<'a> {
                 }
             } else {
                 // An unbound term must not grant authority to any declared service.
-                services.push(self.intern_service_key(ServiceKey::Unresolved(handle)));
+                keys.push(ServiceKey::Unresolved(handle));
             }
+        }
+        keys
+    }
+
+    pub(crate) fn lookup_service_reaches_in_scope(
+        &self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+        parameter_names: &[&str],
+        type_arguments: &[u32],
+    ) -> Option<Vec<semantic_vocabulary::ServiceId>> {
+        let keys = self.collect_service_reach_keys(reaches, parameter_names, type_arguments);
+        let mut services = Vec::with_capacity(keys.len());
+        for key in &keys {
+            services.push(self.lookup_service_key(key)?);
+        }
+        services.sort_unstable();
+        services.dedup();
+        Some(services)
+    }
+
+    pub(crate) fn lower_service_reaches_in_scope(
+        &mut self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+        parameter_names: &[&str],
+        type_arguments: &[u32],
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let keys = self.collect_service_reach_keys(reaches, parameter_names, type_arguments);
+        let mut services = Vec::with_capacity(keys.len());
+        for key in keys {
+            services.push(self.intern_service_key(key));
         }
         services.sort_unstable();
         services.dedup();

@@ -928,8 +928,9 @@ pub(crate) fn lower_data_requires(
     for (fact_index, fact) in facts.into_iter().enumerate() {
         match fact {
             ProofFact::Expression(expression_handle) => {
+                let mut contract_context = super::ContractContext::Mutable(context);
                 super::collect_contract_layout_queries(
-                    context,
+                    &mut contract_context,
                     machine_id,
                     spec_type_arguments,
                     &scope.type_param_bindings,
@@ -1526,7 +1527,7 @@ pub(super) fn resolve_membership_domain<'a>(
 /// A routed membership promises a fact about the value itself. Keep it
 /// separate from the carrier predicates which Stage 06 must also prove.
 pub(super) fn lower_signature_fact(
-    context: &mut SideTableContext<'_>,
+    context: &mut super::ContractContext<'_, '_>,
     scope: &ClauseScope<'_>,
     fact: ProofFact,
     signature: &mut Signature,
@@ -1589,8 +1590,11 @@ pub(super) fn lower_signature_fact(
         return Err(super::super::access::unsupported(scope.machine_id));
     };
     let domain = if !arguments.is_empty() {
+        let Some(mutable_context) = context.as_mut_or_defer() else {
+            return Ok(());
+        };
         super::super::access::instance_with_arguments(
-            context,
+            mutable_context,
             definition,
             scope.machine_id,
             arguments,
@@ -2381,7 +2385,7 @@ pub(super) fn expand_result_domain_predicates(
 }
 
 pub(super) fn lower_inherited_guarantee(
-    context: &mut SideTableContext<'_>,
+    context: &mut super::ContractContext<'_, '_>,
     scope: &ClauseScope<'_>,
     fact: ProofFact,
     signature: &mut Signature,

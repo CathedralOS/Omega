@@ -184,6 +184,273 @@ impl<'a> SideTableContext<'a> {
     /// A marker on a record is a declared qualification, even when there is
     /// no arithmetic predicate to expand. Use the same application for a cast,
     /// a field, and a specialized formal or result.
+    #[allow(clippy::too_many_arguments)]
+    pub(in super::super) fn lookup_nominal_instance_read_only(
+        &self,
+        machine: MachineId,
+        carrier: StructuralTypeId,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        specialization: &[u32],
+        active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        active_spec_type_arg_refs: &[TypeReferenceHandle],
+    ) -> Checked<Option<Option<crate::body::DomainInstance>>> {
+        let predicate = if matches!(
+            self.records.get(carrier).map(|record| &record.shape),
+            Some(StorageShape::FixedArray { .. })
+        ) && let Some(predicate) = self.whole_byte_predicate(machine, domain)?
+        {
+            crate::qualifications::NominalPredicate::Bytes(predicate)
+        } else {
+            crate::qualifications::NominalPredicate::Marker
+        };
+        self.lookup_structural_instance_read_only(
+            machine,
+            carrier,
+            domain,
+            arguments,
+            specialization,
+            predicate,
+            active_type_parameters,
+            active_spec_type_arg_refs,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lookup_structural_instance_read_only(
+        &self,
+        machine: MachineId,
+        carrier: StructuralTypeId,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+        specialization: &[u32],
+        predicate: crate::qualifications::NominalPredicate,
+        active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+        active_spec_type_arg_refs: &[TypeReferenceHandle],
+    ) -> Checked<Option<Option<crate::body::DomainInstance>>> {
+        let syntax = self.syntax;
+        let invalid =
+            || Unserved::Type("unresolved nominal domain application").at_machine(machine);
+        let symbol = domain.raw();
+        let handle = self.item_for_symbol(symbol).ok_or_else(invalid)?;
+        let Item::Domain(definition) = syntax.items.item(handle) else {
+            return Err(invalid());
+        };
+        if super::super::access::needs_membership(self, definition) || definition.alias.is_some() {
+            let Some(declared) =
+                super::super::access::lookup_declared_domains_with_arguments_read_only(
+                    self, machine, definition, arguments,
+                )?
+            else {
+                return Ok(None);
+            };
+            if !declared.is_empty() {
+                return Ok(Some(None));
+            }
+        }
+        let has_predicate = !matches!(predicate, crate::qualifications::NominalPredicate::Marker);
+        if (!definition.facts.is_empty() && !has_predicate)
+            || syntax
+                .items
+                .type_parameters(definition.type_parameters)
+                .iter()
+                .any(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::Type))
+        {
+            return Ok(Some(None));
+        }
+        if let Some(alias) = definition.alias.clone()
+            && !matches!(
+                predicate,
+                crate::qualifications::NominalPredicate::Condition(_)
+            )
+        {
+            let mut marker_target: Option<SymbolId> = None;
+            let mut all_predicated = !alias.constituents.is_empty();
+            for constituent in &alias.constituents {
+                let path = syntax.items.identifier_path_members(*constituent);
+                if path.is_empty() {
+                    return Err(invalid());
+                }
+                let name = path
+                    .iter()
+                    .map(|segment| segment.as_str(syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let target = self
+                    .domain_for_type(&name, self.type_reference_type(definition.target_type))
+                    .ok_or_else(invalid)?;
+                if target.facts.is_empty() {
+                    all_predicated = false;
+                    if alias.constituents.len() == 1 {
+                        marker_target = super::super::access::domain_symbol(self, target)
+                            .and_then(SymbolId::new);
+                    }
+                }
+            }
+            if all_predicated {
+                return Ok(Some(None));
+            }
+            if let Some(target_symbol) = marker_target {
+                return self.lookup_nominal_instance_read_only(
+                    machine,
+                    carrier,
+                    target_symbol,
+                    arguments,
+                    specialization,
+                    active_type_parameters,
+                    active_spec_type_arg_refs,
+                );
+            }
+            return Err(invalid());
+        }
+        if definition.access_policy.is_some()
+            || definition.classification.is_some()
+            || (!has_predicate
+                && definition.predicate_presence != language_core::DomainPredicatePresence::Absent)
+        {
+            return Err(invalid());
+        }
+        let subject = self
+            .type_reference_type(definition.target_type)
+            .ok_or_else(invalid)?;
+        let subject_row = self.typed.type_pool.row(subject).ok_or_else(invalid)?;
+        let mut effective_carrier = match self.records.get(carrier).map(|record| &record.shape) {
+            Some(StorageShape::Reference { referent, .. }) => *referent,
+            _ => carrier,
+        };
+        if let Some(layout_rec) = self
+            .layout_storage_records
+            .iter()
+            .find(|entry| entry.record_id == effective_carrier)
+        {
+            effective_carrier = layout_rec.schema_record_id;
+        }
+        let carrier_matches = match subject_row.kind {
+            TypeKind::Data | TypeKind::GenericInstance => {
+                self.record_for_symbol(subject_row.data_first) == Some(effective_carrier)
+                    || self
+                        .record_metadata_for(effective_carrier)
+                        .and_then(|meta| meta.owner)
+                        .map(SymbolId::raw)
+                        == Some(subject_row.data_first)
+            }
+            TypeKind::GenericParam => {
+                let domain_type_parameters =
+                    syntax.items.type_parameters(definition.type_parameters);
+                domain_type_parameters.iter().any(|param| {
+                    matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                        && self
+                            .resolved
+                            .parameter_symbol(param.name.source_span())
+                            .map(SymbolId::raw)
+                            == Some(subject_row.data_first)
+                }) || (subject_row.data_first == symbol
+                    && (subject_row.data_second as usize) < domain_type_parameters.len())
+            }
+            TypeKind::Slice => {
+                let Some(lowered) = self.lookup_type_for_reference_read_only(
+                    machine,
+                    definition.target_type,
+                    subject,
+                    specialization,
+                    active_type_parameters,
+                    active_spec_type_arg_refs,
+                )?
+                else {
+                    return Ok(None);
+                };
+                match lowered {
+                    Some(ValueType::Record(lowered_id, _, _)) => {
+                        lowered_id == effective_carrier
+                            || match (
+                                self.records.get(lowered_id).map(|rec| &rec.shape),
+                                self.records.get(effective_carrier).map(|rec| &rec.shape),
+                            ) {
+                                (
+                                    Some(StorageShape::ElementView {
+                                        element: target_elem,
+                                        qualification: target_qual,
+                                        ..
+                                    }),
+                                    Some(StorageShape::ElementView {
+                                        element: carrier_elem,
+                                        qualification: carrier_qual,
+                                        ..
+                                    }),
+                                ) => target_elem == carrier_elem && target_qual == carrier_qual,
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                }
+            }
+            _ => {
+                let Some(lowered) = self.lookup_type_read_only(
+                    machine,
+                    subject,
+                    specialization,
+                    active_type_parameters,
+                )?
+                else {
+                    return Ok(None);
+                };
+                matches!(
+                    lowered,
+                    Some(ValueType::Record(lowered_id, _, _)) if lowered_id == effective_carrier
+                )
+            }
+        };
+        if !carrier_matches {
+            return Err(invalid());
+        }
+        let indices = syntax.type_references.type_reference_handles(arguments);
+        if indices.len()
+            != syntax
+                .type_references
+                .type_reference_handles(definition.index_arguments)
+                .len()
+        {
+            return Err(invalid());
+        }
+        let mut canonical_arguments = Vec::with_capacity(indices.len());
+        for &reference in indices {
+            let argument = self.type_reference_type(reference).ok_or_else(invalid)?;
+            let bindings = if let Some(handle) = self.boundary_method
+                && let syntax_trees::types::TypeReferenceNode::Named(name) =
+                    syntax.type_references.type_reference(reference)
+                && self.typed.type_pool.kind(argument) == Some(TypeKind::GenericParam)
+                && let parameters = syntax
+                    .items
+                    .type_parameters(syntax.items.state_signature(handle).type_parameters)
+                && parameters
+                    .iter()
+                    .any(|param| param.name.as_str(syntax) == name.as_str(syntax))
+            {
+                specialization
+                    .get(
+                        specialization
+                            .len()
+                            .checked_sub(parameters.len())
+                            .ok_or_else(invalid)?..,
+                    )
+                    .ok_or_else(invalid)?
+            } else {
+                specialization
+            };
+            let (canonical, _) = self.canonicalize_generic_arg(argument.raw(), bindings, 0);
+            canonical_arguments.push(canonical);
+        }
+        let declaration = symbols::SymbolHandle::from_parts(symbol, 1);
+        if let Some(position) = self.nominal.iter().enumerate().position(|(position, row)| {
+            row.instance.declaration == declaration
+                && row.carrier == carrier
+                && self.nominal_indices.get(position) == canonical_arguments.as_slice()
+        }) {
+            return Ok(Some(Some(self.nominal[position].instance)));
+        }
+        Ok(None)
+    }
+
     pub(in super::super) fn nominal_instance(
         &mut self,
         machine: MachineId,
@@ -586,6 +853,133 @@ impl<'a> SideTableContext<'a> {
             };
             current = parent;
         }
+    }
+
+    pub(in super::super) fn has_scalar_borrowed_carrier(
+        &self,
+        instance: crate::body::DomainInstance,
+        carrier: StructuralTypeId,
+    ) -> Option<bool> {
+        self.scalar_applications
+            .iter()
+            .find(|application| application.instance == instance)
+            .map(|application| application.borrowed_carriers.contains(&carrier))
+    }
+
+    pub(in super::super) fn lookup_scalar_nominal_with_ancestors_read_only(
+        &self,
+        machine: MachineId,
+        scalar: ScalarType,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Checked<Option<Vec<crate::body::DomainInstance>>> {
+        let Some(leaf_opt) =
+            self.lookup_scalar_nominal_instance_read_only(machine, scalar, domain, arguments)?
+        else {
+            return Ok(None);
+        };
+        let Some(leaf) = leaf_opt else {
+            return Ok(Some(Vec::new()));
+        };
+        let mut instances = Vec::new();
+        if let Some(handle) = self.item_for_symbol(domain.raw())
+            && let Item::Domain(definition) = self.syntax.items.item(handle)
+        {
+            let mut ancestor_symbols = Vec::new();
+            let mut current = definition;
+            while let Some(parent) =
+                super::super::access::refinement_parent(self, machine, current)?
+            {
+                if let Some(parent_symbol) =
+                    super::super::access::domain_symbol(self, parent).and_then(SymbolId::new)
+                {
+                    ancestor_symbols.push(parent_symbol);
+                }
+                current = parent;
+            }
+            for ancestor_symbol in ancestor_symbols.into_iter().rev() {
+                let Some(ancestor_opt) = self.lookup_scalar_nominal_instance_read_only(
+                    machine,
+                    scalar,
+                    ancestor_symbol,
+                    arena::HandleSpan::empty(),
+                )?
+                else {
+                    return Ok(None);
+                };
+                if let Some(ancestor_instance) = ancestor_opt {
+                    instances.push(ancestor_instance);
+                }
+            }
+        }
+        instances.push(leaf);
+        Ok(Some(instances))
+    }
+
+    fn lookup_scalar_nominal_instance_read_only(
+        &self,
+        machine: MachineId,
+        scalar: ScalarType,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Checked<Option<Option<crate::body::DomainInstance>>> {
+        let syntax = self.syntax;
+        let symbol = domain.raw();
+        let Some(handle) = self.item_for_symbol(symbol) else {
+            return Ok(Some(None));
+        };
+        let Item::Domain(definition) = syntax.items.item(handle) else {
+            return Ok(Some(None));
+        };
+        let domain_type_parameters = syntax.items.type_parameters(definition.type_parameters);
+        let argument_handles = syntax.type_references.type_reference_handles(arguments);
+        let has_const_parameters = domain_type_parameters.iter().any(|param| {
+            matches!(
+                param.kind,
+                syntax_trees::item::TypeParameterKind::Const { .. }
+            )
+        });
+        if !self.is_predicate_free_scalar_refinement(machine, definition)?
+            || domain_type_parameters.iter().any(|param| {
+                !matches!(
+                    param.kind,
+                    syntax_trees::item::TypeParameterKind::Type
+                        | syntax_trees::item::TypeParameterKind::Const { .. }
+                )
+            })
+            || (!has_const_parameters && !definition.index_arguments.is_empty())
+            || (has_const_parameters && argument_handles.is_empty())
+            || (!has_const_parameters && !argument_handles.is_empty())
+        {
+            return Ok(Some(None));
+        }
+        let target_matches = self.domain_target_matches_scalar(definition, symbol, scalar);
+        if !target_matches {
+            return Ok(Some(None));
+        }
+        let mut name = super::super::contracts::format_domain_qualified_name(syntax, definition);
+        if !argument_handles.is_empty() {
+            let mut keys = Vec::with_capacity(argument_handles.len());
+            for &arg_handle in argument_handles {
+                let Some(key) = self.scalar_nominal_const_arg_key(arg_handle) else {
+                    return Ok(Some(None));
+                };
+                keys.push(key);
+            }
+            name.push('<');
+            name.push_str(&keys.join(","));
+            name.push('>');
+        }
+        let declaration = symbols::SymbolHandle::from_arena_index(symbol.saturating_sub(1));
+        if let Some(application) = self.scalar_applications.iter().find(|application| {
+            application.instance.declaration == declaration
+                && application.name.as_ref() == name.as_str()
+                && application.arguments.is_empty()
+                && application.carrier == scalar
+        }) {
+            return Ok(Some(Some(application.instance)));
+        }
+        Ok(None)
     }
 
     pub(in super::super) fn scalar_nominal_with_ancestors(

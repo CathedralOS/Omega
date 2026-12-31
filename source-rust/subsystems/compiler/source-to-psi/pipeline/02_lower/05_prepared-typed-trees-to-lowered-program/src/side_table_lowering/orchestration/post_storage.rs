@@ -144,12 +144,26 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
 ) -> PreExtractedPostStorage {
     use syntax_trees::item::{Item, TypeParameterKind};
 
+    let conformance_member_index: Vec<(MachineId, usize)> = if native_callbacks.is_empty() {
+        Vec::new()
+    } else {
+        let mut rows: Vec<(MachineId, usize)> = conformance_members
+            .iter()
+            .enumerate()
+            .map(|(member_slot, member)| (member.machine_id, member_slot))
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
     let extracted_native_callbacks = native_callbacks
         .iter()
         .map(|callback| {
-            let member_info = conformance_members
-                .iter()
-                .find(|member| member.machine_id == callback.body_machine);
+            let position = conformance_member_index
+                .partition_point(|&(machine_id, _)| machine_id < callback.body_machine);
+            let member_info = conformance_member_index
+                .get(position)
+                .filter(|&&(machine_id, _)| machine_id == callback.body_machine)
+                .map(|&(_, member_slot)| &conformance_members[member_slot]);
             let (conformance_symbol_id, provider_name, package) = if let Some(member) = member_info
             {
                 let conformance_name = context
@@ -665,6 +679,15 @@ fn queue_pre_extracted_native_callback_conformances(
         return Ok(());
     }
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let mut queued_provider_conformances: arena::FlatFnvMap<(u64, u64), ()> =
+        arena::FlatFnvMap::with_capacity(elaboration.static_conformances.len());
+    for question in &elaboration.static_conformances {
+        if let StaticImplementation::Machine(machine_id) = question.implementation
+            && let Some(provider) = question.provider.as_ref()
+        {
+            queued_provider_conformances.insert((machine_id.get(), provider.boundary.get()), ());
+        }
+    }
     for entry in callbacks {
         let callback = &entry.callback;
         let boundary_id = callback.inbound_boundary;
@@ -672,13 +695,8 @@ fn queue_pre_extracted_native_callback_conformances(
             continue;
         };
         let provider_declaration = identities.intern(&entry.provider_name);
-        let already_queued = elaboration.static_conformances.iter().any(|question| {
-            question.implementation == StaticImplementation::Machine(callback.body_machine)
-                && question
-                    .provider
-                    .as_ref()
-                    .is_some_and(|provider| provider.boundary == boundary_id)
-        });
+        let already_queued = queued_provider_conformances
+            .contains_key((callback.body_machine.get(), boundary_id.get()));
         if already_queued {
             continue;
         }
@@ -839,6 +857,7 @@ fn queue_pre_extracted_native_callback_conformances(
             callback.inbound_owner_name, callback.inbound_method_name
         );
         let source_candidate = format!("{}::{}", entry.provider_name, callback.inbound_method_name);
+        queued_provider_conformances.insert((callback.body_machine.get(), boundary_id.get()), ());
         elaboration
             .static_conformances
             .push(StaticConformanceQuestion {
@@ -867,6 +886,15 @@ fn apply_pre_extracted_static_callback_bounds(
     elaboration: &mut Elaboration,
     bounds: &[PreExtractedStaticCallbackBound],
 ) {
+    let mut queued_plain_conformances: arena::FlatFnvMap<u64, ()> =
+        arena::FlatFnvMap::with_capacity(elaboration.static_conformances.len());
+    for question in &elaboration.static_conformances {
+        if question.provider.is_none()
+            && let StaticImplementation::Machine(machine_id) = question.implementation
+        {
+            queued_plain_conformances.insert(machine_id.get(), ());
+        }
+    }
     for bound in bounds {
         let Some(callee_machine) = elaboration.module.machine(bound.callee) else {
             continue;
@@ -906,11 +934,7 @@ fn apply_pre_extracted_static_callback_bounds(
                 ),
             ));
         }
-        let already_queued = elaboration.static_conformances.iter().any(|question| {
-            question.provider.is_none()
-                && question.implementation == StaticImplementation::Machine(bound.callee)
-        });
-        if already_queued {
+        if queued_plain_conformances.contains_key(bound.callee.get()) {
             continue;
         }
         let mut proof = callee_machine.contract.clone();
@@ -945,6 +969,7 @@ fn apply_pre_extracted_static_callback_bounds(
         };
         let declaration_handle = symbols::SymbolHandle::from_parts(bound.callee.get() as u32, 1);
         let req_handle = symbols::SymbolHandle::from_parts(bound.param_index + 1, 1);
+        queued_plain_conformances.insert(bound.callee.get(), ());
         elaboration
             .static_conformances
             .push(StaticConformanceQuestion {
@@ -1662,4 +1687,68 @@ fn static_callback_bounds_follow_linear_binder_and_plan_order() {
         .collect();
     assert_eq!(linear, [(0, 2), (0, 6), (1, 3), (1, 5)]);
     assert_eq!(indexed, linear);
+}
+
+#[test]
+fn sorted_conformance_member_index_preserves_first_match_order() {
+    use crate::side_table_lowering::test_inputs::*;
+    let syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(1));
+    let bundle = SideTableBundle::new(&syntax, 8);
+    let mut context = bundle.context(&syntax);
+    let machine_first = MachineId::new(2).unwrap();
+    let machine_second = MachineId::new(5).unwrap();
+    let conformance_members = [
+        SideTableLoweredConformanceMember {
+            conformance_symbol_id: 50,
+            requirement: None,
+            machine_id: machine_second,
+            boundary_id: None,
+        },
+        SideTableLoweredConformanceMember {
+            conformance_symbol_id: 21,
+            requirement: None,
+            machine_id: machine_first,
+            boundary_id: None,
+        },
+        SideTableLoweredConformanceMember {
+            conformance_symbol_id: 29,
+            requirement: None,
+            machine_id: machine_first,
+            boundary_id: None,
+        },
+    ];
+    let make_callback = |body_machine| context::LoweredNativeCallback {
+        registrar_boundary: BoundaryMachineId::new(1).unwrap(),
+        generic_formal_ordinal: 0,
+        static_machine_ordinal: 0,
+        binder_id: semantic_vocabulary::StaticMachineBinderId::new(1).unwrap(),
+        native_ordinal: 0,
+        inbound_boundary: BoundaryMachineId::new(2).unwrap(),
+        inbound_trait_symbol: 1,
+        inbound_owner_name: std::sync::Arc::from("Inbound"),
+        inbound_method_name: std::sync::Arc::from("handle"),
+        body_machine,
+        body_span: None,
+    };
+    let callbacks = [
+        make_callback(machine_first),
+        make_callback(machine_second),
+        make_callback(MachineId::new(9).unwrap()),
+    ];
+    let output = extract_post_storage(
+        &mut context,
+        VecDeque::new(),
+        Vec::new(),
+        &callbacks,
+        &conformance_members,
+        None,
+        Vec::new(),
+        Vec::new(),
+    );
+    let resolved: Vec<u32> = output
+        .native_callbacks
+        .iter()
+        .map(|entry| entry.conformance_symbol_id)
+        .collect();
+    assert_eq!(resolved, [21, 50, 9]);
 }

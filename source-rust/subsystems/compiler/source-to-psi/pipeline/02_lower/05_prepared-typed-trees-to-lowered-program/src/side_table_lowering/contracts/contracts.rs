@@ -45,9 +45,9 @@ pub(crate) use inheritance::propagate_conformance_trait_bound_contracts;
 pub(super) use inlining::{carrier_name_for_type_reference, resolved_inline_machine};
 pub(super) use machine_contracts::format_domain_qualified_name;
 pub(crate) use machine_contracts::{
-    MachineContractTarget, StateSignatureContractTarget, format_domain_membership_statement,
-    format_scalar_carrier_name, integer_carrier_width, lower_machine_contracts,
-    lower_state_signature_contracts,
+    MachineContractOutput, MachineContractTarget, StateSignatureContractTarget,
+    format_domain_membership_statement, format_scalar_carrier_name, integer_carrier_width,
+    lower_machine_contracts, lower_machine_contracts_read_only, lower_state_signature_contracts,
 };
 pub(super) use math_and_types::{
     callback_result_relation_declaration, callback_subject_record_type, static_callback,
@@ -1240,8 +1240,75 @@ fn lower_contract_layout_type_reference(
     }
 }
 
+pub(super) enum ContractContext<'a, 'ctx> {
+    Mutable(&'a mut SideTableContext<'ctx>),
+    ReadOnly {
+        context: &'a SideTableContext<'ctx>,
+        needs_serial: bool,
+    },
+}
+
+impl<'ctx> std::ops::Deref for ContractContext<'_, 'ctx> {
+    type Target = SideTableContext<'ctx>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Mutable(context) => context,
+            Self::ReadOnly { context, .. } => context,
+        }
+    }
+}
+
+impl<'ctx> ContractContext<'_, 'ctx> {
+    #[inline]
+    pub(super) fn is_read_only(&self) -> bool {
+        matches!(self, Self::ReadOnly { .. })
+    }
+
+    #[inline]
+    pub(super) fn needs_serial(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadOnly {
+                needs_serial: true,
+                ..
+            }
+        )
+    }
+
+    #[inline]
+    pub(super) fn as_mut_or_defer(&mut self) -> Option<&mut SideTableContext<'ctx>> {
+        match self {
+            Self::Mutable(context) => Some(context),
+            Self::ReadOnly { needs_serial, .. } => {
+                *needs_serial = true;
+                None
+            }
+        }
+    }
+
+    pub(super) fn lower_service_reaches_or_defer(
+        &mut self,
+        reaches: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    ) -> Option<Vec<semantic_vocabulary::ServiceId>> {
+        match self {
+            Self::Mutable(context) => Some(context.lower_service_reaches(reaches)),
+            Self::ReadOnly {
+                context,
+                needs_serial,
+            } => match context.lookup_service_reaches(reaches) {
+                Some(services) => Some(services),
+                None => {
+                    *needs_serial = true;
+                    None
+                }
+            },
+        }
+    }
+}
+
 pub(super) fn collect_contract_layout_queries(
-    context: &mut SideTableContext<'_>,
+    context: &mut ContractContext<'_, '_>,
     machine_id: MachineId,
     spec_type_arguments: &[u32],
     type_param_bindings: &[(symbol_resolved_trees::side_table::SymbolId, TypeId)],
@@ -1252,7 +1319,7 @@ pub(super) fn collect_contract_layout_queries(
     use symbol_resolved_trees::side_table::CallRouteKind;
     use terminal_psi::LayoutMeasurement;
 
-    if !expression_handle.is_valid() {
+    if !expression_handle.is_valid() || context.needs_serial() {
         return Ok(());
     }
     let node = context
@@ -1422,9 +1489,12 @@ pub(super) fn collect_contract_layout_queries(
                     DataLayoutQueryKind::Size => LayoutMeasurement::Size,
                     DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
                 };
+                let Some(mutable_context) = context.as_mut_or_defer() else {
+                    return Ok(());
+                };
                 let lowered_value_type = if operand.type_reference.is_valid() {
                     let Some(lowered) = lower_contract_layout_type_reference(
-                        context,
+                        mutable_context,
                         machine_id,
                         spec_type_arguments,
                         type_param_bindings,
@@ -1436,21 +1506,26 @@ pub(super) fn collect_contract_layout_queries(
                     lowered
                 } else if !operand.path.is_empty() && operand.application.is_none() {
                     if operand.path.len() == 1
-                        && let Some(ty) =
-                            context.typed.builtin_operand(operand.path[0].source_span())
+                        && let Some(ty) = mutable_context
+                            .typed
+                            .builtin_operand(operand.path[0].source_span())
                     {
-                        context.lower_type(machine_id, ty, spec_type_arguments)?
-                    } else if let Some(symbol) = context
+                        mutable_context.lower_type(machine_id, ty, spec_type_arguments)?
+                    } else if let Some(symbol) = mutable_context
                         .resolved
-                        .static_argument_symbol(context.dense_index, operand)
+                        .static_argument_symbol(mutable_context.dense_index, operand)
                     {
                         if let Some(&(_, concrete_ty)) = type_param_bindings
                             .iter()
                             .find(|&&(param_sym, _)| param_sym == symbol)
                         {
-                            context.lower_type(machine_id, concrete_ty, &[])?
+                            mutable_context.lower_type(machine_id, concrete_ty, &[])?
                         } else {
-                            context.lower_named_type_symbol(machine_id, symbol.raw(), None)?
+                            mutable_context.lower_named_type_symbol(
+                                machine_id,
+                                symbol.raw(),
+                                None,
+                            )?
                         }
                     } else {
                         return Ok(());
@@ -1471,12 +1546,12 @@ pub(super) fn collect_contract_layout_queries(
                     }
                     Some(ValueType::Record(record_id, _, _)) => {
                         if let Some(bytes) =
-                            context.closed_layout_query_bytes(record_id, measurement)
+                            mutable_context.closed_layout_query_bytes(record_id, measurement)
                         {
                             ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(bytes)))
                                 .expect("u64 fits in u64")
                         } else {
-                            let application = context.intern_layout_observation(
+                            let application = mutable_context.intern_layout_observation(
                                 machine_id,
                                 record_id,
                                 measurement,
@@ -1488,16 +1563,17 @@ pub(super) fn collect_contract_layout_queries(
                         }
                     }
                     Some(ValueType::Scalar(scalar_type, _)) => {
-                        let subject = context.intern_scalar_element_record(
+                        let subject = mutable_context.intern_scalar_element_record(
                             scalar_type,
                             crate::body::Qualification::NONE,
                         );
-                        if let Some(bytes) = context.closed_layout_query_bytes(subject, measurement)
+                        if let Some(bytes) =
+                            mutable_context.closed_layout_query_bytes(subject, measurement)
                         {
                             ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(bytes)))
                                 .expect("u64 fits in u64")
                         } else {
-                            let application = context.intern_layout_observation(
+                            let application = mutable_context.intern_layout_observation(
                                 machine_id,
                                 subject,
                                 measurement,

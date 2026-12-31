@@ -166,8 +166,32 @@ pub(crate) fn prepare_call_components(
     sync_retry_eligible: &impl Fn(MachineId) -> bool,
     describe: &impl Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
-    for (machine, body) in bodies.iter() {
-        lower::operational::positions(machine, body)?;
+    let workers = worker_budget::current_workers();
+    let body_slice = bodies.as_slice();
+    if workers > 1 && body_slice.len() >= 64 {
+        use worker_budget::prelude::*;
+        let first_raw = bodies.first_raw();
+        let chunk_len = body_slice.len().div_ceil(workers);
+        let chunk_results: Vec<Checked<()>> = body_slice
+            .par_chunks(chunk_len)
+            .enumerate()
+            .map(|(chunk_index, chunk)| {
+                let base = chunk_index * chunk_len;
+                for (offset, body) in chunk.iter().enumerate() {
+                    let machine = MachineId::new(first_raw + (base + offset) as u64)
+                        .expect("dense body machine identity");
+                    lower::operational::positions(machine, body)?;
+                }
+                Ok(())
+            })
+            .collect();
+        for result in chunk_results {
+            result?;
+        }
+    } else {
+        for (machine, body) in bodies.iter() {
+            lower::operational::positions(machine, body)?;
+        }
     }
     components::components(
         bodies,
@@ -604,7 +628,6 @@ pub(super) fn lower_program(
             .primitives
             .sort_unstable_by_key(|row| row.structural_type);
     }
-    let mut sources = IdTable::default();
     let declaration_envelopes = Vec::new();
     let clause_applications = Vec::new();
     let mut static_reach_applications = Vec::new();
@@ -680,12 +703,34 @@ pub(super) fn lower_program(
         deferred_body_releases.sort_unstable_by_key(|&(last_reader_slot, _)| last_reader_slot);
     }
     let mut next_deferred_release = 0usize;
-    let release_body_slot = |bodies: &mut IdTable<MachineId, Body>, slot: usize| {
+    let empty_body_slots: std::sync::Arc<[crate::body::ValueType]> = std::sync::Arc::from([]);
+    let empty_body_statements: std::sync::Arc<[crate::body::Statement]> = std::sync::Arc::from([]);
+    let mut released_bodies: Vec<
+        Option<(
+            std::sync::Arc<[crate::body::ValueType]>,
+            std::sync::Arc<[crate::body::Statement]>,
+        )>,
+    > = Vec::new();
+    let take_body_slot = |bodies: &mut IdTable<MachineId, Body>,
+                          slot: usize,
+                          empty_slots: &std::sync::Arc<[crate::body::ValueType]>,
+                          empty_statements: &std::sync::Arc<[crate::body::Statement]>,
+                          released: &mut Vec<
+        Option<(
+            std::sync::Arc<[crate::body::ValueType]>,
+            std::sync::Arc<[crate::body::Statement]>,
+        )>,
+    >| {
         if let Some(machine_id) = MachineId::new(slot as u64 + 1)
             && let Some(body) = bodies.get_mut(machine_id)
+            && (!body.slots.is_empty() || !body.statements.is_empty())
         {
-            body.slots = std::sync::Arc::from([]);
-            body.statements = std::sync::Arc::from([]);
+            let old_slots = std::mem::replace(&mut body.slots, std::sync::Arc::clone(empty_slots));
+            let old_statements = std::mem::replace(
+                &mut body.statements,
+                std::sync::Arc::clone(empty_statements),
+            );
+            released.push(Some((old_slots, old_statements)));
         }
     };
     let frozen_range = frozen_tail.map(|tail| {
@@ -706,15 +751,17 @@ pub(super) fn lower_program(
     type Lane = (
         lower::places::contents::MachineScratch,
         Vec<usize>,
-        Vec<(usize, Checked<Option<lower::Lowered>>)>,
+        Vec<(usize, Option<Checked<Option<lower::Lowered>>>)>,
     );
     let mut lanes = Vec::<Lane>::new();
     let mut wave_order: Vec<(usize, usize)> = Vec::new();
-    let mut wave_results: Vec<Option<Checked<Option<lower::Lowered>>>> = Vec::new();
+    let mut wave_slot_locations: Vec<(u32, u32)> = Vec::new();
     let mut build_selection_calls = Vec::new();
     let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     let mut capture_valid = capture_tail.is_some();
     module.machines.reserve(body_count);
+    let mut machine_table_rows = Vec::with_capacity(body_count);
+    let mut machine_source_rows = Vec::with_capacity(body_count);
     let mut loop_rows = terminal_check_tables::LoopCheckingRows::default();
     let mut wave_start = 0usize;
     while wave_start < body_count {
@@ -835,11 +882,12 @@ pub(super) fn lower_program(
                 }
             };
             let fill = |(scratch, assigned, rows): &mut Lane| {
+                rows.reserve(assigned.len().saturating_sub(rows.len()));
                 rows.extend(
                     assigned
                         .iter()
                         .copied()
-                        .map(|slot| (slot, lower_slot(scratch, slot))),
+                        .map(|slot| (slot, Some(lower_slot(scratch, slot)))),
                 );
             };
             if lane_count > 1 {
@@ -849,15 +897,18 @@ pub(super) fn lower_program(
                 fill(&mut active[0]);
             }
         }
-        wave_results.clear();
-        wave_results.resize_with(wave_len, || None);
-        for (_, _, rows) in active.iter_mut() {
-            for (slot, lowered) in rows.drain(..) {
-                wave_results[slot - wave_start] = Some(lowered);
+        wave_slot_locations.clear();
+        wave_slot_locations.resize(wave_len, (u32::MAX, u32::MAX));
+        for (lane_index, (_, _, rows)) in active.iter().enumerate() {
+            for (row_index, &(slot, _)) in rows.iter().enumerate() {
+                wave_slot_locations[slot - wave_start] = (lane_index as u32, row_index as u32);
             }
         }
-        for (wave_offset, lowered) in wave_results.drain(..).enumerate() {
-            let lowered = lowered.expect("wave slot lowered");
+        for (wave_offset, &(lane_index, row_index)) in wave_slot_locations.iter().enumerate() {
+            let lowered = active[lane_index as usize].2[row_index as usize]
+                .1
+                .take()
+                .expect("wave slot lowered");
             let zero_index = wave_start + wave_offset;
             let position = zero_index + 1;
             let Some(mut lowered) = lowered? else {
@@ -876,8 +927,8 @@ pub(super) fn lower_program(
                     }
                 }
                 module.machines.push(frozen_entry.machine.clone());
-                tables.machines.push(frozen_entry.tables.clone());
-                sources.push(frozen_entry.sources.clone());
+                machine_table_rows.push(frozen_entry.tables.clone());
+                machine_source_rows.push(frozen_entry.sources.clone());
                 continue;
             };
             // Intern equal rows in machine order, after workers release their bodies.
@@ -937,8 +988,8 @@ pub(super) fn lower_program(
                 .proofs
                 .theorem_applications
                 .extend(lowered.outputs.theorem_applications);
-            tables.machines.push(lowered.tables);
-            sources.push(lowered.sources);
+            machine_table_rows.push(lowered.tables);
+            machine_source_rows.push(lowered.sources);
             module
                 .proofs
                 .theorem_citations
@@ -968,19 +1019,62 @@ pub(super) fn lower_program(
             .skip(wave_start)
         {
             if last_reader == slot {
-                release_body_slot(bodies, slot);
+                take_body_slot(
+                    bodies,
+                    slot,
+                    &empty_body_slots,
+                    &empty_body_statements,
+                    &mut released_bodies,
+                );
             }
         }
         while next_deferred_release < deferred_body_releases.len()
             && deferred_body_releases[next_deferred_release].0 < wave_end
         {
             let (_, member_slot) = deferred_body_releases[next_deferred_release];
-            release_body_slot(bodies, member_slot);
+            take_body_slot(
+                bodies,
+                member_slot,
+                &empty_body_slots,
+                &empty_body_statements,
+                &mut released_bodies,
+            );
             next_deferred_release += 1;
         }
+        if lane_count > 1 && released_bodies.len() >= 64 {
+            use worker_budget::prelude::*;
+            let drop_chunk = released_bodies.len().div_ceil(lane_count);
+            released_bodies
+                .par_chunks_mut(drop_chunk)
+                .for_each(|chunk| {
+                    for entry in chunk {
+                        entry.take();
+                    }
+                });
+        }
+        released_bodies.clear();
         wave_start = wave_end;
     }
-    drop(lanes);
+    tables.machines = IdTable::from_rows(
+        machine_table_rows
+            .into_iter()
+            .enumerate()
+            .map(|(slot, row)| (MachineId::new(slot as u64 + 1).expect("nonzero"), row)),
+    )
+    .expect("dense lowered machine tables");
+    let mut sources = IdTable::from_rows(
+        machine_source_rows
+            .into_iter()
+            .enumerate()
+            .map(|(slot, row)| (MachineId::new(slot as u64 + 1).expect("nonzero"), row)),
+    )
+    .expect("dense lowered machine sources");
+    if workers > 1 && lanes.len() > 1 {
+        use worker_budget::prelude::*;
+        lanes.into_par_iter().for_each(drop);
+    } else {
+        drop(lanes);
+    }
     drop(default_observations);
     drop(type_tree_has_requires);
     if let Some((_, _, out_slot)) = capture_tail.as_mut()
@@ -1032,10 +1126,9 @@ pub(super) fn lower_program(
             .proofs
             .theorem_parameters
             .sort_by_key(|row| (row.machine, row.proof_position));
-        let mut prepared_carriers = Vec::with_capacity(module.proofs.theorem_parameters.len());
-        {
+        let prepared_carriers = {
             let sums = terminal_semantics::theorems::module_sums(&module);
-            for parameter in &module.proofs.theorem_parameters {
+            let prepare_carrier = |parameter: &terminal_psi::TheoremParameter| {
                 let expected = terminal_semantics::theorems::contract_type(
                     &parameter.contract,
                     &sums,
@@ -1058,9 +1151,25 @@ pub(super) fn lower_program(
                         "logical parameter has no canonical mathematical type",
                     )
                 })?;
-                prepared_carriers.push((parameter.machine, parameter.proof_position, carrier_key));
+                Ok((parameter.machine, parameter.proof_position, carrier_key))
+            };
+            if workers > 1 && module.proofs.theorem_parameters.len() >= 16 {
+                use worker_budget::prelude::*;
+                module
+                    .proofs
+                    .theorem_parameters
+                    .par_iter()
+                    .map(prepare_carrier)
+                    .collect::<Checked<Vec<_>>>()?
+            } else {
+                module
+                    .proofs
+                    .theorem_parameters
+                    .iter()
+                    .map(prepare_carrier)
+                    .collect::<Checked<Vec<_>>>()?
             }
-        }
+        };
         for (machine_id, proof_position, carrier_key) in prepared_carriers {
             let identity_name = format!("theorem::{}::{}", machine_id.get(), proof_position);
             let type_identity = qualifications.identities.intern(&identity_name);

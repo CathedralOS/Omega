@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn inherit_satisfies_trait_contracts(
-    context: &mut SideTableContext<'_>,
+    context: &mut super::ContractContext<'_, '_>,
     machine_id: MachineId,
     machine_declaration: &Machine,
     requires_scope: &ClauseScope<'_>,
@@ -904,7 +904,7 @@ pub(super) fn lookup_const_item_scalar(
 }
 
 pub(super) fn inherit_enclosing_conformance_trait_contracts(
-    context: &mut SideTableContext<'_>,
+    context: &mut super::ContractContext<'_, '_>,
     machine_id: MachineId,
     conformance: Option<syntax_trees::item::ItemHandle>,
     machine_declaration: &Machine,
@@ -957,9 +957,12 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         });
     if matches!(signature.reaches, crate::body::Ceiling::Inferred) {
         if !state_signature.service_reaches.is_empty() && has_static_callback_parameter {
-            signature.reaches = crate::body::Ceiling::Authored(
-                context.lower_service_reaches(state_signature.service_reaches),
-            );
+            let Some(services) =
+                context.lower_service_reaches_or_defer(state_signature.service_reaches)
+            else {
+                return Ok(());
+            };
+            signature.reaches = crate::body::Ceiling::Authored(services);
         } else if state_signature.service_reaches.is_empty()
             && !state_signature
                 .service_reach_keyword_source_spans

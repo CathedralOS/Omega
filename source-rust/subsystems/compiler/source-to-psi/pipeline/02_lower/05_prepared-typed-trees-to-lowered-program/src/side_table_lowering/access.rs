@@ -1155,6 +1155,34 @@ pub(super) fn instance(
     })
 }
 
+pub(super) fn lookup_instance_with_arguments_read_only(
+    context: &SideTableContext<'_>,
+    definition: &DomainDefinition,
+    machine: MachineId,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+) -> Checked<Option<DomainInstance>> {
+    let argument_count = context
+        .syntax
+        .type_references
+        .type_reference_handles(arguments)
+        .len();
+    let generic_type_or_value_only = is_generic_type_or_value_domain(context, definition);
+    if (!generic_type_or_value_only
+        && (!definition.type_parameters.is_empty() || !definition.index_arguments.is_empty()))
+        || domain_policy_plan(context, definition).is_none()
+    {
+        return Err(unsupported(machine));
+    }
+    let symbol = domain_symbol(context, definition).ok_or_else(|| unsupported(machine))?;
+    if generic_type_domain_matches(context, definition, argument_count) {
+        return Ok(None);
+    }
+    Ok(Some(DomainInstance {
+        declaration: symbols::SymbolHandle::from_arena_index(symbol),
+        identity: SemanticDomainId(symbol),
+    }))
+}
+
 pub(super) fn instance_with_arguments(
     context: &mut SideTableContext<'_>,
     definition: &DomainDefinition,
@@ -2043,6 +2071,58 @@ pub(super) fn declared_domains(
     Ok(set)
 }
 
+pub(super) fn lookup_declared_domains_with_arguments_read_only(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+) -> Checked<Option<crate::body::DomainSet>> {
+    let mut set = crate::body::DomainSet::EMPTY;
+    if let Some(alias) = &definition.alias {
+        for constituent in &alias.constituents {
+            let path = context.syntax.items.identifier_path_members(*constituent);
+            if path.is_empty() {
+                return Err(unsupported(machine));
+            }
+            let name = path
+                .iter()
+                .map(|segment| segment.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            let target = context
+                .domain_for_type(&name, context.type_reference_type(definition.target_type))
+                .ok_or_else(|| unsupported(machine))?;
+            if target.alias.is_some() {
+                return Err(unsupported(machine));
+            }
+            let mut ancestor = Some(target);
+            while let Some(current) = ancestor {
+                if needs_membership(context, current) {
+                    let Some(domain) = lookup_instance_with_arguments_read_only(
+                        context,
+                        current,
+                        machine,
+                        arena::HandleSpan::empty(),
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    set = set.with(domain).ok_or_else(|| unsupported(machine))?;
+                }
+                ancestor = refinement_parent(context, machine, current)?;
+            }
+        }
+    } else if needs_membership(context, definition) {
+        let Some(domain) =
+            lookup_instance_with_arguments_read_only(context, definition, machine, arguments)?
+        else {
+            return Ok(None);
+        };
+        set = set.with(domain).ok_or_else(|| unsupported(machine))?;
+    }
+    Ok(Some(set))
+}
+
 pub(super) fn declared_domains_with_arguments(
     context: &mut SideTableContext<'_>,
     machine: MachineId,
@@ -2146,6 +2226,127 @@ pub(super) fn refinement_parent<'syntax>(
     Ok(Some(parent))
 }
 
+fn validate_domain_set_policies(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    set: crate::body::DomainSet,
+) -> Checked<crate::body::DomainSet> {
+    if set.is_empty() {
+        return Ok(set);
+    }
+    // Imported records are attempted before the callable roster is built.
+    // Refuse an unresolved policy before retaining its instance from a
+    // discarded layout. Publication binds the final selected bodies.
+    for domain in set.members() {
+        let handle = context
+            .item_for_symbol(domain.declaration.arena_index())
+            .ok_or_else(|| unsupported(machine))?;
+        let Item::Domain(definition) = context.syntax.items.item(handle) else {
+            return Err(unsupported(machine));
+        };
+        if let Some(plan) = domain_policy_plan(context, definition) {
+            let invalid_issuance = matches!(plan.issuance, Issuance::Only(ref routes) if routes
+                .iter()
+                .any(|&route| !issuer_resolves(context, route)));
+            let invalid_rules = plan
+                .readers
+                .into_iter()
+                .chain(plan.writers)
+                .flat_map(|(_, callers)| callers)
+                .any(|route| !issuer_resolves(context, route));
+            if invalid_issuance || invalid_rules {
+                return Err(unsupported(machine));
+            }
+        }
+    }
+    Ok(set)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lookup_application_for_definition_read_only(
+    context: &SideTableContext<'_>,
+    machine: MachineId,
+    definition: &DomainDefinition,
+    carrier: Option<ValueType>,
+    include_ancestors: bool,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    _spec_type_arguments: &[u32],
+    active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    active_spec_type_arg_refs: &[syntax_trees::types::TypeReferenceHandle],
+    issued_out: &mut Vec<(crate::body::DomainInstance, Option<ValueType>)>,
+) -> Checked<Option<crate::body::DomainSet>> {
+    let Some(mut set) =
+        lookup_declared_domains_with_arguments_read_only(context, machine, definition, arguments)?
+    else {
+        return Ok(None);
+    };
+    if include_ancestors {
+        let mut current = definition;
+        while let Some(parent) = refinement_parent(context, machine, current)? {
+            let Some(parent_domains) = lookup_declared_domains_with_arguments_read_only(
+                context,
+                machine,
+                parent,
+                arena::HandleSpan::empty(),
+            )?
+            else {
+                return Ok(None);
+            };
+            for domain in parent_domains.members() {
+                if !set.contains(domain) {
+                    set = set.with(domain).ok_or_else(|| unsupported(machine))?;
+                }
+            }
+            current = parent;
+        }
+    }
+    set = validate_domain_set_policies(context, machine, set)?;
+    if set.is_empty() {
+        return Ok(Some(set));
+    }
+    let issued_before = issued_out.len();
+    issued_out.extend(set.members().map(|domain| (domain, carrier)));
+    if let Some(alias) = &definition.alias {
+        let Some(ValueType::Record(record, ..)) = carrier else {
+            issued_out.truncate(issued_before);
+            return Err(unsupported(machine));
+        };
+        for constituent in &alias.constituents {
+            let path = context.syntax.items.identifier_path_members(*constituent);
+            let name = path
+                .iter()
+                .map(|part| part.as_str(context.syntax))
+                .collect::<Vec<_>>()
+                .join("::");
+            let declaration = context
+                .domain_for_type(&name, context.type_reference_type(definition.target_type))
+                .ok_or_else(|| unsupported(machine))?;
+            if !needs_membership(context, declaration) {
+                let symbol = domain_symbol(context, declaration)
+                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+                    .ok_or_else(|| unsupported(machine))?;
+                let Some(marker_opt) = context.lookup_nominal_instance_read_only(
+                    machine,
+                    record,
+                    symbol,
+                    arena::HandleSpan::empty(),
+                    &[],
+                    active_type_parameters,
+                    active_spec_type_arg_refs,
+                )?
+                else {
+                    issued_out.truncate(issued_before);
+                    return Ok(None);
+                };
+                if let Some(marker) = marker_opt {
+                    set = set.with(marker).ok_or_else(|| unsupported(machine))?;
+                }
+            }
+        }
+    }
+    Ok(Some(set))
+}
+
 pub(super) fn application_for_definition(
     context: &mut SideTableContext<'_>,
     machine: MachineId,
@@ -2183,33 +2384,9 @@ pub(super) fn application_for_definition(
             current = parent;
         }
     }
+    set = validate_domain_set_policies(context, machine, set)?;
     if set.is_empty() {
         return Ok(set);
-    }
-    // Imported records are attempted before the callable roster is built.
-    // Refuse an unresolved policy before retaining its instance from a
-    // discarded layout. Publication binds the final selected bodies.
-    for domain in set.members() {
-        let handle = context
-            .item_for_symbol(domain.declaration.arena_index())
-            .ok_or_else(|| unsupported(machine))?;
-        let Item::Domain(definition) = context.syntax.items.item(handle) else {
-            return Err(unsupported(machine));
-        };
-        if let Some(plan) = domain_policy_plan(context, definition) {
-            let invalid_issuance = matches!(plan.issuance, Issuance::Only(ref routes) if routes
-                .iter()
-                .any(|&route| !issuer_resolves(context, route)));
-            let invalid_rules = plan
-                .readers
-                .into_iter()
-                .chain(plan.writers)
-                .flat_map(|(_, callers)| callers)
-                .any(|route| !issuer_resolves(context, route));
-            if invalid_issuance || invalid_rules {
-                return Err(unsupported(machine));
-            }
-        }
     }
     context
         .issued_domains
