@@ -1523,19 +1523,29 @@ public machine project_machine_slot_hints(
                         true -> true,
                         false -> {
                             let bounds: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(trail_state, slot_opt);
+                            let has_proved_bound: bool8 = bounds.lower_step != |trail|::TRAIL_NONE || bounds.upper_step != |trail|::TRAIL_NONE;
                             let vrow: |lp_val|::ValueRow = values[v_start + off];
-                            match bounds.valid && bounds.lower <= bounds.upper && vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 {
+                            match bounds.valid && has_proved_bound && bounds.lower <= bounds.upper && vrow.origin.kind == |lp_val|::ORIGIN_OPERATION
+                                    && vrow.origin.primary_id > 0u64 {
                                 false -> true,
                                 true -> {
                                     let global_slot: u64 = vrow.origin.primary_id - 1u64;
                                     match global_slot < insts.length && global_slot >= wave_inst_base && (global_slot - wave_inst_base) < |cverdict|::CHECKED_VALUE_HANDLE_LIMIT {
                                         false -> true,
                                         true -> {
-                                            let wave_slot: u64 = global_slot - wave_inst_base;
-                                            mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
-                                            hint.has_range = true;
-                                            hint.range = |cverdict|::Interval { known: true, minimum: bounds.lower, maximum: bounds.upper };
-                                            |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint)
+                                            let op_code: u8 = insts[global_slot].op;
+                                            let is_exact_const: bool8 = op_code == |lp_ir|::OP_CONST_UINT || op_code == |lp_ir|::OP_CONST_INT
+                                                || op_code == |lp_ir|::OP_SIZE_OF || op_code == |lp_ir|::OP_ALIGN_OF;
+                                            match is_exact_const {
+                                                true -> true,
+                                                false -> {
+                                                    let wave_slot: u64 = global_slot - wave_inst_base;
+                                                    mutable hint: |bridge|::WaveSlotHintRow = |bridge|::wave_slot_hint_empty(wave_slot);
+                                                    hint.has_range = true;
+                                                    hint.range = |cverdict|::Interval { known: true, minimum: bounds.lower, maximum: bounds.upper };
+                                                    |dynamic_buffer|::push_in_place::<|bridge|::WaveSlotHintRow>(out_hints, hint)
+                                                }
+                                            }
                                         }
                                     }
                                 }
