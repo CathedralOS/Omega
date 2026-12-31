@@ -367,6 +367,25 @@ fn core_division_by_zero_is_refused_for_its_premise() {
 }
 
 #[test]
+fn core_division_reconstruction_law_checks() {
+    // External importer citing `|nat|::div_mod_reconstruction` triggers
+    // checking of `divide_reconstructs` (whose nested `divide_next` split
+    // requires inline plain-data induction reduction during normalization).
+    assert_fixture_passes("core_division/pass/reconstruction");
+}
+
+#[test]
+fn core_division_reconstruction_without_citation_is_refused() {
+    assert_fixture_refused(
+        "core_division/fail/reconstruction_without_law",
+        &[
+            "cannot prove ensures contract for `reconstruct_division`",
+            UNPROVED,
+        ],
+    );
+}
+
+#[test]
 fn core_gcd_computes_and_takes_euclids_step() {
     // A zero divisor, a zero dividend, coprime numbers and common factors,
     // each checked by computation through `gcd` of `core/nat.omg`, and

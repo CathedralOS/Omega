@@ -404,3 +404,218 @@ public machine test_symbolic_arena_and_signature_equality_adapters()
         }
     };
 }
+
+public machine test_plain_induction_reduction_twins()
+    satisfies SymbolicEqualityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // Plain inductive `Nat` (data_decl_id = 100):
+    // decl 101 = Zero (case 0, arity 0), decl 102 = Succ (case 1, arity 1),
+    // decl 103 = Nat_ind (2 cases).
+    mutable defs: [|abs|::DefinitionEntry; 4];
+    defs[0u64] = |abs|::DefinitionEntry {
+        decl_id: 101u64,
+        kind: |abs|::DEF_KIND_CONSTRUCTOR,
+        abbreviated_term: |abs|::NO_TERM,
+        data_decl_id: 100u64,
+        constructor_index: 0u64,
+        arity: 0u64,
+        is_plain_data: true
+    };
+    defs[1u64] = |abs|::DefinitionEntry {
+        decl_id: 102u64,
+        kind: |abs|::DEF_KIND_CONSTRUCTOR,
+        abbreviated_term: |abs|::NO_TERM,
+        data_decl_id: 100u64,
+        constructor_index: 1u64,
+        arity: 1u64,
+        is_plain_data: true
+    };
+    defs[2u64] = |abs|::DefinitionEntry {
+        decl_id: 103u64,
+        kind: |abs|::DEF_KIND_PLAIN_INDUCTION,
+        abbreviated_term: |abs|::NO_TERM,
+        data_decl_id: 100u64,
+        constructor_index: 0u64,
+        arity: 2u64,
+        is_plain_data: true
+    };
+
+    mutable nodes: [|abs|::TermNode; 64];
+    // 0: Nat_ind, 1: motive, 2: zero_branch, 3: succ_branch, 4: Zero, 5: Succ, 6: prev_var, 7: extra_arg
+    nodes[0u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 103u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[1u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 200u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[2u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 201u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[3u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 202u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[4u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 101u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[5u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 102u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[6u64] = |abs|::TermNode {
+        kind: |abs|::TERM_VAR,
+        payload: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    nodes[7u64] = |abs|::TermNode {
+        kind: |abs|::TERM_CONST,
+        payload: 203u64,
+        left: 0u64,
+        right: 0u64
+    };
+    // 8: Nat_ind(motive), 9: Nat_ind(motive, zero_branch), 10: Nat_ind(motive, zero_branch, succ_branch)
+    nodes[8u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 1u64
+    };
+    nodes[9u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 8u64,
+        right: 2u64
+    };
+    nodes[10u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 9u64,
+        right: 3u64
+    };
+    // 11: Nat_ind(motive, zero_branch, succ_branch, Zero), 12: ... extra_arg
+    nodes[11u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 10u64,
+        right: 4u64
+    };
+    nodes[12u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 11u64,
+        right: 7u64
+    };
+    // 13: Succ(prev_var), 14: Nat_ind(motive, zero_branch, succ_branch, Succ(prev_var))
+    nodes[13u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 5u64,
+        right: 6u64
+    };
+    nodes[14u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 10u64,
+        right: 13u64
+    };
+    // 15: Nat_ind(motive, zero_branch, succ_branch, prev_var) -- stuck subject (negative twin)
+    nodes[15u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 10u64,
+        right: 6u64
+    };
+
+    mutable scratch_spine: [u64; 16];
+    mutable scratch_fields: [u64; 8];
+
+    // Positive 1: `Nat_ind motive zero_branch succ_branch Zero extra_arg` -> `zero_branch extra_arg`.
+    let zero_res: |abs|::NormalChildrenResult = |abs|::reduce_plain_induction_step(
+        @mutable nodes[..],
+        16u64,
+        @defs[..],
+        3u64,
+        12u64,
+        4u64,
+        0u64,
+        @mutable scratch_spine[..],
+        @mutable scratch_fields[..]
+    );
+    require_true(zero_res.ok && zero_res.changed && zero_res.result_term < 64u64);
+    match zero_res.result_term < 64u64 {
+        true -> {
+            let zero_node: |abs|::TermNode = nodes[zero_res.result_term];
+            require_true(zero_node.kind == |abs|::TERM_APPLY);
+            require_true(zero_node.left == 2u64 && zero_node.right == 7u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Positive 2: `Nat_ind motive zero_branch succ_branch (Succ prev_var)` with recursive field bit 0
+    // reduces to `succ_branch prev_var (Nat_ind motive zero_branch succ_branch prev_var)`.
+    let succ_res: |abs|::NormalChildrenResult = |abs|::reduce_plain_induction_step(
+        @mutable nodes[..],
+        zero_res.next_len,
+        @defs[..],
+        3u64,
+        14u64,
+        4u64,
+        1u64,
+        @mutable scratch_spine[..],
+        @mutable scratch_fields[..]
+    );
+    require_true(succ_res.ok && succ_res.changed && succ_res.result_term < 64u64);
+    match succ_res.result_term < 64u64 {
+        true -> {
+            let outer_apply: |abs|::TermNode = nodes[succ_res.result_term];
+            require_true(outer_apply.kind == |abs|::TERM_APPLY && outer_apply.left < 64u64);
+            match outer_apply.left < 64u64 {
+                true -> {
+                    let branch_with_prev: |abs|::TermNode = nodes[outer_apply.left];
+                    require_true(branch_with_prev.kind == |abs|::TERM_APPLY && branch_with_prev.left == 3u64 && branch_with_prev.right == 6u64);
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: non-constructor variable subject `prev_var` stays folded and unchanged.
+    let stuck_res: |abs|::NormalChildrenResult = |abs|::reduce_plain_induction_step(
+        @mutable nodes[..],
+        succ_res.next_len,
+        @defs[..],
+        3u64,
+        15u64,
+        4u64,
+        1u64,
+        @mutable scratch_spine[..],
+        @mutable scratch_fields[..]
+    );
+    require_true(stuck_res.ok && !stuck_res.changed && stuck_res.result_term == 15u64);
+}

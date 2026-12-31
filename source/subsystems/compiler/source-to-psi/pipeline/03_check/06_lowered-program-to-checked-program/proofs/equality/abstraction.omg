@@ -1043,6 +1043,7 @@ public const DEF_KIND_ALIAS: u8 = 1u8;
 public const DEF_KIND_DATA: u8 = 2u8;
 public const DEF_KIND_CONSTRUCTOR: u8 = 3u8;
 public const DEF_KIND_CASE_TEST: u8 = 4u8;
+public const DEF_KIND_PLAIN_INDUCTION: u8 = 5u8;
 
 public data DefinitionEntry [copy] {
     decl_id: u64;
@@ -1435,6 +1436,262 @@ public machine normalize_children_step(
                         result_term: term,
                         next_len: node_count
                     }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_slice_loop(
+    nodes: @mutable [TermNode],
+    node_count: u64,
+    current_head: u64,
+    arguments: @[u64],
+    start_index: u64,
+    end_index: u64
+) -> NormalChildrenResult
+    requires node_count <= nodes.length
+    requires start_index <= end_index
+    requires end_index <= arguments.length
+    ensures result.next_len <= nodes.length
+    terminates by end_index - start_index
+{
+    let outcome: NormalChildrenResult = match start_index < end_index {
+        false -> NormalChildrenResult {
+                ok: true,
+                changed: true,
+                result_term: current_head,
+                next_len: node_count
+            },
+        true ->
+            match node_count < nodes.length {
+                false -> NormalChildrenResult {
+                        ok: false,
+                        changed: false,
+                        result_term: current_head,
+                        next_len: node_count
+                    },
+                true -> {
+                    nodes[node_count] = TermNode {
+                        kind: TERM_APPLY,
+                        payload: 0u64,
+                        left: current_head,
+                        right: arguments[start_index]
+                    };
+                    apply_slice_loop(nodes, node_count + 1u64, node_count, arguments, start_index + 1u64, end_index)
+                }
+            }
+    };
+    outcome
+}
+
+// Mirrors Rust `normalization.rs::normal` inline plain-data induction reduction
+// (`Definitions::plain_induction` + `step_plain_induction`):
+// given `ind motive branch_0 ... branch_{k-1} subject extra...` where `ind` is
+// registered with `DEF_KIND_PLAIN_INDUCTION` (`is_plain_data == true`,
+// `arity == case_count`, `data_decl_id == owning_data`) and `subject` unfolds to
+// constructor `case_index` of `owning_data` applied to `fields`, reduces to
+// `branch_{case_index}` applied to `fields` and `extra...` (with optional
+// recursive-field applications `recursor field` when `recursive_field_mask`
+// has bit `field_index` set). Leaves non-constructor subjects unchanged.
+public machine reduce_plain_induction_step(
+    nodes: @mutable [TermNode],
+    node_count: u64,
+    defs: @[DefinitionEntry],
+    def_count: u64,
+    term: u64,
+    unfold_fuel: u64,
+    recursive_field_mask: u64,
+    scratch_spine: @mutable [u64],
+    scratch_fields: @mutable [u64]
+) -> NormalChildrenResult
+    requires node_count <= nodes.length
+    requires def_count <= defs.length
+    ensures result.next_len <= nodes.length
+{
+    let unchanged: NormalChildrenResult = NormalChildrenResult {
+        ok: true,
+        changed: false,
+        result_term: term,
+        next_len: node_count
+    };
+    let fail: NormalChildrenResult = NormalChildrenResult {
+        ok: false,
+        changed: false,
+        result_term: term,
+        next_len: node_count
+    };
+    let spine_result: SpineUnwindResult = unwind_term_spine(@nodes[..], node_count, term, scratch_spine);
+    let outcome: NormalChildrenResult = match !spine_result.ok || spine_result.head_term >= node_count {
+        true -> unchanged,
+        false -> {
+            let head_node: TermNode = nodes[spine_result.head_term];
+            match head_node.kind != TERM_CONST {
+                true -> unchanged,
+                false -> {
+                    let def_index: u64 = find_definition_loop(defs, 0u64, def_count, head_node.payload);
+                    match def_index < def_count && defs[def_index].kind == DEF_KIND_PLAIN_INDUCTION && defs[def_index].is_plain_data {
+                        false -> unchanged,
+                        true -> {
+                            let case_count: u64 = defs[def_index].arity;
+                            let owning_data: u64 = defs[def_index].data_decl_id;
+                            let subject_pos: u64 = case_count +| 1u64;
+                            let min_args: u64 = case_count +| 2u64;
+                            match spine_result.arg_count >= min_args && subject_pos < scratch_spine.length {
+                                false -> unchanged,
+                                true -> {
+                                    let subject_raw: u64 = scratch_spine[subject_pos];
+                                    let subject_norm: u64 = unfold_alias_head_loop(@nodes[..], node_count, defs, def_count, subject_raw, unfold_fuel);
+                                    let ctor_match: ConstructorMatchResult = match_plain_constructor_term(
+                                        @nodes[..],
+                                        node_count,
+                                        defs,
+                                        def_count,
+                                        subject_norm,
+                                        scratch_fields
+                                    );
+                                    match ctor_match.matched && ctor_match.data_decl_id == owning_data && ctor_match.constructor_index < case_count {
+                                        false -> unchanged,
+                                        true -> {
+                                            let branch_pos: u64 = 1u64 +| ctor_match.constructor_index;
+                                            match branch_pos < spine_result.arg_count && branch_pos < scratch_spine.length {
+                                                false -> fail,
+                                                true -> {
+                                                    let branch_term: u64 = scratch_spine[branch_pos];
+                                                    let after_fields: NormalChildrenResult = apply_slice_loop(
+                                                        nodes,
+                                                        node_count,
+                                                        branch_term,
+                                                        @scratch_fields[..],
+                                                        0u64,
+                                                        ctor_match.arg_count
+                                                    );
+                                                    match !after_fields.ok {
+                                                        true -> fail,
+                                                        false -> {
+                                                            let after_rec: NormalChildrenResult = apply_recursive_hypotheses_loop(
+                                                                nodes,
+                                                                after_fields.next_len,
+                                                                after_fields.result_term,
+                                                                spine_result.head_term,
+                                                                @scratch_spine[..],
+                                                                subject_pos,
+                                                                @scratch_fields[..],
+                                                                0u64,
+                                                                ctor_match.arg_count,
+                                                                recursive_field_mask
+                                                            );
+                                                            match !after_rec.ok {
+                                                                true -> fail,
+                                                                false ->
+                                                                    apply_slice_loop(
+                                                                        nodes,
+                                                                        after_rec.next_len,
+                                                                        after_rec.result_term,
+                                                                        @scratch_spine[..],
+                                                                        min_args,
+                                                                        spine_result.arg_count
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine apply_recursive_hypotheses_loop(
+    nodes: @mutable [TermNode],
+    node_count: u64,
+    current_head: u64,
+    ind_head: u64,
+    spine_args: @[u64],
+    recursor_arg_count: u64,
+    fields: @[u64],
+    field_index: u64,
+    field_count: u64,
+    recursive_field_mask: u64
+) -> NormalChildrenResult
+    requires node_count <= nodes.length
+    requires recursor_arg_count <= spine_args.length
+    requires field_index <= field_count
+    requires field_count <= fields.length
+    ensures result.next_len <= nodes.length
+    terminates by field_count - field_index
+{
+    let outcome: NormalChildrenResult = match field_index < field_count {
+        false -> NormalChildrenResult {
+                ok: true,
+                changed: true,
+                result_term: current_head,
+                next_len: node_count
+            },
+        true -> {
+            let is_recursive: bool8 = field_index < 64u64 && (((recursive_field_mask >> field_index) & 1u64) != 0u64);
+            match !is_recursive {
+                true ->
+                    apply_recursive_hypotheses_loop(
+                        nodes,
+                        node_count,
+                        current_head,
+                        ind_head,
+                        spine_args,
+                        recursor_arg_count,
+                        fields,
+                        field_index + 1u64,
+                        field_count,
+                        recursive_field_mask
+                    ),
+                false -> {
+                    let rec_app: NormalChildrenResult = apply_slice_loop(nodes, node_count, ind_head, spine_args, 0u64, recursor_arg_count);
+                    let remaining: u64 = nodes.length - rec_app.next_len;
+                    match !rec_app.ok || remaining < 2u64 {
+                        true -> NormalChildrenResult {
+                                ok: false,
+                                changed: false,
+                                result_term: current_head,
+                                next_len: rec_app.next_len
+                            },
+                        false -> {
+                            let at_field_idx: u64 = rec_app.next_len;
+                            nodes[at_field_idx] = TermNode {
+                                kind: TERM_APPLY,
+                                payload: 0u64,
+                                left: rec_app.result_term,
+                                right: fields[field_index]
+                            };
+                            let applied_idx: u64 = at_field_idx + 1u64;
+                            nodes[applied_idx] = TermNode {
+                                kind: TERM_APPLY,
+                                payload: 0u64,
+                                left: current_head,
+                                right: at_field_idx
+                            };
+                            apply_recursive_hypotheses_loop(
+                                nodes,
+                                applied_idx + 1u64,
+                                applied_idx,
+                                ind_head,
+                                spine_args,
+                                recursor_arg_count,
+                                fields,
+                                field_index + 1u64,
+                                field_count,
+                                recursive_field_mask
+                            )
+                        }
+                    }
+                }
             }
         }
     };

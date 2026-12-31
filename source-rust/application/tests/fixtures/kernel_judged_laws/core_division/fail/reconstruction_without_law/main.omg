@@ -1,0 +1,20 @@
+// Negative twin of `core_division/pass/reconstruction`: states the Euclidean
+// division reconstruction identity without citing `|nat|::div_mod_reconstruction`.
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+public machine reconstruct_division(dividend: |nat|::Nat, divisor: |nat|::Nat)
+    requires |proof|::Identity::<|nat|::Nat>(
+        |nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, divisor),
+        |nat|::Nat::Zero
+    )
+    ensures |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(|nat|::mul(|nat|::div(dividend, divisor), divisor), |nat|::mod(dividend, divisor)),
+        dividend
+    )
+{
+}
+
+data Main { }
+
+machine entry_start() { }
