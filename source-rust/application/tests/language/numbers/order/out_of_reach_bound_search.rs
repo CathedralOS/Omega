@@ -8,6 +8,25 @@ const SOURCE: &str =
     include_str!("../../../fixtures/numbers/fail/out_of_reach_bound_search/main.omg");
 
 #[test]
+fn saved_span_guard_retains_the_narrowing_bound() {
+    let scan = include_str!("../../../fixtures/numbers/run/saved_span_guard/main.omg");
+    program::assert_silent_return(scan);
+    let too_wide = scan.replace("65534u64", "65535u64");
+    program::assert_check_refused(&too_wide, &["u16"]);
+}
+
+#[test]
+fn saturating_difference_keeps_the_projected_upper_bound() {
+    let location =
+        include_str!("../../../fixtures/numbers/run/projected_saturating_bound/main.omg");
+    program::assert_silent_return(location);
+    let too_wide = location
+        .replace("extent: u32", "extent: u64")
+        .replace("(array.extent as u64)", "array.extent");
+    program::assert_check_refused(&too_wide, &["may overflow `u64`"]);
+}
+
+#[test]
 fn computed_index_keeps_the_remaining_length_bound() {
     let scan = include_str!("../../../fixtures/numbers/run/remaining_length_scan/main.omg");
     program::assert_silent_return(scan);

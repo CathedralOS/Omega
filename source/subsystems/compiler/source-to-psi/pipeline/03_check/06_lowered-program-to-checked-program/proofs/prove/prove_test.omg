@@ -279,6 +279,14 @@ public machine test_arith_saturating_wrapping_and_safety_twins()
                         false
                     );
 
+                    // A bounded unsigned projection stays bounded after saturating subtraction.
+                    let offset: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 8u32, u64_sc);
+                    let difference: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_SATURATING_SUBTRACT, v_a, c_1, u64_ty);
+                    let definition: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, offset, difference);
+                    |trail|::trail_assume_row(@mutable state, @arena, 7u32, definition, true);
+                    require_true(|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, offset, c_50).proved);
+                    require_true(!|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, v_b, c_50).proved);
+
                     // Exact add: `v_ex <= 150` AND `v_a < v_ex` AND OperationSafety `v_a + 50` safe!
                     require_true(|trail|::trail_query(
                         @mutable state,

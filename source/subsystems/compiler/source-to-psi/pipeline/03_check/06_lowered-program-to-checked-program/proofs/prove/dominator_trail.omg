@@ -4945,6 +4945,11 @@ public machine trail_check_operation_safety(
                             let hi: |ord|::OptI128 = |ord|::checked_sub_i128(l_bv.upper, r_bv.lower);
                             lo.present && hi.present && lo.value >= ci.lower && hi.value <= ci.upper
                         },
+                        op_kind == |st|::SCALAR_KIND_EXACT_MULTIPLY && !ci.is_signed -> {
+                            // Unsigned products are monotone in both factors.
+                            let upper: |ord|::OptI128 = |ord|::checked_mul_i128(l_bv.upper, r_bv.upper);
+                            l_bv.lower >= 0i128 && r_bv.lower >= 0i128 && upper.present && upper.value <= ci.upper
+                        },
                         op_kind == |st|::SCALAR_KIND_EXACT_DIVIDE || op_kind == |st|::SCALAR_KIND_EXACT_REMAINDER -> {
                             let nonzero: bool8 = r_bv.lower > 0i128 || r_bv.upper < 0i128;
                             let no_min_neg1: bool8 = !ci.is_signed || l_bv.lower > ci.lower || r_bv.lower > - 1i128 || r_bv.upper < -1i128;
