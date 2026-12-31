@@ -2314,7 +2314,7 @@ public machine project_machine_slot_hints(
                                             },
                                             false ->
                                                 match {
-                                                    inst_row.op == |lp_ir|::OP_INDEX_READ || inst_row.op == |lp_ir|::OP_INDEX_WRITE -> {
+                                                    inst_row.op == |lp_ir|::OP_INDEX_READ || inst_row.op == |lp_ir|::OP_INDEX_WRITE || inst_row.op == |lp_ir|::OP_BYTE_WORD_READ || inst_row.op == |lp_ir|::OP_BYTE_WORD_WRITE -> {
                                                         hint.has_guarded_index = true;
                                                         hint.guarded_index = |cverdict|::GuardedIndex { collection: inst_row.arg_a, index: inst_row.arg_b };
                                                         let arr_len: u64 = collection_array_min_length(@program.types, insts, inst_row.arg_a);
