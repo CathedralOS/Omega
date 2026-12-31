@@ -110,8 +110,7 @@ machine append_backing_segments_dynamic(
     outcome
 }
 
-// 1:1 port of `view_cells.rs::Storage::captured_incoming_view_cell`.
-public machine captured_incoming_view_cell(
+machine captured_incoming_view_cell_with_segment(
     origin: SymbolicSourceOriginRow,
     payload_backing_count: u64,
     payload_is_incoming_view: bool8,
@@ -120,7 +119,7 @@ public machine captured_incoming_view_cell(
     descriptor_single_backing_seg_start: u64,
     descriptor_single_backing_seg_count: u64,
     segment_pool: @[|backing_and_writes|::BackingSegment],
-    fixed_index: u64,
+    index_segment: |backing_and_writes|::BackingSegment,
     output_segs: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>
 ) -> CapturedCellResult
     reaches |virtual_memory|::OsPageMemory
@@ -152,13 +151,7 @@ public machine captured_incoming_view_cell(
         true -> {
             let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
             let copied: bool8 = append_backing_segments_dynamic(segment_pool, origin.incoming_seg_start, origin.incoming_seg_count, 0u64, output_segs);
-            let pushed_idx: bool8 = copied && |dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(
-                output_segs,
-                |backing_and_writes|::BackingSegment {
-                    segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
-                    payload: fixed_index
-                }
-            );
+            let pushed_idx: bool8 = copied && |dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(output_segs, index_segment);
             match pushed_idx {
                 false -> CapturedCellResult {
                         status: VIEW_DYN_OUT_OF_MEMORY,
@@ -181,6 +174,38 @@ public machine captured_incoming_view_cell(
         }
     };
     outcome
+}
+
+// 1:1 port of `view_cells.rs::Storage::captured_incoming_view_cell`.
+public machine captured_incoming_view_cell(
+    origin: SymbolicSourceOriginRow,
+    payload_backing_count: u64,
+    payload_is_incoming_view: bool8,
+    descriptor_has_single_backing: bool8,
+    descriptor_single_backing_root: u64,
+    descriptor_single_backing_seg_start: u64,
+    descriptor_single_backing_seg_count: u64,
+    segment_pool: @[|backing_and_writes|::BackingSegment],
+    fixed_index: u64,
+    output_segs: @mutable |dynamic_buffer|::DynamicBuffer<|backing_and_writes|::BackingSegment>
+) -> CapturedCellResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    captured_incoming_view_cell_with_segment(
+        origin,
+        payload_backing_count,
+        payload_is_incoming_view,
+        descriptor_has_single_backing,
+        descriptor_single_backing_root,
+        descriptor_single_backing_seg_start,
+        descriptor_single_backing_seg_count,
+        segment_pool,
+        |backing_and_writes|::BackingSegment {
+            segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
+            payload: fixed_index
+        },
+        output_segs
+    )
 }
 
 public data CapturedAccessCellInput [copy] {
@@ -209,8 +234,9 @@ public data CapturedAccessCellInput [copy] {
 
 // 1:1 port of `view_cells.rs::Storage::captured_access_cell`:
 // Extracts leading `RuntimeIndex` + trailing `tail` after descriptor prefix,
-// resolves `single_view_origin`, tries `array_cell_from_origin` first and falls
-// back to `captured_incoming_view_cell`, then appends `tail` segments.
+// resolves `single_view_origin`, tries `array_cell_from_origin` (or zero-offset
+// runtime array cell when `selector_has_fixed_literal` is false) first and
+// falls back to `captured_incoming_view_cell_with_segment`, then appends `tail`.
 public machine captured_access_cell(
     input: CapturedAccessCellInput,
     origins: @[SymbolicSourceOriginRow],
@@ -226,8 +252,7 @@ public machine captured_access_cell(
         seg_start: 0u64,
         seg_count: 0u64
     };
-    let has_runtime_step: bool8 = input.selector_has_fixed_literal && input.selected_seg_count > input.descriptor_seg_count && input.selected_seg_start <= segment_pool.length
-        && input.selected_seg_count <= segment_pool.length - input.selected_seg_start;
+    let has_runtime_step: bool8 = input.selected_seg_count > input.descriptor_seg_count && input.selected_seg_start <= segment_pool.length && input.selected_seg_count <= segment_pool.length - input.selected_seg_start;
     let runtime_index_pos: u64 = input.selected_seg_start +| input.descriptor_seg_count;
     let step_is_runtime: bool8 = has_runtime_step && runtime_index_pos < segment_pool.length && segment_pool[runtime_index_pos].segment_kind == |backing_and_writes|::SEGMENT_RUNTIME_INDEX;
     let valid_view_shape: bool8 = input.view_shape_kind == |alignment_and_arrivals|::SHAPE_VIEW || (input.view_shape_kind == |alignment_and_arrivals|::SHAPE_TYPED
@@ -245,6 +270,7 @@ public machine captured_access_cell(
         false -> empty_none,
         true -> {
             let origin: SymbolicSourceOriginRow = origins[single.origin_index];
+            let selector_payload: u64 = segment_pool[runtime_index_pos].payload;
             let tail_start: u64 = runtime_index_pos +| 1u64;
             let tail_count: u64 = (input.selected_seg_count -| input.descriptor_seg_count) -| 1u64;
             let array_admitted: bool8 = input.view_shape_kind == |alignment_and_arrivals|::SHAPE_TYPED && origin.fixed_cell_resolved && |view_cells|::captured_array_cell_admitted(|view_cells|::CapturedArrayCellInput {
@@ -256,49 +282,116 @@ public machine captured_access_cell(
                 resolved_cell_element_type: origin.fixed_cell_element_type,
                 resolved_cell_element_spec: origin.fixed_cell_element_spec
             });
-            let base_cell: CapturedCellResult = match array_admitted && origin.fixed_cell_seg_start <= segment_pool.length && origin.fixed_cell_seg_count <= segment_pool.length - origin.fixed_cell_seg_start {
-                true -> {
-                    let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
-                    let copied_base: bool8 = append_backing_segments_dynamic(
-                        segment_pool,
-                        origin.fixed_cell_seg_start,
-                        origin.fixed_cell_seg_count,
-                        0u64,
-                        output_segs
-                    );
-                    match copied_base {
-                        false -> CapturedCellResult {
-                                status: VIEW_DYN_OUT_OF_MEMORY,
-                                found: false,
-                                root_place: 0u64,
-                                seg_start: 0u64,
-                                seg_count: 0u64
-                            },
+            let fixed_cell_in_bounds: bool8 = array_admitted && origin.fixed_cell_seg_start <= segment_pool.length && origin.fixed_cell_seg_count <= segment_pool.length - origin.fixed_cell_seg_start;
+            let base_cell: CapturedCellResult = match input.selector_has_fixed_literal {
+                true ->
+                    match fixed_cell_in_bounds {
                         true -> {
-                            let out_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
-                            CapturedCellResult {
-                                status: VIEW_DYN_OK,
-                                found: true,
-                                root_place: origin.fixed_cell_root,
-                                seg_start: out_start,
-                                seg_count: out_end -| out_start
+                            let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                            let copied_base: bool8 = append_backing_segments_dynamic(
+                                segment_pool,
+                                origin.fixed_cell_seg_start,
+                                origin.fixed_cell_seg_count,
+                                0u64,
+                                output_segs
+                            );
+                            match copied_base {
+                                false -> CapturedCellResult {
+                                        status: VIEW_DYN_OUT_OF_MEMORY,
+                                        found: false,
+                                        root_place: 0u64,
+                                        seg_start: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let out_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                                    CapturedCellResult {
+                                        status: VIEW_DYN_OK,
+                                        found: true,
+                                        root_place: origin.fixed_cell_root,
+                                        seg_start: out_start,
+                                        seg_count: out_end -| out_start
+                                    }
+                                }
                             }
-                        }
+                        },
+                        false ->
+                            captured_incoming_view_cell_with_segment(
+                                origin,
+                                input.payload_backing_count,
+                                input.payload_is_incoming_view,
+                                input.descriptor_has_single_backing,
+                                input.descriptor_single_backing_root,
+                                input.descriptor_single_backing_seg_start,
+                                input.descriptor_single_backing_seg_count,
+                                segment_pool,
+                                |backing_and_writes|::BackingSegment {
+                                    segment_kind: |backing_and_writes|::SEGMENT_FIXED_INDEX,
+                                    payload: input.selector_fixed_index
+                                },
+                                output_segs
+                            )
+                    },
+                false -> {
+                    let last_pos: u64 = origin.fixed_cell_seg_start +| (origin.fixed_cell_seg_count -| 1u64);
+                    let zero_offset_array: bool8 = fixed_cell_in_bounds && origin.fixed_cell_seg_count > 0u64 && last_pos < segment_pool.length
+                        && segment_pool[last_pos].segment_kind == |backing_and_writes|::SEGMENT_FIXED_INDEX && segment_pool[last_pos].payload == 0u64;
+                    match zero_offset_array {
+                        true -> {
+                            let prefix_count: u64 = origin.fixed_cell_seg_count - 1u64;
+                            let out_start: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                            let copied_prefix: bool8 = append_backing_segments_dynamic(
+                                segment_pool,
+                                origin.fixed_cell_seg_start,
+                                prefix_count,
+                                0u64,
+                                output_segs
+                            );
+                            let pushed_runtime: bool8 = copied_prefix && |dynamic_buffer|::push_in_place::<|backing_and_writes|::BackingSegment>(
+                                output_segs,
+                                |backing_and_writes|::BackingSegment {
+                                    segment_kind: |backing_and_writes|::SEGMENT_RUNTIME_INDEX,
+                                    payload: selector_payload
+                                }
+                            );
+                            match pushed_runtime {
+                                false -> CapturedCellResult {
+                                        status: VIEW_DYN_OUT_OF_MEMORY,
+                                        found: false,
+                                        root_place: 0u64,
+                                        seg_start: 0u64,
+                                        seg_count: 0u64
+                                    },
+                                true -> {
+                                    let out_end: u64 = |dynamic_buffer|::len::<|backing_and_writes|::BackingSegment>(output_segs);
+                                    CapturedCellResult {
+                                        status: VIEW_DYN_OK,
+                                        found: true,
+                                        root_place: origin.fixed_cell_root,
+                                        seg_start: out_start,
+                                        seg_count: out_end -| out_start
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            captured_incoming_view_cell_with_segment(
+                                origin,
+                                input.payload_backing_count,
+                                input.payload_is_incoming_view,
+                                input.descriptor_has_single_backing,
+                                input.descriptor_single_backing_root,
+                                input.descriptor_single_backing_seg_start,
+                                input.descriptor_single_backing_seg_count,
+                                segment_pool,
+                                |backing_and_writes|::BackingSegment {
+                                    segment_kind: |backing_and_writes|::SEGMENT_RUNTIME_INDEX,
+                                    payload: selector_payload
+                                },
+                                output_segs
+                            )
                     }
-                },
-                false ->
-                    captured_incoming_view_cell(
-                        origin,
-                        input.payload_backing_count,
-                        input.payload_is_incoming_view,
-                        input.descriptor_has_single_backing,
-                        input.descriptor_single_backing_root,
-                        input.descriptor_single_backing_seg_start,
-                        input.descriptor_single_backing_seg_count,
-                        segment_pool,
-                        input.selector_fixed_index,
-                        output_segs
-                    )
+                }
             };
             match base_cell.status == VIEW_DYN_OK && base_cell.found {
                 false -> base_cell,

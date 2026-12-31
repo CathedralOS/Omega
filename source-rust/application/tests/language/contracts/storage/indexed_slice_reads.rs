@@ -309,3 +309,188 @@ fn record_field_bounds_prove_a_range_within_a_derived_slice() {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("cannot prove subslice range"), "{report}");
 }
+
+#[test]
+fn dynamic_byte_slice_writes_preserve_indexed_readback_and_reject_stale_or_wide_claims() {
+    let valid = r#"
+machine write_first_slice(destination: @mutable [u8], value: u8)
+    requires destination.length > 0u64
+    ensures destination[0u64] == value
+    reaches none
+{
+    destination[0u64] = value;
+}
+
+machine write_first_fixed(destination: @mutable [u8; 4], value: u8)
+    ensures destination[0u64] == value
+    reaches none
+{
+    destination[0u64] = value;
+}
+
+machine write_runtime_slice(destination: @mutable [u8], slot: u64, value: u8)
+    requires slot < destination.length
+    ensures destination[slot] == value
+    reaches none
+{
+    destination[slot] = value;
+}
+
+machine write_runtime_fixed(destination: @mutable [u8; 4], slot: u64, value: u8)
+    requires slot < 4u64
+    ensures destination[slot] == value
+    reaches none
+{
+    destination[slot] = value;
+}
+
+machine preserve_disjoint_slice(
+    destination: @mutable [u8],
+    first_slot: u64,
+    second_slot: u64,
+    value: u8
+)
+    requires first_slot < destination.length
+    requires second_slot < destination.length
+    requires first_slot != second_slot
+    ensures destination[first_slot] == value
+    ensures destination[second_slot] == old(destination[second_slot])
+    reaches none
+{
+    destination[first_slot] = value;
+}
+
+machine write_runtime_read_constant(destination: @mutable [u8], slot: u64, value: u8)
+    requires destination.length >= 2u64
+    requires slot == 0u64
+    ensures destination[0u64] == value
+    ensures destination[1u64] == old(destination[1u64])
+    reaches none
+{
+    destination[slot] = value;
+}
+
+machine write_constant_read_runtime(destination: @mutable [u8], slot: u64, value: u8)
+    requires destination.length >= 2u64
+    requires slot == 0u64
+    ensures destination[slot] == value
+    reaches none
+{
+    destination[0u64] = value;
+}
+
+machine main() crashes? Trap {
+    mutable bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    write_first_slice(@mutable bytes[..], 11u8);
+    write_first_fixed(@mutable bytes, 12u8);
+    write_runtime_slice(@mutable bytes[..], 1u64, 22u8);
+    write_runtime_fixed(@mutable bytes, 2u64, 33u8);
+    preserve_disjoint_slice(@mutable bytes[..], 3u64, 1u64, 44u8);
+    write_runtime_read_constant(@mutable bytes[..], 0u64, 55u8);
+    write_constant_read_runtime(@mutable bytes[..], 0u64, 66u8);
+    transition bytes[0u64] == 66u8 && bytes[1u64] == 22u8 && bytes[2u64] == 33u8 && bytes[3u64] == 44u8 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    let missing_bound = r#"
+machine write_unbounded(destination: @mutable [u8], value: u8)
+    ensures destination[0u64] == value
+    reaches none
+{
+    destination[0u64] = value;
+}
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        missing_bound,
+        &["contract index is not proved within its collection extent"],
+    );
+
+    let overlapping_write = r#"
+machine overwrite_may_alias(
+    destination: @mutable [u8],
+    first_slot: u64,
+    second_slot: u64,
+    first_value: u8,
+    second_value: u8
+)
+    requires first_slot < destination.length
+    requires second_slot < destination.length
+    ensures destination[first_slot] == first_value
+    reaches none
+{
+    destination[first_slot] = first_value;
+    destination[second_slot] = second_value;
+}
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        overlapping_write,
+        &["cannot prove ensures contract for exit from overwrite_may_alias"],
+    );
+
+    let subslice_overwrite = r#"
+machine overwrite_via_subslice(
+    destination: @mutable [u8],
+    slot: u64,
+    first_value: u8,
+    second_value: u8
+)
+    requires destination.length >= 4u64
+    requires slot < 4u64
+    ensures destination[slot] == first_value
+    reaches none
+{
+    destination[slot] = first_value;
+    let window: @mutable [u8] = @mutable destination[1u64..3u64];
+    window[0u64] = second_value;
+}
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        subslice_overwrite,
+        &["cannot prove ensures contract for exit from overwrite_via_subslice"],
+    );
+
+    let changed_selector = r#"
+data Selector {
+    slot: u64;
+}
+machine changed_selector_refused(destination: @mutable [u8], selector: @mutable Selector, value: u8)
+    requires destination.length >= 2u64
+    requires selector.slot < 2u64
+    ensures selector.slot < destination.length
+    ensures destination[selector.slot] == value
+    reaches none
+{
+    destination[selector.slot] = value;
+    selector.slot = 1u64;
+}
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        changed_selector,
+        &["cannot prove ensures contract for exit from changed_selector_refused"],
+    );
+
+    let wide_store_not_single_byte = r#"
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+machine wide_store(destination: @mutable [u8], word: u32)
+    requires destination.length >= 4u64
+    requires word <= 255u32
+    ensures destination[0u64] == (word as u8)
+    reaches none
+{
+    |byte_obs|::store_u32_le(destination, 0u64, word);
+}
+machine main() reaches none {}
+"#;
+    program::assert_check_refused(
+        wide_store_not_single_byte,
+        &["cannot prove ensures contract for exit from wide_store"],
+    );
+}
