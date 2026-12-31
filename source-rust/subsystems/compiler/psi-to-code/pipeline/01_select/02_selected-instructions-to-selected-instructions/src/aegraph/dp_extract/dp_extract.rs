@@ -105,7 +105,7 @@ impl SearchPolicy {
         exact: true,
         revisit: true,
         extended: false,
-        lookback: cfg!(feature = "region-lookback"),
+        lookback: false,
     };
 
     pub(crate) fn resolved(self) -> Self {

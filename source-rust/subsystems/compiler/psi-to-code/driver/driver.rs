@@ -114,16 +114,6 @@ pub(crate) fn compile(
     clock: &observations::NativeTimings,
 ) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     let (authorization, proposal, shared_analyses) = retained.into_parts();
-    compile_once(authorization, &proposal, shared_analyses, request, clock)
-}
-
-fn compile_once(
-    authorization: psi_authorization::AdmittedTerminalArtifact,
-    proposal: &TerminalNativeRealizationProposal,
-    shared_analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
-    request: NativeCompileRequest<'_>,
-    clock: &observations::NativeTimings,
-) -> Result<(FinishedNativeImage, RetainedStageInputs), Vec<Diagnostic>> {
     let psi_ops = clock.is_enabled().then(|| {
         authorization
             .shared_artifact()
@@ -132,7 +122,7 @@ fn compile_once(
     });
     let prepared = clock.measure_counted(
         StageMeta::new("Native 01 execution", "BoundProgram", "PreparedExecution"),
-        || inputs::prepare(authorization, proposal, request),
+        || inputs::prepare(authorization, &proposal, request),
         |result| {
             let input = psi_ops.unwrap_or(0);
             match result {

@@ -464,9 +464,8 @@ impl<Publication: Sync> PreparedSelectionSession<Publication> {
         } else {
             (false, false)
         };
-        let microarch_profile = target::MicroarchProfile::from_env_for_target(target.target)
-            .map_err(OptimizedSelectionPipelineError::InvalidMicroarchProfile)?;
-        let pgo_profile = optimization_core::PgoProfile::from_env();
+        let microarch_profile = None;
+        let pgo_profile = optimization_core::PgoProfile::empty();
         let flags = BoundSelectionFlags {
             remainder_mask,
             signed_power_of_two_remainder,

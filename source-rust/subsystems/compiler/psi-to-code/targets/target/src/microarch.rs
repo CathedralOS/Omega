@@ -13,11 +13,6 @@
 
 use crate::{Architecture, NativeTarget, ObjectFormat};
 
-/// Environment variable selecting an explicit CPU microarchitecture tuning
-/// profile for native realization (validated fail-closed against the target
-/// architecture at compilation entry).
-pub const TUNE_CPU_ENV_VAR: &str = "OMEGA_TUNE_CPU";
-
 /// Closed catalog of target microarchitecture tuning profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
@@ -50,7 +45,7 @@ impl MicroarchProfile {
         self as u8
     }
 
-    /// Canonical lowercase name accepted by `parse_name` and `OMEGA_TUNE_CPU`.
+    /// Canonical lowercase name accepted by `parse_name`.
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::Generic => "generic",
@@ -148,27 +143,6 @@ impl MicroarchProfile {
             ));
         }
         Ok(profile)
-    }
-
-    /// Read and validate `OMEGA_TUNE_CPU` for `target`.
-    ///
-    /// Returns `Ok(None)` when unset or empty, `Ok(Some(profile))` when valid
-    /// and compatible with `target.architecture`, or `Err(message)` otherwise.
-    pub fn from_env_for_target(target: NativeTarget) -> Result<Option<Self>, String> {
-        let Some(raw) = std::env::var_os(TUNE_CPU_ENV_VAR) else {
-            return Ok(None);
-        };
-        let Some(text) = raw.to_str() else {
-            return Err(format!(
-                "{TUNE_CPU_ENV_VAR} contains invalid UTF-8; valid profiles for {:?}: {}",
-                target.architecture,
-                Self::valid_names_for_architecture(target.architecture),
-            ));
-        };
-        if text.trim().is_empty() {
-            return Ok(None);
-        }
-        Self::resolve_for_target(target, Some(text)).map(Some)
     }
 }
 

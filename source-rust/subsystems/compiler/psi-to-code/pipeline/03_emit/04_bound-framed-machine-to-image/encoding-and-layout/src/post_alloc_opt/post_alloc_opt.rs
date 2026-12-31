@@ -73,24 +73,6 @@ fn resolve_microarch_model(
     SimdProfile::for_microarch(fallback)
 }
 
-/// Join the selected spill ledger to bytes by machine and instruction ID.
-/// Offsets are relative to the function and are final only after layout.
-#[cfg(feature = "recovery-trace")]
-fn trace_spans(fragment: &FunctionFragment, stage: &str) {
-    if std::env::var_os("OMEGA_RECOVERY_TRACE").is_none() {
-        return;
-    }
-    for span in fragment.instructions() {
-        eprintln!(
-            "span {stage} {} {} {} {:02x?}",
-            fragment.machine.get(),
-            span.instruction.0,
-            span.offset,
-            span.bytes
-        );
-    }
-}
-
 #[derive(Clone, Copy, Default)]
 struct LivenessBlock {
     live_in: u32,
@@ -438,8 +420,6 @@ fn optimize_fragment_into(
         return Ok(false);
     }
 
-    #[cfg(feature = "recovery-trace")]
-    trace_spans(fragment, "framed");
     let Some(mut successors) = spill_reload::build_successors(fragment) else {
         return Ok(false);
     };
@@ -505,8 +485,6 @@ fn optimize_fragment_into(
             &mut scratch.foreign_sites,
         );
     }
-    #[cfg(feature = "recovery-trace")]
-    trace_spans(fragment, "forwarded");
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         changed |= aarch64::vector_copy::fold(fragment, &successors);
@@ -736,8 +714,6 @@ fn optimize_fragment_into(
         crate::text_placement::elide_adjacent_tail(fragment, architecture, context.next_machine);
         changed |= fragment.byte_count != pre_tail_bytes;
     }
-    #[cfg(feature = "recovery-trace")]
-    trace_spans(fragment, "layout");
     Ok(changed)
 }
 

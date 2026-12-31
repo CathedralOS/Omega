@@ -145,11 +145,7 @@ pub(super) fn prepare_branch_origins(
     if fragments.functions.len() != controls.len() {
         return Err(FunctionFragmentFrameApplicationError::FunctionRosterMismatch);
     }
-    let pgo_profile = if run_pgo_layout {
-        crate::pgo_layout::PgoProfile::from_env()
-    } else {
-        crate::pgo_layout::PgoProfile::empty()
-    };
+    let pgo_profile = crate::pgo_layout::PgoProfile::empty();
     fragments
         .functions
         .iter()

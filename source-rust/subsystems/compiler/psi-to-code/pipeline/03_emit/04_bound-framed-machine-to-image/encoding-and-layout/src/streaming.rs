@@ -379,13 +379,7 @@ impl PreparedEmissionSession {
         } else {
             Vec::new()
         };
-        let pgo_profile = if !config.contracts.pgo_profile().is_empty() {
-            config.contracts.pgo_profile().clone()
-        } else if run_pgo_layout {
-            PgoProfile::from_env()
-        } else {
-            PgoProfile::empty()
-        };
+        let pgo_profile = config.contracts.pgo_profile().clone();
         let mut code_layout_machines = config.code_layout_machines;
         if !code_layout_machines.is_sorted() {
             code_layout_machines.sort_unstable();
@@ -1111,11 +1105,6 @@ impl PreparedEmissionSession {
 
         fragments_entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let selections_id = self.selections.identity();
-        #[cfg(feature = "recovery-trace")]
-        let occupied_bytes: u64 = emissions
-            .iter()
-            .map(|emission| emission.occupied_byte_count)
-            .sum();
 
         // Place all streamed functions into one dense `.text` section, patching
         // internal calls and shifting foreign-call / image-address fixups.
@@ -1248,8 +1237,6 @@ impl PreparedEmissionSession {
         })?;
 
         Ok(PublishedBodyResolution {
-            #[cfg(feature = "recovery-trace")]
-            occupied_bytes,
             published,
             encoding_for_audit: None,
             baseline_for_audit: None,

@@ -131,14 +131,6 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch_with_scratch(
             index += 1;
             continue;
         }
-        #[cfg(feature = "elide-self-cmov")]
-        if is_conditional_self_move64(&region[index].bytes) {
-            region[index].bytes.clear();
-            changed = true;
-            pass_changed = true;
-            index += 1;
-            continue;
-        }
         if let Some(facts) = bit_scan_facts
             && region[index].bytes.len() >= 10
             && specialize_bit_scan(region, index, facts)

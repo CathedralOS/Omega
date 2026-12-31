@@ -165,11 +165,7 @@ pub(crate) fn validate_frame_protocol_application(
     {
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
-    let pgo_profile = if options.run_pgo_layout {
-        crate::pgo_layout::PgoProfile::from_env()
-    } else {
-        crate::pgo_layout::PgoProfile::empty()
-    };
+    let pgo_profile = crate::pgo_layout::PgoProfile::empty();
     let frame_lookup = FrameLookup::build(options.frame_plan);
     let protocol_lookup = ProtocolLookup::build(&source.functions, &protocol.functions);
     let ipra_callees = if options.run_post_alloc_peephole

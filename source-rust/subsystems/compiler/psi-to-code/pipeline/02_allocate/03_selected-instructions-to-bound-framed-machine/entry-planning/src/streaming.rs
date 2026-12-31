@@ -40,7 +40,6 @@ pub struct StreamedPreparedBody {
     audit_allocation: Option<frame_planning::RetainedAllocation>,
     audit_machine: Option<frame_planning::RetainedPostAllocationMachine>,
     total_instructions: u64,
-    traffic_metrics: frame_planning::AllocationTrafficMetrics,
 }
 
 impl StreamedPreparedBody {
@@ -61,10 +60,6 @@ impl StreamedPreparedBody {
 
     pub fn total_instructions(&self) -> u64 {
         self.total_instructions
-    }
-
-    pub fn traffic_metrics(&self) -> frame_planning::AllocationTrafficMetrics {
-        self.traffic_metrics
     }
 
     pub(crate) fn cpu_summaries(&self) -> &[frame_planning::body_cpu::StreamedFunctionCpuSummary] {
@@ -119,7 +114,6 @@ pub fn prepare_streamed_function_body(
         audit_machine,
         ordered_machines,
         total_instructions,
-        traffic_metrics,
     } = allocation;
 
     let mut private_references = import_facts.private_references;
@@ -182,7 +176,6 @@ pub fn prepare_streamed_function_body(
         audit_allocation,
         audit_machine,
         total_instructions,
-        traffic_metrics,
     })
 }
 
@@ -352,7 +345,6 @@ pub fn bind_streamed_function_body(
         audit_allocation,
         audit_machine,
         total_instructions: _,
-        traffic_metrics: _,
     } = body;
 
     let requirements = resources.installed_stack_requirements();

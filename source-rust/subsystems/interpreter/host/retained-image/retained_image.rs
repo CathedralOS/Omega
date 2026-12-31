@@ -1,6 +1,6 @@
 // We inspect a completed `RetainedNativeArtifact` to construct the
 // interpreter's `TerminalNativeCodeLayoutEnvironment`, either one-shot
-// (`execute`, `execute_sliced`, `execute_profiled`, `execute_streaming`) or
+// (`execute`, `execute_sliced`, `execute_streaming`) or
 // pre-extracted into `PreparedNativeImageLayouts` so callers can drop the
 // large object and executable image while keeping verified code regions and
 // manifest/target identity checks.
@@ -293,15 +293,6 @@ pub fn execute(
     image: Option<&RetainedNativeArtifact>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
     execute_sliced(request, image, std::num::NonZeroU64::MAX)
-}
-
-/// Capture taken edges in the root program for an input case. Use the
-/// same admission and installation as ordinary captured execution.
-pub fn execute_profiled(
-    request: TerminalRuntimeRequest<'_>,
-    image: Option<&RetainedNativeArtifact>,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    execute_observed(request, image, crate::execution::ObservationMode::Branches)
 }
 
 /// Capture program outputs without retaining the per-call effect history.

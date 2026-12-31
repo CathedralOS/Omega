@@ -61,18 +61,6 @@ impl EncodedInsn16 {
     }
 }
 
-/// CMOVcc preserves flags. A full-width register self move also preserves
-/// the destination for either condition. A 32-bit destination zero-extends
-/// and a memory source can fault even when the condition is false.
-#[cfg(feature = "elide-self-cmov")]
-pub(super) fn is_conditional_self_move64(bytes: &[u8]) -> bool {
-    // Canonical REX.W with R and B both clear or both set, no index prefix.
-    let [0x48 | 0x4d, 0x0f, 0x40..=0x4f, modrm] = bytes else {
-        return false;
-    };
-    modrm >> 6 == 3 && (modrm >> 3) & 7 == modrm & 7
-}
-
 pub(super) fn next_non_empty(
     region: &[FunctionFragmentInstructionSpan],
     start: usize,

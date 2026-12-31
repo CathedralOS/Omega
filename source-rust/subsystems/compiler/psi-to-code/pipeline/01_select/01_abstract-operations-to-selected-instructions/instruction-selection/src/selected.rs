@@ -9,7 +9,6 @@ use selected_instructions::StagedOptimizedCustodyCore;
 pub enum OptimizedSelectionPipelineError {
     Installation(&'static str),
     BodyBindings(&'static str),
-    InvalidMicroarchProfile(String),
     RegisterEnvironment(register_environment::TargetRegisterEnvironmentValidationError),
     Binding(crate::input::InstallationBindingError),
     Selection(SelectedInstructionError),

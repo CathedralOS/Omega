@@ -253,15 +253,7 @@ impl TerminalExecution<'_> {
         edge: &FastEdge,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<(), terminal_work::WorkMeterError> {
-        meter.charge_verified_edge(edge.edge, edge.edge_units)?;
-        if meter.has_branch_profile() {
-            meter.record_verified_branch(
-                self.program.identity.semantic(),
-                self.current_machine,
-                edge.edge,
-            );
-        }
-        Ok(())
+        meter.charge_verified_edge(edge.edge, edge.edge_units)
     }
 
     #[inline(always)]

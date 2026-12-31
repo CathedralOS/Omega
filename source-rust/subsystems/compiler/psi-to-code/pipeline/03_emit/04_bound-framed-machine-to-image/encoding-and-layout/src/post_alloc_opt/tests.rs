@@ -2307,12 +2307,7 @@ fn x86_conditional_self_move_requires_full_width_and_equal_registers() {
                 let original = make_x86_single_block_fragment(&[&bytes]);
                 let optimized =
                     replay_optimized_source(&original, Architecture::X86_64, None, None).unwrap();
-                if cfg!(feature = "elide-self-cmov") && destination == source {
-                    assert!(optimized.bytes.is_empty());
-                    assert_eq!(optimized.byte_count, 0);
-                } else {
-                    assert_eq!(optimized.bytes, bytes);
-                }
+                assert_eq!(optimized.bytes, bytes);
             }
         }
     }
@@ -2333,20 +2328,6 @@ fn x86_conditional_self_move_preserves_noncanonical_and_effectful_rows() {
             replay_optimized_source(&original, Architecture::X86_64, None, None).unwrap();
         assert_eq!(optimized.bytes, bytes);
     }
-}
-
-#[cfg(feature = "elide-self-cmov")]
-#[test]
-fn x86_conditional_self_move_keeps_live_flags_and_updates_offsets() {
-    let compare = [0x48, 0x83, 0xf8, 0x01];
-    let dependent = [0x48, 0x0f, 0x42, 0xc1];
-    let source = make_x86_single_block_fragment(&[&compare, &[0x4d, 0x0f, 0x43, 0xc0], &dependent]);
-    let mut fragment = source.clone();
-    opt_x86(&mut fragment);
-    assert_eq!(fragment.bytes, [compare, dependent].concat());
-    assert_eq!(fragment.blocks[0].byte_count, 8);
-    assert_eq!(fragment.blocks[0].instructions[2].offset, 4);
-    assert_eq!(fragment.bytes, replay_x86(&source));
 }
 
 #[test]

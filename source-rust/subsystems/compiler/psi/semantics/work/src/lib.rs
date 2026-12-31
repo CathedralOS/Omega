@@ -12,15 +12,15 @@
 // sparse `Vec`s while preserving canonical `WorkChargeSite` `Ord` iteration
 // and wire format.
 //
-// Scope boundary: deterministic work metering and optional batch branch
-// profiling only. This crate does not execute instructions, schedule tasks, or
-// own host billing policy (which plugs in via `WorkPayment`).
+// Scope boundary: deterministic work metering only. This crate does not
+// execute instructions, schedule tasks, or own host billing policy (which
+// plugs in via `WorkPayment`).
 //
 // Provenance: integration tests live in `tests/meter.rs`.
 #![forbid(unsafe_code)]
 
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
-use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId};
+use semantic_vocabulary::{EdgeId, OperationId};
 use terminal_psi::{Operation, OperationKind, Terminator};
 
 pub use semantic_vocabulary::WorkScheduleIdentity;
@@ -518,28 +518,11 @@ impl WorkPayment for () {
     }
 }
 
-/// Batch-only attribution. Edge ids repeat across machines and components.
-/// Counters are bounded by the corresponding successfully charged edge.
-#[derive(Debug, Clone)]
-pub struct BranchCount {
-    pub machine: MachineId,
-    pub block: BlockId,
-    pub edge: EdgeId,
-    pub executions: u64,
-}
-
-#[derive(Debug, Clone)]
-struct BranchProfile {
-    root: terminal_psi::TerminalPsiIdentity,
-    rows: Vec<BranchCount>,
-}
-
 #[derive(Debug, Clone)]
 pub struct WorkMeter<Payment = ()> {
     schedule: WorkSchedule,
     work_remaining: Option<u64>, // `None` means unbounded; `Some(n)` enforces an atomic budget ceiling.
     usage: WorkUsage,
-    branches: Option<Box<BranchProfile>>, // Allocated only when batch branch profiling is enabled.
     payment: Payment,
 }
 
@@ -560,38 +543,8 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
             schedule,
             work_remaining,
             usage: WorkUsage::empty(schedule.identity()),
-            branches: None,
             payment,
         }
-    }
-
-    pub fn profile_branches(
-        &mut self,
-        root: terminal_psi::TerminalPsiIdentity,
-        module: &terminal_psi::TerminalModule,
-    ) {
-        let mut rows = Vec::new();
-        for machine in &module.machines {
-            for block in &machine.blocks {
-                if block.terminator.edges().take(2).count() > 1 {
-                    rows.extend(block.terminator.edges().map(|edge| BranchCount {
-                        machine: machine.id,
-                        block: block.id,
-                        edge,
-                        executions: 0,
-                    }));
-                }
-            }
-        }
-        rows.sort_unstable_by_key(|row| (row.machine, row.edge));
-        self.branches = Some(Box::new(BranchProfile { root, rows }));
-    }
-
-    pub fn take_branch_counts(&mut self) -> Vec<BranchCount> {
-        self.branches
-            .take()
-            .map(|profile| profile.rows)
-            .unwrap_or_default()
     }
 
     pub fn payment(&self) -> &Payment {
@@ -809,17 +762,12 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
         self.charge(site, units)
     }
 
-    #[inline(always)]
-    pub fn has_branch_profile(&self) -> bool {
-        self.branches.is_some()
-    }
-
     /// Maximum work units that may be deferred across straight-line fast blocks
-    /// and edges without risking budget exhaustion, accounting overflow, payment
-    /// refusal, or missed branch profiling.
+    /// and edges without risking budget exhaustion, accounting overflow, or
+    /// payment refusal.
     #[inline(always)]
     pub fn deferred_work_headroom(&self) -> Option<u64> {
-        if !Payment::IS_NOOP || self.branches.is_some() {
+        if !Payment::IS_NOOP {
             return None;
         }
         let total_room = u64::MAX - self.usage.total_units;
@@ -932,23 +880,6 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 entries[index..].rotate_right(1);
                 *populated += 1;
             }
-        }
-    }
-
-    #[cold]
-    pub fn record_verified_branch(
-        &mut self,
-        program: terminal_psi::TerminalPsiIdentity,
-        machine: MachineId,
-        edge: EdgeId,
-    ) {
-        if let Some(profile) = &mut self.branches
-            && profile.root == program
-            && let Ok(row_index) = profile
-                .rows
-                .binary_search_by_key(&(machine, edge), |row| (row.machine, row.edge))
-        {
-            profile.rows[row_index].executions += 1;
         }
     }
 
@@ -1220,13 +1151,6 @@ impl<P: WorkPayment> private::Sealed for WorkMeter<P> {}
 
 /// Execution charges the same schedule and counters for every kind of budget.
 pub trait ExecutionMeter: private::Sealed {
-    fn charge_successor(
-        &mut self,
-        program: terminal_psi::TerminalPsiIdentity,
-        machine: MachineId,
-        edge: EdgeId,
-        terminator: &Terminator,
-    ) -> Result<(), WorkMeterError>;
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError>;
     fn charge_terminator(&mut self, terminator: &Terminator) -> Result<(), WorkMeterError>;
     fn charge_edge(&mut self, edge: EdgeId, terminator: &Terminator) -> Result<(), WorkMeterError>;
@@ -1236,13 +1160,6 @@ pub trait ExecutionMeter: private::Sealed {
         units: u64,
     ) -> Result<(), WorkMeterError>;
     fn charge_verified_edge(&mut self, edge: EdgeId, units: u64) -> Result<(), WorkMeterError>;
-    fn has_branch_profile(&self) -> bool;
-    fn record_verified_branch(
-        &mut self,
-        program: terminal_psi::TerminalPsiIdentity,
-        machine: MachineId,
-        edge: EdgeId,
-    );
     fn deferred_work_headroom(&self) -> Option<u64>;
     fn commit_deferred_total(&mut self, units: u64);
     fn attribute_deferred_operation(&mut self, operation: OperationId, units: u64, count: u64);
@@ -1250,20 +1167,6 @@ pub trait ExecutionMeter: private::Sealed {
 }
 
 impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
-    #[inline]
-    fn charge_successor(
-        &mut self,
-        program: terminal_psi::TerminalPsiIdentity,
-        machine: MachineId,
-        edge: EdgeId,
-        terminator: &Terminator,
-    ) -> Result<(), WorkMeterError> {
-        self.charge_edge(edge, terminator)?;
-        if self.branches.is_some() {
-            self.record_verified_branch(program, machine, edge);
-        }
-        Ok(())
-    }
     #[inline]
     fn charge_operation(&mut self, operation: &Operation) -> Result<(), WorkMeterError> {
         WorkMeter::charge_operation(self, operation)
@@ -1287,19 +1190,6 @@ impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
     #[inline(always)]
     fn charge_verified_edge(&mut self, edge: EdgeId, units: u64) -> Result<(), WorkMeterError> {
         WorkMeter::charge_verified_edge(self, edge, units)
-    }
-    #[inline(always)]
-    fn has_branch_profile(&self) -> bool {
-        WorkMeter::has_branch_profile(self)
-    }
-    #[inline]
-    fn record_verified_branch(
-        &mut self,
-        program: terminal_psi::TerminalPsiIdentity,
-        machine: MachineId,
-        edge: EdgeId,
-    ) {
-        WorkMeter::record_verified_branch(self, program, machine, edge);
     }
     #[inline(always)]
     fn deferred_work_headroom(&self) -> Option<u64> {

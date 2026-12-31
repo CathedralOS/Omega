@@ -1,12 +1,12 @@
 // Validates Git source locators, revision selectors, and execution transports
 // for `git` resolution requests.
 
-#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg(test)]
 use crate::source_acquisition::identity::digest::format_sha256;
 use crate::source_acquisition::identity::{GitTransport, IdentityError, SourceLineage};
 use crate::source_acquisition::limits::{GIT_LOCATOR_BYTE_LIMIT, GIT_REVISION_BYTE_LIMIT};
 use std::fmt;
-#[cfg(any(test, feature = "test-fixtures"))]
+#[cfg(test)]
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub struct GitSourceRequest {
 pub(crate) enum GitExecutionTransport {
     Https,
     Ssh,
-    #[cfg(any(test, feature = "test-fixtures"))]
+    #[cfg(test)]
     File,
 }
 
@@ -56,7 +56,7 @@ impl GitExecutionTransport {
         match self {
             Self::Https => b"https",
             Self::Ssh => b"ssh",
-            #[cfg(any(test, feature = "test-fixtures"))]
+            #[cfg(test)]
             Self::File => b"test-file",
         }
     }
@@ -64,7 +64,7 @@ impl GitExecutionTransport {
     pub(crate) fn allowed_protocol(self) -> &'static str {
         match self {
             Self::Https | Self::Ssh => "https:ssh",
-            #[cfg(any(test, feature = "test-fixtures"))]
+            #[cfg(test)]
             Self::File => "file",
         }
     }
@@ -72,7 +72,7 @@ impl GitExecutionTransport {
     pub(crate) fn permits(self, transport: Self) -> bool {
         let permitted =
             matches!(self, Self::Https | Self::Ssh) && matches!(transport, Self::Https | Self::Ssh);
-        #[cfg(any(test, feature = "test-fixtures"))]
+        #[cfg(test)]
         let permitted = permitted || matches!((self, transport), (Self::File, Self::File));
         permitted
     }
@@ -81,7 +81,7 @@ impl GitExecutionTransport {
         match self {
             Self::Https => GitTransportProfile::Https,
             Self::Ssh => GitTransportProfile::Ssh,
-            #[cfg(any(test, feature = "test-fixtures"))]
+            #[cfg(test)]
             Self::File => GitTransportProfile::TestFile,
         }
     }
@@ -169,7 +169,7 @@ impl GitSourceRequest {
         self.execution_transport.profile()
     }
 
-    #[cfg(any(test, feature = "test-fixtures"))]
+    #[cfg(test)]
     #[doc(hidden)]
     pub(crate) fn for_local_test_repository(
         repository: &Path,
@@ -197,7 +197,7 @@ impl GitSourceRequest {
 
 // Git on Windows rejects verbatim `\\?\` prefixes in local fetch locators, so
 // we strip them back to ordinary drive or UNC paths for test fixtures.
-#[cfg(all(any(test, feature = "test-fixtures"), windows))]
+#[cfg(all(test, windows))]
 fn local_test_fetch_locator(repository: &Path) -> String {
     let path = repository.display().to_string();
     if let Some(path) = path.strip_prefix(r"\\?\UNC\") {
@@ -206,7 +206,7 @@ fn local_test_fetch_locator(repository: &Path) -> String {
     path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
 }
 
-#[cfg(all(any(test, feature = "test-fixtures"), not(windows)))]
+#[cfg(all(test, not(windows)))]
 fn local_test_fetch_locator(repository: &Path) -> String {
     repository.display().to_string()
 }

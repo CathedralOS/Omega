@@ -380,7 +380,6 @@ fn map_selection_error(error: OptimizedSelectionPipelineError) -> BodyEmissionEr
             OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
         }
         OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
-        OptimizedSelectionPipelineError::InvalidMicroarchProfile(reason) => body_error(reason),
         OptimizedSelectionPipelineError::Installation(reason) => {
             BodyEmissionError::Installation(reason)
         }
@@ -534,8 +533,6 @@ pub(crate) fn stream_physical_body(
 ) -> Result<StreamedPhysicalBody, BodyEmissionError> {
     let (plan, target_operations) = checked_target(target).map_err(body_error)?;
     let retain_stage_inputs = plan.semantic_facts().retains_stage_inputs();
-    let collect_traffic_metrics =
-        std::env::var_os("OMEGA_LOOP_OPT_TIER3_TRIAL").is_some_and(|value| value == "1");
 
     observation.enter(NativePipelineStage::InstructionSelection);
     let mut selection_session =
@@ -601,7 +598,6 @@ pub(crate) fn stream_physical_body(
             retain_stage_inputs,
             retain_readback,
             has_fixed_activations: selection_session.has_fixed_activations(),
-            collect_traffic_metrics,
         },
     )
     .map_err(map_allocation_error)?;
@@ -1400,21 +1396,6 @@ pub(crate) fn stream_physical_body(
             pair_rule_phase,
         )
         .map_err(map_allocation_error)?;
-
-    if collect_traffic_metrics {
-        let policy = super::tier3_trial::Tier3TrialPolicy::default();
-        if super::tier3_trial::should_run_tier3_trial(0, finalized_alloc.total_instructions, policy)
-        {
-            let metrics = finalized_alloc.traffic_metrics;
-            let verdict = super::tier3_trial::compare_allocation_metrics(metrics, metrics, policy);
-            eprintln!(
-                "OMEGA_LOOP_OPT_TIER3_TRIAL instructions={} spills={} copies={} verdict={verdict:?}",
-                metrics.total_instructions,
-                metrics.total_spills(),
-                metrics.register_copies,
-            );
-        }
-    }
 
     let audit_originals = if retain_stage_inputs {
         let snapshots: Vec<_> = snapshot_slots

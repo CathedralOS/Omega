@@ -81,7 +81,7 @@ pub use language_core::cpu_features::{
 
 pub use explicit_target_set::ExplicitTargetSet;
 pub use machine_model::MachineModel;
-pub use microarch::{MicroarchProfile, TUNE_CPU_ENV_VAR};
+pub use microarch::MicroarchProfile;
 pub use target_profile::{
     Architecture, CASE_TAG_BYTE_ALIGNMENT, CASE_TAG_BYTE_SIZE, HostedIntrinsicBundle,
     IOS_LOADER_STACK_LIMIT_BYTES, LOADER_STACK_HEADROOM_BYTES, MachoPlatform, NativeTarget,
