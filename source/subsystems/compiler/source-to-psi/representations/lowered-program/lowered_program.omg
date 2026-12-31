@@ -1,122 +1,9 @@
-// Lowered-program representation entry point (`lowered_program`).
-//
-// Directory map:
-// - Root: `lowered_program.omg` (entry facade), `lowered_program_ir.omg`, `lowered_program_subpackages.omg`
-// - `control_flow/`: `edges.omg`, `refusals.omg`
-// - `proofs/`: `knowledge.omg`, `obligations.omg`, `propositions.omg`, `propositions_arena.omg`
-// - `values/`: `bindings.omg`, `machine_values.omg`, `names.omg`, `values.omg`
-use lowered_program_ir.omg as lowered_program;
-use lowered_program_subpackages.omg as sub;
-use {lowered_program_contracts_and_math}/contracts_and_math.omg;
-use {lowered_program_width_inventory}/width_inventory.omg;
+// Forwarding entry points used by `tables_test.omg` and
+// `proofs/propositions_edges_test.omg`. Compiler stages import the owning modules directly.
 use control_flow/edges.omg as lp_edges;
-use control_flow/refusals.omg;
-use proofs/knowledge.omg as lp_know;
-use proofs/obligations.omg;
 use proofs/propositions.omg as lp_prop;
 use proofs/propositions_arena.omg;
 use values/bindings.omg as lp_bind;
-use values/machine_values.omg;
-use values/values.omg as lp_val;
-
-// lowered_program_ir.omg
-
-public machine needs_exact_arithmetic_proof(
-    instruction: |lowered_program|::LoweredInst
-) -> bool8 {
-    |lowered_program|::needs_exact_arithmetic_proof(instruction)
-}
-
-public machine field_range_holds(
-    bound: |lowered_program|::FieldBound,
-    low: i128,
-    high: i128
-) -> bool8 {
-    |lowered_program|::field_range_holds(bound, low, high)
-}
-
-public machine is_ok(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::is_ok(program)
-}
-
-public machine init_lowered_program(
-    program: @mutable |lowered_program|::LoweredProgram
-) {
-    |lowered_program|::init_lowered_program(program);
-}
-
-public machine init_lowered_program_for_symbols(
-    program: @mutable |lowered_program|::LoweredProgram,
-    symbol_count: u64
-) {
-    |lowered_program|::init_lowered_program_for_symbols(program, symbol_count);
-}
-
-public machine field_bound_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::field_bound_index_ready(program)
-}
-
-public machine param_field_bound_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::param_field_bound_index_ready(program)
-}
-
-public machine crash_route_index_ready(
-    program: @|lowered_program|::LoweredProgram,
-    require_unconditional: bool8
-) -> bool8 {
-    |lowered_program|::crash_route_index_ready(program, require_unconditional)
-}
-
-public machine boundary_requires_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::boundary_requires_index_ready(program)
-}
-
-public machine boundary_crash_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::boundary_crash_index_ready(program)
-}
-
-public machine boundary_result_range_index_ready(
-    program: @|lowered_program|::LoweredProgram
-) -> bool8 {
-    |lowered_program|::boundary_result_range_index_ready(program)
-}
-
-// lowered_program_subpackages.omg
-
-public machine lp_call_closure_is_analyzable(
-    has_callbacks: bool8,
-    has_interrupts: bool8,
-    has_task_activations: bool8
-) -> bool8 {
-    |sub|::lp_call_closure_is_analyzable(has_callbacks, has_interrupts, has_task_activations)
-}
-
-public machine lp_lookup_width_type(
-    identity: u64,
-    catalog_ids: @[u64],
-    referent_ids: @[u64]
-) -> |width_inventory|::CatalogLookup {
-    |sub|::lp_lookup_width_type(identity, catalog_ids, referent_ids)
-}
-
-public machine lp_classify_formal_scalar(
-    scalar: bool8,
-    erased: bool8,
-    has_borrow: bool8,
-    borrowed_width: u64
-) -> |contracts_and_math|::FormalShape {
-    |sub|::lp_classify_formal_scalar(scalar, erased, has_borrow, borrowed_width)
-}
 
 public machine lp_edge_push_disposition_slice(
     dispositions: @mutable [|lp_edges|::Disposition],
@@ -126,7 +13,7 @@ public machine lp_edge_push_disposition_slice(
 ) -> |lp_edges|::PushSliceOutcome
     ensures result.next_len <= dispositions.length || !result.ok
 {
-    |sub|::lp_edge_push_disposition_slice(dispositions, disposition_len, obligation, fate)
+    |lp_edges|::edge_push_disposition_slice(dispositions, disposition_len, obligation, fate)
 }
 
 public machine lp_edge_contains_obligation_slice(
@@ -134,7 +21,7 @@ public machine lp_edge_contains_obligation_slice(
     disposition_len: u64,
     obligation: u64
 ) -> bool8 {
-    |sub|::lp_edge_contains_obligation_slice(dispositions, disposition_len, obligation)
+    |lp_edges|::edge_contains_obligation_slice(dispositions, disposition_len, obligation)
 }
 
 public machine lp_edge_has_duplicate_obligation_indexed(
@@ -142,7 +29,7 @@ public machine lp_edge_has_duplicate_obligation_indexed(
     disposition_len: u64,
     slots: @mutable [u64]
 ) -> u8 {
-    |sub|::lp_edge_has_duplicate_obligation_indexed(dispositions, disposition_len, slots)
+    |lp_edges|::edge_has_duplicate_obligation_indexed(dispositions, disposition_len, slots)
 }
 
 public machine lp_edge_dispositions_match_destination_slice(
@@ -150,7 +37,7 @@ public machine lp_edge_dispositions_match_destination_slice(
     dispositions: @[|lp_edges|::Disposition],
     disposition_len: u64
 ) -> bool8 {
-    |sub|::lp_edge_dispositions_match_destination_slice(destination, dispositions, disposition_len)
+    |lp_edges|::edge_dispositions_match_destination_slice(destination, dispositions, disposition_len)
 }
 
 public machine lp_invocation_push_actual_slice(
@@ -160,7 +47,7 @@ public machine lp_invocation_push_actual_slice(
 ) -> |lp_edges|::PushSliceOutcome
     ensures result.next_len <= actuals.length || !result.ok
 {
-    |sub|::lp_invocation_push_actual_slice(actuals, actual_len, actual)
+    |lp_edges|::invocation_push_actual_slice(actuals, actual_len, actual)
 }
 
 public machine lp_invocation_push_requirement_slice(
@@ -170,142 +57,7 @@ public machine lp_invocation_push_requirement_slice(
 ) -> |lp_edges|::PushSliceOutcome
     ensures result.next_len <= requirements.length || !result.ok
 {
-    |sub|::lp_invocation_push_requirement_slice(requirements, requirement_len, obligation)
-}
-
-public machine lp_unproved_cause_is_incomplete(
-    cause: u8
-) -> bool8 {
-    |sub|::lp_unproved_cause_is_incomplete(cause)
-}
-
-public machine lp_crash_summary_slice_init(
-) -> |refusals|::CrashSummarySliceState {
-    |sub|::lp_crash_summary_slice_init()
-}
-
-public machine lp_crash_summary_upsert_slices(
-    state: |refusals|::CrashSummarySliceState,
-    rows: @mutable [|refusals|::CrashSummaryRow],
-    slots: @mutable [u64],
-    machine_id: u64,
-    route_mask: u64
-) -> |refusals|::CrashSummaryUpsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
-    |sub|::lp_crash_summary_upsert_slices(state, rows, slots, machine_id, route_mask)
-}
-
-public machine lp_crash_summary_routes_slices(
-    state: |refusals|::CrashSummarySliceState,
-    rows: @[|refusals|::CrashSummaryRow],
-    slots: @[u64],
-    machine_id: u64,
-    published_mask: u64
-) -> u64 {
-    |sub|::lp_crash_summary_routes_slices(state, rows, slots, machine_id, published_mask)
-}
-
-public machine lp_knowledge_slice_init(
-) -> |lp_know|::MachineKnowledgeSliceState {
-    |sub|::lp_knowledge_slice_init()
-}
-
-public machine lp_knowledge_slice_push(
-    state: |lp_know|::MachineKnowledgeSliceState,
-    body_cap: u64,
-    phase: @mutable [|lp_val|::KnowledgeRow],
-    row: |lp_val|::KnowledgeRow
-) -> |lp_know|::KnowledgePushSliceResult
-    ensures result.state.phase_len <= phase.length || result.id == 0u64
-{
-    |sub|::lp_knowledge_slice_push(state, body_cap, phase, row)
-}
-
-public machine lp_knowledge_slice_share_body(
-    state: |lp_know|::MachineKnowledgeSliceState,
-    body: @mutable [|lp_val|::KnowledgeRow],
-    phase: @[|lp_val|::KnowledgeRow]
-) -> |lp_know|::KnowledgeShareSliceResult
-    ensures result.state.body_len <= body.length || !result.ok
-{
-    |sub|::lp_knowledge_slice_share_body(state, body, phase)
-}
-
-public machine lp_knowledge_slice_get(
-    state: |lp_know|::MachineKnowledgeSliceState,
-    body: @[|lp_val|::KnowledgeRow],
-    phase: @[|lp_val|::KnowledgeRow],
-    knowledge_id: u64
-) -> |lp_know|::KnowledgeLookupResult {
-    |sub|::lp_knowledge_slice_get(state, body, phase, knowledge_id)
-}
-
-public machine lp_knowledge_slice_set(
-    state: |lp_know|::MachineKnowledgeSliceState,
-    body: @mutable [|lp_val|::KnowledgeRow],
-    phase: @mutable [|lp_val|::KnowledgeRow],
-    knowledge_id: u64,
-    row: |lp_val|::KnowledgeRow
-) -> bool8 {
-    |sub|::lp_knowledge_slice_set(state, body, phase, knowledge_id, row)
-}
-
-public machine lp_obligation_kind_is_conserved(
-    kind: u8
-) -> bool8 {
-    |sub|::lp_obligation_kind_is_conserved(kind)
-}
-
-public machine lp_obligation_slice_push(
-    rows: @mutable [|obligations|::ObligationRow],
-    byte_length: u64,
-    row: |obligations|::ObligationRow
-) -> |obligations|::ObligationPushSliceResult
-    ensures result.next_len <= rows.length || result.id == 0u64
-{
-    |sub|::lp_obligation_slice_push(rows, byte_length, row)
-}
-
-public machine lp_obligation_slice_get(
-    rows: @[|obligations|::ObligationRow],
-    length: u64,
-    obligation_id: u64,
-    out: @mutable |obligations|::ObligationRow
-) -> bool8 {
-    |sub|::lp_obligation_slice_get(rows, length, obligation_id, out)
-}
-
-public machine lp_obligation_slice_count_conserved(
-    rows: @[|obligations|::ObligationRow],
-    length: u64
-) -> u64 {
-    |sub|::lp_obligation_slice_count_conserved(rows, length)
-}
-
-public machine lp_obligation_slice_count_preceding(
-    rows: @[|obligations|::ObligationRow],
-    length: u64
-) -> u64 {
-    |sub|::lp_obligation_slice_count_preceding(rows, length)
-}
-
-public machine lp_prop_span_empty(
-) -> |lp_prop|::PropSpan {
-    |sub|::lp_prop_span_empty()
-}
-
-public machine lp_prop_arena_hash_u64(
-    value: u64
-) -> u64 {
-    |sub|::lp_prop_arena_hash_u64(value)
-}
-
-public machine lp_place_segment_cmp(
-    left: |lp_bind|::PlaceSegment,
-    right: |lp_bind|::PlaceSegment
-) -> u8 {
-    |sub|::lp_place_segment_cmp(left, right)
+    |lp_edges|::invocation_push_requirement_slice(requirements, requirement_len, obligation)
 }
 
 public machine lp_entry_snapshot_segment(
@@ -317,7 +69,7 @@ public machine lp_entry_snapshot_segment(
     selector_is_block_param: bool8,
     selector_block: u64
 ) -> bool8 {
-    |sub|::lp_entry_snapshot_segment(
+    |lp_bind|::entry_snapshot_segment(
         segment_kind,
         owner_kind,
         owner_block,
@@ -330,13 +82,13 @@ public machine lp_entry_snapshot_segment(
 
 public machine lp_place_slice_meta_init(
 ) -> |lp_bind|::PlaceSliceMeta {
-    |sub|::lp_place_slice_meta_init()
+    |lp_bind|::place_slice_meta_init()
 }
 
 public machine lp_place_slice_clear_slots(
     slots: @mutable [u64]
 ) {
-    |sub|::lp_place_slice_clear_slots(slots);
+    |lp_bind|::place_slice_clear_slots(slots);
 }
 
 public machine lp_place_push_root_slices(
@@ -344,7 +96,7 @@ public machine lp_place_push_root_slices(
     nodes: @mutable [|lp_bind|::PlaceNode],
     root_place_id: u64
 ) -> u64 {
-    |sub|::lp_place_push_root_slices(meta, nodes, root_place_id)
+    |lp_bind|::place_push_root_slices(meta, nodes, root_place_id)
 }
 
 public machine lp_place_child_slices(
@@ -354,7 +106,7 @@ public machine lp_place_child_slices(
     parent_id: u64,
     segment: |lp_bind|::PlaceSegment
 ) -> u64 {
-    |sub|::lp_place_child_slices(meta, nodes, slots, parent_id, segment)
+    |lp_bind|::place_child_slices(meta, nodes, slots, parent_id, segment)
 }
 
 public machine lp_intern_projection_slices(
@@ -364,7 +116,7 @@ public machine lp_intern_projection_slices(
     parent_id: u64,
     segment: |lp_bind|::PlaceSegment
 ) -> u64 {
-    |sub|::lp_intern_projection_slices(meta, nodes, slots, parent_id, segment)
+    |lp_bind|::intern_projection_slices(meta, nodes, slots, parent_id, segment)
 }
 
 public machine lp_place_collect_sorted_children_slices(
@@ -375,98 +127,7 @@ public machine lp_place_collect_sorted_children_slices(
 ) -> u64
     ensures result <= out_children.length
 {
-    |sub|::lp_place_collect_sorted_children_slices(meta, nodes, parent_id, out_children)
-}
-
-public machine lp_machine_value_is_storage_observation(
-    row: |machine_values|::ValueRow
-) -> bool8 {
-    |sub|::lp_machine_value_is_storage_observation(row)
-}
-
-public machine lp_mv_default(
-) -> |machine_values|::MachineValues {
-    |sub|::lp_mv_default()
-}
-
-public machine lp_mv_pool_slices_init(
-    meta: @mutable |machine_values|::ValuePoolSliceMeta,
-    sections: @mutable [|machine_values|::ValueSectionHeader],
-    intern_slots: @mutable [u64]
-) -> bool8 {
-    |sub|::lp_mv_pool_slices_init(meta, sections, intern_slots)
-}
-
-public machine lp_mv_len_slices(
-    meta: @|machine_values|::ValuePoolSliceMeta,
-    sections: @[|machine_values|::ValueSectionHeader],
-    mv: |machine_values|::MachineValues
-) -> u64 {
-    |sub|::lp_mv_len_slices(meta, sections, mv)
-}
-
-public machine lp_mv_is_empty_slices(
-    meta: @|machine_values|::ValuePoolSliceMeta,
-    sections: @[|machine_values|::ValueSectionHeader],
-    mv: |machine_values|::MachineValues
-) -> bool8 {
-    |sub|::lp_mv_is_empty_slices(meta, sections, mv)
-}
-
-public machine lp_mv_identity_at_slices(
-    meta: @|machine_values|::ValuePoolSliceMeta,
-    sections: @[|machine_values|::ValueSectionHeader],
-    mv: |machine_values|::MachineValues,
-    index: u64
-) -> u64 {
-    |sub|::lp_mv_identity_at_slices(meta, sections, mv, index)
-}
-
-public machine lp_mv_get_slices(
-    meta: @|machine_values|::ValuePoolSliceMeta,
-    sections: @[|machine_values|::ValueSectionHeader],
-    rows: @[|machine_values|::ValueRow],
-    mv: |machine_values|::MachineValues,
-    value_id: u64
-) -> |machine_values|::ValueLookupResult {
-    |sub|::lp_mv_get_slices(meta, sections, rows, mv, value_id)
-}
-
-public machine lp_mv_push_slices(
-    meta: @mutable |machine_values|::ValuePoolSliceMeta,
-    sections: @mutable [|machine_values|::ValueSectionHeader],
-    rows: @mutable [|machine_values|::ValueRow],
-    mv: @mutable |machine_values|::MachineValues,
-    row: |machine_values|::ValueRow
-) -> u64 {
-    |sub|::lp_mv_push_slices(meta, sections, rows, mv, row)
-}
-
-public machine lp_mv_set_slices(
-    meta: @mutable |machine_values|::ValuePoolSliceMeta,
-    sections: @mutable [|machine_values|::ValueSectionHeader],
-    rows: @mutable [|machine_values|::ValueRow],
-    mv: @mutable |machine_values|::MachineValues,
-    value_id: u64,
-    row: |machine_values|::ValueRow
-) -> bool8 {
-    |sub|::lp_mv_set_slices(meta, sections, rows, mv, value_id, row)
-}
-
-public machine lp_mv_share_slices(
-    meta: @mutable |machine_values|::ValuePoolSliceMeta,
-    sections: @mutable [|machine_values|::ValueSectionHeader],
-    rows: @[|machine_values|::ValueRow],
-    intern_slots: @mutable [u64],
-    mv: @mutable |machine_values|::MachineValues
-) {
-    |sub|::lp_mv_share_slices(meta, sections, rows, intern_slots, mv);
-}
-
-public machine lp_value_origin_is_storage_observation(
-    origin: |lp_val|::ValueOrigin
-) -> bool8 {
-    |sub|::lp_value_origin_is_storage_observation(origin)
+    |lp_bind|::place_collect_sorted_children_slices(meta, nodes, parent_id, out_children)
 }
 
 public machine lp_mp_find_node_slice(
