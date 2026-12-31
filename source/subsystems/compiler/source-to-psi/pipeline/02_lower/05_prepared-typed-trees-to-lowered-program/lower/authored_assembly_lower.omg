@@ -1827,7 +1827,10 @@ machine emit_arithmetic_instruction(
         true -> 3u32,
         false -> 2u32
     };
-    match !form.valid || operands.count != expected_arity {
+    // The direct embedded route has no checked graph for implicit inputs,
+    // multi-output writes or carry dependencies. Refuse before emitting SSA.
+    let direct: bool8 = form.operation == |inline_asm|::ASM_WORD_ADD || form.operation == |inline_asm|::ASM_WORD_SUBTRACT || form.operation == |inline_asm|::ASM_WORD_BIT_AND;
+    match !form.valid || !direct || operands.count != expected_arity {
         true ->
             |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, operands.count),
         false -> {

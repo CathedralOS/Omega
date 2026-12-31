@@ -124,17 +124,20 @@ machine reserve(
                 },
                 |plan|::Row::Product { .. } -> true,
                 |plan|::Row::Calculate { chain,.. } -> {
-                    match {
-                        chain == 1u64 && frame.carry_local == 0 -> {
+                    match chain == 1u64 && frame.carry_local == 0 {
+                        true -> {
                             frame.carry_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
                         },
-                        chain == 2048u64 && frame.overflow_local == 0 -> {
+                        false -> {}
+                    };
+                    match chain == 2048u64 && frame.overflow_local == 0 {
+                        true -> {
                             frame.overflow_local = |ir|::append_local(program, 0, |types|::TYPE_U64, false, true);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     frame.has_flag_producer = true;
-                    true
+                    chain == 0 || chain == 1 || chain == 2048
                 },
                 // Only register bindings and flag producers require scratch locals.
                 |plan|::Row::Parameter { .. } -> true,

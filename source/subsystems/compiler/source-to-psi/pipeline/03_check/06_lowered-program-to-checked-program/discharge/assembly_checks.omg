@@ -12,6 +12,7 @@
 //   postcondition checking.
 
 use {checked_program}/checked_program_verdict.omg as checks;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 use {lowered_program_names}/assembly_contracts.omg as plan;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -812,6 +813,58 @@ machine publish_return_blocks(
     outcome
 }
 
+// Only positive requirements available at the actual entry block can
+// authorize the body. A later test, a sibling block or a negated predicate
+// cannot grant a feature.
+machine entry_features(
+    program: @|ir|::LoweredProgram,
+    arena: @|sa|::SymbolicPropArena,
+    span: |sym_tables|::MachineWaveSpan,
+    entry: u64
+) -> u32
+    reaches none
+{
+    let rows: @[|lp_val|::KnowledgeRow] = |buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+    let first: u64 = span.knowledge_start as u64;
+    let count: u64 = span.knowledge_len as u64;
+    transition first <= rows.length && count <= rows.length - first {
+        true -> collect(rows, arena, entry, first, count, 0u32),
+        false -> 0u32
+    }
+
+    machine collect(
+        rows: @[|lp_val|::KnowledgeRow],
+        arena: @|sa|::SymbolicPropArena,
+        entry: u64,
+        first: u64,
+        remaining: u64,
+        bits: u32
+    ) -> u32
+        requires first <= rows.length && remaining <= rows.length - first
+        terminates by remaining
+        reaches none
+    {
+        let result: u32 = match remaining == 0 {
+            true -> bits,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[first + (remaining - 1)];
+                let feature: u32 = match row.available_from.kind == |lp_obl|::PT_BLOCK_ENTRY && row.available_from.primary_id == entry {
+                    true -> {
+                        let evidence: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match evidence.found && evidence.node.kind == |sa|::PROP_NODE_CPU_SUPPORTS {
+                            true -> |cpu|::feature_evidence(|cpu|::CPU_ARCH_X86_64, evidence.node.a),
+                            false -> 0u32
+                        }
+                    },
+                    false -> 0u32
+                };
+                collect(rows, arena, entry, first, remaining - 1, bits | feature)
+            }
+        };
+        result
+    }
+}
+
 public machine check_and_publish_assembly_machine(
     program: @|ir|::LoweredProgram,
     work_arena: @|sa|::SymbolicPropArena,
@@ -857,7 +910,7 @@ public machine check_and_publish_assembly_machine(
                                     |assembly|::verify(
                                         program,
                                         machine_id,
-                                        guaranteed_x86,
+                                        guaranteed_x86 | entry_features(program, work_arena, wave_span, position),
                                         graph,
                                         state,
                                         |buffer|::as_mut_slice::<u32>(@mutable scratch.known_taken)

@@ -938,6 +938,20 @@ public machine test_sealed_intrinsics_cpu_hints_supports_and_slice_borrows()
 }
 
 // Tests for CPU pause/prefetch/feature-probe register ops, UnsafeAtomSet, and O(1) x86 scratch-view checks.
+public machine test_cpu_feature_evidence_is_architecture_qualified()
+    satisfies LanguageCoreTests::run
+    crashes? Trap
+{
+    let feature: |cpu_features|::CpuFeature = |cpu_features|::cpu_feature_x86_64(|cpu_features|::X86_FEATURE_ADX);
+    let key: u32 = |cpu_features|::feature_key(|cpu_features|::cpu_feature_tags(feature));
+    let bit: u32 = |cpu_features|::feature_evidence(|cpu_features|::CPU_ARCH_X86_64, key);
+    require_true(bit == |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_ADX));
+    require_true(bit != |cpu_features|::x86_feature_bit(|cpu_features|::X86_FEATURE_BMI2));
+    require_true(|cpu_features|::feature_evidence(|cpu_features|::CPU_ARCH_AARCH64, key) == 0);
+    require_true(|cpu_features|::feature_evidence(|cpu_features|::CPU_ARCH_X86_64, 0) == 0);
+    require_true(|cpu_features|::feature_evidence(|cpu_features|::CPU_ARCH_X86_64, key | 256u32) == 0);
+}
+
 public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
     satisfies LanguageCoreTests::run
     crashes? Trap
