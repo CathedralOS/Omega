@@ -458,3 +458,365 @@ public machine test_terms_and_declarations_share_one_closure()
     );
     assert_check(limited.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 }
+
+public machine test_boundary_let_choice_closure_and_receiver_policy()
+    satisfies ProofEvidenceTests::run
+    crashes? Trap
+{
+    // Build a signature containing two `boundary let`-style assumptions:
+    //   decl 0 (`choose`):      Squash(Two) -> Two
+    //   decl 1 (`spare_axiom`): Squash(Two) -> Two
+    // and checked definitions exercising:
+    //   decl 2 (`pure_id`):                Two -> Two = \x. x                         (closure: [])
+    //   decl 3 (`direct_choice`):          Squash(Two) -> Two = \p. choose(p)         (closure: [0])
+    //   decl 4 (`alias_choice`):           Squash(Two) -> Two = \p. direct_choice(p)  (closure: [0])
+    //   decl 5 (`partial_choice`):         Squash(Two) -> Two = choose                (closure: [0])
+    //   decl 6 (`stmt_only_choice`):       (p: Squash(Two)) -> Id(Two, choose(p), choose(p)) -> Id(Two, choose(p), choose(p)) = \p. \eq. eq (closure: [0])
+    //   decl 7 (`first_of_two`):           Two -> Two -> Two = \a. \b. a              (closure: [])
+    //   decl 8 (`normalized_away_choice`): Two -> Squash(Two) -> Two = \w. \p. first_of_two(w, choose(p)) (closure: [0])
+    mutable nodes: [|term_reduction|::TermNode; 64];
+    // 0: Two
+    nodes[0u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    // 1: Squash(Two)
+    nodes[1u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_SQUASH, c0: 0u32, .. };
+    // 2: Squash(Two) -> Two
+    nodes[2u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1u32, c1: 0u32, .. };
+    // 3: Two -> Two
+    nodes[3u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0u32, c1: 0u32, .. };
+    // 4: Var(0)
+    nodes[4u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 0u32, .. };
+    // 5: Var(1)
+    nodes[5u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_VARIABLE, payload: 1u32, .. };
+    // 6: \x: Two. x
+    nodes[6u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 4u32, .. };
+    // 7: Const(0) (`choose`)
+    nodes[7u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0u32, .. };
+    // 8: choose(Var(0))
+    nodes[8u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 7u32, c1: 4u32, .. };
+    // 9: \p: Squash(Two). choose(p)
+    nodes[9u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 8u32, .. };
+    // 10: Const(3) (`direct_choice`)
+    nodes[10u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 3u32, .. };
+    // 11: direct_choice(Var(0))
+    nodes[11u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 10u32, c1: 4u32, .. };
+    // 12: \p: Squash(Two). direct_choice(p)
+    nodes[12u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 11u32, .. };
+    // 13: Id(Two, choose(Var(0)), choose(Var(0)))
+    nodes[13u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_ID,
+        c0: 0u32,
+        c1: 8u32,
+        c2: 8u32,
+        ..
+    };
+    // 14: choose(Var(1))
+    nodes[14u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 7u32, c1: 5u32, .. };
+    // 15: Id(Two, choose(Var(1)), choose(Var(1)))
+    nodes[15u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_ID,
+        c0: 0u32,
+        c1: 14u32,
+        c2: 14u32,
+        ..
+    };
+    // 16: Id(Two, choose(p), choose(p)) -> Id(Two, choose(p), choose(p))
+    nodes[16u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 13u32, c1: 15u32, .. };
+    // 17: (p: Squash(Two)) -> Id(Two, choose(p), choose(p)) -> Id(Two, choose(p), choose(p))
+    nodes[17u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 1u32, c1: 16u32, .. };
+    // 18: \eq: Id(...). eq
+    nodes[18u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 13u32, c1: 4u32, .. };
+    // 19: \p: Squash(Two). \eq: Id(...). eq  (body mentions `choose` only via binder annotation; type mentions `choose`)
+    nodes[19u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 18u32, .. };
+    // 20: Two -> Two -> Two
+    nodes[20u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0u32, c1: 3u32, .. };
+    // 21: \b: Two. Var(1)
+    nodes[21u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 5u32, .. };
+    // 22: \a: Two. \b: Two. a
+    nodes[22u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 21u32, .. };
+    // 23: Two -> Squash(Two) -> Two
+    nodes[23u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_PI, c0: 0u32, c1: 2u32, .. };
+    // 24: Const(7) (`first_of_two`)
+    nodes[24u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 7u32, .. };
+    // 25: first_of_two(Var(1))
+    nodes[25u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 24u32, c1: 5u32, .. };
+    // 26: first_of_two(Var(1), choose(Var(0)))
+    nodes[26u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_APPLY, c0: 25u32, c1: 8u32, .. };
+    // 27: \p: Squash(Two). first_of_two(Var(1), choose(p))
+    nodes[27u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 26u32, .. };
+    // 28: \w: Two. \p: Squash(Two). first_of_two(w, choose(p))
+    nodes[28u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 0u32, c1: 27u32, .. };
+    // 29: Const(2) (`pure_id`)
+    nodes[29u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 2u32, .. };
+    // 30: SquashEliminate(Two, pure_id, Var(0)) — illegal unsanctioned extraction into relevant `Two`
+    nodes[30u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_SQUASH_ELIMINATE,
+        c0: 0u32,
+        c1: 29u32,
+        c2: 4u32,
+        ..
+    };
+    // 31: \p: Squash(Two). SquashEliminate(Two, pure_id, p)
+    nodes[31u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_LAMBDA, c0: 1u32, c1: 30u32, .. };
+    // 32: Const(8) (`normalized_away_choice`)
+    nodes[32u64] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 8u32, .. };
+
+    mutable declarations: [|term_reduction|::Declaration; 9];
+    declarations[0u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        ..
+    };
+    declarations[1u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        ..
+    };
+    declarations[2u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 3u32,
+        has_body: true,
+        body: 6u32,
+        ..
+    };
+    declarations[3u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        has_body: true,
+        body: 9u32,
+        ..
+    };
+    declarations[4u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        has_body: true,
+        body: 12u32,
+        ..
+    };
+    declarations[5u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 2u32,
+        has_body: true,
+        body: 7u32,
+        ..
+    };
+    declarations[6u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 17u32,
+        has_body: true,
+        body: 19u32,
+        ..
+    };
+    declarations[7u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 20u32,
+        has_body: true,
+        body: 22u32,
+        ..
+    };
+    declarations[8u64] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
+        ty: 23u32,
+        has_body: true,
+        body: 28u32,
+        ..
+    };
+
+    // 1. Independently verify the entire 9-declaration signature in the Omega kernel.
+    mutable summary_storage: [|term_reduction|::TermSummary; 128];
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable levels_v: [|levels|::LevelNode; 64];
+    mutable checked_entries: [|term_reduction|::SignatureEntry; 16];
+    mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
+    mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 16];
+    mutable block_members: [|rules|::Member; 0];
+    mutable block_constructors: [|rules|::Constructor; 0];
+    mutable block_storage: [u32; 0];
+    mutable block_recursive: [|rules|::RecursiveField; 0];
+    mutable block_args: [u32; 0];
+    mutable block_seen: [bool8; 0];
+    mutable block_pending: [u32; 0];
+    mutable scratch_ctx: [u32; 32];
+    mutable scratch_frames_types: [|types|::Slot; 128];
+    mutable scratch_frames: [|typing_and_conversion|::JudgmentFrame; 80];
+    mutable applications: [|delta|::Application; 48];
+    mutable visits: [|structural_equality|::PairVisit; 48];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
+    mutable reduction_args: [u32; 16];
+    mutable level_visits: [|levels|::LevelVisit; 64];
+    mutable normal_params: [|levels|::NormalParameter; 128];
+    let empty_ctx: [u32; 0] = [];
+    let budget: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: 8192u32 };
+
+    let ok_sig: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
+        @mutable intern_slots[..],
+        @mutable nodes[..],
+        33u32,
+        @mutable levels_v[..],
+        0u32,
+        @declarations[..],
+        @mutable checked_entries[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
+        0u32,
+        @empty_ctx[..],
+        32u32,
+        23u32,
+        budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames_types[..],
+        @mutable scratch_frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        @mutable reduction_args[..],
+        65536u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    assert_check(ok_sig.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && ok_sig.failed_stage == |signature_and_proof_evidence|::STAGE_NONE);
+
+    // 2. Negative control: unsanctioned `SquashEliminate` into relevant `Two` fails closed.
+    let bad_extract: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
+        @mutable intern_slots[..],
+        @mutable nodes[..],
+        33u32,
+        @mutable levels_v[..],
+        0u32,
+        @declarations[..],
+        @mutable checked_entries[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
+        0u32,
+        @empty_ctx[..],
+        31u32,
+        2u32,
+        budget,
+        @mutable block_members[..],
+        @mutable block_constructors[..],
+        @mutable block_storage[..],
+        @mutable block_recursive[..],
+        @mutable block_args[..],
+        @mutable block_seen[..],
+        @mutable block_pending[..],
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames_types[..],
+        @mutable scratch_frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        @mutable reduction_args[..],
+        65536u64,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    assert_check(bad_extract.status != |signature_and_proof_evidence|::PROOF_EVIDENCE_OK);
+
+    // 3. Collect exact assumption closure and enforce receiver policies.
+    mutable seen_terms: [u64; 2];
+    mutable seen_decls: [u64; 1];
+    mutable pending: [|assumptions|::Root; 32];
+    mutable closure_out: [u32; 8];
+    let empty_grants: [u32; 0] = [];
+    let wrong_grants: [u32; 1] = [1u32];
+    let choose_grants: [u32; 1] = [0u32];
+
+    // Unrelated roots (`pure_id` = 2, `first_of_two` = 7) have empty closure.
+    let pure_root: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: 2u32 }];
+    let pure_res: |assumptions|::Result = |assumptions|::collect(
+        @nodes[..],
+        33u32,
+        @declarations[..],
+        |assumptions|::Prefix { .. },
+        @pure_root[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable closure_out[..],
+        256u64
+    );
+    assert_check(pure_res.status == |term_reduction|::KERNEL_OK && pure_res.count == 0u64);
+    assert_check(|assumptions|::grants_admit(@closure_out[..], pure_res.count, @empty_grants[..]));
+
+    // Every choice-dependent root (direct=3, alias=4, partial=5, stmt-only=6, normalized-away=8)
+    // records exact assumption `[0]`, rejected by empty/wrong grants and admitted by `[0]`.
+    let dependent_decls: [u32; 5] = [3u32, 4u32, 5u32, 6u32, 8u32];
+    check_dependent_closures(
+        @nodes[..],
+        @declarations[..],
+        @dependent_decls[..],
+        @empty_grants[..],
+        @wrong_grants[..],
+        @choose_grants[..],
+        @mutable seen_terms[..],
+        @mutable seen_decls[..],
+        @mutable pending[..],
+        @mutable closure_out[..],
+        0u64
+    );
+
+    machine check_dependent_closures(
+        nodes: @[|term_reduction|::TermNode],
+        declarations: @[|term_reduction|::Declaration],
+        dependent_decls: @[u32],
+        empty_grants: @[u32],
+        wrong_grants: @[u32],
+        choose_grants: @[u32],
+        seen_terms: @mutable [u64],
+        seen_decls: @mutable [u64],
+        pending: @mutable [|assumptions|::Root],
+        closure_out: @mutable [u32],
+        index: u64
+    )
+        requires index <= dependent_decls.length && closure_out.length >= 1u64
+        terminates by dependent_decls.length - index
+        crashes? Trap
+    {
+        match index < dependent_decls.length {
+            false -> {},
+            true -> {
+                let root: [|assumptions|::Root; 1] = [|assumptions|::Root::Declaration { index: dependent_decls[index] }];
+                let res: |assumptions|::Result = |assumptions|::collect(
+                    nodes,
+                    33u32,
+                    declarations,
+                    |assumptions|::Prefix { .. },
+                    @root[..],
+                    seen_terms,
+                    seen_decls,
+                    pending,
+                    closure_out,
+                    256u64
+                );
+                assert_check(res.status == |term_reduction|::KERNEL_OK && res.count == 1u64 && closure_out[0u64] == 0u32);
+                assert_check(!|assumptions|::grants_admit(@closure_out[..], res.count, empty_grants));
+                assert_check(!|assumptions|::grants_admit(@closure_out[..], res.count, wrong_grants));
+                assert_check(|assumptions|::grants_admit(@closure_out[..], res.count, choose_grants));
+                check_dependent_closures(
+                    nodes,
+                    declarations,
+                    dependent_decls,
+                    empty_grants,
+                    wrong_grants,
+                    choose_grants,
+                    seen_terms,
+                    seen_decls,
+                    pending,
+                    closure_out,
+                    index + 1u64
+                )
+            }
+        };
+    }
+}

@@ -3871,3 +3871,302 @@ public let higher_order_induction<S: |proof|::Type<0>, Step: |proof|::Type<0>>(
     let (neg_out, neg_report) = run("negative", &negative);
     assert_eq!(neg_out.status.code(), Some(1), "negative: {neg_report}");
 }
+
+#[test]
+fn boundary_let_assumptions_choice_closure_receiver_policy_and_refusals() {
+    const PREAMBLE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+> requires P(value) {
+    value: A;
+}
+
+public boundary let choose<
+    u: |proof|::Level,
+    Carrier: |proof|::Type<u>
+>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier;
+
+public boundary let spare_axiom<
+    u: |proof|::Level,
+    Carrier: |proof|::Type<u>
+>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier;
+
+let first_of_two<u: |proof|::Level, A: |proof|::Type<u>>(first: A, second: A): A = first;
+"#;
+
+    const ENVELOPE_TAIL: &str = r#"
+public data Envelope {
+    case Zero;
+    case Succ(pred: Envelope);
+}
+
+public machine envelope_refl(value: Envelope)
+ensures |proof|::Identity::<Envelope>(value, value)
+{
+}
+
+public machine main() {
+}
+"#;
+
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "boundary-let-choice-closure",
+        false,
+    )
+    .unwrap();
+
+    let emit_and_inspect = |name: &str, body: &str| {
+        let source = format!("{PREAMBLE}{body}{ENVELOPE_TAIL}");
+        let psi_path = scratch.path().join(format!("{name}.psi"));
+        let psi_arg = psi_path.to_str().unwrap();
+        let (check_out, check_report) = invoke(&source, &["--check", "--verify"]);
+        assert!(
+            check_out.status.success(),
+            "{name} --check --verify: {check_report}"
+        );
+        let (output, report) = invoke(&source, &["--emit-psi", psi_arg]);
+        assert!(output.status.success(), "{name} --emit-psi: {report}");
+        let bytes = std::fs::read(&psi_path).expect("emit-psi writes artifact");
+        let saved = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
+            .expect("saved artifact decodes");
+        let module = saved.semantic_module();
+        let runtime_machine_names: Vec<String> = module
+            .machines
+            .iter()
+            .filter_map(|machine| {
+                machine
+                    .declaration
+                    .as_ref()
+                    .and_then(|declaration| module.identities.text(declaration.machine.identity()))
+                    .map(str::to_owned)
+            })
+            .collect();
+        for forbidden in [
+            "choose",
+            "spare_axiom",
+            "extract_witness",
+            "choose_alias",
+            "choose_fn",
+            "statement_only",
+            "normalized_away",
+            "pure_reflexivity",
+        ] {
+            assert!(
+                !runtime_machine_names
+                    .iter()
+                    .any(|machine_name| machine_name.contains(forbidden)),
+                "{name}: proof-only `{forbidden}` must not emit a runtime machine: {runtime_machine_names:?}"
+            );
+        }
+        let runtime_machine_count = module.machines.len();
+        let carrier = module
+            .types
+            .mathematical_carriers
+            .iter()
+            .find(|carrier| {
+                module
+                    .identities
+                    .text(carrier.type_identity)
+                    .is_some_and(|text| text.contains("Envelope"))
+            })
+            .expect("envelope mathematical carrier retained");
+        let mut decoded = terminal_codec::decode_mathematical_proof_evidence(&carrier.carrier_key)
+            .expect("saved mathematical evidence decodes");
+        let mut budget =
+            mathematical_kernel::Budget::new(mathematical_kernel::DEFAULT_CONVERSION_STEPS);
+        let signature = mathematical_kernel::check_signature(
+            &mut decoded.arena,
+            &decoded.proof_evidence.signature,
+            &mut budget,
+        )
+        .expect("saved mathematical signature re-checks cleanly in kernel");
+        let assumption_indices: Vec<u32> = signature
+            .declarations()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, decl)| decl.is_assumption().then_some(index as u32))
+            .collect();
+        let last_def_index = signature
+            .declarations()
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, decl)| decl.body.is_some().then_some(index as u32))
+            .expect("saved signature contains target proof definition");
+        let closure =
+            mathematical_kernel::assumption_closure(&decoded.arena, &signature, &[last_def_index]);
+        (assumption_indices, closure, runtime_machine_count)
+    };
+
+    // 1. Unrelated root in a choice-declaring module must have EMPTY assumption closure.
+    let (pure_axioms, pure_closure, baseline_machines) = emit_and_inspect(
+        "pure_unrelated",
+        r#"
+public let pure_reflexivity<u: |proof|::Level, Carrier: |proof|::Type<u>>(
+    value: Carrier
+): |proof|::Identity::<Carrier>(value, value) = |proof|::reflexivity::<Carrier>(value);
+"#,
+    );
+    assert!(
+        pure_axioms.len() >= 2,
+        "both boundary let assumptions must enter the checked signature: {pure_axioms:?}"
+    );
+    let choose_decl = pure_axioms[0];
+    let spare_decl = pure_axioms[1];
+    assert!(
+        pure_closure.is_empty(),
+        "unrelated pure root must not inherit unused assumptions: {pure_closure:?}"
+    );
+
+    // 2. Direct choice over squashed Witness existence.
+    let (direct_axioms, direct_closure, direct_machines) = emit_and_inspect(
+        "direct_choice",
+        r#"
+public let extract_witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    present: |proof|::Squash<Witness<u, v, A, P>>
+): Witness<u, v, A, P> =
+    choose::<|proof|::maximum_level(u, v), Witness<u, v, A, P>>(present);
+"#,
+    );
+    assert_eq!(direct_axioms[0], choose_decl);
+    assert_eq!(direct_closure, vec![choose_decl]);
+    assert_eq!(direct_machines, baseline_machines);
+
+    // 3. Transitive dependency through a transparent alias.
+    let (_, alias_closure, alias_machines) = emit_and_inspect(
+        "alias_choice",
+        r#"
+let inner_choose<u: |proof|::Level, Carrier: |proof|::Type<u>>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier = choose::<u, Carrier>(inhabited);
+
+public let choose_alias<u: |proof|::Level, Carrier: |proof|::Type<u>>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier = inner_choose::<u, Carrier>(inhabited);
+"#,
+    );
+    assert_eq!(alias_closure, vec![choose_decl]);
+    assert_eq!(alias_machines, baseline_machines);
+
+    // 4. Transitive dependency through partial application (`choose::<u, Carrier>`).
+    let (_, partial_closure, partial_machines) = emit_and_inspect(
+        "partial_choice",
+        r#"
+public let choose_fn<u: |proof|::Level, Carrier: |proof|::Type<u>>():
+    |proof|::Squash<Carrier> -> Carrier = choose::<u, Carrier>;
+"#,
+    );
+    assert_eq!(partial_closure, vec![choose_decl]);
+    assert_eq!(partial_machines, baseline_machines);
+
+    // 5. Statement-only reference (body is `eq`, never mentions `choose`).
+    let (_, stmt_closure, stmt_machines) = emit_and_inspect(
+        "statement_only_choice",
+        r#"
+public let statement_only<u: |proof|::Level, Carrier: |proof|::Type<u>>(
+    inhabited: |proof|::Squash<Carrier>,
+    eq: |proof|::Identity::<Carrier>(choose::<u, Carrier>(inhabited), choose::<u, Carrier>(inhabited))
+): |proof|::Identity::<Carrier>(choose::<u, Carrier>(inhabited), choose::<u, Carrier>(inhabited)) = eq;
+"#,
+    );
+    assert_eq!(stmt_closure, vec![choose_decl]);
+    assert_eq!(stmt_machines, baseline_machines);
+
+    // 6. Normalized-away term (`first_of_two(fallback, choose(p))` reduces to `fallback`).
+    let (_, norm_closure, norm_machines) = emit_and_inspect(
+        "normalized_away_choice",
+        r#"
+public let normalized_away<u: |proof|::Level, Carrier: |proof|::Type<u>>(
+    fallback: Carrier,
+    inhabited: |proof|::Squash<Carrier>
+): Carrier = first_of_two::<u, Carrier>(fallback, choose::<u, Carrier>(inhabited));
+"#,
+    );
+    assert_eq!(norm_closure, vec![choose_decl]);
+    assert_eq!(norm_machines, baseline_machines);
+
+    // 7. Receiver policy enforcement: empty grants and wrong-axiom grants reject
+    //    every choice-dependent root while admitting `pure_reflexivity`; granting
+    //    exact `choose_decl` admits all five.
+    let policy_admits = |grants: &[u32], closure: &[u32]| -> bool {
+        closure.iter().all(|assumption| grants.contains(assumption))
+    };
+    let empty_grants: [u32; 0] = [];
+    let wrong_grants: [u32; 1] = [spare_decl];
+    let choice_grants: [u32; 1] = [choose_decl];
+    assert!(policy_admits(&empty_grants, &pure_closure));
+    assert!(policy_admits(&wrong_grants, &pure_closure));
+    assert!(policy_admits(&choice_grants, &pure_closure));
+    for dependent_closure in [
+        &direct_closure,
+        &alias_closure,
+        &partial_closure,
+        &stmt_closure,
+        &norm_closure,
+    ] {
+        assert!(!policy_admits(&empty_grants, dependent_closure));
+        assert!(!policy_admits(&wrong_grants, dependent_closure));
+        assert!(policy_admits(&choice_grants, dependent_closure));
+    }
+
+    // 8. Negative control: unsanctioned extraction via `open_squash` into Type is rejected.
+    let unsanctioned = format!(
+        r#"{PREAMBLE}
+let id_witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(w: Witness<u, v, A, P>): Witness<u, v, A, P> = w;
+
+public let bad_extract<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    present: |proof|::Squash<Witness<u, v, A, P>>
+): Witness<u, v, A, P> =
+    |proof|::open_squash::<Witness<u, v, A, P>, Witness<u, v, A, P>>(
+        present,
+        id_witness::<u, v, A, P>
+    );
+"#
+    );
+    let (bad_extract_out, bad_extract_report) = invoke(&unsanctioned, &["--check", "--verify"]);
+    assert_eq!(
+        bad_extract_out.status.code(),
+        Some(1),
+        "unsanctioned open_squash extraction must be rejected: {bad_extract_report}"
+    );
+
+    // 9. Negative control: an unused ill-formed `boundary let` signature is rejected by the kernel.
+    let ill_formed_axiom = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public boundary let bad_axiom<
+    u: |proof|::Level,
+    A: |proof|::Type<u>
+>(
+    value: A
+): value;
+"#;
+    let (bad_axiom_out, bad_axiom_report) = invoke(ill_formed_axiom, &["--check", "--verify"]);
+    assert_eq!(
+        bad_axiom_out.status.code(),
+        Some(1),
+        "ill-formed boundary let signature must be rejected: {bad_axiom_report}"
+    );
+}

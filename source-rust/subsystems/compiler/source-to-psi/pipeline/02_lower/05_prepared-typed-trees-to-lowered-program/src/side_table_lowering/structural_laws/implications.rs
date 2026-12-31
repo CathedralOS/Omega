@@ -179,16 +179,17 @@ fn type_reference_uses_proof_foundation(
             .iter()
             .any(|&arg| type_reference_uses_proof_foundation(context, definitions, arg)),
         TypeReferenceNode::StaticSelection(selection) => {
-            selection.application.as_ref().is_some_and(|application| {
-                application.arguments.iter().any(|arg| {
-                    arg.type_reference.is_valid()
-                        && type_reference_uses_proof_foundation(
-                            context,
-                            definitions,
-                            arg.type_reference,
-                        )
+            foundation_wrapper(context, &selection.path).is_some()
+                || selection.application.as_ref().is_some_and(|application| {
+                    application.arguments.iter().any(|arg| {
+                        arg.type_reference.is_valid()
+                            && type_reference_uses_proof_foundation(
+                                context,
+                                definitions,
+                                arg.type_reference,
+                            )
+                    })
                 })
-            })
         }
         _ => false,
     }
@@ -512,12 +513,12 @@ pub(in crate::side_table_lowering) fn append(
         {
             continue;
         }
-        let (body, inner) = match definition.body {
-            MathematicalDefinitionBody::Definition(body) => (body, &[][..]),
+        let body_and_inner = match definition.body {
+            MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
             MathematicalDefinitionBody::DependentArrow { binders, body } => {
-                (body, syntax.items.mathematical_parameters(binders))
+                Some((body, syntax.items.mathematical_parameters(binders)))
             }
-            MathematicalDefinitionBody::Assumption => continue,
+            MathematicalDefinitionBody::Assumption => None,
         };
         if !collect_mathematics {
             return Err(
@@ -525,7 +526,8 @@ pub(in crate::side_table_lowering) fn append(
                     .at_machine(entry),
             );
         }
-        let mut binders = Vec::with_capacity(parameters.len() + inner.len());
+        let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
+        let mut binders = Vec::with_capacity(parameters.len() + inner_len);
         levels.clear();
         sort_binders.clear();
         let sites_start = signature.argument_sources.sites.len();
@@ -559,18 +561,23 @@ pub(in crate::side_table_lowering) fn append(
             let result = reader
                 .ty(&mut binders, definition.result)
                 .ok_or_else(|| Unserved::Type("named implication result").at_machine(entry))?;
-            let inner_domains = reader.domains(&mut binders, inner).ok_or_else(|| {
-                Unserved::Type("named implication arrow domain").at_machine(entry)
-            })?;
-            let recursive_definition = inner.is_empty().then_some(symbol);
-            let expected_body = inner.is_empty().then_some(result);
-            let mut proof = reader.term(&binders, body, expected_body, recursive_definition)?;
-            for domain in inner_domains.into_iter().rev() {
-                proof = reader.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: proof,
-                });
-            }
+            let proof = if let Some((body, inner)) = body_and_inner {
+                let inner_domains = reader.domains(&mut binders, inner).ok_or_else(|| {
+                    Unserved::Type("named implication arrow domain").at_machine(entry)
+                })?;
+                let recursive_definition = inner.is_empty().then_some(symbol);
+                let expected_body = inner.is_empty().then_some(result);
+                let mut proof = reader.term(&binders, body, expected_body, recursive_definition)?;
+                for domain in inner_domains.into_iter().rev() {
+                    proof = reader.signature.arena.insert(Term::Pi {
+                        domain,
+                        codomain: proof,
+                    });
+                }
+                Some(proof)
+            } else {
+                None
+            };
             (layout, level_arity, result, proof, domains)
         };
         for domain in domains.into_iter().rev() {
@@ -578,10 +585,12 @@ pub(in crate::side_table_lowering) fn append(
                 domain,
                 codomain: result,
             });
-            proof = signature.arena.insert(Term::Lambda {
-                domain,
-                body: proof,
-            });
+            if let Some(body_term) = proof {
+                proof = Some(signature.arena.insert(Term::Lambda {
+                    domain,
+                    body: body_term,
+                }));
+            }
         }
         let declaration_position = signature.declarations.len();
         for site in &mut signature.argument_sources.sites[sites_start..] {
@@ -593,16 +602,33 @@ pub(in crate::side_table_lowering) fn append(
             .binary_search_by_key(&symbol, |row| row.0)
             .map_err(|_| Unserved::Type("named implication symbol").at_machine(entry))?;
         definitions[position].1 = Some(Definition { index, layout });
-        signature
-            .declarations
-            .push(Declaration::definition(level_arity, result, proof));
-        signature.entries.push(SignatureEntry {
-            name: definition.name.as_str(syntax).into(),
-            kind: SignatureEntryKind::Function {
-                machine: SymbolHandle::from_parts(symbol.raw(), 1),
-                cases: None,
-            },
-        });
+        match proof {
+            Some(proof_term) => {
+                signature.declarations.push(Declaration::definition(
+                    level_arity,
+                    result,
+                    proof_term,
+                ));
+                signature.entries.push(SignatureEntry {
+                    name: definition.name.as_str(syntax).into(),
+                    kind: SignatureEntryKind::Function {
+                        machine: SymbolHandle::from_parts(symbol.raw(), 1),
+                        cases: None,
+                    },
+                });
+            }
+            None => {
+                signature
+                    .declarations
+                    .push(Declaration::assumption(level_arity, result));
+                signature.entries.push(SignatureEntry {
+                    name: definition.name.as_str(syntax).into(),
+                    kind: SignatureEntryKind::Assumption {
+                        declaration: SymbolHandle::from_parts(symbol.raw(), 1),
+                    },
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -643,12 +669,12 @@ impl<'syntax> Reader<'_, 'syntax> {
             .find(|&(def_sym, _)| def_sym == symbol)?;
         let syntax = self.context.syntax;
         let definition = syntax.root_mathematical_definition(handle);
-        let (body, inner) = match definition.body {
-            MathematicalDefinitionBody::Definition(body) => (body, &[][..]),
+        let body_and_inner = match definition.body {
+            MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
             MathematicalDefinitionBody::DependentArrow { binders, body } => {
-                (body, syntax.items.mathematical_parameters(binders))
+                Some((body, syntax.items.mathematical_parameters(binders)))
             }
-            MathematicalDefinitionBody::Assumption => return None,
+            MathematicalDefinitionBody::Assumption => None,
         };
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
@@ -664,38 +690,47 @@ impl<'syntax> Reader<'_, 'syntax> {
         let saved_sites_len = self.signature.argument_sources.sites.len();
 
         self.current_definition = symbol;
-        let lowered = (|| -> Option<(std::ops::Range<usize>, u32, TermHandle, TermHandle)> {
-            let mut def_binders = Vec::with_capacity(parameters.len() + inner.len());
-            let mut domains = Vec::new();
-            let layout = self.parameters(&mut def_binders, &mut domains, generics_params)?;
-            self.current_layout = layout.clone();
-            let level_arity = u32::try_from(self.levels.len()).ok()?;
-            domains.extend(self.domains(&mut def_binders, parameters)?);
-            let mut result = self.ty(&mut def_binders, definition.result)?;
-            let inner_domains = self.domains(&mut def_binders, inner)?;
-            let recursive_definition = inner.is_empty().then_some(symbol);
-            let expected_body = inner.is_empty().then_some(result);
-            let mut proof = self
-                .term(&def_binders, body, expected_body, recursive_definition)
-                .ok()?;
-            for domain in inner_domains.into_iter().rev() {
-                proof = self.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: proof,
-                });
-            }
-            for domain in domains.into_iter().rev() {
-                result = self.signature.arena.insert(Term::Pi {
-                    domain,
-                    codomain: result,
-                });
-                proof = self.signature.arena.insert(Term::Lambda {
-                    domain,
-                    body: proof,
-                });
-            }
-            Some((layout, level_arity, result, proof))
-        })();
+        let lowered =
+            (|| -> Option<(std::ops::Range<usize>, u32, TermHandle, Option<TermHandle>)> {
+                let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
+                let mut def_binders = Vec::with_capacity(parameters.len() + inner_len);
+                let mut domains = Vec::new();
+                let layout = self.parameters(&mut def_binders, &mut domains, generics_params)?;
+                self.current_layout = layout.clone();
+                let level_arity = u32::try_from(self.levels.len()).ok()?;
+                domains.extend(self.domains(&mut def_binders, parameters)?);
+                let mut result = self.ty(&mut def_binders, definition.result)?;
+                let mut proof = if let Some((body, inner)) = body_and_inner {
+                    let inner_domains = self.domains(&mut def_binders, inner)?;
+                    let recursive_definition = inner.is_empty().then_some(symbol);
+                    let expected_body = inner.is_empty().then_some(result);
+                    let mut proof = self
+                        .term(&def_binders, body, expected_body, recursive_definition)
+                        .ok()?;
+                    for domain in inner_domains.into_iter().rev() {
+                        proof = self.signature.arena.insert(Term::Pi {
+                            domain,
+                            codomain: proof,
+                        });
+                    }
+                    Some(proof)
+                } else {
+                    None
+                };
+                for domain in domains.into_iter().rev() {
+                    result = self.signature.arena.insert(Term::Pi {
+                        domain,
+                        codomain: result,
+                    });
+                    if let Some(body_term) = proof {
+                        proof = Some(self.signature.arena.insert(Term::Lambda {
+                            domain,
+                            body: body_term,
+                        }));
+                    }
+                }
+                Some((layout, level_arity, result, proof))
+            })();
 
         self.current_definition = saved_definition;
         self.current_layout = saved_layout;
@@ -720,16 +755,33 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         let index = u32::try_from(declaration_position).ok()?;
         self.definitions[position].1 = Some(Definition { index, layout });
-        self.signature
-            .declarations
-            .push(Declaration::definition(level_arity, result, proof));
-        self.signature.entries.push(SignatureEntry {
-            name: definition.name.as_str(syntax).into(),
-            kind: SignatureEntryKind::Function {
-                machine: SymbolHandle::from_parts(symbol.raw(), 1),
-                cases: None,
-            },
-        });
+        match proof {
+            Some(proof_term) => {
+                self.signature.declarations.push(Declaration::definition(
+                    level_arity,
+                    result,
+                    proof_term,
+                ));
+                self.signature.entries.push(SignatureEntry {
+                    name: definition.name.as_str(syntax).into(),
+                    kind: SignatureEntryKind::Function {
+                        machine: SymbolHandle::from_parts(symbol.raw(), 1),
+                        cases: None,
+                    },
+                });
+            }
+            None => {
+                self.signature
+                    .declarations
+                    .push(Declaration::assumption(level_arity, result));
+                self.signature.entries.push(SignatureEntry {
+                    name: definition.name.as_str(syntax).into(),
+                    kind: SignatureEntryKind::Assumption {
+                        declaration: SymbolHandle::from_parts(symbol.raw(), 1),
+                    },
+                });
+            }
+        }
         Some(position)
     }
 

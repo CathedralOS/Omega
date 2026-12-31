@@ -571,6 +571,7 @@ impl Proving<'_> {
                         | SignatureEntryKind::Statement { .. }
                         | SignatureEntryKind::BodyGuarantee { .. }
                         | SignatureEntryKind::Proof { .. }
+                        | SignatureEntryKind::Assumption { .. }
                         | SignatureEntryKind::Scheme,
                     )
                     | None => {}
