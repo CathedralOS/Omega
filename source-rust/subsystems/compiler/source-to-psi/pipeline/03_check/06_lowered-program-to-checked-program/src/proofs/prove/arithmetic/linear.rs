@@ -2466,7 +2466,9 @@ impl Prover<'_> {
                     return Some(proof);
                 }
             }
-            return self.linear_order_from_slack_premise(goal);
+            return self
+                .linear_order_from_slack_premise(goal)
+                .or_else(|| self.linear_interval_order(goal));
         };
         let mut used = Vec::with_capacity(selected.len());
         for (equation, coefficient) in &selected {
@@ -4358,6 +4360,633 @@ impl Prover<'_> {
             self.append_nonneg_piece(&mut accumulated, constant_term, constant_proof, 1)?;
         }
         accumulated
+    }
+
+    /// Prove an integer order (`a <= b` or `a < b`) when eliminating an atom
+    /// through a linear equation leaves a residual whose interval bounds prove
+    /// `scale * a < scale * (b + 1)` (for `<=`) or `scale * a < scale * b`
+    /// (for `<`), discharging `scale > 1` constructively via
+    /// `StructuralCaseExhaustion` + `IntegerMultiplyOrder` + `DisjunctionElimination`.
+    fn linear_interval_order(&mut self, goal: &Proposition) -> Option<ProofNode> {
+        if self.in_linear_order_premise || self.floor_only() {
+            return None;
+        }
+        let (is_scalar, strict) = match goal {
+            Proposition::LessOrEqual(..) => (true, false),
+            Proposition::LessThan(..) => (true, true),
+            Proposition::IntegerMathLessOrEqual(..) => (false, false),
+            Proposition::IntegerMathLessThan(..) => (false, true),
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
+        };
+        self.in_linear_order_premise = true;
+        let result = self.linear_interval_order_inner(goal, is_scalar, strict);
+        self.in_linear_order_premise = false;
+        result
+    }
+
+    fn linear_interval_order_inner(
+        &mut self,
+        goal: &Proposition,
+        is_scalar: bool,
+        strict: bool,
+    ) -> Option<ProofNode> {
+        fn scalar_from_math_endpoint(
+            term: &IntegerMathTerm,
+            preferred_type: Option<IntegerType>,
+        ) -> Option<(IntegerType, ScalarTerm)> {
+            match term {
+                IntegerMathTerm::MathValue { source_type, value } => Some((
+                    *source_type,
+                    ScalarTerm::value(*value, ScalarType::Integer(*source_type)),
+                )),
+                IntegerMathTerm::Embed(scalar) => {
+                    let integer_type = scalar.scalar_type().as_integer()?;
+                    Some((integer_type, scalar.as_ref().clone()))
+                }
+                IntegerMathTerm::IntegerLiteral(literal) => {
+                    let integer_type = preferred_type?;
+                    let numeric = literal_value(*literal)?;
+                    let scalar_value = match integer_type.sign() {
+                        semantic_vocabulary::IntegerSign::Unsigned => {
+                            IntegerValue::Unsigned(u128::try_from(numeric).ok()?)
+                        }
+                        semantic_vocabulary::IntegerSign::Signed => IntegerValue::Signed(numeric),
+                    };
+                    let scalar = ScalarTerm::integer(integer_type, scalar_value).ok()?;
+                    Some((integer_type, scalar))
+                }
+                IntegerMathTerm::Add(..)
+                | IntegerMathTerm::Subtract(..)
+                | IntegerMathTerm::Multiply(..)
+                | IntegerMathTerm::ShiftLeft { .. }
+                | IntegerMathTerm::Quotient(..)
+                | IntegerMathTerm::Remainder(..) => None,
+            }
+        }
+
+        struct CandidateElimination {
+            equation: Equation,
+            scale: i128,
+            equation_multiplier: i128,
+            residual_constant: i128,
+            residual_atoms: Vec<(IntegerMathTerm, i128)>,
+        }
+
+        let (transported, left_math, right_math, scalar_endpoints, values, candidates) = {
+            let system = self.linear_system()?;
+            if system.equations.is_empty() {
+                return None;
+            }
+            let transported = system.denoted(self.context, goal)?;
+            let (left_math, right_math, scalar_endpoints) = match &transported {
+                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right)
+                    if left.scalar_type() == right.scalar_type()
+                        && left.scalar_type().as_integer().is_some_and(|integer| {
+                            integer.is_computational() || integer.is_address()
+                        }) =>
+                {
+                    let integer_type = left.scalar_type().as_integer()?;
+                    (
+                        IntegerMathTerm::embed(left.clone())?,
+                        IntegerMathTerm::embed(right.clone())?,
+                        Some((integer_type, left.clone(), right.clone())),
+                    )
+                }
+                Proposition::IntegerMathLessOrEqual(left, right)
+                | Proposition::IntegerMathLessThan(left, right) => {
+                    let scalar_endpoints = match (
+                        scalar_from_math_endpoint(left, None),
+                        scalar_from_math_endpoint(right, None),
+                    ) {
+                        (Some((left_type, left_scalar)), Some((right_type, right_scalar)))
+                            if left_type == right_type =>
+                        {
+                            Some((left_type, left_scalar, right_scalar))
+                        }
+                        (Some((left_type, left_scalar)), None) => {
+                            scalar_from_math_endpoint(right, Some(left_type))
+                                .map(|(_, right_scalar)| (left_type, left_scalar, right_scalar))
+                        }
+                        (None, Some((right_type, right_scalar))) => {
+                            scalar_from_math_endpoint(left, Some(right_type))
+                                .map(|(_, left_scalar)| (right_type, left_scalar, right_scalar))
+                        }
+                        _ => None,
+                    };
+                    (left.clone(), right.clone(), scalar_endpoints)
+                }
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::Equal(..)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Conjunction(_)
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => return None,
+            };
+            let mut goal_slack = system.difference_form(&right_math, &left_math)?;
+            if strict {
+                goal_slack.constant = goal_slack.constant.checked_sub(1)?;
+            }
+            if goal_slack.atoms.is_empty() {
+                return None;
+            }
+            let mut candidates = Vec::new();
+            for equation in &system.equations {
+                let Some(equation_form) = system.difference_form(&equation.left, &equation.right)
+                else {
+                    continue;
+                };
+                if equation_form.atoms.is_empty() {
+                    continue;
+                }
+                for &(shared_atom, goal_coeff) in &goal_slack.atoms {
+                    let Some(equation_coeff) = equation_form.get(shared_atom) else {
+                        continue;
+                    };
+                    let (mut gcd_left, mut gcd_right) =
+                        (goal_coeff.unsigned_abs(), equation_coeff.unsigned_abs());
+                    while gcd_right != 0 {
+                        (gcd_left, gcd_right) = (gcd_right, gcd_left % gcd_right);
+                    }
+                    let Ok(divisor) = i128::try_from(gcd_left) else {
+                        continue;
+                    };
+                    let Some(scale) = equation_coeff
+                        .unsigned_abs()
+                        .checked_div(gcd_left)
+                        .and_then(|value| i128::try_from(value).ok())
+                    else {
+                        continue;
+                    };
+                    if scale < 1 || (scale > 1 && scalar_endpoints.is_none()) {
+                        continue;
+                    }
+                    let Some(equation_multiplier) = goal_coeff
+                        .checked_div(divisor)
+                        .and_then(|quotient| quotient.checked_neg())
+                        .and_then(|negated| negated.checked_mul(equation_coeff.signum()))
+                    else {
+                        continue;
+                    };
+                    let mut residual = goal_slack.clone();
+                    if residual.scale_in_place(scale).is_none()
+                        || residual
+                            .add_scaled_in_place(&equation_form, equation_multiplier)
+                            .is_none()
+                    {
+                        continue;
+                    }
+                    let Some(slack_constant) = residual.constant.checked_add(scale - 1) else {
+                        continue;
+                    };
+                    residual.constant = slack_constant;
+                    if residual.atoms.len() > 8 {
+                        continue;
+                    }
+                    let residual_atoms = residual
+                        .atoms
+                        .iter()
+                        .map(|&(atom_id, coeff)| (system.interner.term(atom_id).clone(), coeff))
+                        .collect();
+                    candidates.push(CandidateElimination {
+                        equation: equation.clone(),
+                        scale,
+                        equation_multiplier,
+                        residual_constant: residual.constant,
+                        residual_atoms,
+                    });
+                    if candidates.len() >= 16 {
+                        break;
+                    }
+                }
+                if candidates.len() >= 16 {
+                    break;
+                }
+            }
+            if candidates.is_empty() {
+                return None;
+            }
+            (
+                transported,
+                left_math,
+                right_math,
+                scalar_endpoints,
+                system.values.clone(),
+                candidates,
+            )
+        };
+
+        let zero = literal_term(0)?;
+        let one = literal_term(1)?;
+        for candidate in candidates {
+            let mut remaining_constant = candidate.residual_constant;
+            let mut accumulated: Option<(IntegerMathTerm, ProofNode)> = None;
+            let mut funded = true;
+            for (atom, coeff) in &candidate.residual_atoms {
+                if *coeff > 0 {
+                    let Some((lower_limit, lower_proof)) = self.lower_bound_math_atom(atom) else {
+                        funded = false;
+                        break;
+                    };
+                    let Some(scaled_limit) = coeff.checked_mul(lower_limit) else {
+                        funded = false;
+                        break;
+                    };
+                    let Some(updated_constant) = remaining_constant.checked_add(scaled_limit)
+                    else {
+                        funded = false;
+                        break;
+                    };
+                    remaining_constant = updated_constant;
+                    let Some((piece_term, piece_proof)) =
+                        self.nonneg_difference_from_order(lower_proof)
+                    else {
+                        funded = false;
+                        break;
+                    };
+                    if self
+                        .append_nonneg_piece(&mut accumulated, piece_term, piece_proof, *coeff)
+                        .is_none()
+                    {
+                        funded = false;
+                        break;
+                    }
+                } else if *coeff < 0 {
+                    let Some(magnitude) = coeff.checked_neg() else {
+                        funded = false;
+                        break;
+                    };
+                    let Some((upper_limit, upper_proof)) = self.upper_bound_math_atom(atom) else {
+                        funded = false;
+                        break;
+                    };
+                    let Some(scaled_limit) = magnitude.checked_mul(upper_limit) else {
+                        funded = false;
+                        break;
+                    };
+                    let Some(updated_constant) = remaining_constant.checked_sub(scaled_limit)
+                    else {
+                        funded = false;
+                        break;
+                    };
+                    remaining_constant = updated_constant;
+                    let Some((piece_term, piece_proof)) =
+                        self.nonneg_difference_from_order(upper_proof)
+                    else {
+                        funded = false;
+                        break;
+                    };
+                    if self
+                        .append_nonneg_piece(&mut accumulated, piece_term, piece_proof, magnitude)
+                        .is_none()
+                    {
+                        funded = false;
+                        break;
+                    }
+                }
+            }
+            if !funded || remaining_constant < 0 {
+                continue;
+            }
+            if remaining_constant > 0 || accumulated.is_none() {
+                let Some(constant_term) = literal_term(remaining_constant) else {
+                    continue;
+                };
+                let Some(constant_proof) = self.closed_math_le(&zero, &constant_term) else {
+                    continue;
+                };
+                if self
+                    .append_nonneg_piece(&mut accumulated, constant_term, constant_proof, 1)
+                    .is_none()
+                {
+                    continue;
+                }
+            }
+            let Some((_, nonneg_proof)) = accumulated else {
+                continue;
+            };
+            let Some(scale_term) = literal_term(candidate.scale) else {
+                continue;
+            };
+            let scaled_left = if candidate.scale == 1 {
+                left_math.clone()
+            } else {
+                IntegerMathTerm::Multiply(Box::new(scale_term.clone()), Box::new(left_math.clone()))
+            };
+            let Some(translated_nonneg) = translate(nonneg_proof, scaled_left.clone()) else {
+                continue;
+            };
+            let Some((shifted_low, shifted_high)) = ends(&translated_nonneg) else {
+                continue;
+            };
+            let shifted_high = shifted_high.clone();
+            let Some(into_shifted) = self.closed_math_le(&scaled_left, shifted_low) else {
+                continue;
+            };
+            let Some(left_to_shifted) = chain_math(into_shifted, translated_nonneg) else {
+                continue;
+            };
+            let Some(equation_proof) = self.linear_premise(&candidate.equation, &values) else {
+                continue;
+            };
+            let used = [(
+                &candidate.equation,
+                candidate.equation_multiplier,
+                Arc::new(equation_proof),
+            )];
+            let target_right = if candidate.scale == 1 {
+                right_math.clone()
+            } else if strict {
+                IntegerMathTerm::Multiply(
+                    Box::new(scale_term.clone()),
+                    Box::new(right_math.clone()),
+                )
+            } else {
+                let right_plus_one =
+                    IntegerMathTerm::Add(Box::new(right_math.clone()), Box::new(one.clone()));
+                IntegerMathTerm::Multiply(Box::new(scale_term.clone()), Box::new(right_plus_one))
+            };
+            let closing_strict = strict || candidate.scale > 1;
+            let Some(shifted_to_target) =
+                self.linear_chain(&shifted_high, &target_right, &used, 1, closing_strict)
+            else {
+                continue;
+            };
+            let Some(scaled_proof) = chain_math(left_to_shifted, shifted_to_target) else {
+                continue;
+            };
+
+            let transported_proof = if candidate.scale == 1 {
+                if is_scalar {
+                    proof_admission::restate_integer_relation(
+                        transported.clone(),
+                        scaled_proof,
+                        self.assumptions.len(),
+                    )
+                } else {
+                    scaled_proof
+                }
+            } else {
+                let Some((integer_type, scalar_left, scalar_right)) = scalar_endpoints.as_ref()
+                else {
+                    continue;
+                };
+                let scaled_assumption_index = self.assumptions.len();
+                let branch_assumption_index = scaled_assumption_index + 1;
+                let Some(scale_nonneg) = self.closed_math_le(&zero, &scale_term) else {
+                    continue;
+                };
+                let comparison = if strict {
+                    let Ok(term) = ScalarTerm::integer_less_than(
+                        *integer_type,
+                        scalar_left.clone(),
+                        scalar_right.clone(),
+                    ) else {
+                        continue;
+                    };
+                    term
+                } else {
+                    let Ok(term) = ScalarTerm::integer_less_than(
+                        *integer_type,
+                        scalar_right.clone(),
+                        scalar_left.clone(),
+                    ) else {
+                        continue;
+                    };
+                    term
+                };
+                let false_case = Proposition::Equal(comparison.clone(), ScalarTerm::Boolean(false));
+                let true_case = Proposition::Equal(comparison, ScalarTerm::Boolean(true));
+                let scalar_goal = if strict {
+                    Proposition::LessThan(scalar_left.clone(), scalar_right.clone())
+                } else {
+                    Proposition::LessOrEqual(scalar_left.clone(), scalar_right.clone())
+                };
+                let (direct_case, contra_case) = if strict {
+                    (&true_case, &false_case)
+                } else {
+                    (&false_case, &true_case)
+                };
+                let direct_assumption = node(
+                    direct_case.clone(),
+                    ProofRule::Assumption {
+                        index: branch_assumption_index,
+                    },
+                );
+                let direct_scalar = node(
+                    scalar_goal,
+                    ProofRule::PredicateDenotation {
+                        premise: Arc::new(direct_assumption),
+                    },
+                );
+                let direct_branch = if is_scalar {
+                    direct_scalar
+                } else {
+                    proof_admission::restate_integer_relation(
+                        transported.clone(),
+                        direct_scalar,
+                        branch_assumption_index + 1,
+                    )
+                };
+                let contra_assumption = node(
+                    contra_case.clone(),
+                    ProofRule::Assumption {
+                        index: branch_assumption_index,
+                    },
+                );
+                let scaled_contra_le = if strict {
+                    let right_le_left_scalar = node(
+                        Proposition::LessOrEqual(scalar_right.clone(), scalar_left.clone()),
+                        ProofRule::PredicateDenotation {
+                            premise: Arc::new(contra_assumption),
+                        },
+                    );
+                    let right_le_left_math = proof_admission::restate_integer_relation(
+                        Proposition::IntegerMathLessOrEqual(right_math.clone(), left_math.clone()),
+                        right_le_left_scalar,
+                        branch_assumption_index + 1,
+                    );
+                    node(
+                        Proposition::IntegerMathLessOrEqual(
+                            target_right.clone(),
+                            scaled_left.clone(),
+                        ),
+                        ProofRule::IntegerMultiplyOrder {
+                            nonnegative: Arc::new(scale_nonneg),
+                            relation: Arc::new(right_le_left_math),
+                        },
+                    )
+                } else {
+                    let right_lt_left_scalar = node(
+                        Proposition::LessThan(scalar_right.clone(), scalar_left.clone()),
+                        ProofRule::PredicateDenotation {
+                            premise: Arc::new(contra_assumption),
+                        },
+                    );
+                    let right_lt_left_math = proof_admission::restate_integer_relation(
+                        Proposition::IntegerMathLessThan(right_math.clone(), left_math.clone()),
+                        right_lt_left_scalar,
+                        branch_assumption_index + 1,
+                    );
+                    let right_plus_one =
+                        IntegerMathTerm::Add(Box::new(right_math.clone()), Box::new(one.clone()));
+                    let right_plus_one_le_left = node(
+                        Proposition::IntegerMathLessOrEqual(right_plus_one, left_math.clone()),
+                        ProofRule::IntegerOrderDiscreteness {
+                            relation: Arc::new(right_lt_left_math),
+                        },
+                    );
+                    node(
+                        Proposition::IntegerMathLessOrEqual(
+                            target_right.clone(),
+                            scaled_left.clone(),
+                        ),
+                        ProofRule::IntegerMultiplyOrder {
+                            nonnegative: Arc::new(scale_nonneg),
+                            relation: Arc::new(right_plus_one_le_left),
+                        },
+                    )
+                };
+                let scaled_assumption = node(
+                    scaled_proof.conclusion.clone(),
+                    ProofRule::Assumption {
+                        index: scaled_assumption_index,
+                    },
+                );
+                let Some(strict_cycle) = chain_math(scaled_contra_le, scaled_assumption) else {
+                    continue;
+                };
+                let target_plus_one =
+                    IntegerMathTerm::Add(Box::new(target_right.clone()), Box::new(one.clone()));
+                let discrete_cycle = node(
+                    Proposition::IntegerMathLessOrEqual(target_plus_one, target_right.clone()),
+                    ProofRule::IntegerOrderDiscreteness {
+                        relation: Arc::new(strict_cycle),
+                    },
+                );
+                let negated_target =
+                    IntegerMathTerm::Subtract(Box::new(zero.clone()), Box::new(target_right));
+                let Some(shifted_cycle) = translate(discrete_cycle, negated_target) else {
+                    continue;
+                };
+                let Some((cycle_low, cycle_high)) = ends(&shifted_cycle) else {
+                    continue;
+                };
+                let Some(one_to_low) = self.closed_math_le(&one, cycle_low) else {
+                    continue;
+                };
+                let Some(high_to_zero) = self.closed_math_le(cycle_high, &zero) else {
+                    continue;
+                };
+                let Some(false_relation) =
+                    chain_math(chain_math(one_to_low, shifted_cycle)?, high_to_zero)
+                else {
+                    continue;
+                };
+                let Some(negation) = self.closed(Proposition::Implication {
+                    premise: Box::new(false_relation.conclusion.clone()),
+                    conclusion: Box::new(Proposition::Falsehood),
+                }) else {
+                    continue;
+                };
+                let absurd = node(
+                    Proposition::Falsehood,
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(negation),
+                        premise: Arc::new(false_relation),
+                    },
+                );
+                let contra_branch = ex_falso(absurd, &transported);
+                let branches = if strict {
+                    vec![Arc::new(contra_branch), Arc::new(direct_branch)]
+                } else {
+                    vec![Arc::new(direct_branch), Arc::new(contra_branch)]
+                };
+                let cases = node(
+                    Proposition::Disjunction(vec![false_case, true_case]),
+                    ProofRule::StructuralCaseExhaustion,
+                );
+                let implication_body = node(
+                    transported.clone(),
+                    ProofRule::DisjunctionElimination {
+                        disjunction: Arc::new(cases),
+                        branches,
+                    },
+                );
+                let implication = node(
+                    Proposition::Implication {
+                        premise: Box::new(scaled_proof.conclusion.clone()),
+                        conclusion: Box::new(transported.clone()),
+                    },
+                    ProofRule::ImplicationIntroduction {
+                        body: Arc::new(implication_body),
+                    },
+                );
+                node(
+                    transported.clone(),
+                    ProofRule::ImplicationElimination {
+                        implication: Arc::new(implication),
+                        premise: Arc::new(scaled_proof),
+                    },
+                )
+            };
+
+            if &transported_proof.conclusion == goal {
+                return Some(transported_proof);
+            }
+            let equalities = values
+                .iter()
+                .map(|&fact_index| self.compound_order_fact_arc(fact_index))
+                .collect();
+            return Some(node(
+                goal.clone(),
+                ProofRule::ValueEqualityTransport {
+                    premise: Arc::new(transported_proof),
+                    equalities,
+                },
+            ));
+        }
+        None
     }
 }
 

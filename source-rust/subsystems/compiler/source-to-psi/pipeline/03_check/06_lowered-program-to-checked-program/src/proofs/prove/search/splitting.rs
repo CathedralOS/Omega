@@ -1322,58 +1322,190 @@ impl<'a> Prover<'a> {
         let Proposition::Disjunction(alternatives) = goal else {
             return None;
         };
-        let [left, right] = alternatives.as_slice() else {
+        if let [left, right] = alternatives.as_slice() {
+            // A guarded equality can require both cases even after splitting the
+            // premises. For example, advancing a copied prefix either leaves an
+            // index beyond the prefix or owes the equality at that index.
+            // The normalized disjunction can put the guard on either side.
+            let order = match (left, right) {
+                (Proposition::LessThan(first, second), Proposition::Equal(..))
+                | (Proposition::Equal(..), Proposition::LessThan(first, second))
+                | (Proposition::LessOrEqual(second, first), Proposition::Equal(..))
+                | (Proposition::Equal(..), Proposition::LessOrEqual(second, first)) => {
+                    Some((first, second))
+                }
+                _ => None,
+            };
+            if let Some((smaller, larger)) = order {
+                if self.floor_only() {
+                    return None;
+                }
+                let integer = smaller.scalar_type().as_integer()?;
+                let comparison =
+                    ScalarTerm::integer_less_than(integer, smaller.clone(), larger.clone()).ok()?;
+                if self.fixed_boolean(&comparison) {
+                    return None;
+                }
+                return self.split_boolean(comparison, goal);
+            }
+            let mut opposite: Vec<_> = boolean_tests(right).collect();
+            if !opposite.is_empty() {
+                if opposite.len() > 1 && !opposite.is_sorted() {
+                    opposite.sort_unstable();
+                }
+                if let Some(id) = boolean_tests(left).find_map(|(id, polarity)| {
+                    if opposite.binary_search(&(id, !polarity)).is_err() {
+                        return None;
+                    }
+                    let subject = ScalarTerm::value(
+                        id,
+                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                    );
+                    (!self.fixed_boolean(&subject)).then_some(id)
+                }) {
+                    return self.split_boolean(
+                        ScalarTerm::value(
+                            id,
+                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        ),
+                        goal,
+                    );
+                }
+            }
+        }
+        self.split_integer_equality_alternatives(alternatives, goal)
+    }
+
+    /// A bounded integer disjunction such as `x == 0 || x == 1` (under
+    /// `0 <= x <= 1`) splits constructively on `x < pivot` using
+    /// `StructuralCaseExhaustion` so antisymmetry discharges each arm.
+    fn split_integer_equality_alternatives(
+        &mut self,
+        alternatives: &[Proposition],
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        if self.floor_only() || alternatives.len() < 2 {
             return None;
-        };
-        // A guarded equality can require both cases even after splitting the
-        // premises. For example, advancing a copied prefix either leaves an
-        // index beyond the prefix or owes the equality at that index.
-        // The normalized disjunction can put the guard on either side.
-        let order = match (left, right) {
-            (Proposition::LessThan(first, second), Proposition::Equal(..))
-            | (Proposition::Equal(..), Proposition::LessThan(first, second))
-            | (Proposition::LessOrEqual(second, first), Proposition::Equal(..))
-            | (Proposition::Equal(..), Proposition::LessOrEqual(second, first)) => {
-                Some((first, second))
-            }
-            _ => None,
-        };
-        if let Some((smaller, larger)) = order {
-            if self.floor_only() {
-                return None;
-            }
-            let integer = smaller.scalar_type().as_integer()?;
-            let comparison =
-                ScalarTerm::integer_less_than(integer, smaller.clone(), larger.clone()).ok()?;
-            if self.fixed_boolean(&comparison) {
-                return None;
-            }
-            return self.split_boolean(comparison, goal);
         }
-        let mut opposite: Vec<_> = boolean_tests(right).collect();
-        if opposite.is_empty() {
+        fn extract_integer_literal_equality(
+            proposition: &Proposition,
+        ) -> Option<(&ScalarTerm, IntegerType, i128, &ScalarTerm)> {
+            match proposition {
+                Proposition::Equal(left, right) => {
+                    if let Some((integer_type, value)) = right.integer_value()
+                        && right.scalar_type() == left.scalar_type()
+                        && left.integer_value().is_none()
+                    {
+                        let numeric = match value {
+                            IntegerValue::Signed(signed) => signed,
+                            IntegerValue::Unsigned(unsigned) => i128::try_from(unsigned).ok()?,
+                        };
+                        return Some((left, integer_type, numeric, right));
+                    }
+                    if let Some((integer_type, value)) = left.integer_value()
+                        && left.scalar_type() == right.scalar_type()
+                        && right.integer_value().is_none()
+                    {
+                        let numeric = match value {
+                            IntegerValue::Signed(signed) => signed,
+                            IntegerValue::Unsigned(unsigned) => i128::try_from(unsigned).ok()?,
+                        };
+                        return Some((right, integer_type, numeric, left));
+                    }
+                    None
+                }
+                Proposition::Conjunction(parts) => {
+                    parts.iter().find_map(extract_integer_literal_equality)
+                }
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
+                | Proposition::LessThan(..)
+                | Proposition::LessOrEqual(..)
+                | Proposition::IntegerMathEqual(..)
+                | Proposition::IntegerMathLessThan(..)
+                | Proposition::IntegerMathLessOrEqual(..)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::Disjunction(_)
+                | Proposition::Implication { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::IsMere(_)
+                | Proposition::Squash(_)
+                | Proposition::Boxed(_)
+                | Proposition::Universal { .. }
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => None,
+            }
+        }
+        let mut extracted: Vec<(&ScalarTerm, IntegerType, i128, &ScalarTerm)> = Vec::new();
+        for alternative in alternatives {
+            if let Some(entry) = extract_integer_literal_equality(alternative) {
+                extracted.push(entry);
+            }
+        }
+        if extracted.len() < 2 {
             return None;
         }
-        if opposite.len() > 1 && !opposite.is_sorted() {
-            opposite.sort_unstable();
-        }
-        let id = boolean_tests(left).find_map(|(id, polarity)| {
-            if opposite.binary_search(&(id, !polarity)).is_err() {
-                return None;
+        for candidate_index in 0..extracted.len() {
+            let (subject, integer_type, _, _) = extracted[candidate_index];
+            if extracted[..candidate_index]
+                .iter()
+                .any(|(earlier, _, _, _)| *earlier == subject)
+            {
+                continue;
             }
-            let subject = ScalarTerm::value(
-                id,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            );
-            (!self.fixed_boolean(&subject)).then_some(id)
-        })?;
-        self.split_boolean(
-            ScalarTerm::value(
-                id,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
-            goal,
-        )
+            let mut distinct_literals: Vec<(i128, &ScalarTerm)> = extracted
+                .iter()
+                .filter_map(|(term, _, numeric, literal)| {
+                    (*term == subject).then_some((*numeric, *literal))
+                })
+                .collect();
+            distinct_literals.sort_unstable_by_key(|&(numeric, _)| numeric);
+            distinct_literals.dedup_by_key(|(numeric, _)| *numeric);
+            if distinct_literals.len() < 2 {
+                continue;
+            }
+            let pivot_count = distinct_literals.len() - 1;
+            let midpoint = pivot_count / 2;
+            for offset in 0..pivot_count {
+                let candidate_slot = 1 + (midpoint + offset) % pivot_count;
+                let (_, pivot_literal) = distinct_literals[candidate_slot];
+                let Ok(comparison) = ScalarTerm::integer_less_than(
+                    integer_type,
+                    subject.clone(),
+                    pivot_literal.clone(),
+                ) else {
+                    continue;
+                };
+                if self.fixed_boolean(&comparison)
+                    || self
+                        .exact_fact(&Proposition::LessThan(
+                            subject.clone(),
+                            pivot_literal.clone(),
+                        ))
+                        .is_some()
+                    || self
+                        .exact_fact(&Proposition::LessOrEqual(
+                            pivot_literal.clone(),
+                            subject.clone(),
+                        ))
+                        .is_some()
+                {
+                    continue;
+                }
+                if let Some(proof) = self.split_boolean(comparison, goal) {
+                    return Some(proof);
+                }
+            }
+        }
+        None
     }
 
     fn fixed_boolean(&mut self, subject: &ScalarTerm) -> bool {

@@ -5919,3 +5919,100 @@ fn disjunct_split_charges_consumed_cases_on_success_and_failure() {
         assert_eq!(prover.remaining_case_combinations, before - 7);
     }
 }
+
+#[test]
+fn bounded_integer_equality_disjunction_proves_and_rejects_wider_range() {
+    let u64_type = unsigned_integer_type(64);
+    let u64_scalar = ScalarType::Integer(u64_type);
+    let (values, context, [value]) = parameter_terms::<1>(u64_scalar);
+    let literal = |number| unsigned_literal(u64_type, number);
+    let goal = Proposition::Disjunction(vec![
+        Proposition::Equal(value.clone(), literal(0)),
+        Proposition::Equal(value.clone(), literal(1)),
+    ]);
+
+    let positive_assumptions = [Proposition::LessOrEqual(value.clone(), literal(1))];
+    let mut positive_activity = ProofSearchActivity::default();
+    let proof = Prover::new(
+        &context,
+        &positive_assumptions,
+        &[],
+        &values,
+        &mut positive_activity,
+    )
+    .prove(&goal)
+    .unwrap_or_else(|error| panic!("expected x <= 1 => x == 0 || x == 1 to prove: {error:?}"));
+    admit_proof(&context, &goal, &positive_assumptions, &[], &proof);
+
+    let negative_assumptions = [Proposition::LessOrEqual(value, literal(2))];
+    let mut negative_activity = ProofSearchActivity::default();
+    assert!(
+        Prover::new(
+            &context,
+            &negative_assumptions,
+            &[],
+            &values,
+            &mut negative_activity,
+        )
+        .prove(&goal)
+        .is_err()
+    );
+}
+
+#[test]
+fn linear_interval_order_proves_shifted_quotient_bit_and_rejects_off_by_one() {
+    let u64_type = unsigned_integer_type(64);
+    let u64_scalar = ScalarType::Integer(u64_type);
+    let (values, context, [word, low, high]) = parameter_terms::<3>(u64_scalar);
+    let literal = |number| unsigned_literal(u64_type, number);
+    let embed = |term: &ScalarTerm| IntegerMathTerm::embed(term.clone()).unwrap();
+    let math_lit = |value: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(value));
+    let sum = ScalarTerm::exact_integer_add(u64_type, word.clone(), literal(62207)).unwrap();
+    let scaled_high = IntegerMathTerm::Multiply(Box::new(embed(&high)), Box::new(math_lit(65536)));
+    let lhs = IntegerMathTerm::Add(Box::new(scaled_high), Box::new(embed(&low)));
+    let rhs = embed(&sum);
+    let split_equation = if lhs <= rhs {
+        Proposition::IntegerMathEqual(lhs, rhs)
+    } else {
+        Proposition::IntegerMathEqual(rhs, lhs)
+    };
+    let assumptions = [
+        Proposition::LessOrEqual(word.clone(), literal(6657)),
+        Proposition::LessThan(low.clone(), literal(65536)),
+        Proposition::LessOrEqual(high.clone(), literal(1)),
+        split_equation,
+    ];
+
+    let ge_goal = Proposition::Disjunction(vec![
+        Proposition::LessOrEqual(literal(3329), word.clone()),
+        Proposition::Equal(high.clone(), literal(0)),
+    ]);
+    let lt_goal = Proposition::Disjunction(vec![
+        Proposition::LessThan(word.clone(), literal(3329)),
+        Proposition::Equal(high.clone(), literal(1)),
+    ]);
+    for goal in [&ge_goal, &lt_goal] {
+        let mut activity = ProofSearchActivity::default();
+        let proof = Prover::new(&context, &assumptions, &[], &values, &mut activity)
+            .prove(goal)
+            .unwrap_or_else(|error| panic!("expected {goal:?} to prove: {error:?}"));
+        admit_proof(&context, goal, &assumptions, &[], &proof);
+    }
+
+    let unsound_ge_goal = Proposition::Disjunction(vec![
+        Proposition::LessOrEqual(literal(3330), word.clone()),
+        Proposition::Equal(high.clone(), literal(0)),
+    ]);
+    let unsound_lt_goal = Proposition::Disjunction(vec![
+        Proposition::LessThan(word, literal(3328)),
+        Proposition::Equal(high, literal(1)),
+    ]);
+    for goal in [&unsound_ge_goal, &unsound_lt_goal] {
+        let mut activity = ProofSearchActivity::default();
+        assert!(
+            Prover::new(&context, &assumptions, &[], &values, &mut activity)
+                .prove(goal)
+                .is_err()
+        );
+    }
+}

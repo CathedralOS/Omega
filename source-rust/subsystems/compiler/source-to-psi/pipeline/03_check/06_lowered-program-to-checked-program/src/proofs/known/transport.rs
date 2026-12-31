@@ -614,6 +614,27 @@ impl<'source> Known<'source> {
         count
     }
 
+    fn needs_predicate_denotation(proposition: &Proposition) -> bool {
+        matches!(
+            proposition,
+            Proposition::Equal(
+                ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. },
+                ScalarTerm::Boolean(_)
+            ) | Proposition::Equal(
+                ScalarTerm::Boolean(_),
+                ScalarTerm::IntegerLessThan { .. }
+                    | ScalarTerm::IntegerLessOrEqual { .. }
+                    | ScalarTerm::IntegerEqual { .. }
+                    | ScalarTerm::BooleanNot { .. }
+                    | ScalarTerm::BooleanEqual { .. }
+            )
+        )
+    }
+
     pub(super) fn normalize(
         &mut self,
         context: &PropositionContext,
@@ -623,7 +644,11 @@ impl<'source> Known<'source> {
         mut branch: Option<&mut BranchPreparation<'_>>,
         inactive_implications: &[bool],
     ) -> TransportInputs {
-        if self.equations.is_empty() {
+        if self.equations.is_empty()
+            && !self.facts.iter().any(|fact| {
+                fact.axiom.is_none() && Self::needs_predicate_denotation(fact.proposition())
+            })
+        {
             return std::mem::take(&mut self.transport);
         }
         let conjuncts = &mut scratch.conjuncts;
@@ -985,14 +1010,27 @@ impl<'source> Known<'source> {
                     {
                         self.normalization_checks += 1;
                     }
-                    let Ok(result) = check_value_equality_denotation(
-                        context,
-                        fact.proposition(),
-                        transport
-                            .selected
-                            .iter()
-                            .map(|&index| self.facts[self.equations[index]].proposition()),
-                    ) else {
+                    let Ok(result) = (if transport.selected.is_empty() {
+                        if !Self::needs_predicate_denotation(fact.proposition()) {
+                            continue;
+                        }
+                        proof_admission::check_predicate_denotations(
+                            context,
+                            fact.proposition(),
+                            &[],
+                            &[],
+                        )
+                        .map(|checked| checked.goal().clone())
+                    } else {
+                        check_value_equality_denotation(
+                            context,
+                            fact.proposition(),
+                            transport
+                                .selected
+                                .iter()
+                                .map(|&index| self.facts[self.equations[index]].proposition()),
+                        )
+                    }) else {
                         continue;
                     };
                     (TransportedProp::Owned(result), None)
@@ -1850,14 +1888,22 @@ impl<'source> Known<'source> {
             if !transport.matched && !needs_closed_normalization(prop) {
                 continue;
             }
-            let Ok(derived) = check_value_equality_denotation(
-                context,
-                prop,
-                transport
-                    .selected
-                    .iter()
-                    .map(|&eq_idx| facts[equations[eq_idx]].proposition()),
-            ) else {
+            let Ok(derived) = (if transport.selected.is_empty() {
+                if !Self::needs_predicate_denotation(prop) {
+                    continue;
+                }
+                proof_admission::check_predicate_denotations(context, prop, &[], &[])
+                    .map(|checked| checked.goal().clone())
+            } else {
+                check_value_equality_denotation(
+                    context,
+                    prop,
+                    transport
+                        .selected
+                        .iter()
+                        .map(|&eq_idx| facts[equations[eq_idx]].proposition()),
+                )
+            }) else {
                 continue;
             };
             if derived == *prop {
