@@ -1622,6 +1622,65 @@ public machine test_w3a_p3_recursive_query_cast_case_and_disj_elim_twins()
                     |trail|::trail_relax(@mutable state);
                     require_true(!|trail|::trail_query(@mutable state, @arena, g_wj_le_wn).proved);
 
+                    // S3-S07-LINUX-OP-MUL: immediate image tightening for unsigned division and right-shift
+                    // against the input's existing carrier bounds (`length / 8u64` -> `[0, u64::MAX / 8]`)
+                    // without requiring a subsequent tightening of `length` to fire the watch.
+                    let t_dlen: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 25u32, u64_sc);
+                    let t_dquot: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 26u32, u64_sc);
+                    let t_dsh: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 27u32, u64_sc);
+                    let t_lit8: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 8u64, false);
+                    let t_lit9: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 9u64, false);
+                    let t_lit3: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 3u64, false);
+                    let u64_shift_pair: u32 = |sa|::symbolic_arena_intern_int_type_pair(@mutable arena, u64_ty, u64_ty);
+                    let t_div8: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_DIVIDE, t_dlen, t_lit8, u64_ty);
+                    let t_shr3: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT,
+                        t_dlen,
+                        t_lit3,
+                        u64_shift_pair
+                    );
+                    let p_dquot_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_dquot, t_div8);
+                    let p_dsh_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_dsh, t_shr3);
+
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 50u32, p_dquot_def, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 51u32, p_dsh_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    let dquot_slot: u32 = |trail|::trail_slot_for_value(@state, 26u32);
+                    let dsh_slot: u32 = |trail|::trail_slot_for_value(@state, 27u32);
+                    require_true(dquot_slot != 4294967295u32 && dsh_slot != 4294967295u32);
+                    let dquot_bv: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(@state, dquot_slot);
+                    let dsh_bv: |trail|::TrailBoundsView = |trail|::trail_slot_bounds(@state, dsh_slot);
+                    require_true(dquot_bv.valid && dquot_bv.lower == 0i128 && dquot_bv.upper == 2305843009213693951i128);
+                    require_true(dsh_bv.valid && dsh_bv.lower == 0i128 && dsh_bv.upper == 2305843009213693951i128);
+                    // Positive twin: `(length / 8u64) * 8u64` is proved safe immediately!
+                    require_true(|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, t_dquot, t_lit8).proved);
+                    // Negative twin 1: `(length / 8u64) * 9u64` MUST fail closed (overflows `u64::MAX`)!
+                    require_true(!|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, t_dquot, t_lit9).proved);
+
+                    // Negative twin 2: signed `i64` division MUST NOT apply unsigned division image bounds.
+                    let div_i64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let div_i64_sc: u32 = intern_i64_scalar(@mutable arena);
+                    let t_slen: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 28u32, div_i64_sc);
+                    let t_squot: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 29u32, div_i64_sc);
+                    let t_slit8: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, div_i64_ty, 8u64, false);
+                    let t_slit0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, div_i64_ty, 0u64, false);
+                    let t_sdiv8: u32 = |sa|::symbolic_arena_intern_scalar_binary(@mutable arena, |st|::SCALAR_KIND_EXACT_DIVIDE, t_slen, t_slit8, div_i64_ty);
+                    let p_squot_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, t_squot, t_sdiv8);
+                    let g_squot_ge0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, t_slit0, t_squot);
+                    require_true(|trail|::trail_begin(@mutable state, 64u64, 1024u64, 1024u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 52u32, p_squot_def, true);
+                    |trail|::trail_relax(@mutable state);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_squot_ge0).proved);
+
                     |trail|::trail_release(move state);
                     |sa|::symbolic_arena_release(move arena);
                 }
