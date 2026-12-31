@@ -1,0 +1,1245 @@
+// Positive and fail-closed negative twin tests for Stage 07 collection views
+// and indexed structural access:
+// 1. OP_COLLECTION_LENGTH on projected stored slice/byte-view fields
+// 2. OP_COLLECTION_WINDOW on projected stored slice fields (mutable, shared reborrow, bounded)
+// 3. OP_INDEX_READ on fixed-array slices, projected slices, and deferred non-scalar projections
+// 4. OP_INDEX_WRITE on fixed-array slices, discardable affine records, and projected slices
+
+use extended_opcodes_test.omg as fixture;
+use production/publication/staging_test.omg as staging;
+use production/publication/places/indexed_access.omg;
+use production/publication/translation_arenas.omg as translation;
+use production/publication/values/value_bindings.omg as bindings;
+use production/values/collection_views.omg;
+use production/values/field_projection.omg as projection;
+use production/storage_types.omg as storage;
+use publish_canonical_psiart.omg as publisher;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as stores;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as shapes;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as types;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public trait CollectionViewsAccessTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine seed_base_scalar_types(
+    typed: @mutable |types|::LoweredTypes
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |fixture|::check(|types|::ensure_type_pool_capacity(@mutable typed.pool, 128u64));
+    typed.pool.count = 128u32;
+    |fixture|::seed_pool_type(typed, |types|::TYPE_BOOL, |types|::TY_KIND_BOOL, 0u32, 8u32);
+    |fixture|::seed_pool_type(typed, |types|::TYPE_U8, |types|::TY_KIND_INT, 0u32, 8u32);
+    |fixture|::seed_pool_type(typed, |types|::TYPE_U64, |types|::TY_KIND_INT, 0u32, 64u32);
+}
+
+machine set_needs_value_slot(
+    arenas: @mutable |translation|::Stage07TranslationArenas,
+    slot: u64,
+    needed: bool8
+)
+    crashes? Trap
+{
+    let flags: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable arenas.needs_value);
+    |fixture|::check(slot < flags.length);
+    flags[slot] = needed;
+}
+
+public machine projected_stored_collection_length()
+    satisfies CollectionViewsAccessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+    seed_base_scalar_types(@mutable program.types);
+
+    // Type IDs: 20 = [u64], 21 = @mutable [u64], 22 = [u8], 23 = @[u8], 24 = @mutable [u8]
+    |fixture|::seed_pool_type(@mutable program.types, 20u32, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 23u32, |types|::TY_KIND_REFERENCE, 22u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 24u32, |types|::TY_KIND_REFERENCE, 22u32, |types|::REF_ACCESS_MUTABLE);
+
+    // Published structural types:
+    // 1: u64 scalar, 2: @mutable [u64], 3: @[u8], 4: @mutable [u8],
+    // 5: Inner { items: 2, text: 3 (inline), mut_bytes: 4, count: scalar },
+    // 6: Outer { inner: 5 }
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |shapes|::TAG_PRIMITIVE_SCALAR,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 1u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+        id: 4u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+        id: 5u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[5] = |codec|::PublishedStructuralTypeSpec {
+        id: 6u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        first_field: 4u64,
+        field_count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 6u64;
+
+    workspace.input.structural_fields[0] = |codec|::PublishedStructuralField {
+        id: 1u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 2u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[1] = |codec|::PublishedStructuralField {
+        id: 2u64,
+        field_type: |field_wire|::FieldType::ByteSequence {
+            carrier: |codec|::borrowed_byte_carrier(|tags|::ACCESS_SHARED_BORROW)
+        },
+        inline_carrier: 3u64,
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[2] = |codec|::PublishedStructuralField {
+        id: 3u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 4u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[3] = |codec|::PublishedStructuralField {
+        id: 4u64,
+        field_type: |field_wire|::FieldType::Scalar {
+            value: |codec|::publication_type(|scalar_body|::unsigned_type(64u16))
+        },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[4] = |codec|::PublishedStructuralField {
+        id: 5u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 5u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_field_count = 5u64;
+
+    // Place 1: parameter of type Inner (5); Place 2: operation result of type Outer (6).
+    workspace.input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 5u64,
+        position: 0u32,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    workspace.input.structural_param_count = 1u64;
+    workspace.input.struct_op_results[0] = |codec|::PublishedStructOpResult {
+        place_id: 2u64,
+        structural_type: 6u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    workspace.input.struct_op_result_count = 1u64;
+    workspace.input.structural_places[0] = |codec|::PublishedStructuralPlace { place_id: 1u64, .. };
+    workspace.input.structural_places[1] = |codec|::PublishedStructuralPlace { place_id: 2u64, .. };
+    workspace.input.structural_place_count = 2u64;
+
+    // Path segments:
+    // [0]: SEG_FIELD(1) (items)
+    // [1]: SEG_FIELD(2) (text inline byte view)
+    // [2]: SEG_FIELD(3) (mut_bytes)
+    // [3]: SEG_FIELD(4) (scalar count)
+    // [4..6]: SEG_FIELD(5), SEG_FIELD(1) (outer.inner.items)
+    // [6]: unknown segment tag 99
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    workspace.input.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    workspace.input.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    workspace.input.path_segs[3] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 4u64, .. };
+    workspace.input.path_segs[4] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 5u64, .. };
+    workspace.input.path_segs[5] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    workspace.input.path_segs[6] = |codec|::PublishedPathSeg { tag: 99u8, u64_a: 1u64, .. };
+    workspace.input.path_seg_count = 7u64;
+
+    let projected_items: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32,
+        ..
+    };
+    let projected_text: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 1u32,
+        seg_count: 1u32,
+        ..
+    };
+    let projected_mut_bytes: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        first_seg: 2u32,
+        seg_count: 1u32,
+        ..
+    };
+    let nested_items: |projection|::Place = |projection|::Place {
+        id: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 4u32,
+        seg_count: 2u32,
+        ..
+    };
+
+    // Positive twins
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, projected_items) == 2u64);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 21u32, projected_items, @workspace.input) == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, projected_text) == 3u64);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 23u32, projected_text, @workspace.input) == |structural|::OP_BYTE_SEQUENCE_LENGTH);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, projected_mut_bytes) == 4u64);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 24u32, projected_mut_bytes, @workspace.input) == |structural|::OP_BYTE_SEQUENCE_LENGTH);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, nested_items) == 2u64);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 21u32, nested_items, @workspace.input) == |structural|::OP_ELEMENT_VIEW_LENGTH);
+
+    // Fail-closed negative twins
+    let write_only_items: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_WRITE_ONLY_BORROW,
+        first_seg: 0u32,
+        seg_count: 1u32,
+        ..
+    };
+    let scalar_field_place: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 3u32,
+        seg_count: 1u32,
+        ..
+    };
+    let bad_tag_place: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first_seg: 6u32,
+        seg_count: 1u32,
+        ..
+    };
+    let unowned_field_place: |projection|::Place = |projection|::Place {
+        id: 2u64,
+        access: |tags|::ACCESS_OWNED,
+        first_seg: 0u32,
+        seg_count: 1u32,
+        ..
+    };
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 21u32, write_only_items, @workspace.input) == 0u8);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, scalar_field_place) == 0u64);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 21u32, scalar_field_place, @workspace.input) == 0u8);
+    |fixture|::check(|collection_views|::length_tag(@program.types.pool, 23u32, projected_items, @workspace.input) == 0u8);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, bad_tag_place) == 0u64);
+    |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, unowned_field_place) == 0u64);
+
+    |publisher|::release_arena(move arena);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine projected_slice_window_and_reborrow()
+    satisfies CollectionViewsAccessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+    seed_base_scalar_types(@mutable program.types);
+
+    // 20 = [u64], 21 = @mutable [u64], 22 = @[u64], 23 = [u8], 24 = @mutable [u8], 25 = @[u8],
+    // 26 = Holder (record), 27 = @mutable Holder, 28 = @Holder
+    |fixture|::seed_pool_type(@mutable program.types, 20u32, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 21u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_REFERENCE, 20u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 23u32, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 24u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 25u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 26u32, |types|::TY_KIND_DATA, 10u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 27u32, |types|::TY_KIND_REFERENCE, 26u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 28u32, |types|::TY_KIND_REFERENCE, 26u32, |types|::REF_ACCESS_SHARED);
+
+    // Structural types: 1 = u64, 2 = @mutable [u64], 3 = @[u64], 4 = @mutable [u8], 5 = @[u8], 6 = Holder
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |shapes|::TAG_PRIMITIVE_SCALAR,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 1u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 1u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+        id: 4u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+        id: 5u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[5] = |codec|::PublishedStructuralTypeSpec {
+        id: 6u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 3u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 6u64;
+    |storage|::set_id(@mutable arenas.storage_types, 20u64, 2u64);
+    |storage|::set_id(@mutable arenas.storage_types, 21u64, 3u64);
+    |storage|::set_id(@mutable arenas.storage_types, 23u64, 4u64);
+    |storage|::set_id(@mutable arenas.storage_types, 24u64, 5u64);
+    |storage|::set_id(@mutable arenas.storage_types, 25u64, 6u64);
+
+    workspace.input.structural_fields[0] = |codec|::PublishedStructuralField {
+        id: 1u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 2u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[1] = |codec|::PublishedStructuralField {
+        id: 2u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 3u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[2] = |codec|::PublishedStructuralField {
+        id: 3u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 4u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_field_count = 3u64;
+
+    workspace.input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 1u64,
+        structural_type: 6u64,
+        position: 0u32,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    workspace.input.structural_param_count = 1u64;
+    workspace.input.structural_places[0] = |codec|::PublishedStructuralPlace { place_id: 1u64, .. };
+    workspace.input.structural_place_count = 1u64;
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    workspace.input.path_segs[1] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 2u64, .. };
+    workspace.input.path_segs[2] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 3u64, .. };
+    workspace.input.path_seg_count = 3u64;
+
+    let block: u32 = |lowered|::append_block(@mutable program);
+    // 1: holder.mut_items (@mutable [u64], seg [0])
+    // 2: holder.shared_items (@[u64], seg [1])
+    // 3: holder.mut_bytes (@mutable [u8], seg [2])
+    // 4: start (u64), 5: end (u64)
+    // 6: @mutable holder.mut_items[..] (positive mutable full window)
+    // 7: @holder.mut_items[..] (positive shared reborrow)
+    // 8: @holder.mut_bytes[start..end] (positive guarded bounded byte reborrow)
+    // 9: @mutable holder.shared_items[..] (negative escalation: shared field -> mutable window)
+    // 10: @mutable shared_parent_mut_items[..] (negative escalation: shared parent -> mutable window)
+    // 11: @holder.mut_bytes[start..end] unguarded (negative: unguarded bounded window)
+    let mut_items: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 21u32, 0u32, 0u32, 0u64);
+    let shared_items: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 22u32, 0u32, 1u32, 0u64);
+    let mut_bytes: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 24u32, 0u32, 2u32, 0u64);
+    let start_val: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, |types|::TYPE_U64, 1u32, 0u32, 0u64);
+    let end_val: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, |types|::TYPE_U64, 2u32, 0u32, 0u64);
+    let mut_full_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 21u32, mut_items, 0u32, 0u64);
+    let shared_reborrow_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 22u32, mut_items, 0u32, 0u64);
+    let bounded_byte_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 25u32, mut_bytes, start_val, end_val as u64);
+    let bad_escalate_field: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 21u32, shared_items, 0u32, 0u64);
+    let shared_parent_field: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 21u32, 0u32, 0u32, 0u64);
+    let bad_escalate_parent: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 21u32, shared_parent_field, 0u32, 0u64);
+    let bad_unguarded_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 25u32, mut_bytes, start_val, end_val as u64);
+    |fixture|::check(mut_full_win == 6u32 && shared_reborrow_win == 7u32 && bounded_byte_win == 8u32 && bad_escalate_field == 9u32 && bad_escalate_parent == 11u32
+        && bad_unguarded_win == 12u32);
+
+    |translation|::set_value_places(
+        @mutable arenas,
+        0u64,
+        |projection|::Place {
+            id: 1u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: 0u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |translation|::set_value_places(
+        @mutable arenas,
+        1u64,
+        |projection|::Place {
+            id: 1u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: 1u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |translation|::set_value_places(
+        @mutable arenas,
+        2u64,
+        |projection|::Place {
+            id: 1u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: 2u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |translation|::set_value_places(
+        @mutable arenas,
+        9u64,
+        |projection|::Place {
+            id: 1u64,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            first_seg: 0u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |translation|::set_val_remap(@mutable arenas, 3u64, 1u64);
+    |translation|::set_val_types(@mutable arenas, 3u64, |bindings|::pack_builtin_type_id(|types|::TYPE_U64));
+    |translation|::set_val_remap(@mutable arenas, 4u64, 2u64);
+    |translation|::set_val_types(@mutable arenas, 4u64, |bindings|::pack_builtin_type_id(|types|::TYPE_U64));
+
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 12u64);
+    |checked|::set_window_origin(@mutable verdict, 7u64, |checked|::WindowOrigin { collection: mut_bytes, start: start_val });
+    |checked|::set_window_end(@mutable verdict, 7u64, end_val);
+    |checked|::set_window_end(@mutable verdict, 11u64, end_val);
+
+    // 1. Positive: mutable full window @mutable holder.mut_items[..]
+    let res1: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        5u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(res1.handled && res1.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(res1.state.pending_views == 1u64);
+    let win1_place: |projection|::Place = |translation|::value_places_at(@arenas, 5u64);
+    |fixture|::check(win1_place.id == 2u64 && win1_place.access == |tags|::ACCESS_MUTABLE_BORROW && win1_place.resident_source == 6u32);
+    |fixture|::check(workspace.input.struct_op_count == 2u64);
+    |fixture|::check(workspace.input.struct_ops[0].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(workspace.input.struct_ops[1].op_tag == |structural|::OP_ELEMENT_VIEW_SUBSLICE);
+    |fixture|::check(workspace.input.struct_op_results[0].multiplicity == |tags|::MULTIPLICITY_AFFINE);
+    |fixture|::check(|codec|::is_operation_result(workspace.input.structural_places[1], 3u64, 2u64));
+
+    // 2. Positive: shared reborrow @holder.mut_items[..]
+    let res2: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        6u64,
+        res1.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(res2.handled && res2.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    let win2_place: |projection|::Place = |translation|::value_places_at(@arenas, 6u64);
+    |fixture|::check(win2_place.id == 3u64 && win2_place.access == |tags|::ACCESS_SHARED_BORROW && win2_place.resident_source == 0u32);
+    |fixture|::check(workspace.input.struct_op_results[1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+
+    // 3. Positive: bounded guarded byte reborrow @holder.mut_bytes[start..end]
+    let res3: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        7u64,
+        res2.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(res3.handled && res3.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 1u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let win3_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[win3_op_idx].op_tag == |structural|::OP_BYTE_SEQUENCE_SUBSLICE);
+    |fixture|::check(workspace.input.struct_ops[win3_op_idx].id_a == 1u64 && workspace.input.struct_ops[win3_op_idx].id_b == 2u64);
+
+    // 4. Negative twins: access escalations and unguarded bounded range fail closed
+    let neg_field: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        res3.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_field.handled && neg_field.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    let neg_parent: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        10u64,
+        res3.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_parent.handled && neg_parent.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    let neg_unguarded: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        11u64,
+        res3.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_unguarded.handled && neg_unguarded.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |publisher|::release_arena(move arena);
+    |translation|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine fixed_array_slice_and_deferred_index_projections()
+    satisfies CollectionViewsAccessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+    seed_base_scalar_types(@mutable program.types);
+
+    // 20 = [u8; 32], 21 = [[u8; 32]], 22 = @[[u8; 32]]
+    // 23 = [u8], 24 = @[u8], 25 = [@[u8]], 26 = @[@[u8]]
+    |staging|::seed_literal_array_type(@mutable program.types, 20u32, |types|::TYPE_U8, 32u64);
+    |fixture|::seed_pool_type(@mutable program.types, 21u32, |types|::TY_KIND_SLICE, 20u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 23u32, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 24u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 25u32, |types|::TY_KIND_SLICE, 24u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 26u32, |types|::TY_KIND_REFERENCE, 25u32, |types|::REF_ACCESS_SHARED);
+
+    // 30 = Payload (unrestricted record), 31 = Status (sum), 32 = Row { payload: 30, status: 31, buf: [u8; 32] }
+    // 33 = [Row], 34 = @mutable [Row], 35 = @[Row], 36 = @mutable [u8]
+    |fixture|::seed_pool_type(@mutable program.types, 30u32, |types|::TY_KIND_DATA, 11u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 31u32, |types|::TY_KIND_DATA, 12u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 32u32, |types|::TY_KIND_DATA, 13u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 33u32, |types|::TY_KIND_SLICE, 32u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 34u32, |types|::TY_KIND_REFERENCE, 33u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 35u32, |types|::TY_KIND_REFERENCE, 33u32, |types|::REF_ACCESS_SHARED);
+    |fixture|::seed_pool_type(@mutable program.types, 36u32, |types|::TY_KIND_REFERENCE, 23u32, |types|::REF_ACCESS_MUTABLE);
+
+    // Seed symbol types for Row fields (symbols 40, 41, 42) and Status case (symbol 50).
+    |fixture|::check(|types|::ensure_sym_types_capacity(@mutable program.types, 64u64));
+    |fixture|::check(|types|::set_sym_type(@mutable program.types, 39u64, 30u32));
+    |fixture|::check(|types|::set_sym_type(@mutable program.types, 40u64, 31u32));
+    |fixture|::check(|types|::set_sym_type(@mutable program.types, 41u64, 20u32));
+    |fixture|::check(|lowered|::append_field(@mutable program, |lowered|::SourceField { symbol: 40u32, type_id: 30u32,.. }));
+    |fixture|::check(|lowered|::append_field(@mutable program, |lowered|::SourceField { symbol: 41u32, type_id: 31u32,.. }));
+    |fixture|::check(|lowered|::append_field(@mutable program, |lowered|::SourceField { symbol: 42u32, type_id: 20u32,.. }));
+    |lowered|::set_record_at(@mutable program, 12u64, |lowered|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+    |fixture|::check(|lowered|::append_case(@mutable program, |lowered|::SourceCase { symbol: 50u32,.. }));
+    |lowered|::set_record_at(@mutable program, 11u64, |lowered|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+
+    // Published structural types:
+    // 1: u8, 2: [u8; 32], 3: [[u8; 32]] (bare slice), 4: @[u8], 5: @[@[u8]]
+    // 6: Payload, 7: Status (sum, case 1), 8: Row (fields 1..3), 9: [Row] (bare slice), 10: @mutable [u8]
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |shapes|::TAG_PRIMITIVE_SCALAR,
+        primitive_scalar: |codec|::publication_type(|scalar_body|::unsigned_type(8u16)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_FIXED_ARRAY,
+        target_type: 1u64,
+        array_length: 32u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+        id: 4u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+        id: 5u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 4u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[5] = |codec|::PublishedStructuralTypeSpec {
+        id: 6u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[6] = |codec|::PublishedStructuralTypeSpec {
+        id: 7u64,
+        shape_tag: |shapes|::TAG_SUM,
+        first_case: 0u64,
+        case_count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[7] = |codec|::PublishedStructuralTypeSpec {
+        id: 8u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 3u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[8] = |codec|::PublishedStructuralTypeSpec {
+        id: 9u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 8u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[9] = |codec|::PublishedStructuralTypeSpec {
+        id: 10u64,
+        shape_tag: |shapes|::TAG_BYTE_SEQUENCE,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 10u64;
+
+    workspace.input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1u64, .. };
+    workspace.input.structural_case_count = 1u64;
+    workspace.input.structural_fields[0] = |codec|::PublishedStructuralField {
+        id: 1u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 6u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[1] = |codec|::PublishedStructuralField {
+        id: 2u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 7u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_fields[2] = |codec|::PublishedStructuralField {
+        id: 3u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 2u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_field_count = 3u64;
+
+    |storage|::set_id(@mutable arenas.storage_types, 19u64, 2u64);
+    |storage|::set_id(@mutable arenas.storage_types, 20u64, 3u64);
+    |storage|::set_id(@mutable arenas.storage_types, 23u64, 4u64);
+    |storage|::set_id(@mutable arenas.storage_types, 25u64, 5u64);
+    |storage|::set_id(@mutable arenas.storage_types, 29u64, 6u64);
+    |storage|::set_id(@mutable arenas.storage_types, 30u64, 7u64);
+    |storage|::set_id(@mutable arenas.storage_types, 31u64, 8u64);
+    |storage|::set_id(@mutable arenas.storage_types, 32u64, 9u64);
+    |storage|::set_id(@mutable arenas.storage_types, 35u64, 10u64);
+
+    // 1. declared_element admits @[[u8; 32]] and keeps @[@[u8]] excluded (returns 0).
+    let arr_slice_place: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        storage: 3u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    let byte_list_place: |projection|::Place = |projection|::Place {
+        id: 1u64,
+        storage: 5u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    |fixture|::check(|collection_views|::declared_element(@program.types.pool, 22u32, arr_slice_place, @arenas.storage_types, @workspace.input) == 2u64);
+    |fixture|::check(|collection_views|::declared_element(@program.types.pool, 26u32, byte_list_place, @arenas.storage_types, @workspace.input) == 0u64);
+
+    // 2. Deferred non-scalar OP_INDEX_READ + OP_CASE_TEST, aggregate OP_FIELD_READ,
+    //    aggregate OP_FIELD_WRITE, and fixed-array OP_COLLECTION_WINDOW.
+    workspace.input.structural_places[0] = |codec|::PublishedStructuralPlace { place_id: 1u64, .. };
+    workspace.input.structural_places[1] = |codec|::PublishedStructuralPlace { place_id: 2u64, .. };
+    workspace.input.structural_places[2] = |codec|::PublishedStructuralPlace { place_id: 3u64, .. };
+    workspace.input.structural_place_count = 3u64;
+
+    let block: u32 = |lowered|::append_block(@mutable program);
+    // 1: rows (@mutable [Row]), 2: shared_rows (@[Row]), 3: idx (u64), 4: rhs_payload (Payload)
+    // 5: rows[idx] (OP_INDEX_READ, deferred)
+    // 6: rows[idx].status (OP_FIELD_READ, !needs_value -> stays deferred)
+    // 7: rows[idx].status in Status::Active (OP_CASE_TEST)
+    // 8: rows[idx].payload (OP_FIELD_READ, needs_value -> leaf copy)
+    // 9: rows[idx].payload = rhs_payload (OP_FIELD_WRITE -> replacement store)
+    // 10: rows[idx].buf (OP_FIELD_READ, !needs_value -> stays deferred)
+    // 11: @mutable rows[idx].buf[..] (OP_COLLECTION_WINDOW -> establish mutable view)
+    // 12: shared_rows[idx] (OP_INDEX_READ, deferred on shared slice)
+    // 13: shared_rows[idx].payload = rhs_payload (negative: write through shared slice)
+    // 14: shared_rows[idx].buf (OP_FIELD_READ)
+    // 15: @mutable shared_rows[idx].buf[..] (negative: mutable window through shared slice)
+    // 16: rows[idx] unguarded (negative: min_len == 0, no guard)
+    let mut_rows: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 34u32, 1u32, 0u32, 0u64);
+    let shared_rows: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 35u32, 2u32, 0u32, 0u64);
+    let index_param: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, |types|::TYPE_U64, 3u32, 0u32, 0u64);
+    let rhs_payload: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 30u32, 4u32, 0u32, 0u64);
+    let row_elem: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_READ, 32u32, mut_rows, index_param, 0u64);
+    let row_status: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 31u32, row_elem, 1u32, 0u64);
+    let status_test: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_CASE_TEST, |types|::TYPE_BOOL, row_status, 0u32, 50u64);
+    let row_payload_read: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 30u32, row_elem, 0u32, 0u64);
+    let row_payload_write: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_WRITE, 30u32, row_elem, rhs_payload, 0u64);
+    let row_buf: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 20u32, row_elem, 2u32, 0u64);
+    let row_buf_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 36u32, row_buf, 0u32, 0u64);
+    let shared_elem: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_READ, 32u32, shared_rows, index_param, 0u64);
+    let bad_shared_write: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_WRITE, 30u32, shared_elem, rhs_payload, 0u64);
+    let shared_buf: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 20u32, shared_elem, 2u32, 0u64);
+    let bad_shared_mut_win: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_COLLECTION_WINDOW, 36u32, shared_buf, 0u32, 0u64);
+    let bad_unguarded_read: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_READ, 32u32, mut_rows, index_param, 0u64);
+    |fixture|::check(status_test == 7u32 && row_payload_read == 8u32 && row_payload_write == 9u32 && row_buf_win == 11u32 && bad_shared_write == 13u32
+        && bad_shared_mut_win == 15u32 && bad_unguarded_read == 16u32);
+
+    |translation|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 9u64, access: |tags|::ACCESS_MUTABLE_BORROW,.. });
+    |translation|::set_value_places(@mutable arenas, 1u64, |projection|::Place { id: 2u64, storage: 9u64, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    |translation|::set_val_remap(@mutable arenas, 2u64, 1u64);
+    |translation|::set_val_types(@mutable arenas, 2u64, |bindings|::pack_builtin_type_id(|types|::TYPE_U64));
+    |translation|::set_value_places(@mutable arenas, 3u64, |projection|::Place { id: 3u64, storage: 6u64, access: |tags|::ACCESS_OWNED,.. });
+    set_needs_value_slot(@mutable arenas, 7u64, true);
+
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 16u64);
+    |checked|::set_guarded_index(@mutable verdict, 4u64, |checked|::GuardedIndex { collection: mut_rows, index: index_param });
+    |checked|::set_guarded_index(@mutable verdict, 11u64, |checked|::GuardedIndex { collection: shared_rows, index: index_param });
+
+    // Defer rows[idx]
+    let defer_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        4u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(defer_res.handled && defer_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(|translation|::value_places_at(@arenas, 4u64).id == 0u64 && |translation|::value_places_at(@arenas, 4u64).storage == 8u64);
+
+    // Positive: OP_CASE_TEST on rows[idx].status
+    let case_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        6u64,
+        defer_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(case_res.handled && case_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 2u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let case_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[case_op_idx - 1u64].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(workspace.input.struct_ops[case_op_idx].op_tag == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP);
+    |fixture|::check(workspace.input.struct_ops[case_op_idx].count_a == 2u32);
+    let case_seg_base: u64 = workspace.input.struct_ops[case_op_idx].first_a as u64;
+    |fixture|::check(case_seg_base +| 2u64 <= workspace.input.path_segs.length && case_seg_base <= workspace.input.path_segs.length - 2u64);
+    |fixture|::check(workspace.input.path_segs[case_seg_base].tag == |tags|::SEG_RUNTIME_INDEX && workspace.input.path_segs[case_seg_base + 1u64].tag == |tags|::SEG_FIELD
+        && workspace.input.path_segs[case_seg_base + 1u64].u64_a == 2u64);
+
+    // Positive: aggregate OP_FIELD_READ on rows[idx].payload
+    let read_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        7u64,
+        case_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(read_res.handled && read_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 2u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let copy_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[copy_op_idx - 1u64].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(workspace.input.struct_ops[copy_op_idx].op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY);
+    |fixture|::check(|translation|::value_places_at(@arenas, 7u64).storage == 6u64 && |translation|::value_places_at(@arenas, 7u64).access == |tags|::ACCESS_OWNED);
+
+    // Positive: aggregate OP_FIELD_WRITE on rows[idx].payload = rhs_payload
+    let write_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        read_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(write_res.handled && write_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 2u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let store_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[store_op_idx - 1u64].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(workspace.input.struct_ops[store_op_idx].op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD);
+
+    // Positive: fixed-array-field OP_COLLECTION_WINDOW @mutable rows[idx].buf[..]
+    let win_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        10u64,
+        write_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(win_res.handled && win_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(win_res.state.pending_views == 1u64);
+    |fixture|::check(workspace.input.struct_op_count >= 2u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let est_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[est_op_idx - 1u64].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    |fixture|::check(workspace.input.struct_ops[est_op_idx].op_tag == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW);
+
+    // Defer shared_rows[idx], then verify fail-closed negative twins
+    let shared_defer: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        11u64,
+        win_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(shared_defer.handled && shared_defer.state.error_code == |publisher|::CANONICAL_PUB_OK);
+
+    let neg_shared_write: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        12u64,
+        shared_defer.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_shared_write.handled && neg_shared_write.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    let neg_shared_win: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        14u64,
+        shared_defer.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_shared_win.handled && neg_shared_win.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    let neg_unguarded: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        15u64,
+        shared_defer.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_unguarded.handled && neg_unguarded.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |publisher|::release_arena(move arena);
+    |translation|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}
+
+public machine element_view_structural_index_writes()
+    satisfies CollectionViewsAccessTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lowered|::LoweredProgram = |fixture|::make_program();
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    mutable arena: |publisher|::CanonicalPublishArena = |fixture|::make_test_arena();
+    mutable workspace: |publisher|::CanonicalPsiPublishWorkspace = |publisher|::bind_workspace(@mutable arena);
+    |fixture|::reset_workspace(@mutable workspace);
+    |publisher|::require_test_input(@workspace.input);
+    seed_base_scalar_types(@mutable program.types);
+
+    // 20 = [u8; 32], 21 = [[u8; 32]], 22 = @mutable [[u8; 32]]
+    // 23 = AffineRow, 24 = [AffineRow], 25 = @mutable [AffineRow], 26 = @[AffineRow]
+    |staging|::seed_literal_array_type(@mutable program.types, 20u32, |types|::TYPE_U8, 32u64);
+    |fixture|::seed_pool_type(@mutable program.types, 21u32, |types|::TY_KIND_SLICE, 20u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 22u32, |types|::TY_KIND_REFERENCE, 21u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 23u32, |types|::TY_KIND_DATA, 20u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 24u32, |types|::TY_KIND_SLICE, 23u32, 0u32);
+    |fixture|::seed_pool_type(@mutable program.types, 25u32, |types|::TY_KIND_REFERENCE, 24u32, |types|::REF_ACCESS_MUTABLE);
+    |fixture|::seed_pool_type(@mutable program.types, 26u32, |types|::TY_KIND_REFERENCE, 24u32, |types|::REF_ACCESS_SHARED);
+
+    // Structural types:
+    // 1: u8, 2: [u8; 32], 3: @mutable [[u8; 32]], 4: AffineRow (discardable affine),
+    // 5: @mutable [AffineRow], 6: Holder { rows: 5 }
+    workspace.input.structural_types[0] = |codec|::PublishedStructuralTypeSpec {
+        id: 1u64,
+        shape_tag: |shapes|::TAG_PRIMITIVE_SCALAR,
+        primitive_scalar: |codec|::publication_type(|scalar_body|::unsigned_type(8u16)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[1] = |codec|::PublishedStructuralTypeSpec {
+        id: 2u64,
+        shape_tag: |shapes|::TAG_FIXED_ARRAY,
+        target_type: 1u64,
+        array_length: 32u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[2] = |codec|::PublishedStructuralTypeSpec {
+        id: 3u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 2u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[3] = |codec|::PublishedStructuralTypeSpec {
+        id: 4u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[4] = |codec|::PublishedStructuralTypeSpec {
+        id: 5u64,
+        shape_tag: |shapes|::TAG_ELEMENT_VIEW,
+        target_type: 4u64,
+        has_target_access: true,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_types[5] = |codec|::PublishedStructuralTypeSpec {
+        id: 6u64,
+        shape_tag: |shapes|::TAG_RECORD_PACKED,
+        first_field: 0u64,
+        field_count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        descriptor_cleanup: true,
+        ..
+    };
+    workspace.input.structural_type_count = 6u64;
+    workspace.input.structural_fields[0] = |codec|::PublishedStructuralField {
+        id: 1u64,
+        field_type: |field_wire|::FieldType::Structural { type_id: 5u64 },
+        relevance: |field_wire|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    workspace.input.structural_field_count = 1u64;
+
+    |storage|::set_id(@mutable arenas.storage_types, 19u64, 2u64);
+    |storage|::set_id(@mutable arenas.storage_types, 21u64, 3u64);
+    |storage|::set_id(@mutable arenas.storage_types, 22u64, 4u64);
+    |storage|::set_id(@mutable arenas.storage_types, 24u64, 5u64);
+
+    workspace.input.structural_params[0] = |codec|::PublishedStructuralParam {
+        place_id: 5u64,
+        structural_type: 6u64,
+        position: 0u32,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    workspace.input.structural_param_count = 1u64;
+    workspace.input.structural_places[0] = |codec|::PublishedStructuralPlace { place_id: 1u64, .. };
+    workspace.input.structural_places[1] = |codec|::PublishedStructuralPlace { place_id: 2u64, .. };
+    workspace.input.structural_places[2] = |codec|::PublishedStructuralPlace { place_id: 3u64, .. };
+    workspace.input.structural_places[3] = |codec|::PublishedStructuralPlace { place_id: 4u64, .. };
+    workspace.input.structural_places[4] = |codec|::PublishedStructuralPlace { place_id: 5u64, .. };
+    workspace.input.structural_places[5] = |codec|::PublishedStructuralPlace { place_id: 6u64, .. };
+    workspace.input.structural_place_count = 6u64;
+    workspace.input.path_segs[0] = |codec|::PublishedPathSeg { tag: |tags|::SEG_FIELD, u64_a: 1u64, .. };
+    workspace.input.path_seg_count = 1u64;
+
+    let block: u32 = |lowered|::append_block(@mutable program);
+    // 1: arr_slice (@mutable [[u8; 32]]), 2: rhs_arr ([u8; 32])
+    // 3: row_slice (@mutable [AffineRow]), 4: rhs_row (AffineRow)
+    // 5: proj_row_slice (projected @mutable [AffineRow], seg [0]), 6: shared_row_slice (@[AffineRow])
+    // 7: index (u64)
+    // 8: arr_slice[index] = rhs_arr (positive fixed-array slice write)
+    // 9: row_slice[index] = rhs_row (positive discardable affine slice write)
+    // 10: proj_row_slice[index] = rhs_row (positive projected slice write, verifies wire seg order)
+    // 11: shared_row_slice[index] = rhs_row (negative shared slice write)
+    let arr_slice: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 22u32, 1u32, 0u32, 0u64);
+    let rhs_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 20u32, 2u32, 0u32, 0u64);
+    let row_slice: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 25u32, 3u32, 0u32, 0u64);
+    let rhs_row: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 23u32, 4u32, 0u32, 0u64);
+    let proj_slice: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_FIELD_READ, 25u32, 0u32, 0u32, 0u64);
+    let shared_slice: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, 26u32, 5u32, 0u32, 0u64);
+    let index_param: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_PARAM, |types|::TYPE_U64, 6u32, 0u32, 0u64);
+    let write_arr: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_WRITE, 20u32, arr_slice, index_param, rhs_arr as u64);
+    let write_affine: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_WRITE, 23u32, row_slice, index_param, rhs_row as u64);
+    let write_proj: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_WRITE, 23u32, proj_slice, index_param, rhs_row as u64);
+    let write_shared: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_INDEX_WRITE, 23u32, shared_slice, index_param, rhs_row as u64);
+    |fixture|::check(write_arr == 8u32 && write_affine == 9u32 && write_proj == 10u32 && write_shared == 11u32);
+
+    |translation|::set_value_places(@mutable arenas, 0u64, |projection|::Place { id: 1u64, storage: 3u64, access: |tags|::ACCESS_MUTABLE_BORROW,.. });
+    |translation|::set_value_places(@mutable arenas, 1u64, |projection|::Place { id: 2u64, storage: 2u64, access: |tags|::ACCESS_OWNED,.. });
+    |translation|::set_value_places(@mutable arenas, 2u64, |projection|::Place { id: 3u64, storage: 5u64, access: |tags|::ACCESS_MUTABLE_BORROW,.. });
+    |translation|::set_value_places(@mutable arenas, 3u64, |projection|::Place { id: 4u64, storage: 4u64, access: |tags|::ACCESS_OWNED,.. });
+    |translation|::set_value_places(
+        @mutable arenas,
+        4u64,
+        |projection|::Place {
+            id: 5u64,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            first_seg: 0u32,
+            seg_count: 1u32,
+            ..
+        }
+    );
+    |translation|::set_value_places(@mutable arenas, 5u64, |projection|::Place { id: 6u64, storage: 5u64, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    |translation|::set_val_remap(@mutable arenas, 6u64, 1u64);
+    |translation|::set_val_types(@mutable arenas, 6u64, |bindings|::pack_builtin_type_id(|types|::TYPE_U64));
+
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 11u64);
+    |checked|::set_guarded_index(@mutable verdict, 7u64, |checked|::GuardedIndex { collection: arr_slice, index: index_param });
+    |checked|::set_guarded_index(@mutable verdict, 8u64, |checked|::GuardedIndex { collection: row_slice, index: index_param });
+    |checked|::set_guarded_index(@mutable verdict, 9u64, |checked|::GuardedIndex { collection: proj_slice, index: index_param });
+    |checked|::set_guarded_index(@mutable verdict, 10u64, |checked|::GuardedIndex { collection: shared_slice, index: index_param });
+
+    // 1. Positive: fixed-array slice write
+    let arr_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        7u64,
+        |fixture|::fresh_state(),
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(arr_res.handled && arr_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 1u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let arr_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[arr_op_idx].op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD);
+    |fixture|::check(workspace.input.struct_ops[arr_op_idx].disposition == |stores|::DISPOSITION_REPLACE_DISCARDABLE);
+
+    // 2. Positive: discardable [affine] record slice write
+    let affine_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        arr_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(affine_res.handled && affine_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+
+    // 3. Positive: projected slice field write preserves wire path [SEG_FIELD(1), SEG_RUNTIME_INDEX]
+    let proj_res: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        9u64,
+        affine_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(proj_res.handled && proj_res.state.error_code == |publisher|::CANONICAL_PUB_OK);
+    |fixture|::check(workspace.input.struct_op_count >= 1u64 && workspace.input.struct_op_count <= workspace.input.struct_ops.length);
+    let proj_op_idx: u64 = workspace.input.struct_op_count - 1u64;
+    |fixture|::check(workspace.input.struct_ops[proj_op_idx].op_tag == |stores|::OP_STORE_STRUCTURAL_FIELD);
+    |fixture|::check(workspace.input.struct_ops[proj_op_idx].id_a == 5u64 && workspace.input.struct_ops[proj_op_idx].count_a == 2u32);
+    let proj_seg_base: u64 = workspace.input.struct_ops[proj_op_idx].first_a as u64;
+    |fixture|::check(proj_seg_base +| 2u64 <= workspace.input.path_segs.length && proj_seg_base <= workspace.input.path_segs.length - 2u64);
+    |fixture|::check(workspace.input.path_segs[proj_seg_base].tag == |tags|::SEG_FIELD && workspace.input.path_segs[proj_seg_base].u64_a == 1u64
+        && workspace.input.path_segs[proj_seg_base + 1u64].tag == |tags|::SEG_RUNTIME_INDEX);
+
+    // 4. Negative twin: shared slice write fails closed
+    let neg_shared: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        10u64,
+        proj_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_shared.handled && neg_shared.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 5. Negative twin: [linear] element fails closed
+    workspace.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_LINEAR;
+    let neg_linear: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        proj_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_linear.handled && neg_linear.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 6. Negative twin: nominal cleanup element fails closed
+    workspace.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    workspace.input.structural_types[3].has_nominal_cleanup = true;
+    let neg_cleanup: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        proj_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_cleanup.handled && neg_cleanup.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    // 7. Negative twin: linear-claim-owning element fails closed
+    workspace.input.structural_types[3].has_nominal_cleanup = false;
+    workspace.input.structural_types[3].owns_linear_claim = true;
+    let neg_claim: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
+        @program.types.publication,
+        @program.types,
+        @verdict,
+        @program,
+        8u64,
+        proj_res.state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(neg_claim.handled && neg_claim.state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+
+    |publisher|::release_arena(move arena);
+    |translation|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+    |lowered|::lowered_program_release(move program);
+}

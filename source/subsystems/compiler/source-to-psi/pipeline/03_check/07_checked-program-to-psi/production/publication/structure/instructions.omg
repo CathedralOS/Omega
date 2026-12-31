@@ -992,19 +992,20 @@ machine emit_place_state(
 {
     workspace.value_places_dirty = true;
     let current: |block_state|::MachineBlockState = $state;
-    let next: |block_state|::MachineBlockState = |places|::emit_place(
+    let extended: |indexed_access|::ExtendedPlaceEmit = |indexed_access|::try_emit_collection_or_index_place(
         resolved,
         typed,
         verdict,
         program,
         inst_slot,
-        inst_base,
-        local_start,
-        local_count,
         current,
         workspace,
         arenas
     );
+    let next: |block_state|::MachineBlockState = match extended.handled {
+        true -> extended.state,
+        false -> |places|::emit_place(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, current, workspace, arenas)
+    };
     apply_next_state(state, next);
 }
 
