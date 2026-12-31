@@ -10115,3 +10115,189 @@ public machine main() -> u64 reaches none {
         "expected refusal for governed borrow inside packed record passed to unauthorized provider"
     );
 }
+
+#[test]
+fn old_boolean_proposition_reads_entry_state_and_rejects_misuse() {
+    let positive = r#"
+data FlagState {
+    closed: bool8;
+    count: u64;
+}
+
+machine write_when_open(state: @mutable FlagState) -> u64
+    ensures !old(state.closed) || result == 0u64
+    ensures old(state.closed) || state.closed
+    reaches none
+{
+    transition state.closed {
+        true -> 0u64,
+        false -> mark_closed(state)
+    }
+
+    machine mark_closed(state: @mutable FlagState) -> u64
+        ensures result == 1u64 && state.closed
+        reaches none
+    {
+        state.closed = true;
+        1u64
+    }
+}
+
+public machine main() -> u64 reaches none {
+    mutable state: FlagState = FlagState { closed: false, count: 0u64 };
+    write_when_open(@mutable state)
+}
+"#;
+    for result in check_and_publish_inline(positive) {
+        result.expect("old(bool8) proposition in ensures must check and publish");
+    }
+
+    let negative_entry_vs_exit = r#"
+data FlagState {
+    closed: bool8;
+}
+
+machine flip(state: @mutable FlagState) -> u64
+    ensures old(state.closed)
+    reaches none
+{
+    state.closed = true;
+    1u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable state: FlagState = FlagState { closed: false };
+    flip(@mutable state)
+}
+"#;
+    for result in check_and_publish_inline(negative_entry_vs_exit) {
+        let diagnostics = result.expect_err(
+            "ensures old(state.closed) must check entry state and fail when entry was false",
+        );
+        assert!(!diagnostics.is_empty());
+    }
+
+    let negative_requires_old = r#"
+data FlagState {
+    closed: bool8;
+}
+
+machine bad(state: @mutable FlagState) -> u64
+    requires !old(state.closed)
+    reaches none
+{
+    0u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable state: FlagState = FlagState { closed: false };
+    bad(@mutable state)
+}
+"#;
+    for result in check_and_publish_inline(negative_requires_old) {
+        let diagnostics = result.expect_err("old(...) in requires must be refused");
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .contains("old(...) is only allowed in ensures clauses")),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+    }
+
+    let negative_bool_cast = r#"
+data FlagState {
+    closed: bool8;
+}
+
+machine bad_cast(state: @mutable FlagState) -> u64
+    ensures old(state.closed as u8) == 0u8 || result == 0u64
+    reaches none
+{
+    0u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable state: FlagState = FlagState { closed: false };
+    bad_cast(@mutable state)
+}
+"#;
+    for result in check_and_publish_inline(negative_bool_cast) {
+        let diagnostics = result.expect_err("bool8 as u8 cast in contract must fail cleanly");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("unsupported cast in contract clause")),
+            "expected clean unsupported-cast refusal instead of malformed proposition: {diagnostics:?}"
+        );
+    }
+
+    let negative_old_case_membership = r#"
+data Phase {
+    case Open;
+    case Closed;
+}
+
+data Conn {
+    phase: Phase;
+}
+
+machine bad_case(conn: @mutable Conn) -> u64
+    ensures old(conn.phase) in Phase::Open
+    reaches none
+{
+    conn.phase = Phase::Open;
+    1u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable conn: Conn = Conn { phase: Phase::Closed };
+    bad_case(@mutable conn)
+}
+"#;
+    for result in check_and_publish_inline(negative_old_case_membership) {
+        let diagnostics = result.expect_err(
+            "old(...) on case membership must fail closed instead of checking post-state",
+        );
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .contains("old(...) is not supported on case membership")),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+    }
+
+    let negative_old_wrapped_case_membership = r#"
+data Phase {
+    case Open;
+    case Closed;
+}
+
+data Conn {
+    phase: Phase;
+}
+
+machine bad_case_wrapped(conn: @mutable Conn) -> u64
+    ensures old(conn.phase in Phase::Open)
+    reaches none
+{
+    conn.phase = Phase::Open;
+    1u64
+}
+
+public machine main() -> u64 reaches none {
+    mutable conn: Conn = Conn { phase: Phase::Closed };
+    bad_case_wrapped(@mutable conn)
+}
+"#;
+    for result in check_and_publish_inline(negative_old_wrapped_case_membership) {
+        let diagnostics = result.expect_err(
+            "old(conn.phase in Phase::Open) must fail closed instead of checking post-state",
+        );
+        assert!(
+            diagnostics.iter().any(|d| d
+                .message
+                .contains("old(...) is not supported on case membership")),
+            "unexpected diagnostics: {diagnostics:?}"
+        );
+    }
+}
