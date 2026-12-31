@@ -675,12 +675,19 @@ impl<'a> Storage<'a> {
                     | ProgramPoint::Edge(_)
                     | ProgramPoint::AfterCleanup { .. } => None,
                 });
+                let forwarded_view_element = matches!(
+                    original.segments.first(),
+                    Some(Segment::FixedIndex(_) | Segment::RuntimeIndex { .. })
+                ) && matches!(
+                    self.root_kind(original.root, concerns)?,
+                    StructuralPlaceKind::BlockParameter { .. }
+                );
                 if let Some((point, edge, ordinal)) = cleanup
                     && self.graph.locate(point)? == (block, up_to)
                 {
                     budget.context_dependent = true;
                     self.cleanup_backing(references, original, edge, ordinal, concerns)?
-                } else if external_split.is_none() {
+                } else if external_split.is_none() && !forwarded_view_element {
                     let query = match asked {
                         Asked::Contents(_) => QueryKind::Contents,
                         Asked::Case(_, excluded) => QueryKind::Case(excluded),

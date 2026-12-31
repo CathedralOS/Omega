@@ -1874,6 +1874,11 @@ impl<'a> Storage<'a> {
     ) -> Checked<Option<Backing>> {
         let borrowed_arrival = self.is_borrowed_arrival(place.root, concerns)?;
         if !borrowed_arrival && !place.segments.contains(&Segment::Referent) {
+            if let Some(cell) =
+                self.forwarded_incoming_view_element(references, place, (block, before), concerns)?
+            {
+                return Ok(Some(Backing::direct(cell)));
+            }
             return Ok(Some(Backing::direct(place.clone())));
         }
         let requested = before;
