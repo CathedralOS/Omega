@@ -511,7 +511,7 @@ machine populate_identity_subst_bindings(
                         match {
                             is_field -> {
                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, slk.node.a);
-                                match !cold.found {
+                                match !cold.found || cold.row.primary_id == 2147483640u64 {
                                     true -> true,
                                     false -> {
                                         let exp_sty: u32 = match {
@@ -579,7 +579,7 @@ machine populate_identity_subst_bindings(
                             },
                             k == |st|::SCALAR_KIND_VIEW_EXTENT -> {
                                 let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, slk.node.a);
-                                match !cold.found || cold.row.secondary_id == 0u32 {
+                                match !cold.found || cold.row.secondary_id == 0u32 || cold.row.primary_id == 2147483640u64 {
                                     true -> true,
                                     false -> {
                                         let all_segs: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
@@ -766,16 +766,17 @@ machine find_machine_result_value_id(
 machine find_root_place_id_in_table(
     nodes: @[|lp_bind|::PlaceNode],
     root_key: u64,
-    cursor: u64
+    start: u64,
+    limit: u64
 ) -> u64
-    requires cursor <= nodes.length
+    requires start <= limit && limit <= nodes.length
     reaches none
-    terminates by nodes.length - cursor
+    terminates by limit - start
 {
     transition {
-        cursor == nodes.length -> 0u64,
-        nodes[cursor].origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT && nodes[cursor].root_place_id == root_key -> cursor +| 1u64,
-        _ -> find_root_place_id_in_table(nodes, root_key, cursor + 1u64)
+        start == limit -> 0u64,
+        nodes[start].origin_kind == |lp_bind|::PLACE_ORIGIN_ROOT && nodes[start].root_place_id == root_key -> start +| 1u64,
+        _ -> find_root_place_id_in_table(nodes, root_key, start + 1u64, limit)
     }
 }
 
@@ -811,15 +812,24 @@ machine resolve_return_place_id(
     let outcome: u64 = match ret_val_id == 0u32 || ((ret_val_id - 1u32) as u64) >= values.length {
         true -> 0u64,
         false -> {
+            let p_start: u64 = wave_span.place_start as u64;
+            let p_end: u64 = match p_start <= places.length && (wave_span.place_len as u64) <= places.length - p_start {
+                true -> p_start + (wave_span.place_len as u64),
+                false -> places.length
+            };
+            let p_s: u64 = match p_start <= p_end {
+                true -> p_start,
+                false -> 0u64
+            };
             let vrow: |lp_val|::ValueRow = values[(ret_val_id - 1u32) as u64];
             match {
                 vrow.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT -> vrow.origin.primary_id,
-                vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER -> find_root_place_id_in_table(places, vrow.origin.primary_id, 0u64),
+                vrow.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER -> find_root_place_id_in_table(places, vrow.origin.primary_id, p_s, p_end),
                 vrow.origin.kind == |lp_val|::ORIGIN_OPERATION && vrow.origin.primary_id > 0u64 && (vrow.origin.primary_id - 1u64) < insts.length -> {
                     let op_id: u64 = vrow.origin.primary_id;
                     let inst: |lp_ir|::LoweredInst = insts[op_id - 1u64];
                     match {
-                        inst.op == |lp_ir|::OP_LOAD_LOCAL || inst.op == |lp_ir|::OP_PARAM -> find_root_place_id_in_table(places, inst.arg_a as u64, 0u64),
+                        inst.op == |lp_ir|::OP_LOAD_LOCAL || inst.op == |lp_ir|::OP_PARAM -> find_root_place_id_in_table(places, inst.arg_a as u64, p_s, p_end),
                         inst.op == |lp_ir|::OP_CALL || inst.op == |lp_ir|::OP_BOUNDARY_CALL || inst.op == |lp_ir|::OP_INDIRECT_CALL -> {
                             let inv_rows: @[|lp_edges|::InvocationRow] = |dynamic_buffer|::as_slice::<|lp_edges|::InvocationRow>(@program.wave_tables.invocations.rows);
                             let inv_start: u64 = wave_span.invocation_start as u64;
@@ -830,10 +840,10 @@ machine resolve_return_place_id(
                             };
                             match from_inv != 0u64 {
                                 true -> from_inv,
-                                false -> find_root_place_id_in_table(places, op_id, 0u64)
+                                false -> find_root_place_id_in_table(places, op_id, p_s, p_end)
                             }
                         },
-                        _ -> find_root_place_id_in_table(places, op_id, 0u64)
+                        _ -> find_root_place_id_in_table(places, op_id, p_s, p_end)
                     }
                 },
                 _ -> 0u64
@@ -1180,11 +1190,13 @@ machine find_machine_by_sym_id_matching(
 {
     let res: u64 = match cursor == machines.length {
         true -> fallback_slot,
-        false ->
-            match (machines[cursor].sym_id as u64) == sym_id {
-                false -> find_machine_by_sym_id_matching(program, arena, machines, sym_id, arg_terms, cursor + 1u64, fallback_slot),
-                true ->
-                    match machine_matches_overload(program, arena, machines[cursor], arg_terms) {
+        false -> {
+            let direct_sym: bool8 = (machines[cursor].sym_id as u64) == sym_id;
+            let req_sym: bool8 = !direct_sym && cursor < program.machine_meta.length && (|lp_ir|::machine_requirement_at(program, cursor) as u64) == sym_id;
+            match !direct_sym && !req_sym {
+                true -> find_machine_by_sym_id_matching(program, arena, machines, sym_id, arg_terms, cursor + 1u64, fallback_slot),
+                false ->
+                    match direct_sym && machine_matches_overload(program, arena, machines[cursor], arg_terms) {
                         true -> cursor,
                         false -> {
                             let next_fb: u64 = match fallback_slot >= machines.length && (machines[cursor].param_count as u64) == arg_terms.length {
@@ -1195,6 +1207,7 @@ machine find_machine_by_sym_id_matching(
                         }
                     }
             }
+        }
     };
     res
 }
@@ -1809,6 +1822,50 @@ machine eval_pure_decl_app_machine(
                     false ->
                         match blk.terminator_kind {
                             |lp_ir|::TERM_RETURN -> read_iv(iv_mut, m_inst_start, m_inst_count, blk.term_val_a),
+                            |lp_ir|::TERM_TAIL_CALL -> {
+                                let mid: u32 = |lp_ir|::find_machine_by_spec(program, blk.term_val_a);
+                                let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+                                match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= machines_ro.length {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false -> {
+                                        let target_m: |lp_ir|::LoweredMachine = machines_ro[(mid - 1u32) as u64];
+                                        let ret_sty: u32 = intern_scalar_type_for_lowered_type(@program.types.pool, work_arena, target_m.return_type);
+                                        let tc_ac: u64 = blk.term_target_false as u64;
+                                        match ret_sty == |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<u32>(tc_ac) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as cb_init } -> {
+                                                        mutable cb: |dynamic_buffer|::DynamicBuffer<u32> = move cb_init;
+                                                        let ok_a: bool8 = eval_call_args(
+                                                            program,
+                                                            iv_mut,
+                                                            m_inst_start,
+                                                            m_inst_count,
+                                                            blk.term_target_true as u64,
+                                                            tc_ac,
+                                                            0u64,
+                                                            @mutable cb
+                                                        );
+                                                        let sub_t: u32 = match ok_a {
+                                                            true ->
+                                                                |sa|::symbolic_arena_intern_scalar_decl_app(
+                                                                    work_arena,
+                                                                    target_m.sym_id as u64,
+                                                                    ret_sty,
+                                                                    |dynamic_buffer|::as_slice::<u32>(@cb)
+                                                                ),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        |dynamic_buffer|::release::<u32>(move cb);
+                                                        sub_t
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                            },
                             |lp_ir|::TERM_JUMP -> {
                                 let tgt: u64 = (blk.term_target_true as u64) -| 1u64;
                                 match blk.term_target_true > 0u32 && tgt >= b_start && (tgt - b_start) < b_count {
@@ -1888,23 +1945,34 @@ machine inject_decl_app_unfolding_facts_range(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let end1: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
-    let s1: u64 = match start_id <= end1 {
+    let init_end: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
+    let s0: u64 = match start_id <= init_end {
         true -> start_id,
-        false -> end1
+        false -> init_end
     };
-    let r1: bool8 = pass_unfold(program, work_arena, discharge_scratch, s1, end1);
-    let end2: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
-    let r2: bool8 = r1 && match end2 > end1 {
-        true -> pass_unfold(program, work_arena, discharge_scratch, end1, end2),
-        false -> true
-    };
-    let end3: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
-    let r3: bool8 = r2 && match end3 > end2 {
-        true -> pass_unfold(program, work_arena, discharge_scratch, end2, end3),
-        false -> true
-    };
-    r3
+    run_unfold_passes(program, work_arena, discharge_scratch, s0, 6u64)
+
+    machine run_unfold_passes(
+        program: @|lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        cursor_start: u64,
+        remaining_passes: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_passes
+    {
+        let end_excl: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
+        let outcome: bool8 = match remaining_passes == 0u64 || cursor_start >= end_excl {
+            true -> true,
+            false ->
+                match !pass_unfold(program, work_arena, discharge_scratch, cursor_start, end_excl) {
+                    true -> false,
+                    false -> run_unfold_passes(program, work_arena, discharge_scratch, end_excl, remaining_passes - 1u64)
+                }
+        };
+        outcome
+    }
 
     machine pass_unfold(
         program: @|lp_ir|::LoweredProgram,
@@ -2014,6 +2082,246 @@ machine inject_decl_app_unfolding_facts_range(
                         false -> false,
                         true -> copy_args(src, start, len, pos + 1u64, dst)
                     }
+            };
+            r
+        }
+    }
+}
+
+// Evaluates a symbolic `OBL_RANK_COMPARISON` goal (`<`, `<=`, `CONJUNCTION`, `DISJUNCTION`)
+// using `control_flow/rankings::prove_rank_descent_symbolic` (`[32, 33, 53]`):
+// supports saturating-subtraction descent `(end -| next) < (end -| prev)`,
+// positive-quotient descent `(n / k) < n`, exact-subtraction descent, right-shift descent,
+// and preserving `<=` / lexicographic conjunctions and disjunctions.
+machine try_prove_rank_goal_symbolic(
+    arena: @|sa|::SymbolicPropArena,
+    assumptions: @[u32],
+    axioms: @[u32],
+    goal_prop_id: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<u32>(assumptions.length +| axioms.length) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as fb_init } -> {
+            mutable facts_buf: |dynamic_buffer|::DynamicBuffer<u32> = move fb_init;
+            let copied: bool8 = |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable facts_buf, assumptions) && |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+                @mutable facts_buf,
+                axioms
+            );
+            let facts_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts_buf);
+            let ok: bool8 = match copied {
+                false -> false,
+                true -> eval_rank_prop(arena, facts_ro, goal_prop_id)
+            };
+            |dynamic_buffer|::release::<u32>(move facts_buf);
+            ok
+        }
+    };
+    outcome
+
+    machine unwrap_math_embed(
+        arena: @|sa|::SymbolicPropArena,
+        math_id: u32
+    ) -> u32
+        reaches none
+    {
+        let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+        transition ml.found && ml.node.kind == |st|::MATH_KIND_EMBED {
+            true -> ml.node.a,
+            false -> |sa|::SYMBOLIC_NONE
+        }
+    }
+
+    machine eval_rank_atom(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[u32],
+        n: |sa|::PropositionNode
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r: bool8 = match {
+            n.kind == |sa|::PROP_NODE_TRUTH -> true,
+            n.kind == |sa|::PROP_NODE_LESS_THAN -> |rankings|::prove_rank_descent_symbolic(arena, facts, n.a, n.b, true),
+            n.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> |rankings|::prove_rank_descent_symbolic(arena, facts, n.a, n.b, false),
+            n.kind == |sa|::PROP_NODE_EQUAL ->
+                |rankings|::prove_rank_descent_symbolic(arena, facts, n.a, n.b, false) && |rankings|::prove_rank_descent_symbolic(arena, facts, n.b, n.a, false),
+            n.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> {
+                let lt: u32 = unwrap_math_embed(arena, n.a);
+                let rt: u32 = unwrap_math_embed(arena, n.b);
+                lt != |sa|::SYMBOLIC_NONE && rt != |sa|::SYMBOLIC_NONE && |rankings|::prove_rank_descent_symbolic(arena, facts, lt, rt, true)
+            },
+            n.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                let lt: u32 = unwrap_math_embed(arena, n.a);
+                let rt: u32 = unwrap_math_embed(arena, n.b);
+                lt != |sa|::SYMBOLIC_NONE && rt != |sa|::SYMBOLIC_NONE && |rankings|::prove_rank_descent_symbolic(arena, facts, lt, rt, false)
+            },
+            n.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
+                let lt: u32 = unwrap_math_embed(arena, n.a);
+                let rt: u32 = unwrap_math_embed(arena, n.b);
+                lt != |sa|::SYMBOLIC_NONE && rt != |sa|::SYMBOLIC_NONE && |rankings|::prove_rank_descent_symbolic(arena, facts, lt, rt, false)
+                    && |rankings|::prove_rank_descent_symbolic(arena, facts, rt, lt, false)
+            },
+            _ -> false
+        };
+        r
+    }
+
+    // Evaluates a conjunction (or single atom) by flattening nested `PROP_NODE_CONJUNCTION`s iteratively.
+    machine eval_conj_tree(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[u32],
+        root_prop: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r: bool8 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                mutable st: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable st, root_prop) && walk_conj(arena, facts, @mutable st, 256u64);
+                |dynamic_buffer|::release::<u32>(move st);
+                ok
+            }
+        };
+        r
+
+        machine push_conj_members(
+            arena: @|sa|::SymbolicPropArena,
+            node: |sa|::PropositionNode,
+            remaining: u32,
+            st: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires remaining <= node.b
+            reaches |virtual_memory|::OsPageMemory
+            terminates by remaining
+        {
+            let r: bool8 = match remaining == 0u32 {
+                true -> true,
+                false -> {
+                    let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+                    match !m.found || !|dynamic_buffer|::push_in_place::<u32>(st, m.handle) {
+                        true -> false,
+                        false -> push_conj_members(arena, node, remaining - 1u32, st)
+                    }
+                }
+            };
+            r
+        }
+
+        machine walk_conj(
+            arena: @|sa|::SymbolicPropArena,
+            facts: @[u32],
+            st: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            budget: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            terminates by budget
+        {
+            let r: bool8 = match st.length == 0u64 {
+                true -> true,
+                false ->
+                    match budget == 0u64 {
+                        true -> false,
+                        false -> {
+                            let top_idx: u64 = st.length - 1u64;
+                            let pid: u32 = |dynamic_buffer|::as_slice::<u32>(@$st)[top_idx];
+                            |dynamic_buffer|::truncate::<u32>(st, top_idx);
+                            let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
+                            let step_ok: bool8 = match !pl.found {
+                                true -> false,
+                                false ->
+                                    match pl.node.kind == |sa|::PROP_NODE_CONJUNCTION {
+                                        true -> push_conj_members(arena, pl.node, pl.node.b, st),
+                                        false -> eval_rank_atom(arena, facts, pl.node)
+                                    }
+                            };
+                            match !step_ok {
+                                true -> false,
+                                false -> walk_conj(arena, facts, st, budget - 1u64)
+                            }
+                        }
+                    }
+            };
+            r
+        }
+    }
+
+    // Evaluates a lexicographic rank goal (disjunction of arms, each arm a conjunction of rank relations).
+    machine eval_rank_prop(
+        arena: @|sa|::SymbolicPropArena,
+        facts: @[u32],
+        root_prop: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let r: bool8 = match |dynamic_buffer|::allocate::<u32>(8u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> false,
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as st_init } -> {
+                mutable st: |dynamic_buffer|::DynamicBuffer<u32> = move st_init;
+                let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable st, root_prop) && walk_disj(arena, facts, @mutable st, 64u64);
+                |dynamic_buffer|::release::<u32>(move st);
+                ok
+            }
+        };
+        r
+
+        machine push_disj_members(
+            arena: @|sa|::SymbolicPropArena,
+            node: |sa|::PropositionNode,
+            remaining: u32,
+            st: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires remaining <= node.b
+            reaches |virtual_memory|::OsPageMemory
+            terminates by remaining
+        {
+            let r: bool8 = match remaining == 0u32 {
+                true -> true,
+                false -> {
+                    let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, node, remaining - 1u32);
+                    match !m.found || !|dynamic_buffer|::push_in_place::<u32>(st, m.handle) {
+                        true -> false,
+                        false -> push_disj_members(arena, node, remaining - 1u32, st)
+                    }
+                }
+            };
+            r
+        }
+
+        machine walk_disj(
+            arena: @|sa|::SymbolicPropArena,
+            facts: @[u32],
+            st: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            budget: u64
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+            terminates by budget
+        {
+            let r: bool8 = match st.length == 0u64 || budget == 0u64 {
+                true -> false,
+                false -> {
+                    let top_idx: u64 = st.length - 1u64;
+                    let pid: u32 = |dynamic_buffer|::as_slice::<u32>(@$st)[top_idx];
+                    |dynamic_buffer|::truncate::<u32>(st, top_idx);
+                    let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, pid);
+                    match !pl.found {
+                        true -> walk_disj(arena, facts, st, budget - 1u64),
+                        false ->
+                            match pl.node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                true ->
+                                    match !push_disj_members(arena, pl.node, pl.node.b, st) {
+                                        true -> false,
+                                        false -> walk_disj(arena, facts, st, budget - 1u64)
+                                    },
+                                false ->
+                                    match eval_conj_tree(arena, facts, pid) {
+                                        true -> true,
+                                        false -> walk_disj(arena, facts, st, budget - 1u64)
+                                    }
+                            }
+                    }
+                }
             };
             r
         }
@@ -3468,7 +3776,7 @@ machine inject_assembly_return_facts(
                             false -> true,
                             true -> {
                                 let places_ro: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
-                                let root_p: u64 = find_root_place_id_in_table(places_ro, l_idx +| 1u64, 0u64);
+                                let root_p: u64 = find_root_place_id_in_table(places_ro, l_idx +| 1u64, 0u64, places_ro.length);
                                 let end_sc: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
                                 inject_matching_param_reads(p_idx +| 1u64, root_p, referent, exit_val, 1u64, end_sc, work_arena, prover_pool, discharge_scratch)
                             }
@@ -3881,15 +4189,17 @@ machine build_obligation_failure_stats(
             }
         },
         obl_row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP || obl_row.kind == |lp_obl|::OBL_DATA_DOMAIN -> {
-            let domain_rel: u32 = match obl_row.primary_id > 0u64 && (obl_row.primary_id - 1u64) < insts.length {
-                true -> {
+            let domain_rel: u32 = match {
+                obl_row.kind == |lp_obl|::OBL_EXECUTABLE_MEMBERSHIP && obl_row.secondary_id > 0u64 && obl_row.secondary_id <= 4294967295u64 ->
+                    (obl_row.secondary_id & 4294967295u64) as u32,
+                obl_row.primary_id > 0u64 && (obl_row.primary_id - 1u64) < insts.length -> {
                     let inst: |lp_ir|::LoweredInst = insts[obl_row.primary_id - 1u64];
                     match inst.op == |lp_ir|::OP_CAST && inst.imm_u64 != 0u64 && inst.imm_u64 <= 4294967295u64 {
                         true -> inst.imm_u64 as u32,
                         false -> local_obl_id
                     }
                 },
-                false -> local_obl_id
+                _ -> local_obl_id
             };
             BlockDischargeStats {
                 ok: false,
@@ -4568,7 +4878,18 @@ machine discharge_block_obligations_single_path(
                                                     ledger_batch,
                                                     discharge_scratch
                                                 );
-                                                match !|goals|::discharge_status_is_proved(d_out.status) {
+                                                let rank_proved: bool8 = match !|goals|::discharge_status_is_proved(d_out.status) && obl_row.kind == |lp_obl|::OBL_RANK_COMPARISON
+                                                        && !discharge_scratch.floor_only {
+                                                    true ->
+                                                        try_prove_rank_goal_symbolic(
+                                                            @$work_arena,
+                                                            |dynamic_buffer|::as_slice::<u32>(@verify_scratch.hypotheses.assumptions),
+                                                            |dynamic_buffer|::as_slice::<u32>(@verify_scratch.hypotheses.axioms),
+                                                            built.goal_prop_id
+                                                        ),
+                                                    false -> false
+                                                };
+                                                match !|goals|::discharge_status_is_proved(d_out.status) && !rank_proved {
                                                     true ->
                                                         build_obligation_failure_stats(
                                                             program,
