@@ -189,6 +189,7 @@ machine establish_entry_guards(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     tighten_immutable_param_comparisons(program, facts, machine_idx, states);
+    tighten_noncircular_window_guards(program, facts, machine_idx, states);
     let id: u64 = machine_idx as u64;
     match id > 0 && id <= program.machines.length {
         true -> {
@@ -204,6 +205,101 @@ machine establish_entry_guards(
         },
         false -> {}
     };
+
+    // An independent upper-bound window `origin <= source.length - count`
+    // (where `source.length` already satisfies its own subtraction formation
+    // `>= count`, and `count` strictly exceeds `origin`'s own required
+    // addition headroom) may justify a separate `origin + k <= ...` clause
+    // without letting `i + k <= source.length` prove its own addition.
+    machine tighten_noncircular_window_guards(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_id: u32,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) {
+        match machine_id == 0u32 || program.guards.length == 0u64 {
+            true -> {},
+            false -> walk_windows(program, facts, machine_id, states, |lowered_program|::first_guard_for_machine(program, machine_id), program.guards.length)
+        };
+
+        machine walk_windows(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            machine_id: u32,
+            states: @mutable |check_workspace|::LocalStateTable,
+            slot_one_based: u64,
+            remaining: u64
+        )
+            terminates by remaining
+        {
+            match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
+                true -> {},
+                false -> {
+                    let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
+                    match guard.machine_id == machine_id && guard.carrier == |lowered_types|::TYPE_U64 {
+                        false -> {},
+                        true ->
+                            match guard.predicate {
+                                |lowered_program|::ScalarGuard::Window { start, buffer, count } ->
+                                    apply_noncircular_window(program, facts, states, start, buffer, count),
+                                _ -> {}
+                            }
+                    };
+                    walk_windows(program, facts, machine_id, states, |lowered_program|::next_guard_for_machine(program, slot_one_based), remaining - 1u64)
+                }
+            };
+        }
+
+        machine apply_noncircular_window(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            states: @mutable |check_workspace|::LocalStateTable,
+            start_local: u32,
+            buffer_local: u32,
+            count: u64
+        ) {
+            let start_index: u64 = start_local as u64;
+            let buffer_index: u64 = buffer_local as u64;
+            let u64_maximum: i128 = 18446744073709551615i128;
+            match count > 0u64 && start_index > 0u64 && buffer_index > 0u64 && start_index != buffer_index && start_index <= program.locals.length
+                    && buffer_index <= program.locals.length && |check_workspace|::state_slot_in_window(states, start_index - 1u64) && |check_workspace|::state_slot_in_window(
+                    states,
+                    buffer_index - 1u64
+                ) {
+                false -> {},
+                true -> {
+                    let start_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, start_index - 1u64);
+                    let buffer_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, buffer_index - 1u64);
+                    let buffer_inner_kind: u8 = |lowered_types|::type_kind(
+                        @facts.pool,
+                        |lowered_types|::reference_carrier(@facts.pool, buffer_row.type_id as u32)
+                    );
+                    let shape_valid: bool8 = start_row.is_param && !start_row.is_mutable && start_row.type_id == |lowered_types|::TYPE_U64 && buffer_row.is_param
+                        && (buffer_inner_kind == |lowered_types|::TY_KIND_SLICE || buffer_inner_kind == |lowered_types|::TY_KIND_ARRAY);
+                    let buffer_range: |cverdict|::Interval = |check_workspace|::state_range_at(states, buffer_index - 1u64);
+                    let count_wide: i128 = count as i128;
+                    let buffer_proven_for_window: bool8 = shape_valid && buffer_range.known && buffer_range.minimum >= count_wide && buffer_range.minimum <= buffer_range.maximum
+                        && buffer_range.maximum <= u64_maximum && match |lowered_program|::local_formation_at(program, buffer_index - 1u64) {
+                        |lowered_program|::EntryRange::Unrestricted -> false,
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                            |integer_bounds|::within(buffer_range, minimum, maximum) && minimum == count_wide
+                    };
+                    let start_headroom_strictly_smaller: bool8 = buffer_proven_for_window && match |lowered_program|::local_formation_at(
+                            program,
+                            start_index - 1u64
+                        ) {
+                        |lowered_program|::EntryRange::Unrestricted -> false,
+                        |lowered_program|::EntryRange::Bounded { minimum, maximum } ->
+                            minimum >= 0i128 && maximum >= 0i128 && maximum < u64_maximum && (u64_maximum -% maximum) < count_wide
+                    };
+                    match start_headroom_strictly_smaller {
+                        true -> intersect_local(states, start_local, 0i128, buffer_range.maximum -% count_wide),
+                        false -> {}
+                    };
+                }
+            };
+        }
+    }
 
     machine check_formation(
         program: @|lowered_program|::LoweredProgram,
@@ -474,7 +570,7 @@ machine tighten_immutable_dominator_branches(
                 true -> |lowered_program|::machines_at(program, owner).param_count as u64,
                 false -> 0u64
             };
-            passes(program, facts, machine_idx, first_pair, block_local_slot, limit, 4u64 + extra, workspace, states);
+            passes(program, facts, machine_idx, first_pair, block_local_slot, limit, 6u64 + extra, workspace, states);
         }
     };
 
@@ -580,10 +676,11 @@ machine tighten_immutable_dominator_branches(
             false -> {
                 let branch_changed: bool8 = scan(program, facts, block_local_slot, limit, 0u64, false, workspace, states);
                 let dominators: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_local_slot);
+                let owner: u64 = (machine_idx as u64) - 1u64;
                 let pair_changed: bool8 = propagate_pairs(
                     program,
                     facts,
-                    (machine_idx as u64) - 1u64,
+                    owner,
                     |check_workspace|::branches_slice(workspace),
                     @dominators.positive,
                     @dominators.negative,
@@ -591,16 +688,402 @@ machine tighten_immutable_dominator_branches(
                     first_pair,
                     false
                 );
-                match pair_changed {
-                    true -> tighten_immutable_param_comparisons(program, facts, machine_idx, states),
-                    false -> {}
-                };
-                match branch_changed || pair_changed {
+                let comparison_changed: bool8 = propagate_param_comparisons(program, facts, owner, block_local_slot, limit, workspace, states);
+                let alternative_changed: bool8 = propagate_alternative_guards(program, facts, machine_idx, states);
+                match branch_changed || pair_changed || comparison_changed || alternative_changed {
                     true -> passes(program, facts, machine_idx, first_pair, block_local_slot, limit, remaining - 1u64, workspace, states),
                     false -> {}
                 }
             }
         };
+    }
+
+    // Tighten immutable parameter comparisons under dominating disequalities
+    // (`a <= b` with dominating `a != b` strengthens to `a < b`) and propagate
+    // tightened bounds transitively across comparison chains.
+    machine propagate_param_comparisons(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        block_local_slot: u64,
+        limit: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+    {
+        let outcome: bool8 = match program.comparisons.length == 0u64 {
+            true -> false,
+            false ->
+                walk_comparison_chain(
+                    program,
+                    facts,
+                    block_local_slot,
+                    limit,
+                    workspace,
+                    states,
+                    |lowered_program|::first_comparison_for_owner(program, owner),
+                    program.comparisons.length,
+                    false
+                )
+        };
+        outcome
+
+        machine walk_comparison_chain(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            block_local_slot: u64,
+            limit: u64,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            states: @mutable |check_workspace|::LocalStateTable,
+            slot_one_based: u64,
+            fuel: u64,
+            changed: bool8
+        ) -> bool8
+            requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+            terminates by fuel
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+                true -> changed,
+                false -> {
+                    let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot_one_based - 1u64);
+                    let stepped: bool8 = apply_comparison_with_dominators(program, facts, pair, block_local_slot, limit, workspace, states);
+                    walk_comparison_chain(
+                        program,
+                        facts,
+                        block_local_slot,
+                        limit,
+                        workspace,
+                        states,
+                        |lowered_program|::next_comparison_for_owner(program, slot_one_based),
+                        fuel - 1u64,
+                        changed || stepped
+                    )
+                }
+            };
+            outcome
+        }
+
+        machine apply_comparison_with_dominators(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            pair: |lowered_program|::ParameterComparison,
+            block_local_slot: u64,
+            limit: u64,
+            workspace: @|check_workspace|::MachineCheckWorkspace,
+            states: @mutable |check_workspace|::LocalStateTable
+        ) -> bool8
+            requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+        {
+            let width: u32 = |scalar_facts|::int_type_bit_width(facts, pair.carrier);
+            let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, pair.carrier);
+            let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
+            let left_slot: u64 = pair.left as u64;
+            let right_slot: u64 = pair.right as u64;
+            let valid_slots: bool8 = width > 0u32 && width <= 64u32 && carrier.known && left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot
+                && left_slot <= program.locals.length && right_slot <= program.locals.length && |check_workspace|::state_slot_in_window(
+                states,
+                left_slot - 1u64
+            ) && |check_workspace|::state_slot_in_window(states, right_slot - 1u64);
+            let outcome: bool8 = match valid_slots {
+                false -> false,
+                true -> {
+                    let left_index: u64 = left_slot - 1u64;
+                    let right_index: u64 = right_slot - 1u64;
+                    let left_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, left_index);
+                    let right_local: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, right_index);
+                    let left_type: u32 = operand_carrier_type(facts, left_local, pair.left_length);
+                    let right_type: u32 = operand_carrier_type(facts, right_local, pair.right_length);
+                    let ready: bool8 = left_local.is_param && right_local.is_param && |check_workspace|::state_init_at(states, left_index) && |check_workspace|::state_init_at(
+                        states,
+                        right_index
+                    ) && left_type == pair.carrier && right_type == pair.carrier && (|check_workspace|::state_range_at(states, left_index).known
+                        || |check_workspace|::state_range_at(states, right_index).known);
+                    match ready {
+                        false -> false,
+                        true -> {
+                            let is_eq: bool8 = pair.relation in |lowered_program|::ParameterRelation::Equal;
+                            let is_le: bool8 = pair.relation in |lowered_program|::ParameterRelation::LessOrEqual;
+                            let is_lt_raw: bool8 = pair.relation in |lowered_program|::ParameterRelation::Less;
+                            let strict_ne: bool8 = is_le && has_dominating_disequality(
+                                workspace,
+                                block_local_slot,
+                                limit,
+                                pair.left,
+                                pair.left_length,
+                                pair.right,
+                                pair.right_length,
+                                0u64
+                            );
+                            match is_lt_raw || is_le || is_eq {
+                                true -> tighten_order(carrier, left_index, right_index, is_lt_raw || strict_ne, is_eq, states),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    // Disjunctive syllogism over `ScalarGuard::Alternative`: when every arm of
+    // an entry disjunction except one is strictly contradicted by current proven
+    // `states` intervals, apply the sole surviving arm to narrow `states`.
+    // Fails closed if any arm cannot be judged contradicted.
+    machine propagate_alternative_guards(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_id: u32,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) -> bool8 {
+        let outcome: bool8 = match machine_id == 0u32 || program.guards.length == 0u64 {
+            true -> false,
+            false ->
+                walk_alternatives(
+                    program,
+                    facts,
+                    machine_id,
+                    states,
+                    |lowered_program|::first_guard_for_machine(program, machine_id),
+                    program.guards.length,
+                    false
+                )
+        };
+        outcome
+
+        machine walk_alternatives(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            machine_id: u32,
+            states: @mutable |check_workspace|::LocalStateTable,
+            slot_one_based: u64,
+            remaining: u64,
+            changed: bool8
+        ) -> bool8
+            terminates by remaining
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || remaining == 0u64 || slot_one_based > program.guards.length {
+                true -> changed,
+                false -> {
+                    let guard: |lowered_program|::EntryGuard = |lowered_program|::guards_at(program, slot_one_based - 1u64);
+                    let stepped: bool8 = match guard.machine_id == machine_id {
+                        false -> false,
+                        true ->
+                            match guard.predicate {
+                                |lowered_program|::ScalarGuard::Alternative { start, count } ->
+                                    resolve_alternative(program, facts, guard.carrier, start, count, states),
+                                _ -> false
+                            }
+                    };
+                    walk_alternatives(
+                        program,
+                        facts,
+                        machine_id,
+                        states,
+                        |lowered_program|::next_guard_for_machine(program, slot_one_based),
+                        remaining - 1u64,
+                        changed || stepped
+                    )
+                }
+            };
+            outcome
+        }
+
+        machine subject_interval_for_arm(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            guard_carrier: u32,
+            subject: |lowered_program|::GuardSubject,
+            states: @|check_workspace|::LocalStateTable
+        ) -> |cverdict|::Interval {
+            let local_index: u64 = subject.local as u64;
+            let outcome: |cverdict|::Interval = match subject.field == 0u32 && local_index > 0u64 && local_index <= program.locals.length && |check_workspace|::state_slot_in_window(
+                    states,
+                    local_index - 1u64
+                ) && |check_workspace|::state_init_at(states, local_index - 1u64) {
+                false -> |cverdict|::Interval { .. },
+                true -> {
+                    let local_row: |lowered_program|::LoweredLocal = |lowered_program|::locals_at(program, local_index - 1u64);
+                    let subject_carrier: u32 = operand_carrier_type(facts, local_row, subject.is_length);
+                    match local_row.is_param && subject_carrier == guard_carrier {
+                        true -> |check_workspace|::state_range_at(states, local_index - 1u64),
+                        false -> |cverdict|::Interval { .. }
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine arm_is_falsified(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            guard_carrier: u32,
+            arm: |lowered_program|::OrderArm,
+            states: @|check_workspace|::LocalStateTable
+        ) -> bool8 {
+            let left_interval: |cverdict|::Interval = subject_interval_for_arm(program, facts, guard_carrier, arm.left, states);
+            let right_interval: |cverdict|::Interval = match arm.right {
+                |lowered_program|::OrderOperand::Literal { value } -> |cverdict|::Interval { known: true, minimum: value, maximum: value },
+                |lowered_program|::OrderOperand::Subject { value } -> subject_interval_for_arm(program, facts, guard_carrier, value, states)
+            };
+            let outcome: bool8 = match left_interval.known && right_interval.known && left_interval.minimum <= left_interval.maximum && right_interval.minimum <= right_interval.maximum {
+                false -> false,
+                true ->
+                    match arm.comparison {
+                        |lowered_program|::OP_EQ -> left_interval.maximum < right_interval.minimum || left_interval.minimum > right_interval.maximum,
+                        |lowered_program|::OP_NE ->
+                            left_interval.minimum == left_interval.maximum && right_interval.minimum == right_interval.maximum && left_interval.minimum == right_interval.minimum,
+                        |lowered_program|::OP_LT -> left_interval.minimum >= right_interval.maximum,
+                        |lowered_program|::OP_LE -> left_interval.minimum > right_interval.maximum,
+                        |lowered_program|::OP_GT -> left_interval.maximum <= right_interval.minimum,
+                        |lowered_program|::OP_GE -> left_interval.maximum < right_interval.minimum,
+                        _ -> false
+                    }
+            };
+            outcome
+        }
+
+        machine apply_surviving_arm(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            guard_carrier: u32,
+            arm: |lowered_program|::OrderArm,
+            states: @mutable |check_workspace|::LocalStateTable
+        ) -> bool8 {
+            let width: u32 = |scalar_facts|::int_type_bit_width(facts, guard_carrier);
+            let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, guard_carrier);
+            let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
+            let left_slot: u64 = arm.left.local as u64;
+            let left_valid: bool8 = width > 0u32 && width <= 64u32 && carrier.known && arm.left.field == 0u32 && left_slot > 0u64 && left_slot <= program.locals.length
+                && |check_workspace|::state_slot_in_window(states, left_slot - 1u64) && |check_workspace|::state_init_at(states, left_slot - 1u64)
+                && |lowered_program|::locals_at(program, left_slot - 1u64).is_param && operand_carrier_type(
+                facts,
+                |lowered_program|::locals_at(program, left_slot - 1u64),
+                arm.left.is_length
+            ) == guard_carrier;
+            let outcome: bool8 = match left_valid {
+                false -> false,
+                true ->
+                    match arm.right {
+                        |lowered_program|::OrderOperand::Literal { value } -> {
+                            let left_index: u64 = left_slot - 1u64;
+                            let prior: |cverdict|::Interval = match |check_workspace|::state_range_at(states, left_index).known {
+                                true -> |check_workspace|::state_range_at(states, left_index),
+                                false -> carrier
+                            };
+                            let target_lo: i128 = match {
+                                arm.comparison == |lowered_program|::OP_EQ || arm.comparison == |lowered_program|::OP_GE -> value,
+                                arm.comparison == |lowered_program|::OP_GT && value < carrier.maximum -> value +% 1i128,
+                                arm.comparison == |lowered_program|::OP_GT -> carrier.maximum +% 1i128,
+                                _ -> carrier.minimum
+                            };
+                            let target_hi: i128 = match {
+                                arm.comparison == |lowered_program|::OP_EQ || arm.comparison == |lowered_program|::OP_LE -> value,
+                                arm.comparison == |lowered_program|::OP_LT && value > carrier.minimum -> value -% 1i128,
+                                arm.comparison == |lowered_program|::OP_LT -> carrier.minimum -% 1i128,
+                                _ -> carrier.maximum
+                            };
+                            let new_lo: i128 = match target_lo > prior.minimum {
+                                true -> target_lo,
+                                false -> prior.minimum
+                            };
+                            let new_hi: i128 = match target_hi < prior.maximum {
+                                true -> target_hi,
+                                false -> prior.maximum
+                            };
+                            let tightened: bool8 = new_lo >= carrier.minimum && new_lo <= new_hi && new_hi <= carrier.maximum && (!|check_workspace|::state_range_at(
+                                states,
+                                left_index
+                            ).known || new_lo != prior.minimum || new_hi != prior.maximum);
+                            match tightened {
+                                true -> {
+                                    |check_workspace|::set_state_range(
+                                        states,
+                                        left_index,
+                                        |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi }
+                                    );
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        |lowered_program|::OrderOperand::Subject { value } -> {
+                            let right_slot: u64 = value.local as u64;
+                            let right_valid: bool8 = value.field == 0u32 && right_slot > 0u64 && right_slot != left_slot && right_slot <= program.locals.length
+                                && |check_workspace|::state_slot_in_window(states, right_slot - 1u64) && |check_workspace|::state_init_at(
+                                states,
+                                right_slot - 1u64
+                            ) && |lowered_program|::locals_at(program, right_slot - 1u64).is_param && operand_carrier_type(
+                                facts,
+                                |lowered_program|::locals_at(program, right_slot - 1u64),
+                                value.is_length
+                            ) == guard_carrier;
+                            match right_valid {
+                                false -> false,
+                                true -> {
+                                    let left_index: u64 = left_slot - 1u64;
+                                    let right_index: u64 = right_slot - 1u64;
+                                    match arm.comparison {
+                                        |lowered_program|::OP_LT -> tighten_order(carrier, left_index, right_index, true, false, states),
+                                        |lowered_program|::OP_LE -> tighten_order(carrier, left_index, right_index, false, false, states),
+                                        |lowered_program|::OP_GT -> tighten_order(carrier, right_index, left_index, true, false, states),
+                                        |lowered_program|::OP_GE -> tighten_order(carrier, right_index, left_index, false, false, states),
+                                        |lowered_program|::OP_EQ -> tighten_order(carrier, left_index, right_index, false, true, states),
+                                        _ -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            outcome
+        }
+
+        machine resolve_alternative(
+            program: @|lowered_program|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            guard_carrier: u32,
+            arm_start: u64,
+            arm_count: u64,
+            states: @mutable |check_workspace|::LocalStateTable
+        ) -> bool8 {
+            let arms: @[|lowered_program|::OrderArm] = |lowered_program|::alternative_arms(program, arm_start, arm_count);
+            let outcome: bool8 = match arm_count >= 2u64 && arms.length == arm_count {
+                false -> false,
+                true -> find_sole_survivor(program, facts, guard_carrier, arms, 0u64, 0u64, 0u64, states)
+            };
+            outcome
+
+            machine find_sole_survivor(
+                program: @|lowered_program|::LoweredProgram,
+                facts: @|lowered_types|::LoweredTypes,
+                guard_carrier: u32,
+                arms: @[|lowered_program|::OrderArm],
+                cursor: u64,
+                survivor_count: u64,
+                survivor_index: u64,
+                states: @mutable |check_workspace|::LocalStateTable
+            ) -> bool8
+                requires cursor <= arms.length && survivor_index <= arms.length
+                terminates by arms.length - cursor
+            {
+                let outcome: bool8 = match {
+                    survivor_count > 1u64 -> false,
+                    cursor == arms.length ->
+                        match survivor_count == 1u64 && survivor_index < arms.length {
+                            true -> apply_surviving_arm(program, facts, guard_carrier, arms[survivor_index], states),
+                            false -> false
+                        },
+                    _ ->
+                        match arm_is_falsified(program, facts, guard_carrier, arms[cursor], states) {
+                            true -> find_sole_survivor(program, facts, guard_carrier, arms, cursor + 1u64, survivor_count, survivor_index, states),
+                            false -> find_sole_survivor(program, facts, guard_carrier, arms, cursor + 1u64, survivor_count + 1u64, cursor, states)
+                        }
+                };
+                outcome
+            }
+        }
     }
 
     machine propagate_pairs(
@@ -1301,7 +1784,11 @@ machine tighten_from_linear_guards(
                     |lowered_program|::ScalarGuard::Affine { .. } -> {},
                     |lowered_program|::ScalarGuard::EmbeddedSum { .. } -> {},
                     |lowered_program|::ScalarGuard::LengthBound { .. } -> {},
-                    |lowered_program|::ScalarGuard::Window { .. } -> {},
+                    |lowered_program|::ScalarGuard::Window { start, buffer, count } ->
+                        match guard.carrier == |lowered_types|::TYPE_U64 && start != 0u32 && buffer != 0u32 && start != buffer && count > 0u64 {
+                            true -> apply_sub_const_upper(states, start, buffer, count),
+                            false -> {}
+                        },
                     |lowered_program|::ScalarGuard::DifferenceBound { .. } -> {},
                     |lowered_program|::ScalarGuard::NotEqual { .. } -> {},
                     |lowered_program|::ScalarGuard::NoWrap { .. } -> {}

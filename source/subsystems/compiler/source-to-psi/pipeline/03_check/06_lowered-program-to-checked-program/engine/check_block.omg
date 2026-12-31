@@ -6,6 +6,7 @@ use results/result_fields.omg;
 use borrows/field_restoration.omg;
 use borrows/value_transfer.omg;
 use invocations/crash_conditions.omg;
+use {lowered_program_names}/reference_storage.omg as value_storage;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -136,7 +137,17 @@ machine check_block(
     match block.terminator_kind != |lowered_program|::TERM_CRASH {
         true -> {
             |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict);
-            |value_transfer|::finish_partial_moves(program, block.terminator_kind, block_id, block_local_slot, ibase +| icount, states, workspace, verdict);
+            |value_transfer|::finish_partial_moves(
+                program,
+                facts,
+                block.terminator_kind,
+                block_id,
+                block_local_slot,
+                ibase +| icount,
+                states,
+                workspace,
+                verdict
+            );
         },
         false -> {}
     };
@@ -327,7 +338,11 @@ machine check_block(
                                     };
                                     let machine_slot: u64 = (machine_idx as u64) -| 1u64;
                                     match |cverdict|::is_ok(verdict) && workspace.normal_path && machine_idx > 0u32 && machine_slot < program.machine_meta.length
-                                            && |lowered_program|::machine_result_lifetime_binder_at(program, machine_slot) {
+                                            && |lowered_program|::machine_result_lifetime_binder_at(program, machine_slot) && !|value_storage|::reference_free(
+                                            program,
+                                            facts,
+                                            return_type
+                                        ) {
                                         true -> {
                                             let ok_lt: bool8 = |result_checks|::result_satisfies_lifetime_binder(
                                                 program,

@@ -429,7 +429,16 @@ machine transfer_value(
                                                     related_id: source.arg_a
                                                 }
                                             );
-                                            match all_affine_fields_moved(program, facts, workspace, root, resident, source.imm_u64) {
+                                            let moved_complete: bool8 = all_affine_fields_moved(program, facts, workspace, root, resident, source.imm_u64)
+                                                || (has_decompose_marker(|check_workspace|::partial_moves_slice(workspace), root, 0u64) && all_linear_fields_moved(
+                                                program,
+                                                facts,
+                                                workspace,
+                                                root,
+                                                resident,
+                                                source.imm_u64
+                                            ));
+                                            match moved_complete {
                                                 true -> {
                                                     |check_workspace|::mark_partial_moves_all_affine_moved(workspace, root);
                                                     match !root_is_restorable_struct_field {
@@ -1337,10 +1346,30 @@ public machine seed_restorable_partial_moves(
 
 // Any affine local whose destructuring started in this block must have
 // moved all remaining affine fields before leaving via a continuing edge.
+machine has_decompose_marker(
+    rows: @[|check_workspace|::PartialFieldMove],
+    target_local: u32,
+    cursor: u64
+) -> bool8
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    let found: bool8 = match cursor == rows.length {
+        true -> false,
+        false ->
+            match rows[cursor].root_local == target_local && rows[cursor].field_offset == 18446744073709551615u64 {
+                true -> true,
+                false -> has_decompose_marker(rows, target_local, cursor + 1u64)
+            }
+    };
+    found
+}
+
 // Parameters carrying residual ownership across branches/jumps retire their
 // preloaded roots at block end so no successor can reuse the whole value.
 public machine finish_partial_moves(
     program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     terminator_kind: u8,
     block_id: u32,
     block_local: u64,
@@ -1353,12 +1382,13 @@ public machine finish_partial_moves(
 {
     let count: u64 = |check_workspace|::partial_moves_slice(workspace).length;
     match |cverdict|::is_ok(verdict) && count > 0u64 {
-        true -> check_rows(program, terminator_kind, block_id, block_local, block_inst_end, states, count, 0u64, workspace, verdict),
+        true -> check_rows(program, facts, terminator_kind, block_id, block_local, block_inst_end, states, count, 0u64, workspace, verdict),
         false -> {}
     };
 
     machine check_rows(
         program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         terminator_kind: u8,
         block_id: u32,
         block_local: u64,
@@ -1389,10 +1419,30 @@ public machine finish_partial_moves(
                         let carried_restorable: bool8 = row.variant == 0u64 && (terminator_kind == |lowered_program|::TERM_BRANCH || terminator_kind == |lowered_program|::TERM_JUMP)
                             && row.field_offset < 64u64 && (row_rf & (1u64 << row.field_offset)) != 0u64;
                         let local_block_return: bool8 = terminator_kind == |lowered_program|::TERM_RETURN && row.inst_id != 0u32;
-                        match row.all_affine_moved || local_block_return || carried_param || carried_restorable {
+                        let decomposed_linear_complete: bool8 = row.root_local != 0u32 && has_decompose_marker(rows, row.root_local, 0u64) && all_linear_fields_moved(
+                            program,
+                            facts,
+                            workspace,
+                            row.root_local,
+                            (row.root_local - 1u32) as u64,
+                            row.variant
+                        );
+                        match row.all_affine_moved || local_block_return || carried_param || carried_restorable || decomposed_linear_complete {
                             true -> {
                                 retire_root_loads(program, row.root_local, block_local, block_inst_end, workspace);
-                                check_rows(program, terminator_kind, block_id, block_local, block_inst_end, states, count, index + 1u64, workspace, verdict)
+                                check_rows(
+                                    program,
+                                    facts,
+                                    terminator_kind,
+                                    block_id,
+                                    block_local,
+                                    block_inst_end,
+                                    states,
+                                    count,
+                                    index + 1u64,
+                                    workspace,
+                                    verdict
+                                )
                             },
                             false ->
                                 |cverdict|::record_refusal(
@@ -1521,6 +1571,302 @@ machine all_affine_fields_moved(
     }
 }
 
+// Returns true iff every field carrying a `[linear]` ownership obligation in
+// `root` has been moved out during structural decomposition (`OP_DECOMPOSE`).
+// Plain `[affine]` and `[copy]` fields carry no linear debt and may be
+// discarded per `wiki/spec/language/ownership.md`; any field that is itself
+// `[linear]` or transitively owns a `[linear]` component must be moved.
+machine all_linear_fields_moved(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    root: u32,
+    resident: u64,
+    variant: u64
+) -> bool8 {
+    let outcome: bool8 = match resident >= program.locals.length {
+        true -> false,
+        false -> {
+            let owner_type: u32 = |lowered_program|::locals_at(program, resident).type_id as u32;
+            match field_schema_for_record(program, facts, owner_type, variant) {
+                |lowered_program|::SourceRecord::Fields { first, count } ->
+                    scan_linear_moved(program, facts, workspace, root, owner_type, first as u64, 0u64, count as u64),
+                _ -> false
+            }
+        }
+    };
+    outcome
+
+    machine scan_linear_moved(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        root: u32,
+        owner_type: u32,
+        first: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let field_slot: u64 = first +| offset;
+                match field_slot >= program.field_count || field_slot >= program.fields.length {
+                    true -> false,
+                    false -> {
+                        let field_row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, field_slot);
+                        let applied: u32 = |lowered_types|::applied_field_type(facts, owner_type, field_row.symbol);
+                        let field_type: u32 = match applied != |lowered_types|::TYPE_NONE {
+                            true -> applied,
+                            false -> field_row.type_id as u32
+                        };
+                        let field_ok: bool8 = is_discardable_in_linear_decompose(program, facts, field_type, 8u32) || |check_workspace|::partial_field_is_moved(
+                            workspace,
+                            root,
+                            offset
+                        );
+                        match field_ok {
+                            false -> false,
+                            true -> scan_linear_moved(program, facts, workspace, root, owner_type, first, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Returns true iff `type_id` carries zero `[linear]` ownership obligations and
+// may therefore be discarded via `..` or `as _` when decomposing a `[linear]`
+// record. Uses an explicit bounded worklist (100% tail-recursive) and fails
+// closed on `[linear]` records, non-linear wrappers/sums/arrays or generic
+// instances containing `[linear]` fields/payloads/type arguments, generic
+// parameters, atomics, unknown kinds, missing multiplicity, or budget overflow.
+machine is_discardable_in_linear_decompose(
+    program: @|lowered_program|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    type_id: u32,
+    depth: u32
+) -> bool8 {
+    let budget: u64 = (depth as u64) *| 16u64;
+    mutable worklist: [u32; 64];
+    worklist[0] = type_id;
+    drain_discardable(program, facts, @mutable worklist, 1u64, budget)
+
+    machine push_fields_to_worklist(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner_type: u32,
+        first: u64,
+        offset: u64,
+        count: u64,
+        worklist: @mutable [u32; 64],
+        work_count: u64
+    ) -> u64
+        requires offset <= count && work_count <= 65u64
+        ensures result <= 65u64
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count || work_count > 64u64 {
+            true -> work_count,
+            false -> {
+                let field_slot: u64 = first +| offset;
+                match field_slot >= program.field_count || field_slot >= program.fields.length || work_count >= 64u64 {
+                    true -> 65u64,
+                    false -> {
+                        let field_row: |lowered_program|::SourceField = |lowered_program|::fields_at(program, field_slot);
+                        let applied: u32 = |lowered_types|::applied_field_type(facts, owner_type, field_row.symbol);
+                        let field_type: u32 = match applied != |lowered_types|::TYPE_NONE {
+                            true -> applied,
+                            false -> field_row.type_id as u32
+                        };
+                        worklist[work_count] = field_type;
+                        push_fields_to_worklist(program, facts, owner_type, first, offset + 1u64, count, worklist, work_count + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_cases_to_worklist(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner_type: u32,
+        first: u64,
+        offset: u64,
+        count: u64,
+        worklist: @mutable [u32; 64],
+        work_count: u64
+    ) -> u64
+        requires offset <= count && work_count <= 65u64
+        ensures result <= 65u64
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count || work_count > 64u64 {
+            true -> work_count,
+            false -> {
+                let case_slot: u64 = first +| offset;
+                match case_slot >= program.case_count || case_slot >= program.cases.length {
+                    true -> 65u64,
+                    false -> {
+                        let case_row: |lowered_program|::SourceCase = |lowered_program|::cases_at(program, case_slot);
+                        let next_count: u64 = push_fields_to_worklist(
+                            program,
+                            facts,
+                            owner_type,
+                            case_row.first as u64,
+                            0u64,
+                            case_row.count as u64,
+                            worklist,
+                            work_count
+                        );
+                        push_cases_to_worklist(program, facts, owner_type, first, offset + 1u64, count, worklist, next_count)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_generic_args_to_worklist(
+        facts: @|lowered_types|::LoweredTypes,
+        arg_base: u64,
+        offset: u64,
+        arg_count: u64,
+        worklist: @mutable [u32; 64],
+        work_count: u64
+    ) -> u64
+        requires offset <= arg_count && arg_base <= facts.pool.args.length && arg_count <= facts.pool.args.length - arg_base && work_count <= 65u64
+        ensures result <= 65u64
+        terminates by arg_count - offset
+    {
+        let outcome: u64 = match offset == arg_count || work_count > 64u64 {
+            true -> work_count,
+            false ->
+                match work_count >= 64u64 {
+                    true -> 65u64,
+                    false -> {
+                        worklist[work_count] = |lowered_types|::pool_arg_at(@facts.pool, arg_base + offset);
+                        push_generic_args_to_worklist(facts, arg_base, offset + 1u64, arg_count, worklist, work_count + 1u64)
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine drain_discardable(
+        program: @|lowered_program|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        worklist: @mutable [u32; 64],
+        work_count: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires work_count <= 64u64
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
+            work_count == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let current_type: u32 = worklist[work_count - 1u64];
+                let popped_count: u64 = work_count - 1u64;
+                let kind: u8 = |lowered_types|::type_kind(@facts.pool, current_type);
+                match {
+                    kind == |lowered_types|::TY_KIND_UNIT || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_FLOAT || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER || kind == |lowered_types|::TY_KIND_STR || kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_REFERENCE || kind == |lowered_types|::TY_KIND_MACHINE ->
+                        drain_discardable(program, facts, worklist, popped_count, remaining_steps - 1u64),
+                    kind == |lowered_types|::TY_KIND_ARRAY -> {
+                        worklist[popped_count] = |lowered_types|::type_data_a(@facts.pool, current_type);
+                        drain_discardable(program, facts, worklist, popped_count + 1u64, remaining_steps - 1u64)
+                    },
+                    kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE ->
+                        match |lowered_types|::is_erased_data_type(facts, current_type) {
+                            true -> drain_discardable(program, facts, worklist, popped_count, remaining_steps - 1u64),
+                            false -> {
+                                let owner: u64 = |lowered_types|::type_data_a(@facts.pool, current_type) as u64;
+                                match owner == 0u64 || (owner - 1u64) >= |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT || (owner - 1u64) >= facts.publication.multiplicity.length {
+                                    true -> false,
+                                    false -> {
+                                        let declared_mult: u8 = |publication|::multiplicity_at(@facts.publication, owner - 1u64);
+                                        match declared_mult == |semantics|::MULTIPLICITY_UNRESTRICTED || declared_mult == |semantics|::MULTIPLICITY_AFFINE {
+                                            false -> false,
+                                            true -> {
+                                                let next_count: u64 = match |lowered_program|::record_for(program, owner as u32) {
+                                                    |lowered_program|::SourceRecord::Fields { first, count } ->
+                                                        push_fields_to_worklist(
+                                                            program,
+                                                            facts,
+                                                            current_type,
+                                                            first as u64,
+                                                            0u64,
+                                                            count as u64,
+                                                            worklist,
+                                                            popped_count
+                                                        ),
+                                                    |lowered_program|::SourceRecord::Cases { first, count } ->
+                                                        push_cases_to_worklist(
+                                                            program,
+                                                            facts,
+                                                            current_type,
+                                                            first as u64,
+                                                            0u64,
+                                                            count as u64,
+                                                            worklist,
+                                                            popped_count
+                                                        ),
+                                                    |lowered_program|::SourceRecord::Opaque ->
+                                                        match kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                                                            false -> popped_count,
+                                                            true -> {
+                                                                let arg_base: u64 = |lowered_types|::type_data_b(@facts.pool, current_type) as u64;
+                                                                let arg_count: u64 = |lowered_types|::type_data_c(@facts.pool, current_type) as u64;
+                                                                let used_args: u64 = facts.pool.args_count as u64;
+                                                                match arg_base > used_args || arg_count > used_args - arg_base || arg_base > facts.pool.args.length
+                                                                        || arg_count > facts.pool.args.length - arg_base {
+                                                                    true -> 65u64,
+                                                                    false ->
+                                                                        push_generic_args_to_worklist(facts, arg_base, 0u64, arg_count, worklist, popped_count)
+                                                                }
+                                                            }
+                                                        },
+                                                    |lowered_program|::SourceRecord::Absent ->
+                                                        match kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                                                            false -> popped_count,
+                                                            true -> {
+                                                                let arg_base: u64 = |lowered_types|::type_data_b(@facts.pool, current_type) as u64;
+                                                                let arg_count: u64 = |lowered_types|::type_data_c(@facts.pool, current_type) as u64;
+                                                                let used_args: u64 = facts.pool.args_count as u64;
+                                                                match arg_base > used_args || arg_count > used_args - arg_base || arg_base > facts.pool.args.length
+                                                                        || arg_count > facts.pool.args.length - arg_base {
+                                                                    true -> 65u64,
+                                                                    false ->
+                                                                        push_generic_args_to_worklist(facts, arg_base, 0u64, arg_count, worklist, popped_count)
+                                                                }
+                                                            }
+                                                        }
+                                                };
+                                                match next_count <= 64u64 {
+                                                    true -> drain_discardable(program, facts, worklist, next_count, remaining_steps - 1u64),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Returns true iff `type_id` is provably safe to discard as an unmoved field
 // during structural decomposition: scalars, references, machines, non-affine
 // non-linear records, and fixed-length arrays whose element type is recursively
@@ -1638,7 +1984,7 @@ public machine check_linear_locals_consumed(
                         let partial_unmoved: bool8 = linear_owned && |check_workspace|::has_partial_move(workspace, local_id) && !|check_workspace|::partial_moves_all_affine_moved(
                             workspace,
                             local_id
-                        );
+                        ) && !all_linear_fields_moved(program, facts, workspace, local_id, slot, 0u64);
                         match still_live || partial_unmoved {
                             true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_id, 0u32, local_id),
                             false -> scan_locals(program, facts, base, offset + 1u64, count, return_root, machine_idx, block_id, states, workspace, verdict)
@@ -1747,7 +2093,7 @@ public machine transfer_decompose(
                                                     |check_workspace|::set_state_restorable_field(states, resident, 0u64);
                                                     |cverdict|::set_moved_into_local(verdict, source_slot, instruction_id);
                                                     |check_workspace|::set_val_moved_block(workspace, source_slot, (block_local + 1u64) as u32);
-                                                    let decompose_complete: bool8 = !is_linear_type(facts, source_type, 8u32) || all_affine_fields_moved(
+                                                    let decompose_complete: bool8 = !is_linear_type(facts, source_type, 8u32) || all_linear_fields_moved(
                                                         program,
                                                         facts,
                                                         workspace,
