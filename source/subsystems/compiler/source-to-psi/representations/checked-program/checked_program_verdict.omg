@@ -205,7 +205,6 @@ const FACT_KIND_WINDOW_END: u64 = 4u64;
 const FACT_KIND_OPERAND_ORDER: u64 = 5u64;
 const FACT_KIND_BOUNDED_SUM: u64 = 6u64;
 const FACT_KIND_MOVED_LOCAL: u64 = 7u64;
-const FACT_KIND_LITERAL_DOMAIN: u64 = 8u64;
 
 // Dense per-value verdict row (12 bytes packed: range tag + lo + hi + exact flag).
 data PackedValueRow [copy] {
@@ -283,7 +282,6 @@ public data CheckedProgramVerdict [linear] {
     wide_ranges: SparseWideRangeTable;
     sparse_facts: SparseFactTable;
     moved_into_argument: SparseU32MoveTable;
-    payload_case: SparseU32MoveTable;
     calls: CheckedCalls;
     progress_calls: SparseProgressCallTable;
     // Per-machine unsafe atom bitmasks packed into one byte:
@@ -524,29 +522,7 @@ public machine verdict_create(
                 VerdictCreateOutcome::Failed
             },
             SparseU32CreateOutcome::Ok { table as moved_into_argument } ->
-                alloc_step_4(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument)
-        };
-        outcome
-    }
-
-    machine alloc_step_4(
-        value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
-        wide_ranges: SparseWideRangeTable,
-        sparse_facts: SparseFactTable,
-        moved_into_argument: SparseU32MoveTable
-    ) -> VerdictCreateOutcome
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: VerdictCreateOutcome = match create_sparse_u32_table() {
-            SparseU32CreateOutcome::Failed -> {
-                release_sparse_u32_table(move moved_into_argument);
-                release_sparse_fact_table(move sparse_facts);
-                release_sparse_wide_table(move wide_ranges);
-                |dynamic_buffer|::release::<PackedValueRow>(move value_rows);
-                VerdictCreateOutcome::Failed
-            },
-            SparseU32CreateOutcome::Ok { table as payload_case } ->
-                alloc_step_5(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument, move payload_case)
+                alloc_step_5(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument)
         };
         outcome
     }
@@ -555,14 +531,12 @@ public machine verdict_create(
         value_rows: |dynamic_buffer|::DynamicBuffer<PackedValueRow>,
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
-        moved_into_argument: SparseU32MoveTable,
-        payload_case: SparseU32MoveTable
+        moved_into_argument: SparseU32MoveTable
     ) -> VerdictCreateOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let outcome: VerdictCreateOutcome = match |dynamic_buffer|::allocate::<CheckedCall>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
-                release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
@@ -570,7 +544,7 @@ public machine verdict_create(
                 VerdictCreateOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as call_edges } ->
-                alloc_step_6(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument, move payload_case, move call_edges)
+                alloc_step_6(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument, move call_edges)
         };
         outcome
     }
@@ -580,7 +554,6 @@ public machine verdict_create(
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
-        payload_case: SparseU32MoveTable,
         call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>
     ) -> VerdictCreateOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -588,7 +561,6 @@ public machine verdict_create(
         let outcome: VerdictCreateOutcome = match create_sparse_progress_table() {
             SparseProgressCreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<CheckedCall>(move call_edges);
-                release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
@@ -596,15 +568,7 @@ public machine verdict_create(
                 VerdictCreateOutcome::Failed
             },
             SparseProgressCreateOutcome::Ok { table as progress_calls } ->
-                alloc_step_7(
-                    move value_rows,
-                    move wide_ranges,
-                    move sparse_facts,
-                    move moved_into_argument,
-                    move payload_case,
-                    move call_edges,
-                    move progress_calls
-                )
+                alloc_step_7(move value_rows, move wide_ranges, move sparse_facts, move moved_into_argument, move call_edges, move progress_calls)
         };
         outcome
     }
@@ -614,7 +578,6 @@ public machine verdict_create(
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
-        payload_case: SparseU32MoveTable,
         call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
         progress_calls: SparseProgressCallTable
     ) -> VerdictCreateOutcome
@@ -624,7 +587,6 @@ public machine verdict_create(
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 release_sparse_progress_table(move progress_calls);
                 |dynamic_buffer|::release::<CheckedCall>(move call_edges);
-                release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
@@ -637,7 +599,6 @@ public machine verdict_create(
                     move wide_ranges,
                     move sparse_facts,
                     move moved_into_argument,
-                    move payload_case,
                     move call_edges,
                     move progress_calls,
                     move machine_unsafe_atoms_packed
@@ -651,7 +612,6 @@ public machine verdict_create(
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
-        payload_case: SparseU32MoveTable,
         call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
         progress_calls: SparseProgressCallTable,
         machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>
@@ -663,7 +623,6 @@ public machine verdict_create(
                 |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
                 release_sparse_progress_table(move progress_calls);
                 |dynamic_buffer|::release::<CheckedCall>(move call_edges);
-                release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
@@ -676,7 +635,6 @@ public machine verdict_create(
                     move wide_ranges,
                     move sparse_facts,
                     move moved_into_argument,
-                    move payload_case,
                     move call_edges,
                     move progress_calls,
                     move machine_unsafe_atoms_packed,
@@ -691,7 +649,6 @@ public machine verdict_create(
         wide_ranges: SparseWideRangeTable,
         sparse_facts: SparseFactTable,
         moved_into_argument: SparseU32MoveTable,
-        payload_case: SparseU32MoveTable,
         call_edges: |dynamic_buffer|::DynamicBuffer<CheckedCall>,
         progress_calls: SparseProgressCallTable,
         machine_unsafe_atoms_packed: |dynamic_buffer|::DynamicBuffer<u8>,
@@ -705,7 +662,6 @@ public machine verdict_create(
                 |dynamic_buffer|::release::<u8>(move machine_unsafe_atoms_packed);
                 release_sparse_progress_table(move progress_calls);
                 |dynamic_buffer|::release::<CheckedCall>(move call_edges);
-                release_sparse_u32_table(move payload_case);
                 release_sparse_u32_table(move moved_into_argument);
                 release_sparse_fact_table(move sparse_facts);
                 release_sparse_wide_table(move wide_ranges);
@@ -728,7 +684,6 @@ public machine verdict_create(
                         wide_ranges: move wide_ranges,
                         sparse_facts: move sparse_facts,
                         moved_into_argument: move moved_into_argument,
-                        payload_case: move payload_case,
                         calls: CheckedCalls { count: 0u64, edges: move call_edges },
                         progress_calls: move progress_calls,
                         machine_unsafe_atoms_count: 0u32,
@@ -770,7 +725,6 @@ public machine verdict_release(
         wide_ranges,
         sparse_facts,
         moved_into_argument,
-        payload_case,
         calls,
         progress_calls,
         machine_unsafe_atoms_count as _,
@@ -787,7 +741,6 @@ public machine verdict_release(
     release_sparse_progress_table(move progress_calls);
     let { count as _, edges as call_edges } = move calls;
     |dynamic_buffer|::release::<CheckedCall>(move call_edges);
-    release_sparse_u32_table(move payload_case);
     release_sparse_u32_table(move moved_into_argument);
     release_sparse_fact_table(move sparse_facts);
     release_sparse_wide_table(move wide_ranges);
@@ -1141,7 +1094,6 @@ public machine advance_value_wave(
             verdict.exposed_values = ValueExtent::Rows { count: count };
             clear_sparse_fact_table(@mutable verdict.sparse_facts);
             clear_sparse_u32_table(@mutable verdict.moved_into_argument);
-            clear_sparse_u32_table(@mutable verdict.payload_case);
             clear_sparse_wide_table(@mutable verdict.wide_ranges);
             |dynamic_buffer|::clear::<PackedValueRow>(@mutable verdict.value_rows);
             match |dynamic_buffer|::resize_zeroed_in_place::<PackedValueRow>(@mutable verdict.value_rows, count) {
@@ -2145,7 +2097,6 @@ machine clear_all_sparse_tables(
 {
     clear_sparse_fact_table(@mutable verdict.sparse_facts);
     clear_sparse_u32_table(@mutable verdict.moved_into_argument);
-    clear_sparse_u32_table(@mutable verdict.payload_case);
     clear_sparse_progress_table(@mutable verdict.progress_calls);
     clear_sparse_wide_table(@mutable verdict.wide_ranges);
 }
@@ -2155,16 +2106,7 @@ public machine has_sparse_overflow(
 ) -> bool8
     reaches none
 {
-    verdict.sparse_facts.overflowed || verdict.moved_into_argument.overflowed || verdict.payload_case.overflowed || verdict.progress_calls.overflowed
-        || verdict.wide_ranges.overflowed
-}
-
-public machine clear_payload_cases(
-    verdict: @mutable CheckedProgramVerdict
-)
-    reaches none
-{
-    clear_sparse_u32_table(@mutable verdict.payload_case);
+    verdict.sparse_facts.overflowed || verdict.moved_into_argument.overflowed || verdict.progress_calls.overflowed || verdict.wide_ranges.overflowed
 }
 
 // --- Public Sparse Fact Accessors -------------------------------------------
@@ -2460,67 +2402,6 @@ public machine set_moved_into_local(
     reaches |virtual_memory|::OsPageMemory
 {
     match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_MOVED_LOCAL, value, 0u32) {
-        true -> {},
-        false -> {
-            verdict.sparse_facts.overflowed = true;
-            record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-        }
-    };
-}
-
-public machine payload_case_at(
-    verdict: @CheckedProgramVerdict,
-    slot: u64
-) -> u32
-    reaches none
-{
-    moved_into_argument_in(@verdict.payload_case, slot)
-}
-
-public machine set_payload_case(
-    verdict: @mutable CheckedProgramVerdict,
-    slot: u64,
-    value: u32
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    match sparse_u32_set(@mutable verdict.payload_case, slot, value) {
-        true -> {},
-        false -> {
-            verdict.payload_case.overflowed = true;
-            record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
-        }
-    };
-}
-
-public machine literal_domain_at(
-    verdict: @CheckedProgramVerdict,
-    slot: u64
-) -> u32
-    reaches none
-{
-    let outcome: u32 = match slot > SPARSE_SLOT_MASK {
-        true -> 0u32,
-        false -> {
-            let raw: u64 = sparse_fact_find(@verdict.sparse_facts, fact_key(slot, FACT_KIND_LITERAL_DOMAIN));
-            let entries: @[SparseFactEntry] = |dynamic_buffer|::as_slice::<SparseFactEntry>(@verdict.sparse_facts.entries);
-            match raw > 0u64 && raw - 1u64 < entries.length {
-                true -> entries[raw - 1u64].lo,
-                false -> 0u32
-            }
-        }
-    };
-    outcome
-}
-
-public machine set_literal_domain(
-    verdict: @mutable CheckedProgramVerdict,
-    slot: u64,
-    value: u32
-)
-    reaches |virtual_memory|::OsPageMemory
-{
-    match sparse_fact_set(@mutable verdict.sparse_facts, slot, FACT_KIND_LITERAL_DOMAIN, value, 0u32) {
         true -> {},
         false -> {
             verdict.sparse_facts.overflowed = true;

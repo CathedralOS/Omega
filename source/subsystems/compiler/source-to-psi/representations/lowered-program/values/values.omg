@@ -1,7 +1,6 @@
 // Value rows, justifications, and the single canonical `KnowledgeRow`
 // mirroring `tables/values.rs`. Variable-length premise lists live in
 // `KnowledgeTable.premises: DynamicBuffer<u32>` via `(premise_start, premise_len)`.
-// Formal value columns live in `contracts_and_math/contracts_and_math.omg`.
 
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_desc;
 use proofs/obligations.omg;

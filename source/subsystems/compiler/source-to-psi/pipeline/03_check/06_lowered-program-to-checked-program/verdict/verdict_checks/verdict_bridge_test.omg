@@ -86,9 +86,7 @@ public machine test_two_wave_bucket_abc_lifecycle()
                     has_window_end: true,
                     window_end: 10u32,
                     moved_into_argument: 7u32,
-                    moved_into_local: 8u32,
-                    payload_case: 2u32,
-                    literal_domain: 11u32
+                    moved_into_local: 8u32
                 },
                 |bridge|::WaveSlotHintRow {
                     slot: 1u64,
@@ -117,8 +115,6 @@ public machine test_two_wave_bucket_abc_lifecycle()
             assert_true(|cverdict|::window_end_at(@checked, 0u64) == 10u32);
             assert_true(|cverdict|::moved_into_argument_at(@checked, 0u64) == 7u32);
             assert_true(|cverdict|::moved_into_local_at(@checked, 0u64) == 8u32);
-            assert_true(|cverdict|::payload_case_at(@checked, 0u64) == 2u32);
-            assert_true(|cverdict|::literal_domain_at(@checked, 0u64) == 11u32);
 
             // Bucket B in Wave 0: progress call at global slot 0 + 3 = 3, unsafe atoms for machines 0..2.
             assert_true(|bridge|::bridge_record_progress_call(@mutable checked, 3u64, 1u32, 2u32, 1u32));
@@ -142,8 +138,6 @@ public machine test_two_wave_bucket_abc_lifecycle()
             assert_true(!|cverdict|::exact_arithmetic_proved_at(@checked, 0u64));
             assert_true(|cverdict|::index_minimum_length_at(@checked, 0u64) == 0u64);
             assert_true(|cverdict|::moved_into_argument_at(@checked, 0u64) == 0u32);
-            assert_true(|cverdict|::payload_case_at(@checked, 0u64) == 0u32);
-            assert_true(|cverdict|::literal_domain_at(@checked, 0u64) == 0u32);
 
             // Bucket B from Wave 0 MUST survive across advance_value_wave!
             let progress0: |cverdict|::ProgressCall = |cverdict|::progress_at_global_slot(@checked, 3u64);

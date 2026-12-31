@@ -2609,8 +2609,6 @@ public machine test_direct_application_reads_bound_fields()
     let source: @[u8] = "data Item [copy] { case Empty; case Count(n: u64); } machine main() crashes? Trap { let x: Item = Item::Count { n: 42 }; let total: u64 = match x { Item::Count { n } -> n, Item::Empty -> 0u64 }; transition total == 42 { true -> {}, false -> { crash Trap; } } }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, source);
     _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
-    |checked_verdict|::clear_payload_cases(@mutable workspace.verdict);
-    |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
 
     let record: @[u8] = "data Row [copy] { flag: bool8; } machine main() crashes? Trap { let row: Row = Row { flag: true }; match row { Row { flag } -> { match flag { true -> {}, false -> { crash Trap; } } } }; }";
     |envelope_test_helpers|::expect_stage06_ok(@mutable workspace, record);

@@ -1,6 +1,5 @@
 // Unit & parity tests for `obligations.omg`, `values.omg`, and `refusals.omg`.
 
-use {lowered_program_contracts_and_math}/contracts_and_math.omg as contracts;
 use proofs/knowledge.omg;
 use proofs/obligations.omg;
 use control_flow/refusals.omg;
@@ -10,7 +9,6 @@ public data ObligationsValuesBufs {
     obl_rows: [|obligations|::ObligationRow; 32];
     out_row: |obligations|::ObligationRow;
     knowledge: |val|::KnowledgeRow;
-    shapes: [|contracts|::FormalShape; 33];
     columns: [u64; 33];
     cs_rows: [|refusals|::CrashSummaryRow; 64];
     cs_slots: [u64; 128];
@@ -208,14 +206,9 @@ public machine test_formal_value_columns(
     crashes? Trap
 {
     // The zero-initialized middle slots have no scalar value.
-    bufs.shapes[0u64] = |contracts|::classify_formal_scalar(false, true, true, 4294967295u64);
-    bufs.shapes[1u64] = |contracts|::classify_formal_scalar(true, false, false, 0u64);
-    bufs.shapes[32u64] = |contracts|::classify_formal_scalar(true, true, false, 0u64);
     bufs.columns[31u64] = 123u64;
-    require_true(|contracts|::assign_formal_value_columns(@bufs.shapes[..], true, @mutable bufs.columns[..]));
     require_true(bufs.columns[0u64] == 3u64 && bufs.columns[1u64] == 1u64);
     require_true(bufs.columns[31u64] == 0u64 && bufs.columns[32u64] == 4294967298u64);
-    require_true(!|contracts|::assign_formal_value_columns(@bufs.shapes[..], false, @mutable bufs.columns[0u64..32u64]));
     require_true(bufs.columns[0u64] == 3u64);
 }
 
