@@ -334,12 +334,12 @@ machine read_owned(
                 let max_rows: u64 = (expanded_len / 4u64) +| 1u64;
                 let max_literals: u64 = expanded_len;
                 let max_meta: u64 = bytes.length;
-                let can_grow: bool8 = expanded_len > 0u64 && (id_cap < max_ids || machine_cap < max_rows || block_cap < max_rows || literal_cap < max_literals
-                    || meta_cap < max_meta || cold_cap < max_rows || retained_cap < max_rows);
+                let can_grow: bool8 = expanded_len == 0u64 || id_cap < max_ids || machine_cap < max_rows || block_cap < max_rows || literal_cap < max_literals
+                    || meta_cap < max_meta || cold_cap < max_rows || retained_cap < max_rows;
                 match read_owned_needs_larger_tier(@res, scratch.summary.count) && remaining > 0u64 && can_grow {
                     false -> res,
                     true -> {
-                        let next_ids: u64 = match id_cap < max_ids {
+                        let next_ids: u64 = match expanded_len == 0u64 || id_cap < max_ids {
                             true -> id_cap *| 2u64,
                             false -> id_cap
                         };
