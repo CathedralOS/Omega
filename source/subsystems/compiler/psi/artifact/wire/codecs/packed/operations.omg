@@ -1,8 +1,13 @@
 // Compact operation header. The structural result spans are handled in machine_columns.
 use varint.omg;
+use id_widths.omg as ids;
 
 public data OperationHeader [copy] {
     identity: u64;
+    value_id: u64;
+    qualification: u64;
+    type_start: u64;
+    type_end: u64;
     result_tag: u8;
     has_binding: bool8;
     binding: u32;
@@ -19,20 +24,22 @@ public data Decoded [copy] {
 machine optional(
     output: @mutable [u8],
     position: u64,
-    present: bool8,
+    codes: u64,
+    shift: u64,
     value: u64
 ) -> u64 {
-    transition position == 0 || !present {
+    transition position == 0 || value == 0 {
         true -> position,
-        false -> |varint|::put(output, position, value)
+        false -> |ids|::put(output, position, codes, shift, value)
     }
 }
 
 public machine write(
+    codes: u64,
     row: OperationHeader,
     output: @mutable [u8]
 ) -> u64 {
-    let after_id: u64 = |varint|::put(output, 0, row.identity);
+    let after_id: u64 = |ids|::put(output, 0, codes, |ids|::OPERATION, row.identity);
     let outcome: u64 = match row.identity == 0 || row.result_tag >= 3u8 || after_id == 0 || after_id >= output.length {
         true -> 0u64,
         false -> {
@@ -49,9 +56,12 @@ public machine write(
                 false -> 0u8
             };
             output[after_id] = row.result_tag | binding | contract | crossing;
-            let bound: u64 = optional(output, after_id + 1, row.has_binding, row.binding as u64);
-            let required: u64 = optional(output, bound, row.contract != 0, row.contract);
-            optional(output, required, row.crossing != 0, row.crossing)
+            let bound: u64 = match row.has_binding {
+                true -> |varint|::put(output, after_id + 1, row.binding as u64),
+                false -> after_id + 1
+            };
+            let required: u64 = optional(output, bound, codes, |ids|::CONTRACT, row.contract);
+            optional(output, required, codes, |ids|::CROSSING, row.crossing)
         }
     };
     outcome
@@ -60,18 +70,21 @@ public machine write(
 machine field(
     input: @[u8],
     start: u64,
+    directory: @mutable |ids|::Directory,
+    shift: u64,
     present: bool8
 ) -> |varint|::Number {
     transition present {
-        true -> |varint|::get(input, start),
+        true -> |ids|::get(input, start, directory, shift),
         false -> |varint|::Number { ok: true, value: 0, next: start }
     }
 }
 
 public machine read(
+    directory: @mutable |ids|::Directory,
     input: @[u8]
 ) -> Decoded {
-    let identity: |varint|::Number = |varint|::get(input, 0);
+    let identity: |varint|::Number = |ids|::get(input, 0, directory, |ids|::OPERATION);
     let index: u64 = identity.next;
     let outcome: Decoded = match !identity.ok || identity.value == 0 || index >= input.length {
         true -> Decoded { .. },
@@ -81,9 +94,12 @@ public machine read(
             let bound: bool8 = (flags & 4u8) != 0u8;
             let required: bool8 = (flags & 8u8) != 0u8;
             let suspended: bool8 = (flags & 16u8) != 0u8;
-            let binding: |varint|::Number = field(input, index + 1, bound);
-            let contract: |varint|::Number = field(input, binding.next, required);
-            let crossing: |varint|::Number = field(input, contract.next, suspended);
+            let binding: |varint|::Number = match bound {
+                true -> |varint|::get(input, index + 1),
+                false -> |varint|::Number { ok: true, value: 0, next: index + 1 }
+            };
+            let contract: |varint|::Number = field(input, binding.next, directory, |ids|::CONTRACT, required);
+            let crossing: |varint|::Number = field(input, contract.next, directory, |ids|::CROSSING, suspended);
             match {
                 flags >= 32u8 || tag == 3u8 || !binding.ok || binding.value > 4294967295u64 -> Decoded { .. },
                 !contract.ok || (required && contract.value == 0) -> Decoded { .. },
@@ -98,7 +114,8 @@ public machine read(
                             has_binding: bound,
                             binding: binding.value as u32,
                             contract: contract.value,
-                            crossing: crossing.value
+                            crossing: crossing.value,
+                            ..
                         }
                     }
             }

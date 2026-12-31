@@ -86,22 +86,45 @@ fn compact_rows_keep_optional_zero_and_full_width_ids() {
     for binding in [None, Some(0), Some(u32::MAX)] {
         operation.static_reach_binding = binding;
         let mut tables = Tables::default();
-        super::write_operation_row(&mut tables, &operation, &mut Default::default()).unwrap();
+        let mut widths = super::id_widths::Widths::default();
+        widths.operation((&operation).into());
+        let mut context = widths.start(&mut tables[crate::columns::BLOCKS]);
+        super::write_operation_row(&mut tables, &operation, &mut context).unwrap();
         let mut readers = tables.each_ref().map(|table| Reader::new(table.as_bytes()));
         assert_eq!(
-            super::read_operation_row(&mut readers, &mut Default::default()).unwrap(),
+            super::read_operation_row(&mut readers, &mut context).unwrap(),
             operation
         );
         assert_eq!(readers[OPERATIONS].remaining(), 0);
     }
 }
 
+// Same directory and operation bytes as the Omega split/join witness.
+// Operation 300 defines value 256, a bool8 constant with no qualifications.
+#[test]
+fn scalar_column_uses_independent_widths() {
+    use super::id_widths::BodyColumns;
+    use crate::columns::{OPERATIONS, Tables};
+    let mut input = Reader::new(&[0x50, 0, 0]);
+    let mut columns = BodyColumns::open(&mut input).unwrap();
+    let encoded = [44, 1, 1, 0, 1, 5, 8, 0, 0, 2, 1];
+    let mut tables: Tables<_> = std::array::from_fn(|_| Reader::new(&[]));
+    tables[OPERATIONS] = Reader::new(&encoded);
+    let operation = super::read_operation_row(&mut tables, &mut columns).unwrap();
+    columns.finish().unwrap();
+    assert_eq!(operation.id.get(), 300);
+    assert_eq!(tables[OPERATIONS].remaining(), 0);
+    let mut output = Tables::default();
+    super::write_operation_row(&mut output, &operation, &mut columns).unwrap();
+    assert_eq!(output[OPERATIONS].as_bytes(), encoded);
+}
+
 // Shared with the Omega column split/join tests. Decode from fixed bytes so
 // an encoder and a decoder making the same mistake cannot hide wire drift.
 const PROJECTED_RESULT: &[u8] = &[
-    1, 2, 128, 1, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 94,
+    1, 2, 128, 3, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 94,
 ];
-const REUSED_RESULT: &[u8] = &[2, 2, 129, 1, 3, 137, 94];
+const REUSED_RESULT: &[u8] = &[2, 2, 129, 3, 137, 94];
 
 fn check_rows(bytes: &[u8]) -> Result<Vec<Operation>, CodecError> {
     use crate::columns::{OPERATIONS, Tables};
@@ -148,7 +171,7 @@ fn structural_column_rejects_invalid_or_noncanonical_reuse() {
     assert!(check_rows(REUSED_RESULT).is_err());
     assert!(check_rows(&[PROJECTED_RESULT, PROJECTED_RESULT].concat()).is_err());
     let mut different = PROJECTED_RESULT.to_vec();
-    different[19] = 11;
+    different[18] = 11;
     check_rows(&[PROJECTED_RESULT, &different, REUSED_RESULT].concat()).unwrap();
     for flags in [0, 5, 9, 17, 33, 65, 129] {
         let bad = [1, 2, 1, 3, flags, 0, 0, 0, 0, 94];

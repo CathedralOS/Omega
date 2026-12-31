@@ -1,6 +1,7 @@
 //! Body columns are unframed slices of the PSITERM block and operation
 //! tables. The enclosing machine supplies the block count. Packing,
 //! module headers and semantic admission stay with the module codec.
+use super::id_widths::{BodyColumns, Family, Widths};
 use super::{
     AssemblyExit, CodecError, Field, List, Optional, Reader, StructuralParameter, Tables,
     ValueDeclarationField, Writer, decode_proof_formals, encode_proof_formals,
@@ -41,13 +42,14 @@ fn write_header(
     fields: &BlockFields<'_>,
     count: usize,
     terminator: &terminal_psi::Terminator,
+    widths: Widths,
 ) -> Result<(), CodecError> {
     let count = u32::try_from(count).map_err(|_| CodecError::NonCanonicalEncoding)?;
     let lists = u64::from(!fields.parameters.is_empty())
         | (u64::from(!fields.erased_scalar_formals.is_empty()) << 1)
         | (u64::from(!fields.erased_proof_formals.is_empty()) << 2)
         | (u64::from(!fields.structural_parameters.is_empty()) << 3);
-    put(writer, fields.id.get());
+    widths.put(writer, Family::Block, fields.id.get());
     put(writer, (u64::from(count) << 4) | lists);
     if !fields.parameters.is_empty() {
         write_list::<_, ValueDeclarationField>(writer, fields.parameters)?;
@@ -61,14 +63,14 @@ fn write_header(
     if !fields.structural_parameters.is_empty() {
         write_list::<_, StructuralParameter>(writer, fields.structural_parameters)?;
     }
-    super::branch_columns::write(writer, terminator)?;
+    super::branch_columns::write(writer, terminator, widths)?;
     Optional::<AssemblyExit>::write(writer, &fields.assembly_exit.cloned())
 }
 
 pub(crate) fn write_block_row(
     tables: &mut Tables<Writer>,
     block: &terminal_psi::Block,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    projections: &mut BodyColumns,
 ) -> Result<(), CodecError> {
     let fields = block_fields(block);
     write_header(
@@ -76,6 +78,7 @@ pub(crate) fn write_block_row(
         &fields,
         block.operations.len(),
         &block.terminator,
+        projections.widths,
     )?;
     for operation in &block.operations {
         super::write_operation_row(tables, operation, projections)?;
@@ -83,9 +86,16 @@ pub(crate) fn write_block_row(
     Ok(())
 }
 
-fn read_header(reader: &mut Reader<'_>) -> Result<(terminal_psi::Block, usize), CodecError> {
-    let id =
-        semantic_vocabulary::BlockId::new(get(reader)?).ok_or(CodecError::ZeroIdentity("block"))?;
+fn read_header(
+    reader: &mut Reader<'_>,
+    columns: &mut BodyColumns,
+) -> Result<(terminal_psi::Block, usize), CodecError> {
+    let id = semantic_vocabulary::BlockId::new(columns.widths.read(
+        reader,
+        &mut columns.observed,
+        Family::Block,
+    )?)
+    .ok_or(CodecError::ZeroIdentity("block"))?;
     let header = get(reader)?;
     let count = u32::try_from(header >> 4).map_err(|_| CodecError::NonCanonicalEncoding)?;
     let parameters = read_present(reader, header & 1 != 0, List::<ValueDeclarationField>::read)?;
@@ -94,7 +104,7 @@ fn read_header(reader: &mut Reader<'_>) -> Result<(terminal_psi::Block, usize), 
     let erased_proof_formals = read_present(reader, header & 4 != 0, decode_proof_formals)?;
     let structural_parameters =
         read_present(reader, header & 8 != 0, List::<StructuralParameter>::read)?;
-    let terminator = super::branch_columns::read(reader)?;
+    let terminator = super::branch_columns::read(reader, columns)?;
     let assembly_exit = Optional::<AssemblyExit>::read(reader)?;
     Ok((
         terminal_psi::Block {
@@ -128,9 +138,9 @@ fn read_present<Row>(
 
 pub(crate) fn read_block_row(
     tables: &mut Tables<Reader<'_>>,
-    projections: &mut crate::structural_result_wire::ProjectionWindow,
+    projections: &mut BodyColumns,
 ) -> Result<terminal_psi::Block, CodecError> {
-    let (mut block, count) = read_header(&mut tables[BLOCKS])?;
+    let (mut block, count) = read_header(&mut tables[BLOCKS], projections)?;
     block.operations = crate::columns::rows(tables, OPERATIONS, count, |tables| {
         super::read_operation_row(tables, projections)
     })?
@@ -144,7 +154,17 @@ pub(crate) fn write_body_rows(
     slab: &WaveBodySlab,
     span: MachineBodySpan,
 ) -> Result<(), CodecError> {
-    let mut projections = Default::default();
+    let mut widths = Widths::default();
+    for (position, row) in slab.blocks(span).iter().enumerate() {
+        widths.block(
+            slab.block_fields(span, position).id.get(),
+            &slab.terminator(row).decode_terminator(slab),
+        );
+        for operation in slab.block_ops(row) {
+            widths.operation(operation.header(slab));
+        }
+    }
+    let mut projections = widths.start(&mut tables[BLOCKS]);
     for (position, row) in slab.blocks(span).iter().enumerate() {
         let fields = slab.block_fields(span, position);
         let writer = &mut tables[BLOCKS];
@@ -154,6 +174,7 @@ pub(crate) fn write_body_rows(
             &fields,
             operations.len(),
             &slab.terminator(row).decode_terminator(slab),
+            widths,
         )?;
         for operation in operations {
             write_operation_fields(
@@ -174,10 +195,10 @@ pub(crate) fn read_body_rows(
     builder: &mut WaveBodyBuilder,
 ) -> Result<MachineBodySpan, CodecError> {
     builder.begin_machine();
-    let mut projections = Default::default();
+    let mut projections = BodyColumns::open(&mut tables[BLOCKS])?;
     for _ in 0..count {
         let reader = &mut tables[BLOCKS];
-        let (block, length) = read_header(reader)?;
+        let (block, length) = read_header(reader, &mut projections)?;
         let operations = &mut tables[OPERATIONS];
         if length > operations.remaining() {
             return Err(CodecError::UnexpectedEnd);
@@ -189,6 +210,7 @@ pub(crate) fn read_body_rows(
         let term = builder.terminator_row(&block.terminator);
         builder.finish_block(block_fields(&block), term);
     }
+    projections.finish()?;
     Ok(builder.finish_machine())
 }
 
@@ -296,7 +318,7 @@ fn check_body_columns(
 ) -> (Vec<u8>, Vec<u8>) {
     use crate::EncodedPsiTables;
     let mut reference: Tables<Writer> = Default::default();
-    let mut projections = Default::default();
+    let mut projections = Widths::for_blocks(blocks).start(&mut reference[BLOCKS]);
     for block in blocks {
         super::write_block_row(&mut reference, block, &mut projections).unwrap();
     }
@@ -305,7 +327,7 @@ fn check_body_columns(
     assert_eq!(operations, reference[OPERATIONS].as_bytes());
     let mut check: Tables<Reader<'_>> = std::array::from_fn(|_| Reader::new(&[]));
     check[OPERATIONS] = Reader::new(&operations);
-    let mut projections = Default::default();
+    let mut projections = BodyColumns::open(&mut Reader::new(&headers)).unwrap();
     for operation in blocks.iter().flat_map(|block| block.operations.iter()) {
         let decoded = super::read_operation_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{operation:?}: {error:?}"));
@@ -313,7 +335,7 @@ fn check_body_columns(
     }
     check[BLOCKS] = Reader::new(&headers);
     check[OPERATIONS] = Reader::new(&operations);
-    let mut projections = Default::default();
+    let mut projections = BodyColumns::open(&mut check[BLOCKS]).unwrap();
     for block in blocks {
         let decoded = super::read_block_row(&mut check, &mut projections)
             .unwrap_or_else(|error| panic!("{:?}: {error:?}", block.terminator));
@@ -363,22 +385,29 @@ fn canonical_block_header() {
         },
     );
     let mut writer = Writer::default();
-    write_header(&mut writer, &block_fields(&block), 2, &block.terminator).unwrap();
+    write_header(
+        &mut writer,
+        &block_fields(&block),
+        2,
+        &block.terminator,
+        Widths::default(),
+    )
+    .unwrap();
     let bytes = writer.as_bytes();
     assert_eq!(bytes, &[1, 32, 13, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    let (decoded, count) = read_header(&mut Reader::new(bytes)).unwrap();
+    let (decoded, count) = read_header(&mut Reader::new(bytes), &mut Default::default()).unwrap();
     assert_eq!(count, 2);
     assert_eq!(decoded, block);
     for bit in [1, 2, 4, 8] {
         let empty = [&[1, 32 | bit, 0, 0, 0, 0][..], &bytes[2..]].concat();
         assert!(matches!(
-            read_header(&mut Reader::new(&empty)),
+            read_header(&mut Reader::new(&empty), &mut Default::default()),
             Err(CodecError::NonCanonicalEncoding)
         ));
     }
     let overflow = [&[1, 128, 128, 128, 128, 128, 2][..], &bytes[2..]].concat();
     assert!(matches!(
-        read_header(&mut Reader::new(&overflow)),
+        read_header(&mut Reader::new(&overflow), &mut Default::default()),
         Err(CodecError::NonCanonicalEncoding)
     ));
 }

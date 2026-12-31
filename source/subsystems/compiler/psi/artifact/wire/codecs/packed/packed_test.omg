@@ -2,6 +2,7 @@ use columns.omg;
 use dictionary.omg;
 use interval.omg as coder;
 use operations.omg;
+use id_widths.omg as ids;
 use packed.omg;
 use page.omg;
 use varint.omg;
@@ -532,17 +533,19 @@ public machine test_varint_operations_and_columns(
     require_ok(!|varint|::get("", 0).ok);
 
     // Operations header roundtrip + invalid flags/zero fields.
-    let op_bytes: @[u8] = "\xac\x02\x1e\0\x01\x7f";
-    let decoded_op: |operations|::Decoded = |operations|::read(op_bytes);
+    let op_bytes: @[u8] = "\x2c\x01\x1e\0\x01\x7f";
+    mutable directory: |ids|::Directory = |ids|::Directory { codes: 64, .. };
+    let decoded_op: |operations|::Decoded = |operations|::read(@mutable directory, op_bytes);
     require_ok(decoded_op.ok && decoded_op.next == op_bytes.length && decoded_op.row.identity == 300 && decoded_op.row.has_binding && decoded_op.row.binding == 0
         && decoded_op.row.result_tag == 2 && decoded_op.row.contract == 1 && decoded_op.row.crossing == 127);
-    let op_written: u64 = |operations|::write(decoded_op.row, @mutable bufs.wire[..]);
+    let op_written: u64 = |operations|::write(64, decoded_op.row, @mutable bufs.wire[..]);
     require_ok(op_written == op_bytes.length && bytes_same(op_bytes, @bufs.wire[..], op_written));
-    require_ok(!|operations|::read("\0\0").ok);
-    require_ok(!|operations|::read("\x01\x03").ok);
-    require_ok(!|operations|::read("\x01\x20").ok);
-    require_ok(!|operations|::read("\x01\x08\0").ok);
-    require_ok(!|operations|::read("\x01\x10\0").ok);
+    directory.codes = 0;
+    require_ok(!|operations|::read(@mutable directory, "\0\0").ok);
+    require_ok(!|operations|::read(@mutable directory, "\x01\x03").ok);
+    require_ok(!|operations|::read(@mutable directory, "\x01\x20").ok);
+    require_ok(!|operations|::read(@mutable directory, "\x01\x08\0").ok);
+    require_ok(!|operations|::read(@mutable directory, "\x01\x10\0").ok);
 
     // Columns framing roundtrip + trailing-byte rejection.
     let col_len: u64 = |columns|::write(

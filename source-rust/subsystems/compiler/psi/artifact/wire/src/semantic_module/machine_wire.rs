@@ -442,13 +442,13 @@ pub(crate) fn write_machine_row(
     tables: &mut crate::columns::Tables<Writer>,
     machine: &TerminalMachine,
 ) -> Result<(), CodecError> {
-    write_machine_columns(tables, machine, &mut Default::default())
+    write_machine_columns(tables, machine)
 }
 
 pub(crate) fn read_machine_row(
     tables: &mut crate::columns::Tables<Reader<'_>>,
 ) -> Result<TerminalMachine, CodecError> {
-    read_machine_columns(tables, &mut Default::default())
+    read_machine_columns(tables)
 }
 
 wire_record! {
