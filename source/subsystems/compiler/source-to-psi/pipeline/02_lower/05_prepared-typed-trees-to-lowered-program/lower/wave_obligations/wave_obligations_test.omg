@@ -2682,3 +2682,116 @@ public machine test_field_read_data_invariant_assumption_and_field_domain_skip_t
         }
     }
 }
+
+// Positive + fail-closed negative twins for `OP_BYTE_PREDICATE` (`no_nul`,
+// `valid_utf8`, `ascii_only`, `non_empty`) semantic fact emission (`XTASK-NO-NUL-GUARD`).
+machine test_byte_predicate_op_emits_byte_seq_predicate_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> assert_true(false),
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move prog_init;
+            let slice_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_SLICE, |typed_side|::TYPE_U8, 0u32);
+            let bool_ty: u32 = |typed_side|::TYPE_BOOL;
+            assert_true(slice_ty != |typed_side|::TYPE_NONE);
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: slice_ty, is_param: true, .. }
+            ));
+            program.local_count = 1u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            let l_raw1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, slice_ty, 1u32, 0u32, 0u64);
+            let no_nul_1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_BYTE_PREDICATE, bool_ty, l_raw1, 2u32, 0u64);
+            let l_raw2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, slice_ty, 1u32, 0u32, 0u64);
+            let no_nul_2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_BYTE_PREDICATE, bool_ty, l_raw2, 2u32, 0u64);
+            let non_empty: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_BYTE_PREDICATE, bool_ty, l_raw2, 4u32, 0u64);
+            assert_true(l_raw1 != 0u32 && no_nul_1 != 0u32 && no_nul_2 != 0u32 && non_empty != 0u32);
+
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 5u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: no_nul_1,
+                    ..
+                }
+            ));
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 9001u32,
+                    spec_id: 0u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: bool_ty,
+                    entry_block: b1,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let t1: u32 = find_byte_pred_rhs(@program.wave_tables.body_props, rows, no_nul_1, 0u64);
+            let t2: u32 = find_byte_pred_rhs(@program.wave_tables.body_props, rows, no_nul_2, 0u64);
+            let t3: u32 = find_byte_pred_rhs(@program.wave_tables.body_props, rows, non_empty, 0u64);
+            // Positive twin: same byte predicate (`no_nul`, tag 2) on same slice place interns to the exact same canonical term.
+            assert_true(t1 != 0u32 && t1 == t2);
+            // Fail-closed negative twin: distinct byte predicate (`non_empty`, tag 4) interns to a distinct term.
+            assert_true(t3 != 0u32 && t3 != t1);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine find_byte_pred_rhs(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u32 = match cursor == rows.length {
+            true -> 0u32,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: u32 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> 0u32,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> 0u32,
+                            true -> {
+                                let rhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                match rhs.found && rhs.node.kind == |st|::SCALAR_KIND_BYTE_SEQUENCE_PREDICATE {
+                                    true -> plk.node.b,
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit != 0u32 {
+                    true -> hit,
+                    false -> find_byte_pred_rhs(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        out
+    }
+}

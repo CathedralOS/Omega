@@ -6,6 +6,7 @@
 // recursion, strict fail-closed on unsupported expressions or non-integer embeds.
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocab;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {stage05_instance_types}/instance_types.omg;
@@ -2007,7 +2008,90 @@ public machine lower_scalar_term(
                                             true -> |sc|::clause_scope_lookup_predicate_summary(@$scope, callee_sym),
                                             false -> |lowered_program|::PredicateSummary { kind: |lowered_program|::PRED_KIND_NONE, .. }
                                         };
+                                        let byte_obs: |sealed|::SealedIntrinsicResult = match callee_sym != 0u32 && call_expr.receiver.arena_index == 0u32
+                                                && call_expr.arguments.count == 1u32 {
+                                            true -> |resolved_side|::installed_intrinsic(resolved, callee_sym),
+                                            false -> |sealed|::SealedIntrinsicResult { .. }
+                                        };
+                                        let is_byte_obs: bool8 = byte_obs.found && byte_obs.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && byte_obs.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION;
                                         match {
+                                            is_byte_obs -> {
+                                                let arg_idx: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+                                                match call_expr.arguments.start.arena_index == 0u32 || arg_idx >= tables.expressions.expression_handles.length {
+                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                    false -> {
+                                                        let arg_handle: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_idx);
+                                                        let rp: |sc|::ResolvedContractPlace = |sc|::resolve_contract_place(
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            @$scope,
+                                                            scratch,
+                                                            arg_handle
+                                                        );
+                                                        match !rp.ok {
+                                                            true -> scalar_err(rp.error_kind),
+                                                            false -> {
+                                                                _ = |sc|::record_prop_input_value(scratch, (rp.root_place & 4294967295u64) as u32);
+                                                                let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@scratch.path_segments);
+                                                                let segs_ok: bool8 = rp.path_start <= segs_all.length && rp.path_len <= segs_all.length - rp.path_start;
+                                                                match !segs_ok {
+                                                                    true -> scalar_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                                                                    false -> {
+                                                                        let path_slice: @[|sa|::PathSegmentRow] = @segs_all[rp.path_start..(rp.path_start + rp.path_len)];
+                                                                        let u64_ity: u32 = |sc|::intern_typed_int_type(
+                                                                            arena,
+                                                                            @typed.pool,
+                                                                            |typed_side|::TYPE_U64
+                                                                        );
+                                                                        let len_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                            arena,
+                                                                            |st|::SCALAR_KIND_VIEW_EXTENT,
+                                                                            0u8,
+                                                                            0u8,
+                                                                            rp.root_place,
+                                                                            u64_ity,
+                                                                            path_slice
+                                                                        );
+                                                                        let empty_extras: [u32; 0] = [];
+                                                                        let pred_term: u32 = match len_term != |sa|::SYMBOLIC_NONE {
+                                                                            true ->
+                                                                                |sa|::symbolic_arena_intern_scalar_byte_seq_predicate(
+                                                                                    arena,
+                                                                                    byte_obs.intrinsic.aux as u8,
+                                                                                    rp.root_place,
+                                                                                    len_term,
+                                                                                    @empty_extras[..]
+                                                                                ),
+                                                                            false -> |sa|::SYMBOLIC_NONE
+                                                                        };
+                                                                        match pred_term == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<ScalarEvalSlot>(
+                                                                                eval_stack,
+                                                                                ScalarEvalSlot { term_id: pred_term, type_id: |typed_side|::TYPE_BOOL }
+                                                                            ) {
+                                                                            true -> scalar_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                            false ->
+                                                                                run_scalar_worklist(
+                                                                                    tables,
+                                                                                    resolved,
+                                                                                    typed,
+                                                                                    prepared,
+                                                                                    scope,
+                                                                                    scratch,
+                                                                                    arena,
+                                                                                    work_stack,
+                                                                                    eval_stack,
+                                                                                    fuel - 1u64
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
                                             carrier_eval != CARRIER_EVAL_NOT_CARRIER ->
                                                 match carrier_eval {
                                                     CARRIER_EVAL_TRUE -> {
