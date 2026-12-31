@@ -16,7 +16,7 @@ use provider_admission::AdmittedProviderInstallation;
 use settlement_roster::validate_settlement_roster;
 use std::borrow::Cow;
 use target::NativeTarget;
-use target_operations::{BoundarySettlementBinding, TargetFunction, TargetOperationPlan};
+use target_operations::{BoundarySettlementBinding, TargetOperationPlan};
 use verified_optimization_input::publication::EmissionProgramFacts;
 
 mod installed_provider_calls;
@@ -304,17 +304,15 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
             verified_input.and_then(|facts| facts.assembly_call_plan(function.machine))
         {
             lowered.assembly_return = Some(plan.result);
-            lowered.assembly_register_versions =
-                std::sync::Arc::from(plan.assembly_register_versions.as_slice());
         }
         lowered.assembly_hardware_entry =
             verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));
         lowered.assembly_verbatim =
             verified_input.is_some_and(|facts| facts.is_assembly_verbatim(function.machine));
-        super::function_contract::retain_storage(
+        lowered.structural_contract = super::function_contract::build_structural_contract(
             function,
             optimized,
-            &mut lowered,
+            !lowered.parameters.is_empty(),
             mixed_abi.is_some(),
         );
         if lowered.machine != function.machine {
@@ -325,7 +323,7 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
         }
         lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
         lowered.mixed_structural_scalar_abi = mixed_abi;
-        Ok::<TargetFunction, LoweringError>(lowered)
+        Ok::<super::control_flow::LoweredPendingFunction, LoweringError>(lowered)
     };
     drop(unit_functions_by_machine);
     drop(boundary_calls);
@@ -425,24 +423,42 @@ pub(crate) fn lower_and_prepare<Workers: legalized_operations::function_ranges::
                 FunctionInput::Retained(row) => *row,
                 FunctionInput::Owned(row) => &**row,
             };
-            let mut function = lower_one(
+            let mut pending = lower_one(
                 &types,
                 &mut scratch,
                 mixed.take(),
                 (&plan.functions[*index], optimized),
             )?;
             scratch.reset();
-            if let FunctionInput::Owned(row) = source {
-                row.blocks = Vec::new();
-                row.facts = Vec::new();
-            }
-            // Lowering errors take precedence over projection errors, even
-            // when the earlier projection failed in a different range.
-            if let Ok(range) = &mut projector {
-                match range.push(types.projections(), &mut function, retain_original) {
-                    Ok(()) if retain_original => originals.push(function),
-                    Ok(()) => scratch.reclaim(function.graph),
-                    Err(error) => projector = Err(error),
+            if retain_original {
+                let function =
+                    pending.into_target_function(optimized, verified_input, &mut scratch)?;
+                // Lowering errors take precedence over projection errors, even
+                // when the earlier projection failed in a different range.
+                if let Ok(range) = &mut projector {
+                    match range.push_retained(types.projections(), &function) {
+                        Ok(()) => originals.push(function),
+                        Err(error) => projector = Err(error),
+                    }
+                }
+            } else {
+                // Stream directly from the lowered pending blocks into
+                // LegalizedSlab while `optimized` metadata is still live, then
+                // drop the owned optimization bodies and recycle instruction buffers.
+                if let Ok(range) = &mut projector
+                    && let Err(error) = range.push_pending(
+                        types.projections(),
+                        &mut pending,
+                        optimized,
+                        verified_input,
+                    )
+                {
+                    projector = Err(error);
+                }
+                scratch.reclaim_pending(pending.blocks);
+                if let FunctionInput::Owned(row) = source {
+                    row.blocks = Vec::new();
+                    row.facts = Vec::new();
                 }
             }
         }
@@ -1134,4 +1150,222 @@ fn case_payload_release_requires_a_live_reference_on_its_edge() {
         lower(&program),
         Err(LoweringError::UnsupportedControlFlow { machine: owner, .. }) if owner == machine()
     ));
+}
+
+#[test]
+fn direct_pending_slab_matches_retained_across_structural_and_varying_block_counts() {
+    use crate::test_support::*;
+    use abstract_operations::{AbstractOperation, AbstractStructuralCaseSuccessor};
+    use semantic_vocabulary::{MachineId, StructuralFieldId, WorkScheduleIdentity};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralPathSegment, TerminalAffineCleanupAction,
+    };
+
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let storage = sum_type(1, names.intern("Storage"), &mut names, &[]);
+    let reference = reference_type(2, names.intern("Reference"), storage.id);
+    let payload = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(1).unwrap(),
+        identity: names.intern("inputs"),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(reference.id),
+        storage: None,
+    };
+    let path = vec![
+        StructuralPathSegment::Case(case_id(1)),
+        StructuralPathSegment::Field(payload.identity),
+    ];
+    let origin = sum_type(3, names.intern("Origin"), &mut names, &[payload]);
+    let mut parameter = parameter(origin.id);
+    parameter.access = StructuralAccess::Owned;
+    let source = parameter.place;
+    let successor = |case, target| AbstractStructuralCaseSuccessor {
+        psi_edge: edge(case),
+        target: block_id(target),
+        case: case_id(case),
+        payloads: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let finish = |exit| AbstractOperation::ReturnUnit {
+        psi_edge: edge(exit),
+        cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(source)],
+    };
+    let release = |operation| AbstractOperation::ReleaseReference {
+        psi_operation: op(operation),
+        source,
+        path: path.clone(),
+    };
+    let mut structural_fn = function_with_body(
+        vec![parameter],
+        vec![
+            entry(
+                1,
+                vec![AbstractOperation::StructuralCase {
+                    psi_block: block_id(1),
+                    source,
+                    path: Vec::new(),
+                    cases: vec![successor(1, 2), successor(2, 3)],
+                }],
+            ),
+            entry(2, vec![release(1), finish(3)]),
+            entry(3, vec![finish(4)]),
+        ],
+    );
+    structural_fn.machine = MachineId::new(1).unwrap();
+
+    // Second function has a different block count (1 block vs 3 blocks) so
+    // `GraphScratch::reclaim_pending` exercises cross-function row-buffer reuse
+    // without matching block lengths.
+    let mut single_block_fn = function_with_body(
+        Vec::new(),
+        vec![entry(
+            1,
+            vec![AbstractOperation::ReturnUnit {
+                psi_edge: edge(10),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+    );
+    single_block_fn.machine = MachineId::new(2).unwrap();
+
+    let mut program = plan(names, vec![storage, reference, origin], structural_fn);
+    program.functions.push(single_block_fn);
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &program,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+    let (retained_target, retained_prepared) = lower_fixture::<
+        legalized_operations::function_ranges::SingleRange,
+    >(&program, Cow::Borrowed(&unit), HOST())
+    .unwrap();
+    let (direct_target, direct_prepared) = lower_fixture::<
+        legalized_operations::function_ranges::SingleRange,
+    >(&program, Cow::Owned(unit), HOST())
+    .unwrap();
+    assert_eq!(retained_target.functions.len(), 2);
+    assert!(direct_target.functions.is_empty());
+    assert_eq!(direct_prepared, retained_prepared);
+    assert_eq!(
+        direct_prepared
+            .plan()
+            .execution
+            .as_ref()
+            .map(|facts| facts.identity_bytes()),
+        retained_prepared
+            .plan()
+            .execution
+            .as_ref()
+            .map(|facts| facts.identity_bytes()),
+    );
+}
+
+#[test]
+fn direct_pending_path_preserves_lowering_error_precedence_identically_to_retained() {
+    use crate::test_support::*;
+    use abstract_operations::{AbstractOperation, AbstractStructuralCaseSuccessor};
+    use semantic_vocabulary::{MachineId, StructuralFieldId, WorkScheduleIdentity};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralPathSegment, TerminalAffineCleanupAction,
+    };
+
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let storage = sum_type(1, names.intern("Storage"), &mut names, &[]);
+    let reference = reference_type(2, names.intern("Reference"), storage.id);
+    let payload = StructuralFieldDeclaration {
+        declaration_identity: Default::default(),
+        inline_carrier: None,
+        id: StructuralFieldId::new(1).unwrap(),
+        identity: names.intern("inputs"),
+        relevance: BindingRelevance::Relevant,
+        field_type: StructuralFieldType::Structural(reference.id),
+        storage: None,
+    };
+    let path = vec![
+        StructuralPathSegment::Case(case_id(1)),
+        StructuralPathSegment::Field(payload.identity),
+    ];
+    let origin = sum_type(3, names.intern("Origin"), &mut names, &[payload]);
+    let mut owned_param = parameter(origin.id);
+    owned_param.access = StructuralAccess::Owned;
+    let source = owned_param.place;
+    let successor = |case, target| AbstractStructuralCaseSuccessor {
+        psi_edge: edge(case),
+        target: block_id(target),
+        case: case_id(case),
+        payloads: Vec::new(),
+        structural_bindings: Vec::new(),
+        cleanup_actions: Vec::new(),
+    };
+    let finish = |exit| AbstractOperation::ReturnUnit {
+        psi_edge: edge(exit),
+        cleanup_actions: vec![TerminalAffineCleanupAction::RetireHome(source)],
+    };
+    let release = |operation| AbstractOperation::ReleaseReference {
+        psi_operation: op(operation),
+        source,
+        path: path.clone(),
+    };
+    // Function 1 lowers cleanly; function 2 double-releases the same reference,
+    // failing in control_flow::lower_pending. Both retained and direct pending
+    // paths must reject with the exact same `LoweringError::UnsupportedControlFlow`.
+    let mut valid_fn = function_with_body(
+        Vec::new(),
+        vec![entry(
+            1,
+            vec![AbstractOperation::ReturnUnit {
+                psi_edge: edge(10),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+    );
+    valid_fn.machine = MachineId::new(1).unwrap();
+    let mut invalid_fn = function_with_body(
+        vec![owned_param],
+        vec![
+            entry(
+                1,
+                vec![AbstractOperation::StructuralCase {
+                    psi_block: block_id(1),
+                    source,
+                    path: Vec::new(),
+                    cases: vec![successor(1, 2), successor(2, 3)],
+                }],
+            ),
+            entry(2, vec![release(1), release(2), finish(3)]),
+            entry(3, vec![finish(4)]),
+        ],
+    );
+    invalid_fn.machine = MachineId::new(2).unwrap();
+    let mut program = plan(names, vec![storage, reference, origin], valid_fn);
+    program.functions.push(invalid_fn);
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &program,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+
+    let retained_err = lower_fixture::<legalized_operations::function_ranges::SingleRange>(
+        &program,
+        Cow::Borrowed(&unit),
+        HOST(),
+    )
+    .unwrap_err();
+    let direct_err = lower_fixture::<legalized_operations::function_ranges::SingleRange>(
+        &program,
+        Cow::Owned(unit),
+        HOST(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        retained_err,
+        LoweringError::UnsupportedControlFlow { machine: owner, .. }
+            if owner == MachineId::new(2).unwrap()
+    ));
+    assert_eq!(format!("{direct_err:?}"), format!("{retained_err:?}"));
 }

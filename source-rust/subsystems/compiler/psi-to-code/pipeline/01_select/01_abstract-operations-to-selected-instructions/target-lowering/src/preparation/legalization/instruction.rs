@@ -22,16 +22,54 @@ pub(crate) fn project<'a>(
     geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
     instruction: &target_operations::TargetInstruction,
 ) -> Result<legalized_operations::LegalizedScalarInstruction, Error> {
-    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let source = instruction.source.as_ref().ok_or_else(|| {
         Error::instruction_metadata("ordinary target instruction has no retained source metadata")
     })?;
-    let operation = source.operation;
-    let row = &instruction.kind;
+    let kind = project_kind(
+        machine,
+        facts,
+        types,
+        native,
+        geometry,
+        source.operation,
+        source.result.as_ref(),
+        &instruction.kind,
+    )?;
+    crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
+        source, kind, types,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_kind<'a>(
+    machine: MachineId,
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'a>>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    native: &target_operations::TargetOperationPlan,
+    geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
+    operation: OperationId,
+    declared_result: Option<&operation_evidence::provenance::ValueDefinition>,
+    row: &Operation,
+) -> Result<Kind, Error> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
+    let empty_indices =
+        || -> std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> {
+            thread_local! {
+                static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+                    std::sync::Arc::from([]);
+            }
+            EMPTY.with(std::sync::Arc::clone)
+        };
     let indices = |rows: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
         std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
         Error,
-    > { Ok(retained_operands(facts, machine, operation, rows)?.into()) };
+    > {
+        if rows.is_empty() {
+            Ok(empty_indices())
+        } else {
+            Ok(retained_operands(facts, machine, operation, rows)?.into())
+        }
+    };
     let fact = |obligation| {
         crate::preparation::legalization::obligations::retained_fact(
             facts, machine, operation, obligation,
@@ -268,7 +306,7 @@ pub(crate) fn project<'a>(
             result_home,
             descriptor,
         } => {
-            let declared = source.result.as_ref().ok_or_else(Error::custody)?;
+            let declared = declared_result.ok_or_else(Error::custody)?;
             if result_home.defining_operation != operation
                 || result_home.source_value != declared.value
                 || result_home.scalar_type != declared.scalar_type
@@ -590,7 +628,7 @@ pub(crate) fn project<'a>(
             value: *value,
         },
         Operation::DecomposeStructuralValue { subject, .. } => {
-            if source.result.is_some() {
+            if declared_result.is_some() {
                 return Err(Error::instruction_metadata(
                     "decomposition unexpectedly defines a scalar result",
                 ));
@@ -871,9 +909,7 @@ pub(crate) fn project<'a>(
             return Err(Error::custody());
         }
     };
-    crate::preparation::legalization::source::scalar_graph::instruction::with_metadata(
-        source, kind, types,
-    )
+    Ok(kind)
 }
 
 fn result(

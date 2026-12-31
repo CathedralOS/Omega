@@ -5,6 +5,28 @@ use crate::preparation::LegalizationError;
 use legalized_operations::LegalizedScalarInstructionKind;
 use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType};
 
+fn project_indices<'facts>(
+    facts: crate::preparation::legalization::obligations::ObligationFacts<'facts>,
+    machine: semantic_vocabulary::MachineId,
+    operation: semantic_vocabulary::OperationId,
+    indices: &[target_operations::TargetStructuralRuntimeIndex],
+) -> Result<std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>, LegalizationError>
+{
+    if indices.is_empty() {
+        thread_local! {
+            static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+                std::sync::Arc::from([]);
+        }
+        return Ok(EMPTY.with(std::sync::Arc::clone));
+    }
+    Ok(
+        crate::preparation::legalization::runtime_indices::retained_operands(
+            facts, machine, operation, indices,
+        )?
+        .into(),
+    )
+}
+
 /// A tag test reads its source, path, tag geometry and selector
 /// operands from the retained target row.
 pub(crate) fn project_structural_case_membership<'facts>(
@@ -49,13 +71,7 @@ pub(crate) fn project_structural_case_membership<'facts>(
         tag_byte_offset: *tag_byte_offset,
         tag_byte_size: *tag_byte_size,
         discriminant: *discriminant,
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
         pointer_slots: std::sync::Arc::clone(pointer_slots),
     })
 }
@@ -92,13 +108,7 @@ pub(crate) fn project_structural_leaf_copy<'facts>(
         path: path.clone(),
         byte_offset: *byte_offset,
         shape: result_home.layout.shape(),
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
     })
 }
 
@@ -135,13 +145,7 @@ pub(crate) fn project_structural_field_store<'facts>(
         byte_offset: *byte_offset,
         shape: crate::preparation::structural_inputs::shape(*value_type, types)
             .ok_or(Error::custody())?,
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
     })
 }
 
@@ -171,10 +175,7 @@ pub(crate) fn project_sequence_length<'facts>(
             LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
                 source: source.clone(),
                 field: *field,
-                indices: crate::preparation::legalization::runtime_indices::retained_operands(
-                    facts, machine, operation, indices,
-                )?
-                .into(),
+                indices: project_indices(facts, machine, operation, indices)?,
             },
         );
     }
@@ -200,14 +201,7 @@ pub(crate) fn project_sequence_length<'facts>(
     let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
         std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
         LegalizationError,
-    > {
-        Ok(
-            crate::preparation::legalization::runtime_indices::retained_operands(
-                facts, machine, operation, indices,
-            )?
-            .into(),
-        )
-    };
+    > { project_indices(facts, machine, operation, indices) };
     // Length descriptors live at byte offset 0 (length-only carrier) or 8 (after the
     // 8-byte data pointer in a 16-byte view descriptor); reject any other offset.
     Ok(match expression {
@@ -294,13 +288,7 @@ pub(crate) fn project_primitive_scalar_read<'facts>(
         storage_scalar: *storage_scalar,
         source: *source,
         path: std::sync::Arc::clone(path),
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
     })
 }
 
@@ -332,13 +320,7 @@ pub(crate) fn project_write_only_primitive_store<'facts>(
         },
         byte_offset: *byte_offset,
         byte_size: u8::try_from(*byte_size).map_err(|cause| Error::custody_with_cause(cause))?,
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
     })
 }
 
@@ -374,13 +356,7 @@ pub(crate) fn project_structural_scalar_field_store<'facts>(
         },
         byte_offset: *field_byte_offset,
         byte_size: *field_byte_size,
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
     })
 }
 
@@ -440,14 +416,7 @@ pub(crate) fn project_subslice<'facts>(
     if place != result.place {
         return Err(Error::custody());
     }
-    let indices: std::sync::Arc<[_]> =
-        crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            psi_operation,
-            indices,
-        )?
-        .into();
+    let indices: std::sync::Arc<[_]> = project_indices(facts, machine, psi_operation, indices)?;
     let accepted_fact = crate::preparation::legalization::obligations::retained_fact(
         facts,
         machine,
@@ -544,13 +513,7 @@ pub(crate) fn project_established_view<'facts>(
         ),
     };
     Ok(LegalizedScalarInstructionKind::EstablishElementView {
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts,
-            machine,
-            *psi_operation,
-            indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, *psi_operation, indices)?,
         result: result.clone(),
         destination: *place,
         source: source_argument.clone(),
@@ -583,13 +546,7 @@ pub(crate) fn project_byte_view_store<'facts>(
             destination: destination.clone(),
             field: *field,
             source: *source,
-            indices: crate::preparation::legalization::runtime_indices::retained_operands(
-                facts,
-                machine,
-                *psi_operation,
-                indices,
-            )?
-            .into(),
+            indices: project_indices(facts, machine, *psi_operation, indices)?,
         },
     )
 }
@@ -617,13 +574,7 @@ pub(crate) fn project_structural_byte_sequence_field_read<'facts>(
         LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead {
             source: source.clone(),
             field: *field,
-            indices: crate::preparation::legalization::runtime_indices::retained_operands(
-                facts,
-                machine,
-                *psi_operation,
-                indices,
-            )?
-            .into(),
+            indices: project_indices(facts, machine, *psi_operation, indices)?,
             index: index.source_value(),
             length: *length,
             obligation: *obligation,
@@ -656,14 +607,7 @@ pub(crate) fn project_byte_access<'facts>(
     let retained_indices = |indices: &[target_operations::TargetStructuralRuntimeIndex]| -> Result<
         std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]>,
         LegalizationError,
-    > {
-        Ok(
-            crate::preparation::legalization::runtime_indices::retained_operands(
-                facts, machine, operation, indices,
-            )?
-            .into(),
-        )
-    };
+    > { project_indices(facts, machine, operation, indices) };
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
@@ -820,10 +764,7 @@ pub(crate) fn project_element_view_read<'facts>(
             *obligation,
         )?,
         path: std::sync::Arc::clone(path),
-        indices: crate::preparation::legalization::runtime_indices::retained_operands(
-            facts, machine, operation, indices,
-        )?
-        .into(),
+        indices: project_indices(facts, machine, operation, indices)?,
     }))
 }
 

@@ -8,6 +8,22 @@ use legalized_operations::{
 };
 use semantic_vocabulary::OperationId;
 
+fn empty_indices() -> std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> {
+    thread_local! {
+        static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+            std::sync::Arc::from([]);
+    }
+    EMPTY.with(std::sync::Arc::clone)
+}
+
+fn empty_descriptor_origins() -> std::sync::Arc<[legalized_operations::LegalizedDescriptorOrigin]> {
+    thread_local! {
+        static EMPTY: std::sync::Arc<[legalized_operations::LegalizedDescriptorOrigin]> =
+            std::sync::Arc::from([]);
+    }
+    EMPTY.with(std::sync::Arc::clone)
+}
+
 pub(crate) fn project_call<'facts>(
     machine: semantic_vocabulary::MachineId,
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
@@ -31,59 +47,78 @@ pub(crate) fn project_call<'facts>(
     else {
         return Err(Error::custody());
     };
-    let mut lowered = scalar_arguments
-        .iter()
-        .map(LegalizedScalarArgument::from)
-        .collect::<Vec<_>>();
+    let mut lowered = Vec::with_capacity(scalar_arguments.len() + arguments.len());
+    lowered.extend(scalar_arguments.iter().map(LegalizedScalarArgument::from));
     for argument in arguments.iter() {
-        lowered.push(LegalizedScalarArgument::Structural {
-            indices: crate::preparation::legalization::runtime_indices::retained_operands(
+        let indices = if argument.indices.is_empty() {
+            empty_indices()
+        } else {
+            crate::preparation::legalization::runtime_indices::retained_operands(
                 facts,
                 machine,
                 *psi_operation,
                 &argument.indices,
             )?
-            .into(),
+            .into()
+        };
+        lowered.push(LegalizedScalarArgument::Structural {
+            indices,
             semantic: terminal_psi::StructuralArgument {
                 place: argument.place,
-                path: (argument.path.to_vec()).into(),
+                path: if argument.path.is_empty() {
+                    Default::default()
+                } else {
+                    argument.path.to_vec().into()
+                },
                 access: argument.access,
             },
             target: argument.clone(),
         });
     }
-    let (structural_result, mut descriptor_origins, reference_results) = match result {
-        target_operations::TargetCallResult::Structural(contract) => (
-            Some(contract.result.clone()),
-            contract.descriptor_origins.to_vec(),
-            contract.reference_results.as_ref(),
-        ),
-        target_operations::TargetCallResult::Unit
-        | target_operations::TargetCallResult::Scalar(_) => (None, Vec::new(), &[][..]),
-    };
-    // Reference-typed call results carry their own origin envelopes; fold them into
-    // `descriptor_origins` so downstream aliasing/escape checks see one unified list,
-    // failing closed to `Opaque` when an origin has no concrete storage envelope.
-    descriptor_origins.extend(reference_results.iter().flat_map(|reference| {
-        reference.origins.iter().map(|origin| {
-            let Some((root, path, exact, indirect)) = origin.storage_envelope() else {
-                return legalized_operations::LegalizedDescriptorOrigin::Opaque;
+    let (structural_result, descriptor_origins) = match result {
+        target_operations::TargetCallResult::Structural(contract) => {
+            let descriptor_origins = if contract.reference_results.is_empty() {
+                if contract.descriptor_origins.is_empty() {
+                    empty_descriptor_origins()
+                } else {
+                    std::sync::Arc::from(contract.descriptor_origins.as_ref())
+                }
+            } else {
+                let mut merged = contract.descriptor_origins.to_vec();
+                // Reference-typed call results carry their own origin envelopes; fold them into
+                // `descriptor_origins` so downstream aliasing/escape checks see one unified list,
+                // failing closed to `Opaque` when an origin has no concrete storage envelope.
+                merged.extend(contract.reference_results.iter().flat_map(|reference| {
+                    reference.origins.iter().map(|origin| {
+                        let Some((root, path, exact, indirect)) = origin.storage_envelope() else {
+                            return legalized_operations::LegalizedDescriptorOrigin::Opaque;
+                        };
+                        legalized_operations::LegalizedDescriptorOrigin::Argument {
+                            source: terminal_psi::StructuralArgument {
+                                place: root,
+                                path: path.into(),
+                                access: terminal_psi::StructuralAccess::SharedBorrow,
+                            },
+                            exact,
+                            indirect,
+                        }
+                    })
+                }));
+                if merged.is_empty() {
+                    empty_descriptor_origins()
+                } else {
+                    merged.into()
+                }
             };
-            legalized_operations::LegalizedDescriptorOrigin::Argument {
-                source: terminal_psi::StructuralArgument {
-                    place: root,
-                    path: path.into(),
-                    access: terminal_psi::StructuralAccess::SharedBorrow,
-                },
-                exact,
-                indirect,
-            }
-        })
-    }));
+            (Some(contract.result.clone()), descriptor_origins)
+        }
+        target_operations::TargetCallResult::Unit
+        | target_operations::TargetCallResult::Scalar(_) => (None, empty_descriptor_origins()),
+    };
     Ok(LegalizedScalarInstructionKind::Call(std::sync::Arc::new(
         LegalizedScalarCall {
             suspension_crossing: *suspension_crossing,
-            descriptor_origins: descriptor_origins.into(),
+            descriptor_origins,
             access_bindings: std::sync::Arc::clone(access_bindings),
             target: *target,
             arguments: lowered.into(),

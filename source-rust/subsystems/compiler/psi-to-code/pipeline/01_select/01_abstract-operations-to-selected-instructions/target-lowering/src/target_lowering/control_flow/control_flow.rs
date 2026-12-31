@@ -880,19 +880,101 @@ impl<'a> LiveDefinitions<'a> {
 // Arrival inference may rebuild a block. Attach owned source annotations only
 // after it settles, rather than cloning them on every visit to the fixed point.
 #[derive(Clone)]
-struct PendingControlBlock {
-    block: semantic_vocabulary::BlockId,
-    parameters: Vec<target_operations::TargetScalarBlockParameter>,
-    structural_parameters: Vec<terminal_psi::StructuralParameterDeclaration>,
-    operations: PendingInstructions,
-    terminator: target_operations::TargetControlTerminator,
+pub(crate) struct PendingControlBlock {
+    pub(crate) block: semantic_vocabulary::BlockId,
+    pub(crate) source_block_index: usize,
+    pub(crate) ordinary_count: usize,
+    pub(crate) operations: PendingInstructions,
+    pub(crate) terminator: target_operations::TargetControlTerminator,
+}
+
+pub(crate) struct LoweredPendingFunction {
+    pub(crate) assembly_return: Option<terminal_psi::AsmRegisterView>,
+    pub(crate) assembly_hardware_entry: Option<terminal_psi::AssemblyHardwareEntry>,
+    pub(crate) assembly_verbatim: bool,
+    pub(crate) machine: MachineId,
+    pub(crate) attachment: Option<StructuralTypeId>,
+    pub(crate) scalar_abi: Option<ScalarFunctionAbi>,
+    pub(crate) mixed_structural_scalar_abi:
+        Option<target_operations::MixedStructuralScalarFunctionAbi>,
+    pub(crate) structural_contract: Option<target_operations::TargetStructuralContract>,
+    pub(crate) structural_types: structural_storage::structural_type_catalog::StructuralTypeCatalog,
+    pub(crate) call_plan: calling_conventions::CallPlan,
+    pub(crate) scalar_parameters: Vec<target_operations::ScalarAbiValue>,
+    pub(crate) parameters: Vec<target_operations::TargetStructuralParameter>,
+    pub(crate) entry: semantic_vocabulary::BlockId,
+    pub(crate) provenance: TerminalPsiProvenance,
+    pub(crate) blocks: Vec<PendingControlBlock>,
+}
+
+impl LoweredPendingFunction {
+    pub(crate) fn into_target_function(
+        self,
+        optimized: &optimization_unit::PsiOptimizationFunction,
+        verified_input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
+        scratch: &mut GraphScratch,
+    ) -> Result<TargetFunction, LoweringError> {
+        let mut blocks = graph_buffer(std::mem::take(&mut scratch.blocks), self.blocks.len());
+        let contracts = super::function_contract::InstructionContracts::new(self.machine);
+        for pending in self.blocks {
+            let source = &optimized.blocks[pending.source_block_index];
+            let source_terminal = source
+                .metadata
+                .last()
+                .ok_or_else(|| LoweringError::unsupported_control_flow(self.machine))?;
+            let parameters: std::sync::Arc<[TargetScalarBlockParameter]> = source
+                .parameters
+                .iter()
+                .map(|parameter| TargetScalarBlockParameter {
+                    value: parameter.value,
+                    scalar_type: parameter.scalar_type,
+                })
+                .collect::<Vec<_>>()
+                .into();
+            blocks.push(TargetControlBlock {
+                block: pending.block,
+                parameters,
+                structural_parameters: source.structural_parameters.as_slice().into(),
+                operations: contracts
+                    .instructions(source, pending.operations.rows)?
+                    .into(),
+                terminator: pending.terminator,
+                terminator_metadata: contracts.metadata(source_terminal),
+            });
+        }
+        Ok(TargetFunction {
+            assembly_return: self.assembly_return,
+            assembly_register_versions: verified_input
+                .and_then(|facts| facts.assembly_call_plan(self.machine))
+                .map_or_else(
+                    || std::sync::Arc::from([]),
+                    |plan| std::sync::Arc::from(plan.assembly_register_versions.as_slice()),
+                ),
+            assembly_hardware_entry: self.assembly_hardware_entry,
+            assembly_verbatim: self.assembly_verbatim,
+            machine: self.machine,
+            attachment: self.attachment,
+            scalar_abi: self.scalar_abi,
+            mixed_structural_scalar_abi: self.mixed_structural_scalar_abi,
+            structural_contract: self.structural_contract,
+            provenance: self.provenance,
+            graph: TargetControlGraph {
+                structural_types: self.structural_types,
+                call_plan: self.call_plan,
+                scalar_parameters: self.scalar_parameters.into(),
+                parameters: self.parameters.into(),
+                entry: self.entry,
+                blocks: blocks.into(),
+            },
+        })
+    }
 }
 
 /// Emit directly into the final block buffer. Annotations wait until
 /// arrivals settle, so revisiting a block never copies ownership evidence.
 #[derive(Clone)]
 pub(crate) struct PendingInstructions {
-    rows: Vec<target_operations::TargetInstruction>,
+    pub(crate) rows: Vec<target_operations::TargetInstruction>,
 }
 
 impl PendingInstructions {
@@ -923,6 +1005,7 @@ pub(crate) struct GraphScratch {
     // Reclaim the last consumed graph's outer allocation and each block's
     // instruction storage. Retained graphs never enter this workspace.
     blocks: Box<[TargetControlBlock]>,
+    reclaimed_rows: Vec<Vec<target_operations::TargetInstruction>>,
     outgoing_offsets: Slab<u32>,
     outgoing_targets: Slab<u32>,
     target_stamps: Slab<u32>,
@@ -930,6 +1013,8 @@ pub(crate) struct GraphScratch {
     incoming_targets: Slab<usize>,
     dominator_tree: dominance::DominatorTree,
     dominator_scratch: dominance::DominatorScratch,
+    definitions: IdSet<ValueId>,
+    places: IdSet<PlaceId>,
 }
 
 // Publishing a boxed slice discards excess capacity. Reuse matching
@@ -944,14 +1029,38 @@ fn graph_buffer<Row>(previous: Box<[Row]>, length: usize) -> Vec<Row> {
 }
 
 impl GraphScratch {
-    pub(super) fn reclaim(&mut self, graph: TargetControlGraph) {
-        self.blocks = graph.blocks;
+    pub(super) fn reclaim_pending(&mut self, blocks: Vec<PendingControlBlock>) {
+        // Keep a bounded pool of reusable instruction buffers across functions
+        // so consecutive functions with different block counts avoid thrashing
+        // 704-byte TargetInstruction Vec allocations.
+        let mut retained_bytes: usize = self
+            .reclaimed_rows
+            .iter()
+            .map(|rows| {
+                rows.capacity() * std::mem::size_of::<target_operations::TargetInstruction>()
+            })
+            .sum();
+        for mut block in blocks {
+            block.operations.rows.clear();
+            let cap = block.operations.rows.capacity();
+            let bytes = cap * std::mem::size_of::<target_operations::TargetInstruction>();
+            if cap > 0
+                && cap <= 256
+                && self.reclaimed_rows.len() < 64
+                && retained_bytes + bytes <= crate::graph_scratch::SCRATCH_BYTES
+            {
+                retained_bytes += bytes;
+                self.reclaimed_rows.push(block.operations.rows);
+            }
+        }
     }
 
     pub(super) fn reset(&mut self) {
         self.outgoing_targets.reset();
         self.dominator_tree.reset();
         self.dominator_scratch.reset();
+        self.definitions.clear();
+        self.places.clear();
         let bytes = self.outgoing_offsets.bytes()
             + self.outgoing_targets.bytes()
             + self.target_stamps.bytes()
@@ -967,7 +1076,7 @@ impl GraphScratch {
     }
 }
 
-pub(crate) fn lower(
+pub(crate) fn lower_pending(
     header: &AbstractFunction,
     function: &optimization_unit::PsiOptimizationFunction,
     scratch: &mut GraphScratch,
@@ -985,7 +1094,7 @@ pub(crate) fn lower(
     native_callbacks: &crate::target_lowering::coordination::native_callbacks::NativeCallbacksByOperation,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
     allow_scalar_cleanup: bool,
-) -> Result<TargetFunction, LoweringError> {
+) -> Result<LoweredPendingFunction, LoweringError> {
     if function.blocks.is_empty() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
@@ -1011,13 +1120,14 @@ pub(crate) fn lower(
         scalar_abis.get(&function.machine),
     )?;
     let parameters_by_place = super::function_signature::parameters_by_place(&prepared.parameters);
-    let mut definitions = IdSet::new();
+    let definitions = &mut scratch.definitions;
+    definitions.clear();
     for parameter in &function.parameters {
         if !definitions.insert(parameter.value) {
             return Err(LoweringError::DuplicateValue(parameter.value));
         }
     }
-    transfers::validate_parameters(function, &mut definitions)?;
+    transfers::validate_parameters(function, definitions)?;
     for operation in function.operations() {
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -1060,7 +1170,8 @@ pub(crate) fn lower(
             return Err(LoweringError::DuplicateValue(result));
         }
     }
-    let mut places = IdSet::new();
+    let places = &mut scratch.places;
+    places.clear();
     let mut byte_field_lengths: DenseIdMap<
         ValueId,
         (
@@ -1352,7 +1463,7 @@ pub(crate) fn lower(
     } else {
         Vec::new()
     };
-    let mut lowered = vec![None; entries.len()];
+    let mut lowered: Vec<Option<PendingControlBlock>> = (0..entries.len()).map(|_| None).collect();
     let mut block_provenance = vec![row::ProvenanceBuilder::default(); entries.len()];
     let mut live = LiveDefinitions {
         borrowed_reference_sources,
@@ -1565,11 +1676,6 @@ pub(crate) fn lower(
                 .operations()
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-            let previous = scratch
-                .blocks
-                .get_mut(position)
-                .map(|block| std::mem::take(&mut block.operations))
-                .unwrap_or_default();
             // Each owned cleanup emits one extra instruction after the body.
             let cleanup_calls = terminal
                 .cleanup_rosters()
@@ -1581,9 +1687,26 @@ pub(crate) fn lower(
                     )
                 })
                 .count();
-            let mut operations = PendingInstructions {
-                rows: graph_buffer(previous, body.len() + cleanup_calls),
+            let needed = body.len() + cleanup_calls;
+            let rows = if let Some(mut existing) = lowered[position]
+                .take()
+                .map(|pending: PendingControlBlock| pending.operations.rows)
+            {
+                existing.clear();
+                if existing.capacity() < needed {
+                    existing.reserve(needed - existing.capacity());
+                }
+                existing
+            } else if let Some(mut recycled) = scratch.reclaimed_rows.pop() {
+                recycled.clear();
+                if recycled.capacity() < needed {
+                    recycled.reserve(needed - recycled.capacity());
+                }
+                recycled
+            } else {
+                Vec::with_capacity(needed)
             };
+            let mut operations = PendingInstructions { rows };
             block_provenance[position] = row::ProvenanceBuilder::default();
             let provenance = &mut block_provenance[position];
             for (operation_index, operation) in body.iter().enumerate() {
@@ -1662,15 +1785,8 @@ pub(crate) fn lower(
             };
             lowered[position] = Some(PendingControlBlock {
                 block: entries[position].id,
-                structural_parameters: entries[position].structural_parameters.clone(),
-                parameters: entries[position]
-                    .parameters
-                    .iter()
-                    .map(|parameter| TargetScalarBlockParameter {
-                        value: parameter.value,
-                        scalar_type: parameter.scalar_type,
-                    })
-                    .collect(),
+                source_block_index: position,
+                ordinary_count: 0,
                 operations,
                 terminator,
             });
@@ -1760,23 +1876,32 @@ pub(crate) fn lower(
             }
         }
     }
-    let mut blocks = graph_buffer(std::mem::take(&mut scratch.blocks), lowered.len());
+    let mut blocks = Vec::with_capacity(lowered.len());
     let contracts = super::function_contract::InstructionContracts::new(function.machine);
     for (block_position, pending) in lowered.into_iter().enumerate() {
         let mut pending =
             pending.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         // Live arrivals can revisit a pending block. Stable source annotations
-        // are copied only once, when publishing the final target graph.
-        let source = function
+        // are copied only once, when publishing the final target graph or
+        // streaming directly into LegalizedSlab.
+        let source_block_index = if function
             .blocks
             .get(block_position)
-            .filter(|block| block.id == pending.block)
-            .or_else(|| function.block(pending.block))
-            .ok_or(LoweringError::InstructionMetadata {
-                machine: function.machine,
-                block: pending.block,
-                reason: "instruction metadata has no source block",
-            })?;
+            .is_some_and(|block| block.id == pending.block)
+        {
+            block_position
+        } else {
+            function
+                .blocks
+                .iter()
+                .position(|block| block.id == pending.block)
+                .ok_or(LoweringError::InstructionMetadata {
+                    machine: function.machine,
+                    block: pending.block,
+                    reason: "instruction metadata has no source block",
+                })?
+        };
+        let source = &function.blocks[source_block_index];
         let source_terminal = source
             .metadata
             .last()
@@ -1831,16 +1956,52 @@ pub(crate) fn lower(
             | TargetControlTerminator::ReturnScalar { .. }
             | TargetControlTerminator::Return { .. } => {}
         }
-        blocks.push(TargetControlBlock {
-            block: pending.block,
-            parameters: pending.parameters.into(),
-            structural_parameters: pending.structural_parameters.into(),
-            operations: contracts
-                .instructions(source, pending.operations.rows)?
-                .into(),
-            terminator: pending.terminator,
-            terminator_metadata: contracts.metadata(source_terminal),
-        });
+        // Validate the 1:1 nonterminal instruction roster + trailing cleanup
+        // calls right here so lowering errors always take precedence over
+        // downstream projection errors even on the direct slab path.
+        let invalid = |reason| LoweringError::InstructionMetadata {
+            machine: function.machine,
+            block: source.id,
+            reason,
+        };
+        let mut body = source.nodes();
+        body.next_back()
+            .ok_or_else(|| invalid("instruction block has no terminator"))?;
+        let ordinary_count = pending
+            .operations
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row.kind,
+                    target_operations::TargetUnitOperation::CleanupCall { .. }
+                )
+            })
+            .unwrap_or(pending.operations.rows.len());
+        if ordinary_count != body.len() {
+            return Err(invalid("target instruction roster differs from its input"));
+        }
+        for node in body {
+            if node.definitions.len() > 1 {
+                return Err(invalid(
+                    "target instruction has more than one scalar definition",
+                ));
+            }
+            if node.operation.psi_operation().is_none() {
+                return Err(invalid("nonterminal instruction has no operation identity"));
+            }
+        }
+        for row in &pending.operations.rows[ordinary_count..] {
+            if !matches!(
+                row.kind,
+                target_operations::TargetUnitOperation::CleanupCall { .. }
+            ) {
+                return Err(invalid("ordinary instruction follows a cleanup call"));
+            }
+        }
+        pending.source_block_index = source_block_index;
+        pending.ordinary_count = ordinary_count;
+        blocks.push(pending);
     }
     let mut operations = Vec::with_capacity(
         block_provenance
@@ -1858,9 +2019,8 @@ pub(crate) fn lower(
         operations: operations.into(),
         edges: edges.into(),
     };
-    Ok(TargetFunction {
+    Ok(LoweredPendingFunction {
         assembly_return: None,
-        assembly_register_versions: std::sync::Arc::from([]),
         assembly_hardware_entry: None,
         assembly_verbatim: false,
         machine: function.machine,
@@ -1868,15 +2028,13 @@ pub(crate) fn lower(
         scalar_abi: None,
         mixed_structural_scalar_abi: None,
         structural_contract: None,
+        structural_types: structural_types.catalog().clone(),
+        call_plan: prepared.call_plan.into_call_plan(),
+        scalar_parameters: prepared.scalar_parameters,
+        parameters: prepared.parameters,
+        entry: function.entry,
         provenance,
-        graph: TargetControlGraph {
-            structural_types: structural_types.catalog().clone(),
-            call_plan: prepared.call_plan.into_call_plan(),
-            scalar_parameters: prepared.scalar_parameters.into(),
-            parameters: prepared.parameters.into(),
-            entry: function.entry,
-            blocks: blocks.into(),
-        },
+        blocks,
     })
 }
 

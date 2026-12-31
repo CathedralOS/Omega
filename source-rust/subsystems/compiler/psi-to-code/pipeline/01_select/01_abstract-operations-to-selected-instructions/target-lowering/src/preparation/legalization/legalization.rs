@@ -70,21 +70,30 @@ struct OperationUseSummary {
 }
 
 impl OperationUseSummary {
-    fn record(&mut self, function: &target_operations::TargetFunction) {
+    #[inline]
+    fn record_operation(
+        &mut self,
+        machine: semantic_vocabulary::MachineId,
+        operation: &target_operations::TargetUnitOperation,
+    ) {
         use target_vocabulary::FixedActivationAction as Action;
+        if let Some(id) = operation.installation_operation() {
+            self.installations.push((machine, id));
+        }
+        if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
+            operation
+            && let Some(fixed) = binding.fixed_activation()
+            && let Action::Prepare { worker, .. }
+            | Action::Step { worker, .. }
+            | Action::StepSplit { worker, .. } = fixed.action
+        {
+            self.workers.push(worker);
+        }
+    }
+
+    fn record(&mut self, function: &target_operations::TargetFunction) {
         for operation in function.graph.operations() {
-            if let Some(id) = operation.installation_operation() {
-                self.installations.push((function.machine, id));
-            }
-            if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
-                operation
-                && let Some(fixed) = binding.fixed_activation()
-                && let Action::Prepare { worker, .. }
-                | Action::Step { worker, .. }
-                | Action::StepSplit { worker, .. } = fixed.action
-            {
-                self.workers.push(worker);
-            }
+            self.record_operation(function.machine, operation);
         }
     }
 
@@ -104,18 +113,20 @@ impl OperationUseSummary {
 
 /// Prepare external entry conversions while the accepted referent types are
 /// available. Unsupported conversions stay explicit for internal-only calls.
-fn entry_scalar_codecs(
-    function: &target_operations::TargetFunction,
+fn entry_scalar_codecs_parts(
+    machine: semantic_vocabulary::MachineId,
+    call_plan: &calling_conventions::CallPlan,
+    scalar_parameter_count: usize,
+    structural_parameters: &[target_operations::TargetStructuralParameter],
+    structural_types: &structural_storage::structural_type_catalog::StructuralTypeCatalog,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<Vec<Option<u64>>, LegalizationError> {
     let fail = |reason| LegalizationError::InstructionMetadata {
-        machine: Some(function.machine),
+        machine: Some(machine),
         operation: None,
         reason,
     };
-    function
-        .graph
-        .call_plan
+    call_plan
         .parameters
         .iter()
         .enumerate()
@@ -124,11 +135,11 @@ fn entry_scalar_codecs(
                 return Ok(Some(0));
             }
             let structural = ordinal
-                .checked_sub(function.graph.scalar_parameters.len())
-                .and_then(|index| function.graph.parameters.get(index))
+                .checked_sub(scalar_parameter_count)
+                .and_then(|index| structural_parameters.get(index))
                 .ok_or_else(|| fail("scalar entry conversion has no structural parameter"))?;
             let declaration = structural_storage::structural_type_catalog::unique_structural_type(
-                function.graph.structural_types.iter(),
+                structural_types.iter(),
                 structural.structural_type,
             )
             .ok_or_else(|| fail("scalar entry conversion has no unique referent declaration"))?;
@@ -145,7 +156,87 @@ fn entry_scalar_codecs(
         .collect()
 }
 
+fn entry_scalar_codecs(
+    function: &target_operations::TargetFunction,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<Vec<Option<u64>>, LegalizationError> {
+    entry_scalar_codecs_parts(
+        function.machine,
+        &function.graph.call_plan,
+        function.graph.scalar_parameters.len(),
+        &function.graph.parameters,
+        &function.graph.structural_types,
+        types,
+    )
+}
+
 type FunctionAbis = std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>;
+
+fn close_pending_function_abi(
+    function: &mut crate::target_lowering::control_flow::LoweredPendingFunction,
+    verified_input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<legalized_operations::LegalizedFunctionAbi, LegalizationError> {
+    let normalize_scalar = |scalar_type: semantic_vocabulary::ScalarType| {
+        types
+            .scalar(scalar_type)
+            .ok_or(LegalizationError::InstructionMetadata {
+                machine: Some(function.machine),
+                operation: None,
+                reason: "function ABI scalar is absent from the accepted closed types",
+            })
+            .map(|closed| closed.as_checking())
+    };
+    let mut scalar_parameters = std::mem::take(&mut function.scalar_parameters);
+    for value in &mut scalar_parameters {
+        value.scalar_type = normalize_scalar(value.scalar_type)?;
+    }
+    let mut scalar = function.scalar_abi.take();
+    if let Some(abi) = &mut scalar {
+        for value in abi.parameters.iter_mut().chain(abi.result.iter_mut()) {
+            value.scalar_type = normalize_scalar(value.scalar_type)?;
+        }
+    }
+    let mut mixed_structural_scalar = function.mixed_structural_scalar_abi.take();
+    if let Some(abi) = &mut mixed_structural_scalar {
+        for value in abi
+            .scalar_parameters
+            .iter_mut()
+            .chain(std::iter::once(&mut abi.result))
+        {
+            value.scalar_type = normalize_scalar(value.scalar_type)?;
+        }
+    }
+    let entry_scalar_codecs = entry_scalar_codecs_parts(
+        function.machine,
+        &function.call_plan,
+        scalar_parameters.len(),
+        &function.parameters,
+        &function.structural_types,
+        types,
+    )?
+    .into();
+    let structural_parameters = std::mem::take(&mut function.parameters).into();
+    Ok(legalized_operations::LegalizedFunctionAbi {
+        ordinary_entry: None,
+        assembly_return: function.assembly_return,
+        assembly_register_versions: verified_input
+            .and_then(|facts| facts.assembly_call_plan(function.machine))
+            .map_or_else(
+                || std::sync::Arc::from([]),
+                |plan| std::sync::Arc::from(plan.assembly_register_versions.as_slice()),
+            ),
+        assembly_hardware_entry: function.assembly_hardware_entry,
+        assembly_verbatim: function.assembly_verbatim,
+        machine: function.machine,
+        call_plan: function.call_plan.clone(),
+        entry_scalar_codecs,
+        scalar_parameters: scalar_parameters.into(),
+        structural_parameters,
+        scalar,
+        mixed_structural_scalar,
+    })
+}
 
 fn close_function_abi(
     function: &target_operations::TargetFunction,

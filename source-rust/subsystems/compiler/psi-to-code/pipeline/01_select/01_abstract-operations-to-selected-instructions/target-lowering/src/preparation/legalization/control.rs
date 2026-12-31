@@ -15,6 +15,23 @@ use target_operations::{
     TargetStructuralReturnSource, TargetUnitOperation,
 };
 
+fn empty_cleanup_calls() -> std::sync::Arc<[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)]>
+{
+    thread_local! {
+        static EMPTY: std::sync::Arc<[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)]> =
+            std::sync::Arc::from([]);
+    }
+    EMPTY.with(std::sync::Arc::clone)
+}
+
+fn empty_runtime_indices() -> std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> {
+    thread_local! {
+        static EMPTY: std::sync::Arc<[legalized_operations::LegalizedRuntimeIndexOperand]> =
+            std::sync::Arc::from([]);
+    }
+    EMPTY.with(std::sync::Arc::clone)
+}
+
 fn home_source(origin: &TargetStructuralHomeOrigin) -> LegalizedStructuralCaseSource {
     match origin {
         TargetStructuralHomeOrigin::OperationResult { operation, result } => {
@@ -43,19 +60,27 @@ fn bindings<'facts>(
     if semantic.len() != indices.len() {
         return Err(LegalizationError::custody());
     }
+    if semantic.is_empty() {
+        return Ok(Vec::new());
+    }
     semantic
         .iter()
         .zip(indices)
         .map(|(semantic, indices)| {
-            Ok(legalized_operations::LegalizedStructuralBinding {
-                semantic: semantic.clone(),
-                indices: crate::preparation::legalization::runtime_indices::retained_operands(
+            let resolved = if indices.is_empty() {
+                empty_runtime_indices()
+            } else {
+                crate::preparation::legalization::runtime_indices::retained_operands(
                     facts,
                     machine,
                     PsiProvenance::Edge(edge),
                     indices,
                 )?
-                .into(),
+                .into()
+            };
+            Ok(legalized_operations::LegalizedStructuralBinding {
+                semantic: semantic.clone(),
+                indices: resolved,
             })
         })
         .collect()
@@ -79,7 +104,7 @@ fn successor<'facts>(
             facts,
         )?,
         work: std::sync::Arc::clone(&edge.work),
-        cleanup_calls: std::sync::Arc::from([]),
+        cleanup_calls: empty_cleanup_calls(),
     })
 }
 
@@ -119,8 +144,30 @@ pub(crate) fn project<'facts>(
     facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<LegalizedScalarTerminator, LegalizationError> {
+    project_parts(
+        machine,
+        block.block,
+        &block.terminator,
+        &block.terminator_metadata,
+        &block.operations,
+        parameters,
+        facts,
+        types,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_parts<'facts>(
+    machine: MachineId,
+    block_id: semantic_vocabulary::BlockId,
+    terminator: &TargetControlTerminator,
+    metadata: &target_operations::TargetOperationMetadata,
+    operations: &[target_operations::TargetInstruction],
+    parameters: &[terminal_psi::StructuralParameterDeclaration],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+) -> Result<LegalizedScalarTerminator, LegalizationError> {
     let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
-    let metadata = &block.terminator_metadata;
     let returned = |edge, value| {
         LegalizedScalarTerminator::Return(LegalizedScalarReturn {
             edge,
@@ -130,7 +177,7 @@ pub(crate) fn project<'facts>(
             ownership: std::sync::Arc::clone(&metadata.ownership),
         })
     };
-    let mut result = match &block.terminator {
+    let mut result = match terminator {
         TargetControlTerminator::Return { psi_edge, .. } => {
             returned(*psi_edge, LegalizedScalarReturnValue::Unit)
         }
@@ -227,7 +274,7 @@ pub(crate) fn project<'facts>(
                     indices: crate::preparation::legalization::runtime_indices::retained_operands(
                         facts,
                         machine,
-                        terminal_psi::ExecutionSite::Block(block.block),
+                        terminal_psi::ExecutionSite::Block(block_id),
                         &regs.indices,
                     )?
                     .into(),
@@ -336,12 +383,17 @@ pub(crate) fn project<'facts>(
                 return Err(LegalizationError::custody());
             }
             // The checked block owns the discriminator's read before any case edge.
-            let indices = crate::preparation::legalization::runtime_indices::retained_operands(
-                facts,
-                machine,
-                terminal_psi::ExecutionSite::Block(*psi_block),
-                indices,
-            )?;
+            let indices = if indices.is_empty() {
+                empty_runtime_indices()
+            } else {
+                crate::preparation::legalization::runtime_indices::retained_operands(
+                    facts,
+                    machine,
+                    terminal_psi::ExecutionSite::Block(*psi_block),
+                    indices,
+                )?
+                .into()
+            };
             let selected_source = match source {
                 target_operations::TargetStructuralCaseSource::Home(home) => {
                     home_source(&home.origin)
@@ -416,7 +468,7 @@ pub(crate) fn project<'facts>(
                         )?
                         .into(),
                         cleanup_actions: std::sync::Arc::clone(&case.cleanup_actions),
-                        cleanup_calls: std::sync::Arc::from([]),
+                        cleanup_calls: empty_cleanup_calls(),
                         work: std::sync::Arc::clone(&case.work),
                     })
                 })
@@ -425,7 +477,7 @@ pub(crate) fn project<'facts>(
                 psi_block: *psi_block,
                 source: selected_source,
                 path: std::sync::Arc::clone(path),
-                indices: indices.into(),
+                indices,
                 root_shape: source.layout().shape(),
                 byte_offset: *byte_offset,
                 layout: std::sync::Arc::clone(layout),
@@ -437,13 +489,12 @@ pub(crate) fn project<'facts>(
             }
         }
     };
-    let first_cleanup = block
-        .operations
+    let first_cleanup = operations
         .iter()
         .position(|operation| matches!(&operation.kind, TargetUnitOperation::CleanupCall { .. }))
-        .unwrap_or(block.operations.len());
-    let mut calls = Vec::with_capacity(block.operations.len() - first_cleanup);
-    for operation in &block.operations[first_cleanup..] {
+        .unwrap_or(operations.len());
+    let mut calls = Vec::with_capacity(operations.len() - first_cleanup);
+    for operation in &operations[first_cleanup..] {
         if operation.source.is_some() {
             return Err(LegalizationError::instruction_metadata(
                 "compiler cleanup call carries authored instruction metadata",
