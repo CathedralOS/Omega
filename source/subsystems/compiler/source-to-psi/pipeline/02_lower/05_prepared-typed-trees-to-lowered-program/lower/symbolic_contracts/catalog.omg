@@ -1901,28 +1901,53 @@ public machine lower_machine_symbolic_contracts_full(
                                     catalog
                                 )
                             },
-                            |machine_decl|::ClauseKind::Crashes { cause, modality } ->
-                                match clause.facts.count == 0u32 {
-                                    true -> CatalogLowerOutcome {
-                                            ok: true,
-                                            error_kind: 0u8,
-                                            lowered_clauses: 0u32,
-                                            failed_clauses: 0u32,
-                                            first_prop_id: 0u32
-                                        },
-                                    false -> {
-                                        let cause_flag: u32 = match cause == |lowered_program|::CRASH_TRAP {
-                                            true -> CLAUSE_FLAG_CRASH_TRAP,
-                                            false ->
-                                                match cause == |lowered_program|::CRASH_ABORT {
-                                                    true -> CLAUSE_FLAG_CRASH_ABORT,
-                                                    false -> 0u32
-                                                }
-                                        };
-                                        let mod_flag: u32 = match modality == 2u8 {
-                                            true -> CLAUSE_FLAG_CRASH_GUARANTEED,
+                            |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                                let cause_flag: u32 = match cause == |lowered_program|::CRASH_TRAP {
+                                    true -> CLAUSE_FLAG_CRASH_TRAP,
+                                    false ->
+                                        match cause == |lowered_program|::CRASH_ABORT {
+                                            true -> CLAUSE_FLAG_CRASH_ABORT,
                                             false -> 0u32
+                                        }
+                                };
+                                let mod_flag: u32 = match modality == 2u8 {
+                                    true -> CLAUSE_FLAG_CRASH_GUARANTEED,
+                                    false -> 0u32
+                                };
+                                match clause.facts.count == 0u32 {
+                                    true -> {
+                                        let truth_prop: u32 = |sa|::symbolic_arena_intern_truth(@mutable catalog.contract_props);
+                                        let row_id: u32 = match truth_prop == |sa|::SYMBOLIC_NONE {
+                                            true -> 0u32,
+                                            false ->
+                                                |sym_tables|::symbolic_catalog_push_machine_requires(
+                                                    catalog,
+                                                    |sym_tables|::ContractClauseRow {
+                                                        machine_id: machine_id,
+                                                        clause_index: 0u32,
+                                                        prop_id: truth_prop,
+                                                        flags: CLAUSE_FLAG_CRASH_GUARD | cause_flag | mod_flag
+                                                    }
+                                                )
                                         };
+                                        CatalogLowerOutcome {
+                                            ok: row_id != 0u32,
+                                            error_kind: match row_id != 0u32 {
+                                                true -> |sc|::SYM_LOWER_OK,
+                                                false -> |sc|::SYM_LOWER_ERR_CAPACITY
+                                            },
+                                            lowered_clauses: match row_id != 0u32 {
+                                                true -> 1u32,
+                                                false -> 0u32
+                                            },
+                                            failed_clauses: match row_id != 0u32 {
+                                                true -> 0u32,
+                                                false -> 1u32
+                                            },
+                                            first_prop_id: truth_prop
+                                        }
+                                    },
+                                    false -> {
                                         scope.owner_kind = |sc|::CLAUSE_OWNER_CRASH_GUARD;
                                         scope.allow_result = false;
                                         scope.allow_old = false;
@@ -1947,7 +1972,8 @@ public machine lower_machine_symbolic_contracts_full(
                                             catalog
                                         )
                                     }
-                                },
+                                }
+                            },
                             |machine_decl|::ClauseKind::Stack ->
                                 CatalogLowerOutcome {
                                     ok: true,

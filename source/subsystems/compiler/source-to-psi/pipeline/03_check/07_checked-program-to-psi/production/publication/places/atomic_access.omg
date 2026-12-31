@@ -18,6 +18,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 
 // Reads a lowered ordering constant (0..=4) and converts it to the
@@ -414,6 +415,29 @@ data AtomicResidentRange [copy] {
     maximum: i128;
 }
 
+machine domain_carrier_from_catalog(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    domain_id: u32
+) -> u32 {
+    let rows: @[|sym_tables|::DomainPredicateRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates);
+    scan_domain_carrier(rows, domain_id, 0u64)
+
+    machine scan_domain_carrier(
+        rows: @[|sym_tables|::DomainPredicateRow],
+        target_domain: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= rows.length
+        terminates by rows.length - cursor
+    {
+        transition {
+            cursor == rows.length -> 0u32,
+            rows[cursor].domain_id == target_domain -> rows[cursor].carrier_type_id,
+            _ -> scan_domain_carrier(rows, target_domain, cursor + 1u64)
+        }
+    }
+}
+
 machine resolve_atomic_resident_range(
     program: @|lowered_ir|::LoweredProgram,
     inst_slot: u64
@@ -428,23 +452,35 @@ machine resolve_atomic_resident_range(
                 maximum: 0i128
             },
         false -> {
-            let bounds: |lowered_ir|::DomainBounds = |lowered_ir|::domain_bounds(program, domain_id as u64);
-            match bounds.interval {
-                |lowered_ir|::EntryRange::Unrestricted -> AtomicResidentRange {
+            let carrier: u32 = domain_carrier_from_catalog(@program.symbolic_catalog, domain_id);
+            let projected: |sym_tables|::ProjectedInterval = |sym_tables|::domain_interval_bounds(@program.symbolic_catalog, domain_id);
+            let carrier_range: |facts|::CarrierRange = |facts|::scalar_carrier_range(|storage|::scalar_type_for_type_id(@program.types, carrier));
+            match projected.valid && !projected.has_residual && !projected.unsatisfiable && (projected.has_minimum || projected.has_maximum) && carrier != 0u32
+                    && carrier_range.valid {
+                false -> AtomicResidentRange {
                         bounded: true,
                         valid: false,
                         carrier: 0u32,
                         minimum: 0i128,
                         maximum: 0i128
                     },
-                |lowered_ir|::EntryRange::Bounded { minimum, maximum } ->
+                true -> {
+                    let lo: i128 = match projected.has_minimum {
+                        true -> projected.minimum,
+                        false -> carrier_range.minimum
+                    };
+                    let hi: i128 = match projected.has_maximum {
+                        true -> projected.maximum,
+                        false -> carrier_range.maximum
+                    };
                     AtomicResidentRange {
                         bounded: true,
-                        valid: bounds.complete && bounds.carrier != 0u32 && minimum <= maximum,
-                        carrier: bounds.carrier,
-                        minimum: minimum,
-                        maximum: maximum
+                        valid: lo <= hi,
+                        carrier: carrier,
+                        minimum: lo,
+                        maximum: hi
                     }
+                }
             }
         }
     };

@@ -29,6 +29,9 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -676,8 +679,8 @@ machine translate_machines(
                                                 next_obligation_id: |scalar_contracts|::first_body_obligation_for_machine(
                                                     program,
                                                     machine_slot,
-                                                    |lowered_ir|::guarantee_at(program, machine_slot),
-                                                    |lowered_ir|::result_range_at(program, machine_slot),
+                                                    |lowered_ir|::ScalarGuarantee::Absent,
+                                                    |lowered_ir|::EntryRange::Unrestricted,
                                                     return_scalar_type
                                                 ),
                                                 error_code: |publisher|::CANONICAL_PUB_OK,
@@ -1355,6 +1358,78 @@ machine cfg_has_back_edge(
     outcome
 }
 
+machine find_rank_local_from_term(
+    program: @|lowered_ir|::LoweredProgram,
+    local_start: u64,
+    local_count: u64,
+    term_id: u32,
+    depth: u64
+) -> u64 {
+    mutable stack: [u32; 16];
+    stack[0u64] = term_id;
+    let max_steps: u64 = match depth > 16u64 {
+        true -> 16u64,
+        false -> depth
+    };
+    let out: u64 = match term_id == |sa|::SYMBOLIC_NONE || max_steps == 0u64 {
+        true -> 0u64,
+        false -> walk_stack(program, local_start, local_count, @mutable stack[..], 1u64, max_steps)
+    };
+    out
+
+    machine walk_stack(
+        program: @|lowered_ir|::LoweredProgram,
+        local_start: u64,
+        local_count: u64,
+        stack: @mutable [u32],
+        sp: u64,
+        steps: u64
+    ) -> u64
+        requires sp <= stack.length
+        terminates by steps
+    {
+        let done: bool8 = sp == 0u64 || steps == 0u64;
+        let top_idx: u64 = sp -| 1u64;
+        let cur: u32 = match done {
+            true -> 0u32,
+            false -> stack[top_idx]
+        };
+        let lk: |sa|::ScalarNodeLookup = match done {
+            true -> |sa|::ScalarNodeLookup { .. },
+            false -> |sa|::symbolic_arena_get_scalar(@program.symbolic_catalog.contract_props, cur)
+        };
+        let found: u64 = match !done && lk.found && lk.node.kind == |st|::SCALAR_KIND_VALUE && local_start <= 4294967295u64 && local_count <= 4294967295u64 {
+            true -> |lowered_ir|::find_local_by_sym(program, local_start as u32, local_count as u32, lk.node.a) as u64,
+            false -> 0u64
+        };
+        mutable next_sp: u64 = top_idx;
+        match !done && lk.found && lk.node.kind != |st|::SCALAR_KIND_VALUE {
+            true -> {
+                match lk.node.a != |sa|::SYMBOLIC_NONE && next_sp < stack.length {
+                    true -> {
+                        stack[next_sp] = lk.node.a;
+                        next_sp = next_sp + 1u64;
+                    },
+                    false -> {}
+                };
+                match lk.node.b != |sa|::SYMBOLIC_NONE && next_sp < stack.length {
+                    true -> {
+                        stack[next_sp] = lk.node.b;
+                        next_sp = next_sp + 1u64;
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        transition {
+            done || next_sp > stack.length -> 0u64,
+            found != 0u64 -> found,
+            _ -> walk_stack(program, local_start, local_count, stack, next_sp, steps - 1u64)
+        }
+    }
+}
+
 machine emit_rank_values_for_machine(
     program: @|lowered_ir|::LoweredProgram,
     local_start: u64,
@@ -1368,15 +1443,16 @@ machine emit_rank_values_for_machine(
     requires offset <= rank_count
     terminates by rank_count - offset
 {
+    let catalog_ranks: @[|sym_tables|::MachineRankRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MachineRankRow>(@program.symbolic_catalog.machine_ranks);
     let outcome: u8 = match offset == rank_count {
         true -> |publisher|::CANONICAL_PUB_OK,
         false -> {
             let component_slot: u64 = rank_start +| offset;
-            match component_slot >= program.rank_components.length {
+            match component_slot >= catalog_ranks.length {
                 true -> |publisher|::CANONICAL_PUB_INVALID_CFG,
                 false -> {
-                    let component: |lowered_ir|::RankingComponent = |lowered_ir|::rank_components_at(program, component_slot);
-                    let rank_local: u64 = component.rank_local as u64;
+                    let row: |sym_tables|::MachineRankRow = catalog_ranks[component_slot];
+                    let rank_local: u64 = find_rank_local_from_term(program, local_start, local_count, row.term_id, 8u64);
                     let local_slot: u64 = rank_local -| 1u64;
                     let valid_local: bool8 = rank_local != 0u64 && local_slot >= local_start && (local_slot -| local_start) < local_count && local_slot < (program.local_count as u64)
                         && local_slot < program.locals.length && |arenas_mod|::contains_local(arenas, local_slot);
@@ -1719,15 +1795,19 @@ machine emit_machine_ranked_components(
                     match progress.may_diverge {
                         true -> empty_ok,
                         false -> {
-                            let rank_start: u64 = progress.rank_start as u64;
-                            let rank_count: u64 = progress.rank_count as u64;
-                            let total_ranks: u64 = program.rank_component_count as u64;
+                            let span_res: |sym_tables|::MachineContractSpanLookup = |sym_tables|::machine_contract_span_lookup(
+                                @program.symbolic_catalog,
+                                ((machine_slot +| 1u64) & 4294967295u64) as u32
+                            );
+                            let rank_start: u64 = span_res.span.rank_start as u64;
+                            let rank_count: u64 = span_res.span.rank_len as u64;
+                            let total_ranks: u64 = program.symbolic_catalog.machine_ranks.length;
                             let saved_comp_count: u64 = input.ranked_component_count;
                             let saved_block_count: u64 = input.ranked_block_count;
                             let saved_edge_count: u64 = input.ranked_edge_count;
                             let saved_value_count: u64 = input.rank_value_count;
                             match {
-                                rank_count == 0u64 || rank_start > total_ranks || rank_count > total_ranks - rank_start || total_ranks > program.rank_components.length ->
+                                !span_res.found || rank_count == 0u64 || rank_start > total_ranks || rank_count > total_ranks - rank_start ->
                                     EmittedRankedComponents { error_code: |publisher|::CANONICAL_PUB_INVALID_CFG, .. },
                                 saved_comp_count >= input.ranked_components.length -> {
                                     input.exhausted = true;

@@ -7,6 +7,10 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/call_facts.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 const CRASH_CAUSE_TRAP: u8 = 1u8;
 const CRASH_CAUSE_ABORT: u8 = 2u8;
@@ -77,73 +81,60 @@ machine block_tail_crash_free(
 machine declared_crashes(
     program: @|lowered_ir|::LoweredProgram,
     machine_id: u64,
-    index: u64,
+    _index: u64,
     routes: DeclaredCrashes
 ) -> DeclaredCrashes {
-    let route_limit: u64 = program.crash_route_count;
-    let outcome: DeclaredCrashes = match index == 0u64 && machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= 4294967295u64
-            && |lowered_ir|::crash_route_index_ready(program, false) {
-        true -> walk_chain(program, machine_id, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, route_limit, route_limit),
-        false -> DeclaredCrashes { invalid: true, .. }
+    let outcome: DeclaredCrashes = match machine_id == 0u64 || machine_id > program.machines.length || machine_id > 4294967295u64 {
+        true -> DeclaredCrashes { invalid: true, .. },
+        false -> {
+            let span_res: |sym_tables|::MachineContractSpanLookup = |sym_tables|::machine_contract_span_lookup(@program.symbolic_catalog, machine_id as u32);
+            let rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@program.symbolic_catalog.machine_requires);
+            let start: u64 = span_res.span.requires_start as u64;
+            let count: u64 = span_res.span.requires_len as u64;
+            match !span_res.found || start > rows.length || count > rows.length - start {
+                true -> routes,
+                false -> scan_crash_rows(program, rows, start, count, 0u64, routes)
+            }
+        }
     };
     outcome
 
-    machine route_permitted(
+    machine scan_crash_rows(
         program: @|lowered_ir|::LoweredProgram,
-        slot: u64,
-        route: |lowered_ir|::LoweredCrashRoute
-    ) -> bool8 {
-        // Non-guaranteed guarded routes whose Stage 05 condition is Unknown
-        // (e.g. IEEE float checks or compound expressions) publish soundly as
-        // conservative unconditional Truth buckets in `accumulate_guard_route`.
-        let outcome: bool8 = match route.unconditional {
-            true -> true,
-            false -> !route.guaranteed && slot < program.crash_conditions.length
-        };
-        outcome
-    }
-
-    machine include_route(
-        routes: DeclaredCrashes,
-        route: |lowered_ir|::LoweredCrashRoute
-    ) -> DeclaredCrashes {
-        let bit: u8 = match (route.cause == |lowered_ir|::CRASH_TRAP) {
-            true -> |scalar_body|::CRASH_MASK_TRAP,
-            false ->
-                match (route.cause == |lowered_ir|::CRASH_ABORT) {
-                    true -> |scalar_body|::CRASH_MASK_ABORT,
-                    false -> 0u8
-                }
-        };
-        DeclaredCrashes {
-            mask: routes.mask | bit,
-            guaranteed: routes.guaranteed || route.guaranteed,
-            invalid: bit == 0
-        }
-    }
-
-    machine walk_chain(
-        program: @|lowered_ir|::LoweredProgram,
-        machine_id: u64,
-        slot_one_based: u64,
-        routes: DeclaredCrashes,
-        route_limit: u64,
-        fuel: u64
+        rows: @[|sym_tables|::ContractClauseRow],
+        start: u64,
+        count: u64,
+        offset: u64,
+        acc: DeclaredCrashes
     ) -> DeclaredCrashes
-        terminates by fuel
+        requires start <= rows.length && count <= rows.length - start && offset <= count
+        terminates by count - offset
     {
-        let outcome: DeclaredCrashes = match {
-            slot_one_based == 0u64 || routes.invalid -> routes,
-            fuel == 0u64 || slot_one_based > route_limit -> DeclaredCrashes { invalid: true, .. },
-            _ -> {
-                let slot: u64 = slot_one_based - 1u64;
-                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
-                let updated: DeclaredCrashes = include_route(routes, route);
-                match (route.machine_id as u64) != machine_id || !route_permitted(program, slot, route) || updated.invalid {
-                    true -> DeclaredCrashes { invalid: true, .. },
+        let outcome: DeclaredCrashes = match offset == count || acc.invalid {
+            true -> acc,
+            false -> {
+                let row: |sym_tables|::ContractClauseRow = rows[start + offset];
+                match (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD) == 0u32 {
+                    true -> scan_crash_rows(program, rows, start, count, offset + 1u64, acc),
                     false -> {
-                        let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
-                        walk_chain(program, machine_id, next_slot, updated, route_limit, fuel - 1u64)
+                        let bit: u8 = match (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_TRAP) != 0u32 {
+                            true -> |scalar_body|::CRASH_MASK_TRAP,
+                            false ->
+                                match (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_ABORT) != 0u32 {
+                                    true -> |scalar_body|::CRASH_MASK_ABORT,
+                                    false -> 0u8
+                                }
+                        };
+                        let guaranteed: bool8 = (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARANTEED) != 0u32;
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@program.symbolic_catalog.contract_props, row.prop_id);
+                        let unconditional: bool8 = plk.found && plk.node.kind == |sa|::PROP_NODE_TRUTH;
+                        let permitted: bool8 = unconditional || !guaranteed;
+                        let next_acc: DeclaredCrashes = DeclaredCrashes {
+                            mask: acc.mask | bit,
+                            guaranteed: acc.guaranteed || guaranteed,
+                            invalid: bit == 0u8 || !permitted
+                        };
+                        scan_crash_rows(program, rows, start, count, offset + 1u64, next_acc)
                     }
                 }
             }
@@ -310,9 +301,70 @@ machine decode_compare_guard(
     outcome
 }
 
-machine decode_word_guard(
+machine find_param_offset_by_sym(
     program: @|lowered_ir|::LoweredProgram,
-    slot: u64,
+    param_start: u64,
+    param_count: u64,
+    sym_id: u32,
+    offset: u64
+) -> u64
+    requires offset <= param_count
+    terminates by param_count - offset
+{
+    let slot: u64 = param_start +| offset;
+    let outcome: u64 = match offset == param_count || slot >= program.locals.length {
+        true -> param_count,
+        false ->
+            match |lowered_ir|::locals_at(program, slot).sym_id == sym_id {
+                true -> offset,
+                false -> find_param_offset_by_sym(program, param_start, param_count, sym_id, offset + 1u64)
+            }
+    };
+    outcome
+}
+
+machine decode_catalog_int_literal(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> CatalogLit {
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: CatalogLit = match lk.found && lk.node.kind == |st|::SCALAR_KIND_INTEGER {
+        false -> CatalogLit { .. },
+        true -> {
+            let mag: u64 = (lk.node.b as u64) | ((lk.node.aux as u64) << 32u64);
+            let mag_i: i128 = mag as i128;
+            CatalogLit {
+                ok: true,
+                value: match lk.node.flags != 0u16 {
+                    true -> 0i128 -% mag_i,
+                    false -> mag_i
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data CatalogLit [copy] {
+    ok: bool8;
+    value: i128;
+}
+
+machine flip_crash_guard_rel(
+    rel: u8
+) -> u8 {
+    transition rel {
+        |canonical_publish|::CRASH_GUARD_LT -> |canonical_publish|::CRASH_GUARD_GT,
+        |canonical_publish|::CRASH_GUARD_LE -> |canonical_publish|::CRASH_GUARD_GE,
+        |canonical_publish|::CRASH_GUARD_GT -> |canonical_publish|::CRASH_GUARD_LT,
+        |canonical_publish|::CRASH_GUARD_GE -> |canonical_publish|::CRASH_GUARD_LE,
+        _ -> rel
+    }
+}
+
+machine decode_prop_guard(
+    program: @|lowered_ir|::LoweredProgram,
+    prop_id: u32,
     param_start: u64,
     param_count: u64,
     first_scalar: u64,
@@ -321,163 +373,91 @@ machine decode_word_guard(
     input: @|canonical_publish|::CanonicalPublishInput
 ) -> |canonical_publish|::PublishedCrashGuard {
     let none: |canonical_publish|::PublishedCrashGuard = |canonical_publish|::PublishedCrashGuard { .. };
-    let outcome: |canonical_publish|::PublishedCrashGuard = match slot >= program.crash_conditions.length {
-        true -> none,
-        false ->
-            match |lowered_ir|::crash_conditions_at(program, slot) {
-                |lowered_ir|::CrashCondition::Word { parameter, literal } ->
-                    decode_compare_guard(
-                        program,
-                        parameter,
-                        |canonical_publish|::CRASH_GUARD_EQ,
-                        literal as i128,
-                        param_start,
-                        param_count,
-                        first_scalar,
-                        scalar_count,
-                        arenas,
-                        input
-                    ),
-                |lowered_ir|::CrashCondition::Compare { parameter, operator, literal } ->
-                    match operator {
-                        |lowered_ir|::CRASH_COMPARE_EQ ->
-                            decode_compare_guard(
-                                program,
-                                parameter,
-                                |canonical_publish|::CRASH_GUARD_EQ,
-                                literal,
-                                param_start,
-                                param_count,
-                                first_scalar,
-                                scalar_count,
-                                arenas,
-                                input
-                            ),
-                        |lowered_ir|::CRASH_COMPARE_LT ->
-                            decode_compare_guard(
-                                program,
-                                parameter,
-                                |canonical_publish|::CRASH_GUARD_LT,
-                                literal,
-                                param_start,
-                                param_count,
-                                first_scalar,
-                                scalar_count,
-                                arenas,
-                                input
-                            ),
-                        |lowered_ir|::CRASH_COMPARE_LE ->
-                            decode_compare_guard(
-                                program,
-                                parameter,
-                                |canonical_publish|::CRASH_GUARD_LE,
-                                literal,
-                                param_start,
-                                param_count,
-                                first_scalar,
-                                scalar_count,
-                                arenas,
-                                input
-                            ),
-                        |lowered_ir|::CRASH_COMPARE_GT ->
-                            decode_compare_guard(
-                                program,
-                                parameter,
-                                |canonical_publish|::CRASH_GUARD_GT,
-                                literal,
-                                param_start,
-                                param_count,
-                                first_scalar,
-                                scalar_count,
-                                arenas,
-                                input
-                            ),
-                        |lowered_ir|::CRASH_COMPARE_GE ->
-                            decode_compare_guard(
-                                program,
-                                parameter,
-                                |canonical_publish|::CRASH_GUARD_GE,
-                                literal,
-                                param_start,
-                                param_count,
-                                first_scalar,
-                                scalar_count,
-                                arenas,
-                                input
-                            ),
-                        _ -> none
-                    },
-                |lowered_ir|::CrashCondition::Unknown -> none,
-                |lowered_ir|::CrashCondition::Element { .. } -> none,
-                |lowered_ir|::CrashCondition::Ordered { .. } -> none,
-                |lowered_ir|::CrashCondition::CpuFeatureAbsent { .. } -> none
-            }
+    let arena: @|sa|::SymbolicPropArena = @program.symbolic_catalog.contract_props;
+    let raw_plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let rhs_plk: |sa|::PropNodeLookup = match raw_plk.found && raw_plk.node.kind == |sa|::PROP_NODE_IMPLICATION {
+        true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.b),
+        false -> |sa|::PropNodeLookup { .. }
     };
-    outcome
-}
-
-machine accumulate_guard_route(
-    program: @|lowered_ir|::LoweredProgram,
-    slot: u64,
-    route: |lowered_ir|::LoweredCrashRoute,
-    param_start: u64,
-    param_count: u64,
-    first_scalar: u64,
-    scalar_count: u64,
-    arenas: @|arenas_mod|::Stage07TranslationArenas,
-    input: @|canonical_publish|::CanonicalPublishInput,
-    acc: GuardAccumulator
-) -> GuardAccumulator {
-    mutable updated: GuardAccumulator = acc;
-    let is_trap: bool8 = route.cause == |lowered_ir|::CRASH_TRAP;
-    let is_abort: bool8 = route.cause == |lowered_ir|::CRASH_ABORT;
-    match {
-        !is_trap && !is_abort -> {},
-        route.unconditional || route.guaranteed ->
-            match is_trap {
-                true -> {
-                    updated.trap_unconditional = true;
-                },
-                false -> {
-                    updated.abort_unconditional = true;
-                }
-            },
-        _ -> {
-            let parsed: |canonical_publish|::PublishedCrashGuard = decode_word_guard(
-                program,
-                slot,
-                param_start,
-                param_count,
-                first_scalar,
-                scalar_count,
-                arenas,
-                input
-            );
-            match is_trap {
-                true ->
-                    match parsed.present {
-                        true -> {
-                            updated.trap_count = updated.trap_count +| 1u64;
-                            updated.trap = parsed;
-                        },
-                        false -> {
-                            updated.trap_unconditional = true;
-                        }
+    let is_neg: bool8 = rhs_plk.found && rhs_plk.node.kind == |sa|::PROP_NODE_FALSEHOOD;
+    let plk: |sa|::PropNodeLookup = match is_neg {
+        true -> |sa|::symbolic_arena_get_prop(arena, raw_plk.node.a),
+        false -> raw_plk
+    };
+    let outcome: |canonical_publish|::PublishedCrashGuard = match !plk.found {
+        true -> none,
+        false -> {
+            let rel: u8 = match plk.node.kind {
+                |sa|::PROP_NODE_EQUAL ->
+                    match is_neg {
+                        true -> 255u8,
+                        false -> |canonical_publish|::CRASH_GUARD_EQ
                     },
-                false ->
-                    match parsed.present {
-                        true -> {
-                            updated.abort_count = updated.abort_count +| 1u64;
-                            updated.abort = parsed;
-                        },
-                        false -> {
-                            updated.abort_unconditional = true;
-                        }
-                    }
+                |sa|::PROP_NODE_LESS_THAN ->
+                    match is_neg {
+                        true -> |canonical_publish|::CRASH_GUARD_GE,
+                        false -> |canonical_publish|::CRASH_GUARD_LT
+                    },
+                |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                    match is_neg {
+                        true -> |canonical_publish|::CRASH_GUARD_GT,
+                        false -> |canonical_publish|::CRASH_GUARD_LE
+                    },
+                _ -> 255u8
             };
+            match rel == 255u8 {
+                true -> none,
+                false -> {
+                    let ll: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.a);
+                    let rl: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                    let l_lit: CatalogLit = decode_catalog_int_literal(arena, plk.node.a);
+                    let r_lit: CatalogLit = decode_catalog_int_literal(arena, plk.node.b);
+                    match {
+                        ll.found && ll.node.kind == |st|::SCALAR_KIND_VALUE && r_lit.ok -> {
+                            let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, ll.node.a, 0u64);
+                            match p_off < param_count && p_off <= 4294967295u64 {
+                                true ->
+                                    decode_compare_guard(
+                                        program,
+                                        p_off as u32,
+                                        rel,
+                                        r_lit.value,
+                                        param_start,
+                                        param_count,
+                                        first_scalar,
+                                        scalar_count,
+                                        arenas,
+                                        input
+                                    ),
+                                false -> none
+                            }
+                        },
+                        rl.found && rl.node.kind == |st|::SCALAR_KIND_VALUE && l_lit.ok -> {
+                            let p_off: u64 = find_param_offset_by_sym(program, param_start, param_count, rl.node.a, 0u64);
+                            match p_off < param_count && p_off <= 4294967295u64 {
+                                true ->
+                                    decode_compare_guard(
+                                        program,
+                                        p_off as u32,
+                                        flip_crash_guard_rel(rel),
+                                        l_lit.value,
+                                        param_start,
+                                        param_count,
+                                        first_scalar,
+                                        scalar_count,
+                                        arenas,
+                                        input
+                                    ),
+                                false -> none
+                            }
+                        },
+                        _ -> none
+                    }
+                }
+            }
         }
     };
-    updated
+    outcome
 }
 
 public machine resolve_crash_guards(
@@ -492,92 +472,125 @@ public machine resolve_crash_guards(
 ) -> ResolvedCrashGuards {
     let empty: ResolvedCrashGuards = ResolvedCrashGuards { .. };
     let machine_id: u64 = machine_slot +| 1u64;
-    let route_limit: u64 = program.crash_route_count;
     let outcome: ResolvedCrashGuards = match {
-        machine_slot >= program.machines.length || machine_id > 4294967295u64 || route_limit == 0u64 || !|lowered_ir|::crash_route_index_ready(program, false) || forwarded_callback_target(program, machine_slot) != 0u32 ->
-            empty,
+        machine_slot >= program.machines.length || machine_id > 4294967295u64 || forwarded_callback_target(program, machine_slot) != 0u32 -> empty,
         _ -> {
-            let acc: GuardAccumulator = walk_guard_chain(
-                program,
-                machine_id,
-                |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32),
-                param_start,
-                param_count,
-                first_scalar,
-                scalar_count,
-                arenas,
-                input,
-                route_limit,
-                route_limit,
-                GuardAccumulator { .. }
-            );
-            ResolvedCrashGuards {
-                trap: match !acc.trap_unconditional && acc.trap_count == 1u64 {
-                    true -> acc.trap,
-                    false -> |canonical_publish|::PublishedCrashGuard { .. }
-                },
-                abort: match !acc.abort_unconditional && acc.abort_count == 1u64 {
-                    true -> acc.abort,
-                    false -> |canonical_publish|::PublishedCrashGuard { .. }
+            let span_res: |sym_tables|::MachineContractSpanLookup = |sym_tables|::machine_contract_span_lookup(@program.symbolic_catalog, machine_id as u32);
+            let rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@program.symbolic_catalog.machine_requires);
+            let start: u64 = span_res.span.requires_start as u64;
+            let count: u64 = span_res.span.requires_len as u64;
+            match !span_res.found || start > rows.length || count > rows.length - start {
+                true -> empty,
+                false -> {
+                    let acc: GuardAccumulator = scan_guard_rows(
+                        program,
+                        rows,
+                        start,
+                        count,
+                        0u64,
+                        param_start,
+                        param_count,
+                        first_scalar,
+                        scalar_count,
+                        arenas,
+                        input,
+                        GuardAccumulator { .. }
+                    );
+                    ResolvedCrashGuards {
+                        trap: match !acc.trap_unconditional && acc.trap_count == 1u64 {
+                            true -> acc.trap,
+                            false -> |canonical_publish|::PublishedCrashGuard { .. }
+                        },
+                        abort: match !acc.abort_unconditional && acc.abort_count == 1u64 {
+                            true -> acc.abort,
+                            false -> |canonical_publish|::PublishedCrashGuard { .. }
+                        }
+                    }
                 }
             }
         }
     };
     outcome
 
-    machine walk_guard_chain(
+    machine scan_guard_rows(
         program: @|lowered_ir|::LoweredProgram,
-        machine_id: u64,
-        slot_one_based: u64,
+        rows: @[|sym_tables|::ContractClauseRow],
+        start: u64,
+        count: u64,
+        offset: u64,
         param_start: u64,
         param_count: u64,
         first_scalar: u64,
         scalar_count: u64,
         arenas: @|arenas_mod|::Stage07TranslationArenas,
         input: @|canonical_publish|::CanonicalPublishInput,
-        route_limit: u64,
-        fuel: u64,
         acc: GuardAccumulator
     ) -> GuardAccumulator
-        terminates by fuel
+        requires start <= rows.length && count <= rows.length - start && offset <= count
+        terminates by count - offset
     {
-        let outcome: GuardAccumulator = match {
-            slot_one_based == 0u64 -> acc,
-            fuel == 0u64 || slot_one_based > route_limit -> GuardAccumulator { .. },
-            _ -> {
-                let slot: u64 = slot_one_based - 1u64;
-                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
-                match (route.machine_id as u64) == machine_id {
-                    false -> GuardAccumulator { .. },
-                    true -> {
-                        let next_acc: GuardAccumulator = accumulate_guard_route(
-                            program,
-                            slot,
-                            route,
-                            param_start,
-                            param_count,
-                            first_scalar,
-                            scalar_count,
-                            arenas,
-                            input,
-                            acc
-                        );
-                        walk_guard_chain(
-                            program,
-                            machine_id,
-                            |lowered_ir|::next_crash_route_for_machine(program, slot_one_based),
-                            param_start,
-                            param_count,
-                            first_scalar,
-                            scalar_count,
-                            arenas,
-                            input,
-                            route_limit,
-                            fuel - 1u64,
-                            next_acc
-                        )
+        let outcome: GuardAccumulator = match offset == count {
+            true -> acc,
+            false -> {
+                let row: |sym_tables|::ContractClauseRow = rows[start + offset];
+                mutable updated: GuardAccumulator = acc;
+                match (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD) == 0u32 {
+                    true -> {},
+                    false -> {
+                        let is_trap: bool8 = (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_TRAP) != 0u32;
+                        let is_abort: bool8 = (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_ABORT) != 0u32;
+                        let guaranteed: bool8 = (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARANTEED) != 0u32;
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@program.symbolic_catalog.contract_props, row.prop_id);
+                        let unconditional: bool8 = plk.found && plk.node.kind == |sa|::PROP_NODE_TRUTH;
+                        match {
+                            !is_trap && !is_abort -> {},
+                            unconditional || guaranteed ->
+                                match is_trap {
+                                    true -> {
+                                        updated.trap_unconditional = true;
+                                    },
+                                    false -> {
+                                        updated.abort_unconditional = true;
+                                    }
+                                },
+                            _ -> {
+                                let parsed: |canonical_publish|::PublishedCrashGuard = decode_prop_guard(
+                                    program,
+                                    row.prop_id,
+                                    param_start,
+                                    param_count,
+                                    first_scalar,
+                                    scalar_count,
+                                    arenas,
+                                    input
+                                );
+                                match is_trap {
+                                    true ->
+                                        match parsed.present {
+                                            true -> {
+                                                updated.trap_count = updated.trap_count +| 1u64;
+                                                updated.trap = parsed;
+                                            },
+                                            false -> {
+                                                updated.trap_unconditional = true;
+                                            }
+                                        },
+                                    false ->
+                                        match parsed.present {
+                                            true -> {
+                                                updated.abort_count = updated.abort_count +| 1u64;
+                                                updated.abort = parsed;
+                                            },
+                                            false -> {
+                                                updated.abort_unconditional = true;
+                                            }
+                                        }
+                                };
+                            }
+                        };
                     }
-                }
+                };
+                scan_guard_rows(program, rows, start, count, offset + 1u64, param_start, param_count, first_scalar, scalar_count, arenas, input, updated)
             }
         };
         outcome
