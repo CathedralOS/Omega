@@ -11905,8 +11905,19 @@ machine build_machine_with_scratch(
                                                 }
                                             }
                                         };
+                                        let rec_preserve_ok: bool8 = ext_preserve_ok && preserve_unmutated_call_record_fields(
+                                            program,
+                                            @$scratch,
+                                            callee_slot,
+                                            offset,
+                                            inst_id,
+                                            eff_arg_p,
+                                            post_place,
+                                            ref_ty,
+                                            pt_after
+                                        );
                                         let ref_skind: u8 = classify_value_scalar_type(@program.types.pool, ref_ty);
-                                        let old_fact_ok: bool8 = ext_preserve_ok && match post_place != 0u32 && old_term != |sa|::SYMBOLIC_NONE
+                                        let old_fact_ok: bool8 = rec_preserve_ok && match post_place != 0u32 && old_term != |sa|::SYMBOLIC_NONE
                                                 && ref_skind != |lp_val|::SCALAR_TYPE_NONE {
                                             false -> true,
                                             true -> {
@@ -11992,6 +12003,187 @@ machine build_machine_with_scratch(
             }
         };
         outcome
+
+        machine callee_preserves_param_field(
+            effects: @[|lowered_program|::FieldEffect],
+            cursor: u64,
+            limit: u64,
+            param_local: u32,
+            target_field_1b: u64
+        ) -> bool8
+            requires cursor <= limit && limit <= effects.length
+            reaches none
+            terminates by limit - cursor
+        {
+            let outcome: bool8 = match cursor == limit {
+                true -> true,
+                false -> {
+                    let eff: |lowered_program|::FieldEffect = effects[cursor];
+                    let safe: bool8 = match eff {
+                        |lowered_program|::FieldEffect::None -> true,
+                        |lowered_program|::FieldEffect::Invalid -> false,
+                        |lowered_program|::FieldEffect::Escape { first, second, third } -> first != param_local && second != param_local && third != param_local,
+                        |lowered_program|::FieldEffect::Header { root, outer, field, escaped } ->
+                            escaped != param_local && (root != param_local || (outer != 0u64 && outer != target_field_1b) || (outer == 0u64 && field != 0u64
+                                && field != target_field_1b)),
+                        |lowered_program|::FieldEffect::Forward { local,.. } -> local != param_local,
+                        |lowered_program|::FieldEffect::Direct { root, field } ->
+                            root != 0u32 && (root != param_local || (field != 0u64 && field != target_field_1b)),
+                        |lowered_program|::FieldEffect::Pass { root, field,.. } -> root != param_local || (field != 0u64 && field != target_field_1b),
+                        |lowered_program|::FieldEffect::Signature { .. } -> true
+                    };
+                    match safe {
+                        true -> callee_preserves_param_field(effects, cursor + 1u64, limit, param_local, target_field_1b),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+
+        machine preserve_unmutated_call_record_fields(
+            program: @mutable |lowered_program|::LoweredProgram,
+            scratch: @WaveBuilderScratch,
+            callee_slot: u64,
+            param_offset: u64,
+            inst_id: u32,
+            pre_place: u32,
+            post_place: u32,
+            ref_ty: u32,
+            pt_after: |lp_obl|::ProgramPoint
+        ) -> bool8
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let rec_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, ref_ty);
+            let outcome: bool8 = match rec_sym == 0u32 || pre_place == 0u32 || post_place == 0u32 || pre_place == post_place || callee_slot >= program.machines.length
+                    || callee_slot >= program.machine_meta.length {
+                true -> true,
+                false -> {
+                    let meta: |lowered_program|::MachineContractRow = |lowered_program|::machine_meta_at(@$program, callee_slot);
+                    let owner: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(@$program, callee_slot);
+                    let fe_len: u64 = program.field_effects.length;
+                    match !meta.fields.complete || meta.fields.first > meta.fields.limit || meta.fields.limit > fe_len || param_offset >= (owner.param_count as u64)
+                            || param_offset >= 4294967295u64 {
+                        true -> true,
+                        false -> {
+                            let param_local: u32 = owner.param_start +| (param_offset as u32) +| 1u32;
+                            match |lowered_program|::record_for(@$program, rec_sym) {
+                                |lowered_program|::SourceRecord::Fields { first, count } ->
+                                    loop_preserved_fields(
+                                        program,
+                                        scratch,
+                                        meta.fields.first,
+                                        meta.fields.limit,
+                                        param_local,
+                                        inst_id,
+                                        pre_place,
+                                        post_place,
+                                        first as u64,
+                                        count as u64,
+                                        pt_after,
+                                        0u64
+                                    ),
+                                _ -> true
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+
+            machine loop_preserved_fields(
+                program: @mutable |lowered_program|::LoweredProgram,
+                scratch: @WaveBuilderScratch,
+                fe_first: u64,
+                fe_limit: u64,
+                param_local: u32,
+                inst_id: u32,
+                pre_place: u32,
+                post_place: u32,
+                f_start: u64,
+                f_count: u64,
+                pt_after: |lp_obl|::ProgramPoint,
+                f_off: u64
+            ) -> bool8
+                requires f_off <= f_count && fe_first <= fe_limit
+                reaches |virtual_memory|::OsPageMemory
+                terminates by f_count - f_off
+            {
+                let done: bool8 = match f_off == f_count {
+                    true -> true,
+                    false -> {
+                        let fslot: u64 = f_start +| f_off;
+                        let step_ok: bool8 = match fslot >= program.field_count || fslot >= program.fields.length || fe_limit > program.field_effects.length {
+                            true -> true,
+                            false -> {
+                                let sf: |lowered_program|::SourceField = |lowered_program|::fields_slice(@$program)[fslot];
+                                let sk: u8 = classify_value_scalar_type(@program.types.pool, sf.type_id);
+                                let effects: @[|lowered_program|::FieldEffect] = |dynamic_buffer|::as_slice::<|lowered_program|::FieldEffect>(@program.field_effects);
+                                match sf.symbol == 0u32 || sk == |lp_val|::SCALAR_TYPE_NONE || sk == |lp_val|::SCALAR_TYPE_IEEE_FLOAT || !callee_preserves_param_field(
+                                        effects,
+                                        fe_first,
+                                        fe_limit,
+                                        param_local,
+                                        f_off +| 1u64
+                                    ) {
+                                    true -> true,
+                                    false -> {
+                                        let segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: sf.symbol as u64 }];
+                                        let post_t: u32 = intern_path_scalar_term_for(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            post_place,
+                                            |st|::PLACE_VERSION_CURRENT,
+                                            @segs[..],
+                                            sf.type_id
+                                        );
+                                        let pre_t: u32 = intern_path_scalar_term_for(
+                                            @program.types.pool,
+                                            @mutable program.wave_tables.body_props,
+                                            pre_place,
+                                            |st|::PLACE_VERSION_CURRENT,
+                                            @segs[..],
+                                            sf.type_id
+                                        );
+                                        let eq_f: u32 = match post_t != |sa|::SYMBOLIC_NONE && pre_t != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                intern_value_eq_for_type(
+                                                    @program.types.pool,
+                                                    @mutable program.wave_tables.body_props,
+                                                    sf.type_id,
+                                                    post_t,
+                                                    pre_t
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        eq_f == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(program, scratch, inst_id, pt_after, eq_f)
+                                    }
+                                }
+                            }
+                        };
+                        match step_ok {
+                            true ->
+                                loop_preserved_fields(
+                                    program,
+                                    scratch,
+                                    fe_first,
+                                    fe_limit,
+                                    param_local,
+                                    inst_id,
+                                    pre_place,
+                                    post_place,
+                                    f_start,
+                                    f_count,
+                                    pt_after,
+                                    f_off + 1u64
+                                ),
+                            false -> false
+                        }
+                    }
+                };
+                done
+            }
+        }
 
         machine rewrite_remap_place(
             to_places: @mutable [u64],
