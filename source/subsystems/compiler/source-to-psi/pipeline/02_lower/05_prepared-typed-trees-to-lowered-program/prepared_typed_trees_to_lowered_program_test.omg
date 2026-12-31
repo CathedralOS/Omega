@@ -280,8 +280,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_compact_resolved(32u64, 16u64);
-    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_compact_typed(32u64, 16u64);
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
     mutable prepared: |prepared_syntax_side_table|::PreparedSyntaxSideTable = |support|::create_compact_prepared(32u64, 32u64);
     mutable tables: |syntax_trees|::SyntaxTreeTables = |support|::create_cleared_tables_with_members();
     mutable clauses: |machine_declarations|::ClausePage = |support|::create_raw_clauses();
@@ -3481,4 +3481,105 @@ public machine test_ranking_upper_add_offset_twins()
     |support|::require_ok(prog_h.rank_count == 0u32 || |lowered_program|::rank_components_at(@program, prog_h.rank_start as u64).rank_local == 0u32);
 
     |support|::release_tables_and_program(move tables, move resolved, move typed, move prepared, move program);
+}
+
+public machine test_service_ceilings_ordinary_trait_requirement_twins()
+    satisfies PreparedTypedTreesToLoweredProgramTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = |support|::create_resolved();
+    mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = |support|::create_typed();
+    mutable type_page: |type_references|::TypeReferenceTable = |support|::create_type_references();
+    mutable signatures: |machine_declarations|::MachinePage = match |machine_declarations|::machine_page_create() {
+        |machine_declarations|::MachinePageCreateOutcome::Ok { value } -> move value,
+        |machine_declarations|::MachinePageCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable program: |lowered_program|::LoweredProgram = |support|::create_initialized_program();
+
+    let auth_trait: u32 = |support|::declare_trait(@mutable resolved, "Auth", 0u32, 0u64, 4u64);
+    |resolved_syntax_side_table|::symbol_is_boundary_trait_set(@mutable resolved, (auth_trait -| 1u32) as u64, true);
+
+    let file_trait: u32 = |support|::declare_trait(@mutable resolved, "FileTrait", 1u32, 5u64, 14u64);
+    let other_trait: u32 = |support|::declare_trait(@mutable resolved, "OtherTrait", 2u32, 15u64, 25u64);
+
+    let open_req: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        file_trait,
+        "open",
+        true,
+        0u32,
+        26u64,
+        30u64
+    );
+    let close_req: u32 = |support|::declare_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_STATE,
+        file_trait,
+        "close",
+        true,
+        1u32,
+        31u64,
+        36u64
+    );
+    let bad_req: u32 = |support|::declare_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_STATE, file_trait, "bad", true, 2u32, 37u64, 40u64);
+
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
+
+    // Type argument 0 -> Auth (boundary trait); Type argument 1 -> OtherTrait (non-boundary trait).
+    |type_references|::tref_arguments_set(@mutable type_page, 0u64, |support|::make_handle(0u64));
+    |type_references|::tref_arguments_set(@mutable type_page, 1u64, |support|::make_handle(1u64));
+    type_page.argument_count = 2u64;
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 0u64, auth_trait);
+    |resolved_syntax_side_table|::type_syms_set(@mutable resolved, 1u64, other_trait);
+
+    // Signature 0: `machine open() reaches Auth;`
+    |machine_declarations|::mach_items_set(
+        @mutable signatures,
+        0u64,
+        |machine_declarations|::Machine {
+            service_reaches: |support|::make_span(0u64, 1u64),
+            service_reach_is_explicit: true,
+            ..
+        }
+    );
+    // Signature 1: `machine close() reaches none;`
+    |machine_declarations|::mach_items_set(@mutable signatures, 1u64, |machine_declarations|::Machine { service_reach_is_explicit: true,.. });
+    // Signature 2 (negative twin): `machine bad() reaches OtherTrait;` (non-boundary trait)
+    |machine_declarations|::mach_items_set(
+        @mutable signatures,
+        2u64,
+        |machine_declarations|::Machine {
+            service_reaches: |support|::make_span(1u64, 1u64),
+            service_reach_is_explicit: true,
+            ..
+        }
+    );
+    signatures.used = 3u32;
+
+    // Positive twins: ordinary trait requirements `open` (`reaches Auth`) and `close` (`reaches none`)
+    // are retained with boundary_owner == 0 and exact authored rows.
+    |service_ceilings|::retain_requirements(@type_page, @resolved, @typed, @signatures, |support|::make_span(0u64, 2u64), file_trait, @mutable program, 0u32);
+    |support|::require_ok(|lowered_program|::is_ok(@program));
+    let open_row_id: u64 = |lowered_program|::requirement_id(@program, open_req);
+    let close_row_id: u64 = |lowered_program|::requirement_id(@program, close_req);
+    |support|::require_ok(open_row_id == 1u64 && close_row_id == 2u64);
+    let open_syms: @[u64] = |lowered_program|::service_row_symbols(@program.requirement_reach, open_row_id -| 1u64);
+    |support|::require_ok(open_syms.length == 1u64 && open_syms[0] == (auth_trait as u64));
+    |support|::require_ok(|lowered_program|::service_row_authored(@program.requirement_reach, close_row_id -| 1u64) && |lowered_program|::service_row_count(
+        @program.requirement_reach,
+        close_row_id -| 1u64
+    ) == 0u64);
+
+    // Fail-closed negative twin: ordinary trait requirement referencing a non-boundary trait refuses.
+    |service_ceilings|::retain_requirements(@type_page, @resolved, @typed, @signatures, |support|::make_span(2u64, 1u64), file_trait, @mutable program, 0u32);
+    |support|::require_ok(program.refusal.kind == |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE);
+    |support|::require_ok(|lowered_program|::requirement_id(@program, bad_req) == 0u64);
+
+    |machine_declarations|::machine_page_release(move signatures);
+    |type_references|::type_reference_table_release(move type_page);
+    |support|::release_resolved_typed_program(move resolved, move typed, move program);
 }

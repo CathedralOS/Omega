@@ -196,12 +196,17 @@ machine retain_one_requirement(
     let slot: u64 = (member as u64) -| 1;
     let row: u64 = program.requirement_count;
     let declared: u32 = |types|::boundary_owner_get(typed, slot);
+    let owner_slot: u64 = (owner as u64) -| 1;
+    let is_ordinary_trait_owner: bool8 = owner != 0 && owner_slot < resolved.symbol_is_boundary_trait.length && |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_TRAIT
+        && !|symbols|::symbol_is_boundary_trait_get(resolved, owner_slot);
     match member == 0 || slot >= typed.boundary_owner.length {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
         false ->
             // A native callback registrar gets its application only at the
             // closed call site. Keep the declaration's reach for that edge.
-            match declared != owner && !(declared == 0 && native_callback && |symbols|::symbol_parent_get(resolved, slot) == owner) {
+            // Ordinary (non-boundary) trait requirements also carry service
+            // ceilings for conformance checking in Stage 06.
+            match declared != owner && !(declared == 0 && (native_callback || is_ordinary_trait_owner) && |symbols|::symbol_parent_get(resolved, slot) == owner) {
                 true -> {},
                 false ->
                     match row >= 4294967294u64 {
