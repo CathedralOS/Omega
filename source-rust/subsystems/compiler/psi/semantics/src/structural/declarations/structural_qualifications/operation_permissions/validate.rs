@@ -829,17 +829,16 @@ pub(super) fn validate_collecting<'m>(
             )),
         ),
     };
-    let evict_between_waves = members.is_some()
-        && module.machines.len() > crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES;
-    let wave_size = if evict_between_waves {
-        PERMISSION_WAVE_MACHINES
+    const PERMISSION_CHECK_WAVE_MACHINES: usize = 1024;
+    let wave_size = if members.is_some() && work.len() > PERMISSION_CHECK_WAVE_MACHINES {
+        PERMISSION_CHECK_WAVE_MACHINES
     } else {
         work.len().max(1)
     };
     let mut routed_providers = routed_providers;
     let mut review_members = review_members;
     let mut governed_scalars = governed_scalars;
-    for (wave_index, wave) in work.chunks(wave_size).enumerate() {
+    for wave in work.chunks(wave_size) {
         let analyses = rows
             .analyses()
             .expect("analyses present for borrowed-storage wave");
@@ -896,15 +895,14 @@ pub(super) fn validate_collecting<'m>(
         declarations = wave_context.declarations;
         incoming = wave_context.incoming;
         drop(shared_graph);
-        if evict_between_waves {
+        if members.is_some()
+            && rows.analyses().is_ok_and(|analyses| {
+                analyses.resident_descriptor_bytes()
+                    > crate::module_analyses::WARM_DESCRIPTOR_ROW_BYTES
+            })
+        {
             rows.evict_descriptor_rows();
-            if (wave_index + 1).is_multiple_of(2) {
-                worker_budget::purge_phase_memory();
-            }
         }
-    }
-    if evict_between_waves {
-        worker_budget::purge_phase_memory();
     }
     Ok(())
 }

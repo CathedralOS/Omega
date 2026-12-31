@@ -31,8 +31,8 @@ impl std::fmt::Display for WriteFrameError {
     }
 }
 
-const WRITE_FRAME_WAVE_MACHINES: usize = 512;
-use crate::module_analyses::KEEP_WARM_WRITE_FRAME_MACHINES;
+const WRITE_FRAME_WAVE_MACHINES: usize = 1024;
+use crate::module_analyses::WaveSlotEvictor;
 
 fn frame_analyses(
     module: &terminal_psi::TerminalModule,
@@ -464,7 +464,6 @@ fn derive_write_frames(
     }
     let stale_count = analyses.mark_stale_write_frame_slots(&mut checked_provider_slots);
     checked_provider_count += stale_count;
-    let keep_warm_module = module.machines.len() <= KEEP_WARM_WRITE_FRAME_MACHINES;
     let waves = if analyses.tiles().get(0).is_some() {
         analyses
             .tiles()
@@ -476,28 +475,27 @@ fn derive_write_frames(
         .then(|| crate::descriptors::dataflow::ModuleSummaries::for_replaced_rows(module));
     let mut override_cache = (checked_provider_count > 0)
         .then(|| crate::module_analyses::WriteFrameOverrideCache::new(module.machines.len()));
-    if keep_warm_module && checked_provider_count == 0 {
+    let standalone_partial = checked_provider_count == 0
+        && included_slots.len() < module.machines.len()
+        && analyses.tiles().get(0).is_none();
+    if standalone_partial {
         // Standalone partial queries borrow their input cache. Keep all rows
         // through the last wave, then return only the temporary workspace.
-        let borrowed = (included_slots.len() < module.machines.len()
-            && analyses.tiles().get(0).is_none())
-        .then(|| analyses.warm_borrowed_storage_slots());
+        let input = analyses.warm_borrowed_storage_slots();
         let rows = analyses.borrowed_storage_write_frame_rows_for(&included_slots, unreadable)?;
         infer_shared_frames(analyses, &rows, waves, &mut frames)?;
-        if let Some(input) = borrowed {
-            let crate::DescriptorRows::Shared { mut members, .. } = rows else {
-                unreachable!("write-frame closures use the shared row family")
-            };
-            members.retain(|&slot| !input[slot]);
-            if !members.is_empty() {
-                analyses.evict_borrowed_storage_slots(&members);
-            }
+        let crate::DescriptorRows::Shared { mut members, .. } = rows else {
+            unreachable!("write-frame closures use the shared row family")
+        };
+        members.retain(|&slot| !input[slot]);
+        if !members.is_empty() {
+            analyses.evict_borrowed_storage_slots(&members);
         }
         return Ok(frames);
     }
-    let mut warm = (!keep_warm_module).then(|| analyses.warm_borrowed_storage_slots());
+    let mut evictor = WaveSlotEvictor::from_waves(module, analyses.tiles(), &waves);
     for wave_slots in waves {
-        let rows = if checked_provider_count == 0 {
+        if checked_provider_count == 0 {
             let shared_rows =
                 analyses.borrowed_storage_write_frame_rows_for(&wave_slots, unreadable)?;
             infer_shared_frames(
@@ -506,9 +504,8 @@ fn derive_write_frames(
                 std::iter::once(wave_slots.clone()),
                 &mut frames,
             )?;
-            shared_rows
         } else {
-            let affected_summaries = affected_summaries
+            let affected_summaries_ref = affected_summaries
                 .as_ref()
                 .expect("affected summaries prepared for hybrid write frames");
             let cache_ref = override_cache
@@ -533,7 +530,7 @@ fn derive_write_frames(
                 );
                 if let Some(summaries) = analyses.borrowed_storage_summaries() {
                     hybrid_analysis.share_with_replaced_rows(
-                        affected_summaries,
+                        affected_summaries_ref,
                         crate::descriptors::dataflow::engine::ReplacedRows {
                             slots: analyses.machine_slots(),
                             affected: hybrid.affected_slice(),
@@ -554,7 +551,7 @@ fn derive_write_frames(
                 let machine = &module.machines[slot];
                 let affected = hybrid.is_affected(slot);
                 let summaries = if affected {
-                    Some(affected_summaries)
+                    Some(affected_summaries_ref)
                 } else {
                     analyses.borrowed_storage_summaries()
                 };
@@ -574,24 +571,13 @@ fn derive_write_frames(
                     WriteFrameError::at(identity, "write-frame owner disappeared")
                 })? = frame;
             }
-            shared_for_unaffected
-        };
-        if let Some(warm) = &mut warm {
-            let crate::DescriptorRows::Shared { mut members, .. } = rows else {
-                unreachable!("write-frame closures use the shared row family")
-            };
-            if let Some(summaries) = affected_summaries.as_mut() {
-                summaries.evict_validated_graphs_for_slots(&members);
-            }
-            for &slot in &wave_slots {
-                warm[slot] = false;
-            }
-            members.retain(|&slot| !warm[slot]);
-            analyses.evict_borrowed_storage_slots(&members);
-            if let Some(cache) = override_cache.as_mut() {
-                cache.evict_slots(&members);
-            }
         }
+        evictor.finish_wave_with_overrides(
+            analyses,
+            &wave_slots,
+            override_cache.as_mut(),
+            affected_summaries.as_mut(),
+        );
     }
     drop(override_cache);
     Ok(frames)
@@ -1434,7 +1420,7 @@ pub fn direct_write_frame_dependencies(
             }
             results.push(DirectWriteFrameDependency { term, forwarded });
         }
-        analyses.evict_descriptor_rows();
+        analyses.evict_storage_if_over_budget();
     }
     Ok(results)
 }

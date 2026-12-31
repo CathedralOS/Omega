@@ -310,12 +310,17 @@ pub(crate) fn install(
                 carried = walks.into_reusable();
                 break;
             }
-            let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
-            let waves = if evict_between_waves {
+            let waves = if target_slots.len() > crate::ANALYSIS_WAVE {
                 walks.waves(&target_slots, crate::ANALYSIS_WAVE)
             } else {
                 vec![target_slots]
             };
+            let default_tiles = Default::default();
+            let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+                module,
+                walks.tiles().unwrap_or(&default_tiles),
+                &waves,
+            );
             let mut planned_all = Vec::new();
             for wave_slots in &waves {
                 let planned = walks.plan_reference_wave(
@@ -358,9 +363,7 @@ pub(crate) fn install(
                         return Err(candidates_refusal(error, sources_ref));
                     }
                 }
-                if evict_between_waves {
-                    walks.evict_storage_wave();
-                }
+                walks.finish_storage_wave(&mut evictor, wave_slots);
             }
             if planned_all.len() > 1 && !planned_all.is_sorted_by_key(|(index, _)| *index) {
                 planned_all.sort_unstable_by_key(|(index, _)| *index);
