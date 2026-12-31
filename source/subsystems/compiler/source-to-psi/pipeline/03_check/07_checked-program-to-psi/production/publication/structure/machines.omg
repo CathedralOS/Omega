@@ -153,7 +153,17 @@ machine translate_wave(
         first >= end || end > count || numbering.base +| count != workspace.input.machine_count -> |publisher|::CANONICAL_PUB_CAPACITY,
         program.inst_count as u64 > program.insts.length -> |publisher|::CANONICAL_PUB_INVALID_OPERAND,
         !|arenas_mod|::begin_wave(arenas, program.inst_count as u64) -> |publisher|::CANONICAL_PUB_CAPACITY,
-        !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> |publisher|::CANONICAL_PUB_UNSUPPORTED_OP,
+        !|scalar_operations|::proved_arithmetic(program, verdict, 0) -> {
+            let bad_slot: u64 = |scalar_operations|::first_unproved_arithmetic(program, verdict, 0u64);
+            workspace.diagnostic_machine = first +| 1u64;
+            workspace.diagnostic_symbol = 0u32;
+            workspace.diagnostic_inst = bad_slot;
+            workspace.diagnostic_op = match bad_slot > 0u64 && bad_slot - 1u64 < program.insts.length {
+                true -> |lowered_ir|::insts_at(program, bad_slot - 1u64).op,
+                false -> 0u8
+            };
+            |publisher|::CANONICAL_PUB_UNSUPPORTED_OP
+        },
         _ -> {
             let projections: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable arenas.block.projections);
             let instruction_count: u64 = program.inst_count as u64;

@@ -50,6 +50,54 @@ machine accepts_scalar_jump(
 
 // Stage 06 proves the instruction. Publication retains its operation
 // and attaches evidence to the same machine-local obligation.
+public machine first_unproved_arithmetic(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    slot: u64
+) -> u64 {
+    let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
+    let instruction_count: u64 = program.inst_count as u64;
+    let scan_limit: u64 = match instruction_count <= insts.length {
+        true -> instruction_count,
+        false -> insts.length
+    };
+    transition slot > scan_limit {
+        true -> scan_limit +| 1u64,
+        false -> scan_first(insts, verdict, slot, scan_limit, scan_limit == instruction_count)
+    }
+
+    machine scan_first(
+        insts: @[|lowered_ir|::LoweredInst],
+        verdict: @|checked_verdict|::CheckedProgramVerdict,
+        cursor: u64,
+        limit: u64,
+        within_capacity: bool8
+    ) -> u64
+        requires cursor <= limit && limit <= insts.length
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match {
+            cursor == limit ->
+                match within_capacity {
+                    true -> 0u64,
+                    false -> limit +| 1u64
+                },
+            insts[cursor].imm_u64 != 0u64 || |numeric_calls|::float_arithmetic(insts[cursor]) ->
+                scan_first(insts, verdict, cursor + 1u64, limit, within_capacity),
+            _ -> {
+                let opcode: u8 = insts[cursor].op;
+                let exact_arith: bool8 = opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL || opcode == |lowered_ir|::OP_DIV
+                    || opcode == |lowered_ir|::OP_MOD || opcode == |lowered_ir|::OP_SHL || opcode == |lowered_ir|::OP_SHR;
+                match exact_arith && (cursor >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, cursor)) {
+                    true -> cursor +| 1u64,
+                    false -> scan_first(insts, verdict, cursor + 1u64, limit, within_capacity)
+                }
+            }
+        };
+        outcome
+    }
+}
+
 machine proved_arithmetic(
     program: @|lowered_ir|::LoweredProgram,
     verdict: @|checked_verdict|::CheckedProgramVerdict,
