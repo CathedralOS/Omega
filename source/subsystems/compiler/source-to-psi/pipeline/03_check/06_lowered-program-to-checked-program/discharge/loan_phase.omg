@@ -3650,11 +3650,28 @@ machine compute_val_is_read(
                             true -> mark_val(inst.arg_b, inst_base, inst_span, val_is_read),
                             false -> {}
                         },
-                    op == |lp_ir|::OP_LOAD_LOCAL || op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_CONST_UINT || op == |lp_ir|::OP_CONST_INT || op == |lp_ir|::OP_CONST_BOOL || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_CONST_FLOAT || op == |lp_ir|::OP_CONST_INTEGER128 || op == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lp_ir|::OP_BLOCK_PARAM || op == |lp_ir|::OP_MACHINE_VALUE || op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF || op == |lp_ir|::OP_CPU_SUPPORTS || op == |lp_ir|::OP_CPU_PAUSE || op == |lp_ir|::OP_ATOMIC_FENCE -> {},
-                    _ -> {
+                    op == |lp_ir|::OP_REGISTER_ACCESS || op == |lp_ir|::OP_DESCRIPTOR_OP -> {
+                        let _ma_hw_done: bool8 = mark_args(program, inst.arg_b as u64, inst.imm_u64, 0u64, inst_base, inst_span, val_is_read);
+                    },
+                    op == |lp_ir|::OP_PACKED_OPERATION -> {
+                        let _ma_pk_done: bool8 = mark_args(
+                            program,
+                            inst.arg_b as u64,
+                            ((inst.arg_a >> 16u32) & 65535u32) as u64,
+                            0u64,
+                            inst_base,
+                            inst_span,
+                            val_is_read
+                        );
+                    },
+                    op == |lp_ir|::OP_LOG_NOT || op == |lp_ir|::OP_BIT_NOT || op == |lp_ir|::OP_CAST || op == |lp_ir|::OP_CASE_TEST || op == |lp_ir|::OP_COLLECTION_LENGTH || op == |lp_ir|::OP_STORAGE_ALIGNMENT || op == |lp_ir|::OP_STORAGE_ADDRESS || op == |lp_ir|::OP_SCALAR_BIT || op == |lp_ir|::OP_DECOMPOSE ->
+                        mark_val(inst.arg_a, inst_base, inst_span, val_is_read),
+                    op == |lp_ir|::OP_ADD || op == |lp_ir|::OP_SUB || op == |lp_ir|::OP_MUL || op == |lp_ir|::OP_DIV || op == |lp_ir|::OP_MOD || op == |lp_ir|::OP_BIT_AND || op == |lp_ir|::OP_BIT_OR || op == |lp_ir|::OP_BIT_XOR || op == |lp_ir|::OP_SHL || op == |lp_ir|::OP_SHR || op == |lp_ir|::OP_EQ || op == |lp_ir|::OP_NE || op == |lp_ir|::OP_LT || op == |lp_ir|::OP_LE || op == |lp_ir|::OP_GT || op == |lp_ir|::OP_GE || op == |lp_ir|::OP_LOG_AND || op == |lp_ir|::OP_LOG_OR || op == |lp_ir|::OP_BYTE_PREDICATE || op == |lp_ir|::OP_BYTE_WORD_READ || op == |lp_ir|::OP_FLOAT_OPERATION || op == |lp_ir|::OP_BORROW_AT || op == |lp_ir|::OP_ATOMIC_OP -> {
                         mark_val(inst.arg_a, inst_base, inst_span, val_is_read);
                         mark_val(inst.arg_b, inst_base, inst_span, val_is_read);
-                    }
+                    },
+                    op == |lp_ir|::OP_NONE || op == |lp_ir|::OP_LOAD_LOCAL || op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_CONST_UINT || op == |lp_ir|::OP_CONST_INT || op == |lp_ir|::OP_CONST_BOOL || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_CONST_FLOAT || op == |lp_ir|::OP_CONST_INTEGER128 || op == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lp_ir|::OP_BLOCK_PARAM || op == |lp_ir|::OP_MACHINE_VALUE || op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF || op == |lp_ir|::OP_CPU_SUPPORTS || op == |lp_ir|::OP_CPU_PAUSE || op == |lp_ir|::OP_ATOMIC_FENCE -> {},
+                    _ -> {}
                 };
                 mark_direct_reads_insts(program, insts, i_start, i_count, pos + 1u64, inst_base, inst_span, val_is_read)
             }
@@ -4947,12 +4964,20 @@ machine verify_live_range_loans(
                 );
                 rhs_uses || loc_uses
             },
-            op == |lp_ir|::OP_FIELD_WRITE ->
-                val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span) || val_uses_loan(buffers, inst.arg_b, loan_id, inst_base, inst_span),
-            op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE ->
+            op == |lp_ir|::OP_REGISTER_ACCESS || op == |lp_ir|::OP_DESCRIPTOR_OP ->
+                args_use_loan(program, buffers, inst.arg_b as u64, inst.imm_u64, 0u64, loan_id, inst_base, inst_span),
+            op == |lp_ir|::OP_PACKED_OPERATION ->
+                args_use_loan(program, buffers, inst.arg_b as u64, ((inst.arg_a >> 16u32) & 65535u32) as u64, 0u64, loan_id, inst_base, inst_span),
+            op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_ATOMIC_OP ->
                 val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span) || val_uses_loan(buffers, inst.arg_b, loan_id, inst_base, inst_span)
                     || val_uses_loan(buffers, (inst.imm_u64 & 4294967295u64) as u32, loan_id, inst_base, inst_span),
-            _ -> val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span) || val_uses_loan(buffers, inst.arg_b, loan_id, inst_base, inst_span)
+            op == |lp_ir|::OP_LOG_NOT || op == |lp_ir|::OP_BIT_NOT || op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_CAST || op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_CASE_TEST || op == |lp_ir|::OP_COLLECTION_LENGTH || op == |lp_ir|::OP_STORAGE_ALIGNMENT || op == |lp_ir|::OP_STORAGE_ADDRESS || op == |lp_ir|::OP_SCALAR_BIT || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_DECOMPOSE ->
+                val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span),
+            op == |lp_ir|::OP_ADD || op == |lp_ir|::OP_SUB || op == |lp_ir|::OP_MUL || op == |lp_ir|::OP_DIV || op == |lp_ir|::OP_MOD || op == |lp_ir|::OP_BIT_AND || op == |lp_ir|::OP_BIT_OR || op == |lp_ir|::OP_BIT_XOR || op == |lp_ir|::OP_SHL || op == |lp_ir|::OP_SHR || op == |lp_ir|::OP_EQ || op == |lp_ir|::OP_NE || op == |lp_ir|::OP_LT || op == |lp_ir|::OP_LE || op == |lp_ir|::OP_GT || op == |lp_ir|::OP_GE || op == |lp_ir|::OP_LOG_AND || op == |lp_ir|::OP_LOG_OR || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_FIELD_WRITE || op == |lp_ir|::OP_BYTE_PREDICATE || op == |lp_ir|::OP_BYTE_WORD_READ || op == |lp_ir|::OP_FLOAT_OPERATION || op == |lp_ir|::OP_BORROW_AT ->
+                val_uses_loan(buffers, inst.arg_a, loan_id, inst_base, inst_span) || val_uses_loan(buffers, inst.arg_b, loan_id, inst_base, inst_span),
+            op == |lp_ir|::OP_NONE || op == |lp_ir|::OP_CONST_UINT || op == |lp_ir|::OP_CONST_INT || op == |lp_ir|::OP_CONST_BOOL || op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_BLOCK_PARAM || op == |lp_ir|::OP_CONST_BYTES || op == |lp_ir|::OP_CONST_INTEGER128 || op == |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lp_ir|::OP_MACHINE_VALUE || op == |lp_ir|::OP_CONST_FLOAT || op == |lp_ir|::OP_SIZE_OF || op == |lp_ir|::OP_ALIGN_OF || op == |lp_ir|::OP_CPU_SUPPORTS || op == |lp_ir|::OP_CPU_PAUSE || op == |lp_ir|::OP_ATOMIC_FENCE ->
+                false,
+            _ -> false
         };
         terminal_result
     }
