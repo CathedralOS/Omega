@@ -11,7 +11,9 @@
 // (`STAGE_REFUSAL_RESOURCE_LIMIT`) on any undersized scratch slice.
 
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
@@ -117,7 +119,7 @@ machine map_wire_shape_to_perm(
     reaches none
 {
     let outcome: u32 = match {
-        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM || shape_tag == |type_wire|::TAG_FINITE_FAMILY ->
             |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
         shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |affine_permissions|::SHAPE_FIXED_ARRAY,
         shape_tag == |type_wire|::TAG_REFERENCE && target_access == |decl_tags|::ACCESS_SHARED_BORROW -> |affine_permissions|::SHAPE_SHARED_REF,
@@ -149,7 +151,7 @@ machine map_wire_shape_to_owned_shape(
         shape_tag == |type_wire|::TAG_REFERENCE -> |shape_transfers|::SHAPE_REFERENCE,
         shape_tag == |type_wire|::TAG_ELEMENT_VIEW -> |shape_transfers|::SHAPE_ELEMENT_VIEW,
         shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |shape_transfers|::SHAPE_FIXED_ARRAY,
-        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM || shape_tag == |type_wire|::TAG_FINITE_FAMILY ->
             |shape_transfers|::SHAPE_RECORD_OR_SUM,
         _ -> 255u8
     };
@@ -182,7 +184,7 @@ machine map_wire_shape_to_shared_mut(
                 false -> |shared_mutation|::SM_SHAPE_ELEMENT_VIEW
             },
         shape_tag == |type_wire|::TAG_FIXED_ARRAY -> |shared_mutation|::SM_SHAPE_FIXED_ARRAY,
-        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM ->
+        |type_wire|::is_record_storage_tag(shape_tag) || shape_tag == |type_wire|::TAG_SUM || shape_tag == |type_wire|::TAG_MIXED || shape_tag == |type_wire|::TAG_TARGET_SUM || shape_tag == |type_wire|::TAG_FINITE_FAMILY ->
             |shared_mutation|::SM_SHAPE_COMPOSITE,
         _ -> 255u8
     };
@@ -290,8 +292,190 @@ machine find_structural_slot_by_type_id(
     }
 }
 
+machine encode_scalar_carrier_key(
+    scalar: |places|::ScalarTypeWire
+) -> u64
+    reaches none
+{
+    let outcome: u64 = match scalar.tag == |places|::SCALAR_CALLABLE {
+        true -> ((|places|::SCALAR_CALLABLE as u64) << 56u64) | (scalar.contract_id & 0x00FF_FFFF_FFFF_FFFFu64),
+        false -> ((scalar.tag as u64) << 56u64) | ((scalar.sub_tag as u64) << 48u64) | ((scalar.width_bits as u64) << 32u64)
+    };
+    outcome
+}
+
+machine encode_byte_carrier_key(
+    carrier: |field_wire|::ByteSequenceCarrierRecord
+) -> u64
+    reaches none
+{
+    ((carrier.tag as u64) << 56u64) | (carrier.capacity & 0x00FF_FFFF_FFFF_FFFFu64)
+}
+
+machine byte_carrier_access_matches(
+    structural_rows: @[|structural_cat|::StructuralRow],
+    semantic_bytes: @[u8],
+    carrier_type_id: u64,
+    field_access: u8
+) -> bool8
+    reaches none
+{
+    let slot: u64 = find_structural_slot_by_type_id(structural_rows, carrier_type_id, 0u64);
+    let outcome: bool8 = match slot >= structural_rows.length {
+        true -> true,
+        false -> {
+            let target_row: |structural_cat|::StructuralRow = structural_rows[slot];
+            match target_row.header.shape.shape_tag != |type_wire|::TAG_BYTE_SEQUENCE {
+                true -> true,
+                false -> {
+                    let start: u64 = target_row.header.shape.offset;
+                    let end: u64 = target_row.payload_end;
+                    match start == 0u64 || start >= end || end > semantic_bytes.length {
+                        true -> false,
+                        false -> {
+                            let decoded: |field_wire|::DecodeCarrier = |field_wire|::decode_byte_sequence_carrier(@semantic_bytes[..end], start);
+                            decoded.code == |field_wire|::OK && (decoded.value.access == |field_wire|::TAG_ACCESS_NONE || decoded.value.access == field_access)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine project_inline_carrier_type_row(
+    bytes: @[u8],
+    row: @|structural_cat|::StructuralRow,
+    type_id_u32: u32
+) -> |inline_carriers|::InlineCarrierTypeRow
+    reaches none
+{
+    let shape_tag: u8 = row.header.shape.shape_tag;
+    let ic_shape: u8 = map_wire_shape_to_inline_carrier(shape_tag);
+    let start: u64 = row.header.shape.offset;
+    let end: u64 = row.payload_end;
+    let outcome: |inline_carriers|::InlineCarrierTypeRow = match start == 0u64 || start >= end || end > bytes.length {
+        true ->
+            |inline_carriers|::InlineCarrierTypeRow {
+                type_id: type_id_u32,
+                shape: ic_shape,
+                payload_tag: 0u64,
+                has_scalar_restriction: false,
+                restriction_min: 0i64,
+                restriction_max: 0i64
+            },
+        false ->
+            match shape_tag {
+                |type_wire|::TAG_PRIMITIVE_SCALAR -> {
+                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start };
+                    let slice: @[u8] = @bytes[..end];
+                    let scalar_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, slice);
+                    let payload_key: u64 = match scalar_read.status == |codec|::CODEC_OK {
+                        true -> encode_scalar_carrier_key(scalar_read.value),
+                        false -> 0u64
+                    };
+                    mutable has_restr: bool8 = false;
+                    mutable r_min: i64 = 0i64;
+                    mutable r_max: i64 = 0i64;
+                    match scalar_read.status == |codec|::CODEC_OK {
+                        false -> {},
+                        true -> {
+                            let flag_read: |decl_wire|::ReadBoolResult = |decl_wire|::read_bool(@mutable reader, slice);
+                            match flag_read.status == |codec|::CODEC_OK && flag_read.value {
+                                false -> {},
+                                true -> {
+                                    mutable restriction: |field_wire|::FieldType;
+                                    let r_st: u8 = |field_wire|::decode_field_type(@mutable reader, slice, @mutable restriction);
+                                    match r_st == |codec|::CODEC_OK {
+                                        false -> {},
+                                        true ->
+                                            match restriction {
+                                                |field_wire|::FieldType::BoundedInteger { bounds } -> {
+                                                    let lo: I64Endpoint = integer_value_to_i64(bounds.minimum);
+                                                    let hi: I64Endpoint = integer_value_to_i64(bounds.maximum);
+                                                    has_restr = true;
+                                                    match lo.ok && hi.ok {
+                                                        true -> {
+                                                            r_min = lo.value;
+                                                            r_max = hi.value;
+                                                        },
+                                                        false -> {
+                                                            r_min = 1i64;
+                                                            r_max = 0i64;
+                                                        }
+                                                    };
+                                                },
+                                                |field_wire|::FieldType::Scalar { .. } -> {},
+                                                |field_wire|::FieldType::IeeeFloat { .. } -> {},
+                                                _ -> {
+                                                    has_restr = true;
+                                                    r_min = 1i64;
+                                                    r_max = 0i64;
+                                                }
+                                            }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                    |inline_carriers|::InlineCarrierTypeRow {
+                        type_id: type_id_u32,
+                        shape: ic_shape,
+                        payload_tag: payload_key,
+                        has_scalar_restriction: has_restr,
+                        restriction_min: r_min,
+                        restriction_max: r_max
+                    }
+                },
+                |type_wire|::TAG_ATOMIC_CELL -> {
+                    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start };
+                    let resident: |places|::ReadScalarTypeResult = |structural_cat|::read_atomic_resident(@mutable reader, @bytes[..end]);
+                    let payload_key: u64 = match resident.status == |codec|::CODEC_OK {
+                        true -> encode_scalar_carrier_key(resident.value),
+                        false -> 0u64
+                    };
+                    |inline_carriers|::InlineCarrierTypeRow {
+                        type_id: type_id_u32,
+                        shape: ic_shape,
+                        payload_tag: payload_key,
+                        has_scalar_restriction: false,
+                        restriction_min: 0i64,
+                        restriction_max: 0i64
+                    }
+                },
+                |type_wire|::TAG_BYTE_SEQUENCE -> {
+                    let carrier: |field_wire|::DecodeCarrier = |field_wire|::decode_byte_sequence_carrier(@bytes[..end], start);
+                    let payload_key: u64 = match carrier.code == |field_wire|::OK {
+                        true -> encode_byte_carrier_key(carrier.value),
+                        false -> 0u64
+                    };
+                    |inline_carriers|::InlineCarrierTypeRow {
+                        type_id: type_id_u32,
+                        shape: ic_shape,
+                        payload_tag: payload_key,
+                        has_scalar_restriction: false,
+                        restriction_min: 0i64,
+                        restriction_max: 0i64
+                    }
+                },
+                _ ->
+                    |inline_carriers|::InlineCarrierTypeRow {
+                        type_id: type_id_u32,
+                        shape: ic_shape,
+                        payload_tag: 0u64,
+                        has_scalar_restriction: false,
+                        restriction_min: 0i64,
+                        restriction_max: 0i64
+                    }
+            }
+    };
+    outcome
+}
+
 machine project_one_decoded_field(
     structural_rows: @[|structural_cat|::StructuralRow],
+    semantic_bytes: @[u8],
     decl: @|field_wire|::FieldDeclaration,
     perm_children: @mutable [u64],
     shape_fields: @mutable [|shape_transfers|::ShapeField],
@@ -319,13 +503,14 @@ machine project_one_decoded_field(
             mutable field_erased: bool8 = is_erased;
             mutable overflow_perm: bool8 = false;
             mutable missing_target_type: bool8 = false;
+            mutable inline_access_mismatch: bool8 = false;
 
             match decl.field_type {
                 |field_wire|::FieldType::Scalar { value } -> {
                     shape_kind = |shape_transfers|::FIELD_SCALAR;
                     shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
                     ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
-                    ic_payload = value.tag as u64;
+                    ic_payload = encode_scalar_carrier_key(value);
                 },
                 |field_wire|::FieldType::Structural { type_id } -> {
                     shape_kind = |shape_transfers|::FIELD_STRUCTURAL;
@@ -365,14 +550,19 @@ machine project_one_decoded_field(
                     shape_kind = |shape_transfers|::FIELD_ERASED;
                     shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
                     ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
-                    ic_payload = value.tag as u64;
+                    ic_payload = encode_scalar_carrier_key(value);
                     field_erased = true;
                 },
                 |field_wire|::FieldType::IeeeFloat { format } -> {
                     shape_kind = |shape_transfers|::FIELD_SCALAR;
                     shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
                     ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
-                    ic_payload = format as u64;
+                    ic_payload = encode_scalar_carrier_key(|places|::ScalarTypeWire {
+                        tag: |places|::SCALAR_IEEE_FLOAT,
+                        sub_tag: format,
+                        width_bits: 0u16,
+                        contract_id: 0u64
+                    });
                 },
                 |field_wire|::FieldType::ByteSequence { carrier } -> {
                     shape_kind = match carrier.tag {
@@ -388,7 +578,17 @@ machine project_one_decoded_field(
                         false -> |shared_mutation|::SM_FIELD_BYTE_SHARED
                     };
                     ic_kind = |inline_carriers|::IC_FIELD_BYTE_SEQ;
-                    ic_payload = carrier.capacity;
+                    ic_payload = encode_byte_carrier_key(carrier);
+                    match decl.header.has_inline_carrier && !is_erased {
+                        true ->
+                            match !byte_carrier_access_matches(structural_rows, semantic_bytes, decl.header.inline_carrier, carrier.access) {
+                                true -> {
+                                    inline_access_mismatch = true;
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    };
                 },
                 |field_wire|::FieldType::PredicateByteSequence { value } -> {
                     shape_kind = match value.carrier.tag {
@@ -404,7 +604,17 @@ machine project_one_decoded_field(
                         false -> |shared_mutation|::SM_FIELD_BYTE_SHARED
                     };
                     ic_kind = |inline_carriers|::IC_FIELD_BYTE_SEQ;
-                    ic_payload = value.carrier.capacity;
+                    ic_payload = encode_byte_carrier_key(value.carrier);
+                    match decl.header.has_inline_carrier && !is_erased {
+                        true ->
+                            match !byte_carrier_access_matches(structural_rows, semantic_bytes, decl.header.inline_carrier, value.carrier.access) {
+                                true -> {
+                                    inline_access_mismatch = true;
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    };
                 },
                 |field_wire|::FieldType::BoundedInteger { bounds } -> {
                     let lower_bound: I64Endpoint = integer_value_to_i64(bounds.minimum);
@@ -412,6 +622,7 @@ machine project_one_decoded_field(
                     shape_kind = |shape_transfers|::FIELD_SCALAR;
                     shared_kind = |shared_mutation|::SM_FIELD_SCALAR;
                     ic_kind = |inline_carriers|::IC_FIELD_SCALAR;
+                    ic_payload = encode_scalar_carrier_key(bounds.integer_type);
                     ic_has_bounds = lower_bound.ok && upper_bound.ok;
                     ic_min = lower_bound.value;
                     ic_max = upper_bound.value;
@@ -420,7 +631,7 @@ machine project_one_decoded_field(
                     shape_kind = |shape_transfers|::FIELD_SCALAR;
                     shared_kind = |shared_mutation|::SM_FIELD_ATOMIC;
                     ic_kind = |inline_carriers|::IC_FIELD_ATOMIC;
-                    ic_payload = value.tag as u64;
+                    ic_payload = encode_scalar_carrier_key(value);
                 },
                 |field_wire|::FieldType::AtomicBoundedInteger { bounds } -> {
                     let lower_bound: I64Endpoint = integer_value_to_i64(bounds.minimum);
@@ -428,6 +639,7 @@ machine project_one_decoded_field(
                     shape_kind = |shape_transfers|::FIELD_SCALAR;
                     shared_kind = |shared_mutation|::SM_FIELD_ATOMIC_BOUNDED_INTEGER;
                     ic_kind = |inline_carriers|::IC_FIELD_ATOMIC;
+                    ic_payload = encode_scalar_carrier_key(bounds.integer_type);
                     ic_has_bounds = lower_bound.ok && upper_bound.ok;
                     ic_min = lower_bound.value;
                     ic_max = upper_bound.value;
@@ -437,6 +649,7 @@ machine project_one_decoded_field(
             match {
                 missing_target_type -> cursor_fail(cursor, |refusals|::DETAIL_MALFORMED_WIRE_CATALOG),
                 overflow_perm -> cursor_fail(cursor, |refusals|::DETAIL_INSUFFICIENT_SCRATCH),
+                inline_access_mismatch -> cursor_fail(cursor, |refusals|::DETAIL_INLINE_CARRIER_INVALID),
                 _ -> {
                     shape_fields[cursor.shape_field_used] = |shape_transfers|::ShapeField {
                         target_type: shape_target,
@@ -512,6 +725,7 @@ machine project_field_span(
                         false -> {
                             let next_cursor: FieldProjectCursor = project_one_decoded_field(
                                 structural_rows,
+                                semantic_bytes,
                                 @decoded,
                                 perm_children,
                                 shape_fields,
@@ -939,7 +1153,7 @@ public machine verify_catalog_ownership_and_sync_with_scratch(
                                 let row_cursor_out: FieldProjectCursor = match row.field_count == 0u64 {
                                     true -> row_cursor_in,
                                     false ->
-                                        match |type_wire|::is_record_storage_tag(row.header.shape.shape_tag) {
+                                        match |type_wire|::is_record_storage_tag(row.header.shape.shape_tag) || row.header.shape.shape_tag == |type_wire|::TAG_FINITE_FAMILY {
                                             true -> {
                                                 let decl_fields: |structural_cat|::DeclarationFields = |structural_cat|::declaration_fields(bytes, row);
                                                 match decl_fields.fields_start == 0u64 || decl_fields.field_count != row.field_count {
@@ -1029,14 +1243,7 @@ public machine verify_catalog_ownership_and_sync_with_scratch(
                                             fields_start: shared_start,
                                             fields_len: shared_len
                                         };
-                                        out_ic_types[index] = |inline_carriers|::InlineCarrierTypeRow {
-                                            type_id: type_id_u32,
-                                            shape: map_wire_shape_to_inline_carrier(row.header.shape.shape_tag),
-                                            payload_tag: 0u64,
-                                            has_scalar_restriction: false,
-                                            restriction_min: 0i64,
-                                            restriction_max: 0i64
-                                        };
+                                        out_ic_types[index] = project_inline_carrier_type_row(bytes, @row, type_id_u32);
                                         project_all_rows(
                                             policy_ref,
                                             bytes,

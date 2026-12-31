@@ -2152,3 +2152,149 @@ public machine test_round_trip_alpha(
 {
     require_round_trip(front_workspace, projection_buf, buffers, |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP, "machine main() {}");
 }
+
+public machine test_saved_execution_verification_full_module_and_tamper(
+    front_workspace: @mutable |frontend|::Stage06Workspace,
+    projection_buf: @mutable |installed|::InstalledProjection,
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies PsiRoundTripTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    projection_buf.initialized = false;
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(linux);
+    require_ok(|frontend|::parse_through_check_text(local_case_source(), front_workspace) in |frontend|::ParseThroughCheckResult::Complete);
+    match |application|::emit_default_application(
+            front_workspace,
+            slot,
+            true,
+            projection_buf,
+            @mutable buffers.application_workspace,
+            @mutable buffers.artifact_buf[..],
+            @mutable buffers.image_output[..0]
+        ) {
+        |application|::Outcome::Portable { length, manifest } -> {
+            require_ok(|application|::retain_portable(
+                @mutable buffers.retained,
+                @mutable buffers.retained_bytes[..],
+                @buffers.artifact_buf[..],
+                length,
+                manifest
+            ));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
+
+    // `omega run` execution admission (`verify_saved_for_execution`) runs full
+    // V2-1..V2-4 + wire body verification on full-vocabulary programs under both
+    // Host and Contained modes, rejects missing target entries, and fails closed
+    // when machine body bytes are tampered.
+    match |dynamic_buffer|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::DEFAULT_IDENTITY_SLOTS) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_raw } -> {
+            mutable ids_buf: |dynamic_buffer|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+            match |vm_pages|::allocate_zeroed::<|application|::SavedVerifyScratch>(1u64) {
+                |vm_pages|::ZeroedAllocation::Failed -> {
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    crash Trap;
+                },
+                |vm_pages|::ZeroedAllocation::Ready { storage as scratch_raw } -> {
+                    mutable scratch_pages: |vm_pages|::PageBuffer<|application|::SavedVerifyScratch> = move scratch_raw;
+                    let saved_ok: bool8 = run_saved_exec_checks(
+                        bytes,
+                        linux,
+                        |dynamic_buffer|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                        @mutable scratch_pages,
+                        @mutable buffers.artifact_buf[..]
+                    );
+                    |vm_pages|::release_plain::<|application|::SavedVerifyScratch>(move scratch_pages);
+                    |dynamic_buffer|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    require_ok(saved_ok);
+                }
+            }
+        }
+    };
+
+    machine run_saved_exec_checks(
+        saved_bytes: @[u8],
+        linux_target: u8,
+        ids: @mutable [|prefix|::IdentitySlot],
+        scratch_pages: @mutable |vm_pages|::PageBuffer<|application|::SavedVerifyScratch>,
+        tampered: @mutable [u8]
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let scratch_slice: @mutable [|application|::SavedVerifyScratch] = |vm_pages|::as_mut_slice::<|application|::SavedVerifyScratch>(scratch_pages);
+        let outcome: bool8 = match scratch_slice.length == 0u64 {
+            true -> false,
+            false -> {
+                let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                let host_ok: bool8 = |application|::verify_saved_for_execution(saved_bytes, limits, linux_target, false, ids, @mutable scratch_slice[0u64]) in |application|::SavedExecutionCheck::Admitted;
+                let contained_ok: bool8 = |application|::verify_saved_for_execution(saved_bytes, limits, linux_target, true, ids, @mutable scratch_slice[0u64]) in |application|::SavedExecutionCheck::Admitted;
+                let missing_ok: bool8 = |application|::verify_saved_for_execution(
+                    saved_bytes,
+                    limits,
+                    |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+                    false,
+                    ids,
+                    @mutable scratch_slice[0u64]
+                ) in |application|::SavedExecutionCheck::MissingTargetEntry;
+                let decoded_envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(saved_bytes, limits);
+                let semantic_start: u64 = decoded_envelope.slices.semantic_start;
+                let semantic_len: u64 = decoded_envelope.slices.semantic_len;
+                let tamper_ok: bool8 = match decoded_envelope.status == |envelope|::ENV_OK && saved_bytes.length <= tampered.length && semantic_len > 32u64
+                        && semantic_start <= saved_bytes.length && semantic_len <= saved_bytes.length - semantic_start {
+                    false -> false,
+                    true -> {
+                        copy_bytes(saved_bytes, tampered, 0u64);
+                        let flip_offset: u64 = semantic_start + (semantic_len - 16u64);
+                        tampered[flip_offset] = tampered[flip_offset] ^ 0xFFu8;
+                        let host_refused: bool8 = |application|::verify_saved_for_execution(
+                            @tampered[..saved_bytes.length],
+                            limits,
+                            linux_target,
+                            false,
+                            ids,
+                            @mutable scratch_slice[0u64]
+                        ) in |application|::SavedExecutionCheck::Refused;
+                        let contained_refused: bool8 = |application|::verify_saved_for_execution(
+                            @tampered[..saved_bytes.length],
+                            limits,
+                            linux_target,
+                            true,
+                            ids,
+                            @mutable scratch_slice[0u64]
+                        ) in |application|::SavedExecutionCheck::Refused;
+                        host_refused && contained_refused
+                    }
+                };
+                host_ok && contained_ok && missing_ok && tamper_ok
+            }
+        };
+        outcome
+
+        machine copy_bytes(
+            source_bytes: @[u8],
+            destination_bytes: @mutable [u8],
+            byte_index: u64
+        )
+            requires source_bytes.length <= destination_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+        {
+            match byte_index < source_bytes.length {
+                true -> {
+                    destination_bytes[byte_index] = source_bytes[byte_index];
+                    copy_bytes(source_bytes, destination_bytes, byte_index + 1u64)
+                },
+                false -> {}
+            };
+        }
+    }
+}

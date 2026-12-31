@@ -757,7 +757,7 @@ machine verify_portable_with_slots(
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.limits = catalog.limits;
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.bodies = |verify|::BodyInspection::Catalog;
+            policy.bodies = |verify|::BodyInspection::FullModule;
             let verify_result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
                 artifact,
                 @policy,
@@ -998,7 +998,7 @@ public machine verify_saved_for_execution(
             };
             policy.limits = limits;
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.bodies = |verify|::BodyInspection::Catalog;
+            policy.bodies = |verify|::BodyInspection::FullModule;
             let verify_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
                 artifact,
                 @policy,

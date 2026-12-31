@@ -6,8 +6,13 @@
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/proof_ledger.omg;
 use {psi_artifact_codec}/inspection/inspection_records.omg;
@@ -19,8 +24,13 @@ use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/expanded_module.omg as expanded;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_cat;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/body_fields.omg as mb_fields;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body/operation_kinds.omg as mb_ops;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
 use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
@@ -32,6 +42,27 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {control_graph}/control_graph.omg;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_verify_stage_declarations_and_access}/declarations_and_access.omg as stage_v21;
+use {psi_verify_stage_declarations_and_access}/wire_foundation.omg as v21_wire;
+use {psi_verify_stage_declarations_and_access}/analyses_and_inhabitation.omg as v21_analyses;
+use {psi_verify_stage_declarations_and_access}/refusals.omg as v21_refusals;
+use {psi_verify_stage_ownership_and_sync}/ownership_and_sync.omg as stage_v22;
+use {psi_verify_stage_ownership_and_sync}/catalog_projection.omg as v22_catalog;
+use {psi_verify_stage_ownership_and_sync}/machine_ownership.omg as v22_machine;
+use {psi_verify_stage_ownership_and_sync}/references_and_frontier.omg as v22_frontier;
+use {psi_verify_stage_ownership_and_sync}/refusals.omg as v22_refusals;
+use {psi_verify_descriptors_calls_and_scalars}/streaming_body_bridge.omg as v23_stream;
+use {psi_verify_descriptors_calls_and_scalars}/refusals.omg as v23_refusals;
+use {psi_verify_content_proofs_and_admission}/content_proofs_and_admission.omg as stage_v24;
+use {psi_verify_content_proofs_and_admission}/admission_and_sync.omg as v24_admit;
+use {psi_verify_content_proofs_and_admission}/supply_and_packages.omg as v24_supply;
+use {psi_verify_content_proofs_and_admission}/refusals.omg as v24_refusals;
 use refusals.omg;
 use debug_map_verify.omg;
 use verify_arena.omg;
@@ -44,10 +75,12 @@ public data VerificationState {
     ledger_read_core: |prop_pool|::EvidenceReadCore;
 }
 
-// Interpreted programs can use the full catalogue vocabulary. Native
-// emission also needs the closed set of lowerable machine bodies.
+// `FullModule` verifies every machine's full-vocabulary wire body, CFG,
+// operation/callee/boundary targets, and closed synchronization admission.
+// `ScalarClosure` additionally verifies and retains the closed set of
+// lowerable scalar/local-storage bodies for native emission.
 public data BodyInspection [copy] {
-    case Catalog;
+    case FullModule;
     case ScalarClosure;
 }
 
@@ -1313,7 +1346,7 @@ public machine verify_psiart_v4_module_with_machines(
 }
 
 // Unbounded caller-supplied catalog-slice variant avoiding internal catalog
-// allocation for large / self-hosted `BodyInspection::Catalog` verification.
+// allocation for large / self-hosted `BodyInspection::FullModule` verification.
 public machine verify_psiart_v4_module_with_catalog_slices(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
@@ -2468,85 +2501,187 @@ machine verify_entry_and_bodies(
     let outcome: |refusals|::ArtifactVerifyOutcome = match !orig_slices.has_publication || summary.counts.machine_count == 0u64 || !valid_entry {
         true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
         false -> {
-            let audit: BodyAudit = match policy.bodies {
-                BodyInspection::Catalog -> BodyAudit::Checked {
-                        machine_count: summary.counts.machine_count,
-                        block_count: 0u64,
-                        operation_count: 0u64
-                    },
-                BodyInspection::ScalarClosure ->
-                    verify_scalar_program_bodies(
-                        decode_bytes,
-                        policy,
-                        ids,
-                        scalar_invariants,
-                        structural_types,
-                        boundary_machines,
-                        calling_abi_signatures,
-                        calling_policy_requests,
-                        unoptimized_behavior,
-                        callable_contracts,
-                        callable_descriptors,
-                        machine_envelopes,
-                        boundary_envelopes,
-                        catalog_machines,
-                        descriptor_edges,
-                        native_layouts,
-                        machines,
-                        scalar_parameters,
-                        scalar_operations,
-                        scalar_arguments,
-                        block_rows,
-                        block_parameters,
-                        block_literals,
-                        record_rows,
-                        proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        goals,
-                        types,
-                        graph_rows,
-                        rl_places,
-                        rl_fields,
-                        rl_key_segments,
-                        rl_domains,
-                        rl_clauses,
-                        has_machines,
-                        workspace,
-                        summary
-                    )
-            };
-            match audit {
+            let wire_and_v24: BodyAudit = run_unified_v21_v22_wire_v24(
+                @ids[..],
+                policy,
+                summary,
+                @workspace.inspection.tables,
+                structural_types,
+                boundary_machines,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                catalog_machines,
+                descriptor_edges,
+                entry_machine_id
+            );
+            match wire_and_v24 {
                 BodyAudit::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
-                BodyAudit::Checked { machine_count, block_count, operation_count } ->
-                    match machine_count == 0u64 {
-                        true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
-                        false ->
-                            |refusals|::ArtifactVerifyOutcome::Verified {
-                                summary: |refusals|::VerifiedArtifactSummary {
-                                    format_marker: orig_slices.marker,
-                                    vocabulary_marker: summary.identity.vocabulary_marker,
-                                    program_fingerprint: summary.identity.program_fingerprint,
-                                    artifact_identity: manifest.identity,
-                                    has_publication: orig_slices.has_publication,
-                                    has_evidence: orig_slices.has_pub_evidence,
-                                    proof_ledger_len: orig_slices.proof_ledger_len,
-                                    portable_scope: |closed_module|::closed_is_portable(admitted),
-                                    admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
-                                    machine_count: machine_count,
-                                    entry_machine_id: entry_machine_id,
-                                    verified_block_count: block_count,
-                                    verified_operation_count: operation_count,
-                                    identity_count: summary.identity_count,
-                                    matched_seal_count: summary.matched_seal_count,
-                                    work_used: summary.work.used
-                                }
+                BodyAudit::Checked { machine_count as wire_machines, block_count as wire_blocks, operation_count as wire_ops } -> {
+                    let audit: BodyAudit = match policy.bodies {
+                        BodyInspection::FullModule -> {
+                            let empty_machines: [|scalar_inspection|::MachineSummary; 0] = [];
+                            let empty_graph: [|scope|::GraphMachine; 0] = [];
+                            let empty_params: [|scalar_body|::ScalarValue; 0] = [];
+                            let empty_ops: [|scalar_body|::ScalarOperation; 0] = [];
+                            let empty_args: [u64; 0] = [];
+                            let empty_blocks: [|scalar_body|::ScalarBlock; 0] = [];
+                            let empty_rt: [|scalar_body|::RuntimeIndex; 0] = [];
+                            let v23_cat: |refusals|::AspectVerifyOutcome = run_v23_streaming_stage(
+                                summary,
+                                @empty_machines[..],
+                                0u64,
+                                @empty_graph[..],
+                                catalog_machines,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                boundary_envelopes,
+                                @empty_params[..],
+                                @empty_ops[..],
+                                @empty_args[..],
+                                @empty_blocks[..],
+                                @empty_rt[..],
+                                policy.admission_mode in |refusals|::VerifyAdmissionMode::Host
+                            );
+                            match v23_cat {
+                                |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                                |refusals|::AspectVerifyOutcome::Admitted ->
+                                    BodyAudit::Checked {
+                                        machine_count: wire_machines,
+                                        block_count: wire_blocks,
+                                        operation_count: wire_ops
+                                    }
+                            }
+                        },
+                        BodyInspection::ScalarClosure ->
+                            verify_scalar_program_bodies(
+                                decode_bytes,
+                                policy,
+                                ids,
+                                scalar_invariants,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                unoptimized_behavior,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                boundary_envelopes,
+                                catalog_machines,
+                                descriptor_edges,
+                                native_layouts,
+                                machines,
+                                scalar_parameters,
+                                scalar_operations,
+                                scalar_arguments,
+                                block_rows,
+                                block_parameters,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
+                                goals,
+                                types,
+                                graph_rows,
+                                rl_places,
+                                rl_fields,
+                                rl_key_segments,
+                                rl_domains,
+                                rl_clauses,
+                                has_machines,
+                                workspace,
+                                summary
+                            )
+                    };
+                    match audit {
+                        BodyAudit::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
+                        BodyAudit::Checked { machine_count as audited_machines, block_count, operation_count } ->
+                            match audited_machines == 0u64 {
+                                true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+                                false ->
+                                    |refusals|::ArtifactVerifyOutcome::Verified {
+                                        summary: |refusals|::VerifiedArtifactSummary {
+                                            format_marker: orig_slices.marker,
+                                            vocabulary_marker: summary.identity.vocabulary_marker,
+                                            program_fingerprint: summary.identity.program_fingerprint,
+                                            artifact_identity: manifest.identity,
+                                            has_publication: orig_slices.has_publication,
+                                            has_evidence: orig_slices.has_pub_evidence,
+                                            proof_ledger_len: orig_slices.proof_ledger_len,
+                                            portable_scope: |closed_module|::closed_is_portable(admitted),
+                                            admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
+                                            machine_count: summary.counts.machine_count,
+                                            entry_machine_id: entry_machine_id,
+                                            verified_block_count: block_count,
+                                            verified_operation_count: operation_count,
+                                            identity_count: summary.identity_count,
+                                            matched_seal_count: summary.matched_seal_count,
+                                            work_used: summary.work.used
+                                        }
+                                    }
                             }
                     }
+                }
             }
         }
     };
     outcome
+
+    machine run_unified_v21_v22_wire_v24(
+        ids: @[|semantic_prefix|::IdentitySlot],
+        policy: @PsiVerifyPolicy,
+        summary: @|module_inspection|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        structural_types: @[|structural_cat|::StructuralRow],
+        boundary_machines: @[|access_calling|::BoundaryMachineRow],
+        callable_contracts: @[|callables|::CallableContractRow],
+        callable_descriptors: @[|callables|::MachineDescriptorRow],
+        machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+        catalog_machines: @[|catalog|::MachineEntryRow],
+        descriptor_edges: @[u64],
+        entry_machine_id: u64
+    ) -> BodyAudit {
+        let semantic_slice: @[u8] = |expanded|::semantic(@tables.expanded);
+        let stage1: |refusals|::AspectVerifyOutcome = run_v21_catalog_stage(
+            semantic_slice,
+            ids,
+            summary,
+            tables,
+            structural_types,
+            boundary_machines,
+            callable_contracts,
+            callable_descriptors,
+            machine_envelopes,
+            catalog_machines,
+            descriptor_edges,
+            entry_machine_id
+        );
+        let outcome: BodyAudit = match stage1 {
+            |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+            |refusals|::AspectVerifyOutcome::Admitted -> {
+                let stage2: |refusals|::AspectVerifyOutcome = run_v22_catalog_stage(
+                    semantic_slice,
+                    summary,
+                    structural_types,
+                    catalog_machines,
+                    machine_envelopes
+                );
+                match stage2 {
+                    |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                    |refusals|::AspectVerifyOutcome::Admitted ->
+                        run_wire_bodies_and_v24_admission(semantic_slice, policy, summary, boundary_machines, catalog_machines, entry_machine_id)
+                }
+            }
+        };
+        outcome
+    }
 }
 
 data BodyAudit [copy] {
@@ -3090,8 +3225,8 @@ machine verify_scalar_program_bodies_in_slice(
             rl_domains,
             rl_clauses
         ) {
-        |scalar_inspection|::InspectionStatus::Program ->
-            audit_all_machines(
+        |scalar_inspection|::InspectionStatus::Program -> {
+            let base_audit: BodyAudit = audit_all_machines(
                 @workspace.inspection.summary,
                 @rl_places[..],
                 @rl_fields[..],
@@ -3105,7 +3240,63 @@ machine verify_scalar_program_bodies_in_slice(
                 @graph_rows[..],
                 @mutable workspace.inspection.row_scratch,
                 native_admission
-            ),
+            );
+            match base_audit {
+                BodyAudit::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                BodyAudit::Checked { machine_count, block_count, operation_count } -> {
+                    let v22_bodies: |refusals|::AspectVerifyOutcome = run_v22_scalar_bodies_stage(
+                        module_summary,
+                        @workspace.inspection.summary,
+                        @rl_places[..],
+                        @rl_fields[..],
+                        @rl_key_segments[..],
+                        @rl_domains[..],
+                        @rl_clauses[..],
+                        @machines[..],
+                        @block_rows[..],
+                        @scalar_operations[..],
+                        catalog_machines,
+                        native_admission,
+                        @mutable workspace.inspection.row_scratch
+                    );
+                    match v22_bodies {
+                        |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                        |refusals|::AspectVerifyOutcome::Admitted -> {
+                            let v23_bodies: |refusals|::AspectVerifyOutcome = run_v23_streaming_stage(
+                                module_summary,
+                                @machines[..],
+                                machine_count,
+                                @graph_rows[..],
+                                catalog_machines,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                boundary_envelopes,
+                                @scalar_parameters[..],
+                                @scalar_operations[..],
+                                @scalar_arguments[..],
+                                @block_rows[..],
+                                @rt_rows[..],
+                                native_admission
+                            );
+                            match v23_bodies {
+                                |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                                |refusals|::AspectVerifyOutcome::Admitted ->
+                                    BodyAudit::Checked {
+                                        machine_count: machine_count,
+                                        block_count: block_count,
+                                        operation_count: operation_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason } -> BodyAudit::Refused { reason: map_record_refusal(reason) },
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
             BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
@@ -3489,4 +3680,2985 @@ public machine reset_verification_state(
     state: @mutable VerificationState
 ) {
     |scalar_inspection|::reset_inspection_workspace(@mutable state.inspection);
+}
+
+// ============================================================================
+// Unified V2-1..V2-4 Stage Verification Pipeline & Full-Module Wire Body Audit
+// ============================================================================
+
+machine clamp_u64_to_u8(
+    value: u64
+) -> u8 {
+    transition value <= 255u64 {
+        true -> value as u8,
+        false -> 255u8
+    }
+}
+
+machine clamp_u32_to_u8(
+    value: u32
+) -> u8 {
+    transition value <= 255u32 {
+        true -> value as u8,
+        false -> 255u8
+    }
+}
+
+machine clamp_u32_to_u16(
+    value: u32
+) -> u16 {
+    transition value <= 65535u32 {
+        true -> value as u16,
+        false -> 65535u16
+    }
+}
+
+// Exhaustive fail-closed mapping from Stage V2-1 (`declarations_and_access`).
+machine map_v21_refusal(
+    reason: |v21_refusals|::StageRefusal
+) -> |refusals|::VerifyRefusal {
+    let outcome: |refusals|::VerifyRefusal = match reason {
+        |v21_refusals|::StageRefusal::ScratchTooSmall { kind,.. } -> |refusals|::VerifyRefusal::ResourceLimitExceeded { status: kind },
+        |v21_refusals|::StageRefusal::IdentityTableViolation { status,.. } -> |refusals|::VerifyRefusal::IdentityTableViolation { status: status },
+        |v21_refusals|::StageRefusal::StorageFoundationInvalid { code,.. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: clamp_u32_to_u8(code) },
+        |v21_refusals|::StageRefusal::LayoutNativeTargetFailed { status,.. } -> |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: status },
+        |v21_refusals|::StageRefusal::CanonicalOrderInvalid { code,.. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: clamp_u32_to_u8(code) },
+        |v21_refusals|::StageRefusal::ScalarQualificationInvalid { .. } -> |refusals|::VerifyRefusal::QualificationUnauthorized,
+        |v21_refusals|::StageRefusal::DeclarationFoundationInvalid { .. } -> |refusals|::VerifyRefusal::ServiceDeclarationInvalid,
+        |v21_refusals|::StageRefusal::PortableEntryInvalid { .. } -> |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+        |v21_refusals|::StageRefusal::ProviderSignatureInvalid { .. } -> |refusals|::VerifyRefusal::SignatureParameterInvalid,
+        |v21_refusals|::StageRefusal::ModuleAnalysisInvalid { .. } -> |refusals|::VerifyRefusal::CallableReachUnresolved,
+        |v21_refusals|::StageRefusal::InhabitationInvalid { code,.. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: code },
+        |v21_refusals|::StageRefusal::StructuralProjectionInvalid { code,.. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: code },
+        |v21_refusals|::StageRefusal::AccessPermissionDenied { .. } -> |refusals|::VerifyRefusal::AccessCapabilityDenied,
+        |v21_refusals|::StageRefusal::AccessLifecycleInvalid { .. } -> |refusals|::VerifyRefusal::AccessLifecycleInvalid,
+        |v21_refusals|::StageRefusal::AccessReferentInvalid { status,.. } -> |refusals|::VerifyRefusal::AccessReferentInvalid { status: status },
+        |v21_refusals|::StageRefusal::AccessViewPlanInvalid { code,.. } -> |refusals|::VerifyRefusal::PlacementValidationFailed { status: code },
+        |v21_refusals|::StageRefusal::AccessRamInvalid { code,.. } -> |refusals|::VerifyRefusal::PlacementValidationFailed { status: code }
+    };
+    outcome
+}
+
+// Exhaustive fail-closed mapping from Stage V2-2 (`ownership_and_sync`).
+machine map_v22_outcome(
+    outcome: |v22_refusals|::OwnershipSyncOutcome
+) -> |refusals|::VerifyRefusal {
+    transition outcome.refusal_family {
+        |v22_refusals|::STAGE_REFUSAL_RESOURCE_LIMIT -> |refusals|::VerifyRefusal::ResourceLimitExceeded { status: outcome.detail_code },
+        |v22_refusals|::STAGE_REFUSAL_CONTROL_GRAPH ->
+            |refusals|::VerifyRefusal::ControlGraphInvalid {
+                code: outcome.detail_code as u32,
+                machine_id: outcome.subject_id
+            },
+        |v22_refusals|::STAGE_REFUSAL_MACHINE_OPERATION ->
+            |refusals|::VerifyRefusal::MachineOperationIllegal {
+                machine_id: outcome.subject_id,
+                operation_kind: outcome.sub_status
+            },
+        |v22_refusals|::STAGE_REFUSAL_ACCESS_REFERENT -> |refusals|::VerifyRefusal::AccessReferentInvalid { status: outcome.detail_code },
+        |v22_refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC -> |refusals|::VerifyRefusal::OwnershipAndSyncInvalid { code: outcome.detail_code },
+        |v22_refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW -> |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: outcome.detail_code },
+        _ -> |refusals|::VerifyRefusal::OwnershipAndSyncInvalid { code: outcome.detail_code }
+    }
+}
+
+// Exhaustive fail-closed mapping from Stage V2-3 (`descriptors_calls_and_scalars`).
+machine map_v23_refusal(
+    reason: |v23_refusals|::StageVerifyRefusal
+) -> |refusals|::VerifyRefusal {
+    let outcome: |refusals|::VerifyRefusal = match reason.verify_code {
+        |v23_refusals|::REFUSAL_RESOURCE_LIMIT -> |refusals|::VerifyRefusal::ResourceLimitExceeded { status: clamp_u32_to_u8(reason.sub_code) },
+        |v23_refusals|::REFUSAL_MACHINE_OPERATION ->
+            |refusals|::VerifyRefusal::MachineOperationIllegal {
+                machine_id: reason.machine_id,
+                operation_kind: clamp_u64_to_u8(reason.detail)
+            },
+        |v23_refusals|::REFUSAL_DIRECT_CALL_TARGET ->
+            |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: reason.machine_id, callee_id: reason.detail },
+        |v23_refusals|::REFUSAL_CALLABLE_REACH -> |refusals|::VerifyRefusal::CallableReachUnresolved,
+        |v23_refusals|::REFUSAL_QUALIFICATION -> |refusals|::VerifyRefusal::QualificationUnauthorized,
+        |v23_refusals|::REFUSAL_SIGNATURE_PARAMETER -> |refusals|::VerifyRefusal::SignatureParameterInvalid,
+        |v23_refusals|::REFUSAL_SCALAR_CLOSURE -> |refusals|::VerifyRefusal::ScalarClosureInvalid { status: clamp_u32_to_u8(reason.sub_code) },
+        |v23_refusals|::REFUSAL_EFFECT_CONTRACT -> |refusals|::VerifyRefusal::EffectContractInvalid { status: clamp_u32_to_u8(reason.sub_code) },
+        |v23_refusals|::REFUSAL_ATOMIC_ORDERING -> |refusals|::VerifyRefusal::AtomicOrderingIllegal,
+        |v23_refusals|::REFUSAL_ACCESS_REFERENT -> |refusals|::VerifyRefusal::AccessReferentInvalid { status: clamp_u32_to_u8(reason.sub_code) },
+        |v23_refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT ->
+            |refusals|::VerifyRefusal::CallablePackageOrContentInvalid { code: reason.sub_code, detail: reason.detail },
+        _ -> |refusals|::VerifyRefusal::CallablePackageOrContentInvalid { code: reason.sub_code, detail: reason.detail }
+    };
+    outcome
+}
+
+// Exhaustive fail-closed mapping from Stage V2-4 (`content_proofs_and_admission`).
+machine map_v24_refusal(
+    reason: |v24_refusals|::StageRefusal
+) -> |refusals|::VerifyRefusal {
+    let outcome: |refusals|::VerifyRefusal = match reason.refusal_code {
+        |v24_refusals|::STAGE_REFUSAL_RESOURCE_LIMIT -> |refusals|::VerifyRefusal::ResourceLimitExceeded { status: clamp_u32_to_u8(reason.subcode) },
+        |v24_refusals|::STAGE_REFUSAL_SERVICE_DECLARATION -> |refusals|::VerifyRefusal::ServiceDeclarationInvalid,
+        |v24_refusals|::STAGE_REFUSAL_QUALIFICATION -> |refusals|::VerifyRefusal::QualificationUnauthorized,
+        |v24_refusals|::STAGE_REFUSAL_PROOF_SYSTEM_MARKER ->
+            |refusals|::VerifyRefusal::ProofSystemMarkerUnsupported { marker: clamp_u32_to_u16(reason.subcode) },
+        |v24_refusals|::STAGE_REFUSAL_PROOF_CLAUSE -> |refusals|::VerifyRefusal::ProofPredicateClauseInvalid,
+        |v24_refusals|::STAGE_REFUSAL_PROOF_NODE -> |refusals|::VerifyRefusal::ProofNodeVerificationFailed,
+        |v24_refusals|::STAGE_REFUSAL_PUBLICATION_RECEIPT -> |refusals|::VerifyRefusal::PublicationReceiptInvalid,
+        |v24_refusals|::STAGE_REFUSAL_PUBLICATION_METADATA -> |refusals|::VerifyRefusal::PublicationMetadataInvalid,
+        |v24_refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC -> |refusals|::VerifyRefusal::OwnershipAndSyncInvalid { code: clamp_u32_to_u8(reason.subcode) },
+        |v24_refusals|::STAGE_REFUSAL_CALLABLE_PACKAGE_CONTENT ->
+            |refusals|::VerifyRefusal::CallablePackageOrContentInvalid { code: reason.subcode, detail: reason.detail },
+        |v24_refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW -> |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: clamp_u32_to_u8(reason.subcode) },
+        |v24_refusals|::STAGE_REFUSAL_BOUNDED_PROOF_RULE -> |refusals|::VerifyRefusal::BoundedProofRuleInvalid { code: clamp_u32_to_u8(reason.subcode) },
+        |v24_refusals|::STAGE_REFUSAL_MATHEMATICAL_PROOF -> |refusals|::VerifyRefusal::MathematicalProofInvalid { code: clamp_u32_to_u8(reason.subcode) },
+        _ -> |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: reason.refusal_code }
+    };
+    outcome
+}
+
+// O(log N) binary search over strictly sorted `catalog_machines`.
+machine find_catalog_machine_slot(
+    machines: @[|catalog|::MachineEntryRow],
+    target_id: u64
+) -> u64
+    ensures result <= machines.length
+{
+    search(machines, target_id, 0u64, machines.length)
+
+    machine search(
+        rows: @[|catalog|::MachineEntryRow],
+        wanted: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        ensures result <= rows.length
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
+            false -> rows.length,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = rows[mid].body.machine_id;
+                match {
+                    cur == wanted -> mid,
+                    cur < wanted -> search(rows, wanted, mid + 1u64, hi),
+                    _ -> search(rows, wanted, lo, mid)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// O(log N) binary search over strictly sorted `boundary_machines`.
+machine find_boundary_slot(
+    boundaries: @[|access_calling|::BoundaryMachineRow],
+    target_id: u64
+) -> u64
+    ensures result <= boundaries.length
+{
+    search(boundaries, target_id, 0u64, boundaries.length)
+
+    machine search(
+        rows: @[|access_calling|::BoundaryMachineRow],
+        wanted: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= rows.length
+        ensures result <= rows.length
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
+            false -> rows.length,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = rows[mid].boundary_id;
+                match {
+                    cur == wanted -> mid,
+                    cur < wanted -> search(rows, wanted, mid + 1u64, hi),
+                    _ -> search(rows, wanted, lo, mid)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// O(log N) binary search over strictly sorted `u64` IDs.
+machine find_sorted_u64_slot(
+    values: @[u64],
+    wanted: u64
+) -> u64
+    ensures result <= values.length
+{
+    search(values, wanted, 0u64, values.length)
+
+    machine search(
+        items: @[u64],
+        target: u64,
+        lo: u64,
+        hi: u64
+    ) -> u64
+        requires lo <= hi && hi <= items.length
+        ensures result <= items.length
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
+            false -> items.length,
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2u64;
+                let cur: u64 = items[mid];
+                match {
+                    cur == target -> mid,
+                    cur < target -> search(items, target, mid + 1u64, hi),
+                    _ -> search(items, target, lo, mid)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+data StorageGraphBuildOut [copy] {
+    ok: bool8;
+    edge_count: u64;
+}
+
+// --- Stage 1: V2-1 (`declarations_and_access`) on decoded wire catalog ---
+
+machine run_v21_catalog_stage(
+    semantic_slice: @[u8],
+    ids: @[|semantic_prefix|::IdentitySlot],
+    summary: @|module_inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    entry_machine_id: u64
+) -> |refusals|::AspectVerifyOutcome {
+    let st_count: u64 = summary.counts.structural_type_count;
+    let bm_count: u64 = summary.counts.boundary_machine_count;
+    let cc_count: u64 = summary.counts.callable_contract_count;
+    let cd_count: u64 = summary.counts.callable_descriptor_count;
+    let me_count: u64 = summary.counts.machine_envelope_count;
+    let m_count: u64 = summary.counts.machine_count;
+    let id_count: u64 = summary.identity_count;
+    let bounds_ok: bool8 = st_count <= structural_types.length && bm_count <= boundary_machines.length && cc_count <= callable_contracts.length
+        && cd_count <= callable_descriptors.length && me_count <= machine_envelopes.length && m_count <= catalog_machines.length && id_count <= ids.length;
+    let outcome: |refusals|::AspectVerifyOutcome = match !bounds_ok {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+            },
+        false -> {
+            let active_st: @[|structural_cat|::StructuralRow] = @structural_types[0u64..st_count];
+            let active_bm: @[|access_calling|::BoundaryMachineRow] = @boundary_machines[0u64..bm_count];
+            let active_cc: @[|callables|::CallableContractRow] = @callable_contracts[0u64..cc_count];
+            let active_cd: @[|callables|::MachineDescriptorRow] = @callable_descriptors[0u64..cd_count];
+            let active_me: @[|callables|::OptionalEnvelopeRow] = @machine_envelopes[0u64..me_count];
+            let active_m: @[|catalog|::MachineEntryRow] = @catalog_machines[0u64..m_count];
+            let max_m_id: u64 = max_machine_id_in_catalog(active_m, 0u64, 0u64);
+            let dense_cap: u64 = match max_m_id < 65536u64 {
+                true -> max_m_id + 1u64,
+                false -> 1u64
+            };
+            let type_edge_upper: u64 = upper_storage_type_edges(active_st, 0u64, 0u64);
+            let max_desc_end: u64 = max_descriptor_edge_end(active_m, 0u64, 0u64);
+            let edge_cap: u64 = max_u64(max_u64(type_edge_upper, max_desc_end), 1u64);
+            let svc_cap: u64 = max_u64(summary.counts.service_count, 1u64);
+            let m_cap: u64 = max_u64(m_count, 1u64);
+            let t_cap: u64 = max_u64(st_count, 1u64);
+            match |verify_arena|::create_v21_catalog_arena(svc_cap, m_cap, dense_cap, t_cap, edge_cap) {
+                |verify_arena|::V21CatalogArenaAlloc::Failed ->
+                    |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                    },
+                |verify_arena|::V21CatalogArenaAlloc::Ok { arena as created } -> {
+                    mutable stage_arena: |verify_arena|::V21CatalogStageArena = move created;
+                    let checked: |refusals|::AspectVerifyOutcome = run_v21_in_arena(
+                        semantic_slice,
+                        @ids[0u64..id_count],
+                        summary,
+                        tables,
+                        active_st,
+                        active_bm,
+                        active_cc,
+                        active_cd,
+                        active_me,
+                        active_m,
+                        descriptor_edges,
+                        max_desc_end,
+                        entry_machine_id,
+                        @mutable stage_arena
+                    );
+                    |verify_arena|::release_v21_catalog_arena(move stage_arena);
+                    checked
+                }
+            }
+        }
+    };
+    outcome
+
+    machine max_machine_id_in_catalog(
+        rows: @[|catalog|::MachineEntryRow],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> best,
+            false -> max_machine_id_in_catalog(rows, index + 1u64, max_u64(best, rows[index].body.machine_id))
+        };
+        outcome
+    }
+
+    machine max_descriptor_edge_end(
+        rows: @[|catalog|::MachineEntryRow],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> best,
+            false -> max_descriptor_edge_end(rows, index + 1u64, max_u64(best, rows[index].body.selected.end))
+        };
+        outcome
+    }
+
+    machine upper_storage_type_edges(
+        rows: @[|structural_cat|::StructuralRow],
+        index: u64,
+        total: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> total,
+            false -> {
+                let row: |structural_cat|::StructuralRow = rows[index];
+                let extra: u64 = match row.header.shape.shape_tag == |type_wire|::TAG_FIXED_ARRAY {
+                    true -> 1u64,
+                    false -> row.field_count
+                };
+                upper_storage_type_edges(rows, index + 1u64, total +| extra)
+            }
+        };
+        outcome
+    }
+
+    machine build_storage_type_graph(
+        semantic: @[u8],
+        rows: @[|structural_cat|::StructuralRow],
+        nodes: @mutable [|v21_wire|::StorageGraphNode],
+        edges: @mutable [u64],
+        index: u64,
+        edge_used: u64
+    ) -> StorageGraphBuildOut
+        requires index <= rows.length && rows.length <= nodes.length && edge_used <= edges.length
+        terminates by rows.length - index
+    {
+        let res: StorageGraphBuildOut = match index == rows.length {
+            true -> StorageGraphBuildOut { ok: true, edge_count: edge_used },
+            false -> {
+                let row: |structural_cat|::StructuralRow = rows[index];
+                let shape: u8 = row.header.shape.shape_tag;
+                let edge_start: u64 = edge_used;
+                let next_out: StorageGraphBuildOut = match {
+                    shape == |type_wire|::TAG_FIXED_ARRAY -> {
+                        let target_slot: u64 = |structural_cat|::structural_type_position(rows, row.target_type);
+                        match {
+                            target_slot >= rows.length -> StorageGraphBuildOut { ok: true, edge_count: edge_used },
+                            edge_used >= edges.length -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                            _ -> {
+                                edges[edge_used] = target_slot;
+                                StorageGraphBuildOut { ok: true, edge_count: edge_used + 1u64 }
+                            }
+                        }
+                    },
+                    (|type_wire|::is_record_storage_tag(shape) || shape == |type_wire|::TAG_FINITE_FAMILY) && row.field_count > 0u64 -> {
+                        let decl_fields: |structural_cat|::DeclarationFields = |structural_cat|::declaration_fields(semantic, row);
+                        match decl_fields.fields_start == 0u64 || row.payload_end > semantic.length {
+                            true -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                            false ->
+                                collect_record_field_edges(semantic, rows, row.payload_end, decl_fields.fields_start, decl_fields.field_count, edges, edge_used)
+                        }
+                    },
+                    _ -> StorageGraphBuildOut { ok: true, edge_count: edge_used }
+                };
+                match !next_out.ok || next_out.edge_count < edge_start || next_out.edge_count > edges.length {
+                    true -> StorageGraphBuildOut { ok: false, edge_count: edge_start },
+                    false -> {
+                        nodes[index] = |v21_wire|::StorageGraphNode {
+                            edge_start: edge_start,
+                            edge_count: next_out.edge_count - edge_start
+                        };
+                        build_storage_type_graph(semantic, rows, nodes, edges, index + 1u64, next_out.edge_count)
+                    }
+                }
+            }
+        };
+        res
+    }
+
+    machine collect_record_field_edges(
+        semantic: @[u8],
+        rows: @[|structural_cat|::StructuralRow],
+        payload_end: u64,
+        offset: u64,
+        remaining: u64,
+        edges: @mutable [u64],
+        edge_used: u64
+    ) -> StorageGraphBuildOut
+        requires payload_end <= semantic.length && edge_used <= edges.length
+        terminates by remaining
+    {
+        let res: StorageGraphBuildOut = match remaining == 0u64 {
+            true -> StorageGraphBuildOut { ok: true, edge_count: edge_used },
+            false ->
+                match offset >= payload_end {
+                    true -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                    false -> {
+                        mutable decoded: |field_wire|::FieldDeclaration;
+                        let st: u8 = |field_wire|::decode_field(@semantic[0u64..payload_end], offset, @mutable decoded);
+                        match st != |codec|::CODEC_OK || decoded.end <= offset || decoded.end > payload_end {
+                            true -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                            false -> {
+                                let is_erased: bool8 = decoded.header.relevance == |field_wire|::TAG_RELEVANCE_ERASED;
+                                let push_out: StorageGraphBuildOut = match !is_erased {
+                                    false -> StorageGraphBuildOut { ok: true, edge_count: edge_used },
+                                    true ->
+                                        match decoded.field_type {
+                                            |field_wire|::FieldType::Structural { type_id } -> {
+                                                let dst: u64 = |structural_cat|::structural_type_position(rows, type_id);
+                                                match {
+                                                    dst >= rows.length -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                                                    edge_used >= edges.length -> StorageGraphBuildOut { ok: false, edge_count: edge_used },
+                                                    _ -> {
+                                                        edges[edge_used] = dst;
+                                                        StorageGraphBuildOut { ok: true, edge_count: edge_used + 1u64 }
+                                                    }
+                                                }
+                                            },
+                                            _ -> StorageGraphBuildOut { ok: true, edge_count: edge_used }
+                                        }
+                                };
+                                match !push_out.ok {
+                                    true -> push_out,
+                                    false -> collect_record_field_edges(semantic, rows, payload_end, decoded.end, remaining - 1u64, edges, push_out.edge_count)
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        res
+    }
+
+    machine fill_v21_machine_tables(
+        machines: @[|catalog|::MachineEntryRow],
+        out_ids: @mutable [u64],
+        out_rows: @mutable [|mod_analyses|::DescriptorRow],
+        index: u64
+    )
+        requires index <= machines.length && machines.length <= out_ids.length && machines.length <= out_rows.length
+        terminates by machines.length - index
+    {
+        match index < machines.length {
+            true -> {
+                let entry: |catalog|::MachineEntryRow = machines[index];
+                out_ids[index] = entry.body.machine_id;
+                let span_start: u64 = entry.body.selected.start;
+                let span_count: u64 = match entry.body.selected.end >= span_start {
+                    true -> entry.body.selected.end - span_start,
+                    false -> 0u64
+                };
+                out_rows[index] = |mod_analyses|::DescriptorRow::Ready { start: span_start, count: span_count, dynamic: false };
+                fill_v21_machine_tables(machines, out_ids, out_rows, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine resolve_descriptor_callees(
+        descriptor_edges: @[u64],
+        descriptors: @[|callables|::MachineDescriptorRow],
+        out_callees: @mutable [u64],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= descriptor_edges.length && count <= out_callees.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let desc_id: u64 = descriptor_edges[index];
+                match desc_id == 0u64 || desc_id > descriptors.length || descriptors[desc_id - 1u64].descriptor_id != desc_id {
+                    true -> false,
+                    false -> {
+                        out_callees[index] = descriptors[desc_id - 1u64].machine_id;
+                        resolve_descriptor_callees(descriptor_edges, descriptors, out_callees, count, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_v21_in_arena(
+        semantic_slice: @[u8],
+        active_ids: @[|semantic_prefix|::IdentitySlot],
+        summary: @|module_inspection|::ModuleSummary,
+        tables: @|catalog|::ModuleCatalogTables,
+        active_st: @[|structural_cat|::StructuralRow],
+        active_bm: @[|access_calling|::BoundaryMachineRow],
+        active_cc: @[|callables|::CallableContractRow],
+        active_cd: @[|callables|::MachineDescriptorRow],
+        active_me: @[|callables|::OptionalEnvelopeRow],
+        active_m: @[|catalog|::MachineEntryRow],
+        descriptor_edges: @[u64],
+        max_desc_end: u64,
+        entry_machine_id: u64,
+        stage_arena: @mutable |verify_arena|::V21CatalogStageArena
+    ) -> |refusals|::AspectVerifyOutcome {
+        mutable view: |verify_arena|::V21CatalogStageView = |verify_arena|::bind_v21_catalog(stage_arena);
+        // 1A: Wire catalog cross-references (service parent DAG, callables, entries, providers).
+        let wire_cat_res: |v21_refusals|::SubstageOutcome = |stage_v21|::verify_decoded_wire_catalog_with_scratch(
+            semantic_slice,
+            active_ids,
+            @summary.counts,
+            tables,
+            active_st,
+            active_bm,
+            active_cc,
+            active_cd,
+            active_me,
+            active_m,
+            view.service_visits
+        );
+        let outcome: |refusals|::AspectVerifyOutcome = match wire_cat_res {
+            |v21_refusals|::SubstageOutcome::Refused { reason } -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v21_refusal(reason) },
+            |v21_refusals|::SubstageOutcome::Ok { .. } -> {
+                // 1B: Storage type dependency graph acyclicity.
+                let st_len: u64 = active_st.length;
+                let graph_ok: |refusals|::AspectVerifyOutcome = match st_len == 0u64 {
+                    true -> |refusals|::AspectVerifyOutcome::Admitted,
+                    false ->
+                        match st_len > view.graph_nodes.length || st_len > view.graph_colors.length {
+                            true -> |refusals|::AspectVerifyOutcome::Refused {
+                                    reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                                },
+                            false -> {
+                                let built: StorageGraphBuildOut = build_storage_type_graph(
+                                    semantic_slice,
+                                    active_st,
+                                    view.graph_nodes,
+                                    view.graph_edges,
+                                    0u64,
+                                    0u64
+                                );
+                                match !built.ok || built.edge_count > view.graph_edges.length {
+                                    true -> |refusals|::AspectVerifyOutcome::Refused {
+                                            reason: |refusals|::VerifyRefusal::RecordInspectionFailed { code: 4u8 }
+                                        },
+                                    false -> {
+                                        let acyclic: |v21_refusals|::SubstageOutcome = |v21_wire|::validate_storage_type_graph_acyclic(
+                                            @view.graph_nodes[0u64..st_len],
+                                            @view.graph_edges[0u64..built.edge_count],
+                                            view.graph_colors,
+                                            view.graph_stack
+                                        );
+                                        match acyclic {
+                                            |v21_refusals|::SubstageOutcome::Ok { .. } -> |refusals|::AspectVerifyOutcome::Admitted,
+                                            |v21_refusals|::SubstageOutcome::Refused { reason } ->
+                                                |refusals|::AspectVerifyOutcome::Refused { reason: map_v21_refusal(reason) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                };
+                match graph_ok {
+                    |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::AspectVerifyOutcome::Refused { reason: reason },
+                    |refusals|::AspectVerifyOutcome::Admitted -> {
+                        // 1C: Module analyses (machine slot build + descriptor closure from entry).
+                        let m_len: u64 = active_m.length;
+                        match m_len > view.machine_ids.length || m_len > view.descriptor_rows.length || max_desc_end > descriptor_edges.length
+                                || max_desc_end > view.graph_edges.length {
+                            true -> |refusals|::AspectVerifyOutcome::Refused {
+                                    reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                                },
+                            false -> {
+                                fill_v21_machine_tables(active_m, view.machine_ids, view.descriptor_rows, 0u64);
+                                let resolved_ok: bool8 = resolve_descriptor_callees(descriptor_edges, active_cd, view.graph_edges, max_desc_end, 0u64);
+                                match !resolved_ok {
+                                    true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::CallableReachUnresolved },
+                                    false -> {
+                                        let root_buf: [u64; 1] = [entry_machine_id];
+                                        let queries_buf: [|v21_analyses|::ClosureQuery; 1] = [|v21_analyses|::ClosureQuery { roots_start: 0u64, roots_len: 1u64, rows_start: 0u64, rows_len: m_len }];
+                                        let empty_u64: [u64; 0] = [];
+                                        let empty_bool: [bool8; 0] = [];
+                                        mutable empty_cslots: [|mod_analyses|::CallerSlot; 0];
+                                        mutable empty_clinks: [|mod_analyses|::CallerLink; 0];
+                                        let ma_inputs: |v21_analyses|::ModuleAnalysesInputs = |v21_analyses|::ModuleAnalysesInputs {
+                                            check_reusable: false,
+                                            carried_machines_len: 0u64,
+                                            module_types_len: st_len,
+                                            carried_types_len: 0u64,
+                                            machine_ids: @view.machine_ids[0u64..m_len],
+                                            closure_queries: @queries_buf[..],
+                                            closure_roots_pool: @root_buf[..],
+                                            descriptor_rows_pool: @view.descriptor_rows[0u64..m_len],
+                                            callee_pool: @view.graph_edges[0u64..max_desc_end],
+                                            check_affected: false,
+                                            local_only_affected: @empty_u64[..],
+                                            summary_changed: @empty_u64[..],
+                                            has_dynamic_slots: false,
+                                            affected_rows_start: 0u64,
+                                            has_blocks_and_borrowed: @empty_bool[..]
+                                        };
+                                        let ma_res: |v21_analyses|::ModuleAnalysesResult = |v21_analyses|::verify_module_analyses_with_scratch(
+                                            @ma_inputs,
+                                            view.machine_slots,
+                                            view.dense_handles,
+                                            view.seen,
+                                            view.reached,
+                                            @mutable empty_cslots[..],
+                                            @mutable empty_clinks[..]
+                                        );
+                                        match ma_res.outcome {
+                                            |v21_refusals|::SubstageOutcome::Ok { .. } -> |refusals|::AspectVerifyOutcome::Admitted,
+                                            |v21_refusals|::SubstageOutcome::Refused { reason } ->
+                                                |refusals|::AspectVerifyOutcome::Refused { reason: map_v21_refusal(reason) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Stage 2A: V2-2 (`ownership_and_sync`) on decoded wire catalog ---
+
+machine run_v22_catalog_stage(
+    semantic_slice: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    structural_types: @[|structural_cat|::StructuralRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow]
+) -> |refusals|::AspectVerifyOutcome {
+    let st_count: u64 = summary.counts.structural_type_count;
+    let m_count: u64 = summary.counts.machine_count;
+    let me_count: u64 = summary.counts.machine_envelope_count;
+    let outcome: |refusals|::AspectVerifyOutcome = match st_count > structural_types.length || m_count > catalog_machines.length || me_count > machine_envelopes.length {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+            },
+        false -> {
+            let active_st: @[|structural_cat|::StructuralRow] = @structural_types[0u64..st_count];
+            let active_m: @[|catalog|::MachineEntryRow] = @catalog_machines[0u64..m_count];
+            let active_me: @[|callables|::OptionalEnvelopeRow] = @machine_envelopes[0u64..me_count];
+            let needed: |v22_refusals|::CatalogScratchSizing = |stage_v22|::required_scratch_for_catalog(active_st);
+            let type_cap: u64 = max_u64(needed.perm_types_len, 1u64);
+            let field_cap: u64 = max_u64(needed.perm_children_len, 1u64);
+            let visit_cap: u64 = max_u64(needed.shape_visit_len, 1u64);
+            let frames_cap: u64 = max_u64(needed.shared_frames_len, 1u64);
+            let marks_cap: u64 = max_u64(needed.shared_marks_len, 1u64);
+            match |verify_arena|::create_v22_catalog_arena(type_cap, field_cap, visit_cap, frames_cap, marks_cap) {
+                |verify_arena|::V22CatalogArenaAlloc::Failed ->
+                    |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                    },
+                |verify_arena|::V22CatalogArenaAlloc::Ok { arena as created } -> {
+                    mutable cat_arena: |verify_arena|::V22CatalogStageArena = move created;
+                    let checked: |refusals|::AspectVerifyOutcome = run_v22_in_arena(semantic_slice, active_st, active_m, active_me, @mutable cat_arena);
+                    |verify_arena|::release_v22_catalog_arena(move cat_arena);
+                    checked
+                }
+            }
+        }
+    };
+    outcome
+
+    machine run_v22_in_arena(
+        semantic_slice: @[u8],
+        active_st: @[|structural_cat|::StructuralRow],
+        active_m: @[|catalog|::MachineEntryRow],
+        active_me: @[|callables|::OptionalEnvelopeRow],
+        cat_arena: @mutable |verify_arena|::V22CatalogStageArena
+    ) -> |refusals|::AspectVerifyOutcome {
+        mutable view: |verify_arena|::V22CatalogStageView = |verify_arena|::bind_v22_catalog(cat_arena);
+        let cat_policy: |v22_catalog|::CatalogOwnershipPolicy = |v22_catalog|::CatalogOwnershipPolicy {
+            allow_nonzero_fence: true,
+            allow_inline_shared_mutation: true,
+            allow_shared_byte_slots: false,
+            verify_owned_shapes: false,
+            verify_shared_mutation: false,
+            verify_inline_carriers: true,
+            verify_nominal_cleanup: true
+        };
+        let res: |v22_refusals|::OwnershipSyncOutcome = |v22_catalog|::verify_catalog_ownership_and_sync_with_scratch(
+            @cat_policy,
+            semantic_slice,
+            active_st,
+            active_m,
+            active_me,
+            view.perm_types,
+            view.perm_children,
+            view.shape_types,
+            view.shape_fields,
+            view.shape_state,
+            view.shape_stack_index,
+            view.shape_stack_current,
+            view.shared_types,
+            view.shared_fields,
+            view.shared_frames,
+            view.shared_marks,
+            view.inline_carrier_types,
+            view.inline_carrier_fields
+        );
+        let outcome: |refusals|::AspectVerifyOutcome = match res.admitted {
+            true -> |refusals|::AspectVerifyOutcome::Admitted,
+            false -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v22_outcome(res) }
+        };
+        outcome
+    }
+}
+
+// --- Stage 2B: V2-2 per-body ops & unbounded CSR suspension frontier ---
+
+machine run_v22_scalar_bodies_stage(
+    module_summary: @|module_inspection|::ModuleSummary,
+    program: @|scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
+    machines: @[|scalar_inspection|::MachineSummary],
+    block_rows: @[|scalar_body|::ScalarBlock],
+    operations: @[|scalar_body|::ScalarOperation],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    native_admission: bool8,
+    machine_row: @mutable |scalar_inspection|::LoadedMachine
+) -> |refusals|::AspectVerifyOutcome {
+    let count: u64 = program.count;
+    let m_cat_count: u64 = module_summary.counts.machine_count;
+    let outcome: |refusals|::AspectVerifyOutcome = match count > machines.length || m_cat_count > catalog_machines.length {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+            },
+        false -> {
+            let max_blocks: u64 = max_scalar_blocks(@machines[0u64..count], 0u64, 0u64);
+            let block_cap: u64 = max_u64(max_blocks, 1u64);
+            let edge_cap: u64 = max_u64(max_blocks +| max_blocks +| program.blocks.cases.count, 2u64);
+            match |verify_arena|::create_v22_frontier_arena(block_cap, edge_cap) {
+                |verify_arena|::V22FrontierArenaAlloc::Failed ->
+                    |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                    },
+                |verify_arena|::V22FrontierArenaAlloc::Ok { arena as created } -> {
+                    mutable front_arena: |verify_arena|::V22FrontierStageArena = move created;
+                    let checked: |refusals|::AspectVerifyOutcome = check_all_v22_bodies(
+                        program,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
+                        machines,
+                        count,
+                        block_rows,
+                        operations,
+                        @catalog_machines[0u64..m_cat_count],
+                        native_admission,
+                        machine_row,
+                        @mutable front_arena,
+                        0u64
+                    );
+                    |verify_arena|::release_v22_frontier_arena(move front_arena);
+                    checked
+                }
+            }
+        }
+    };
+    outcome
+
+    machine max_scalar_blocks(
+        rows: @[|scalar_inspection|::MachineSummary],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> best,
+            false -> max_scalar_blocks(rows, index + 1u64, max_u64(best, rows[index].body.block_count))
+        };
+        outcome
+    }
+
+    machine check_all_v22_bodies(
+        program: @|scalar_inspection|::ScalarProgram,
+        rl_places: @[|retained|::Place],
+        rl_fields: @[|retained|::Field],
+        rl_key_segments: @[u64],
+        rl_domains: @[|retained|::DomainRow],
+        rl_clauses: @[|conditions|::Comparison],
+        machines: @[|scalar_inspection|::MachineSummary],
+        count: u64,
+        block_rows: @[|scalar_body|::ScalarBlock],
+        operations: @[|scalar_body|::ScalarOperation],
+        active_catalog: @[|catalog|::MachineEntryRow],
+        native_admission: bool8,
+        machine_row: @mutable |scalar_inspection|::LoadedMachine,
+        front_arena: @mutable |verify_arena|::V22FrontierStageArena,
+        index: u64
+    ) -> |refusals|::AspectVerifyOutcome
+        requires index <= count && count <= machines.length
+        terminates by count - index
+    {
+        let res: |refusals|::AspectVerifyOutcome = match index == count {
+            true -> |refusals|::AspectVerifyOutcome::Admitted,
+            false -> {
+                let loaded: bool8 = |scalar_inspection|::load_machine_into(
+                    program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
+                    machines,
+                    index,
+                    machine_row
+                );
+                let cat_slot: u64 = find_catalog_machine_slot(active_catalog, machine_row.id);
+                match !loaded || cat_slot >= active_catalog.length {
+                    true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
+                    false -> {
+                        let body_policy: |v22_machine|::DecodedBodyOwnershipPolicy = |v22_machine|::DecodedBodyOwnershipPolicy {
+                            machine_id: machine_row.id,
+                            native_borrow_authority_mask: 0u64,
+                            allow_structural_decomposition: native_admission,
+                            require_atomic_sync_summary: true
+                        };
+                        let empty_decomp: [|nominal_cleanup|::DecompositionFieldSpec; 0] = [];
+                        let op_res: |v22_refusals|::OwnershipSyncOutcome = |v22_machine|::verify_decoded_scalar_body_operations(
+                            @body_policy,
+                            @machine_row.body,
+                            @active_catalog[cat_slot].body,
+                            block_rows,
+                            operations,
+                            @empty_decomp[..],
+                            false
+                        );
+                        match !op_res.admitted {
+                            true -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v22_outcome(op_res) },
+                            false -> {
+                                mutable view: |verify_arena|::V22FrontierStageView = |verify_arena|::bind_v22_frontier(front_arena);
+                                let front_res: |v22_refusals|::OwnershipSyncOutcome = |v22_frontier|::build_and_verify_decoded_body_frontier_with_scratch(
+                                    machine_row.id,
+                                    @machine_row.body,
+                                    block_rows,
+                                    @view.block_uses[..],
+                                    @view.block_defs[..],
+                                    view.succ_starts,
+                                    view.succ_counts,
+                                    view.succ_targets,
+                                    view.live_in,
+                                    view.pred_starts,
+                                    view.pred_counts,
+                                    view.pred_targets,
+                                    view.worklist,
+                                    view.in_worklist
+                                );
+                                match !front_res.admitted {
+                                    true -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v22_outcome(front_res) },
+                                    false ->
+                                        check_all_v22_bodies(
+                                            program,
+                                            rl_places,
+                                            rl_fields,
+                                            rl_key_segments,
+                                            rl_domains,
+                                            rl_clauses,
+                                            machines,
+                                            count,
+                                            block_rows,
+                                            operations,
+                                            active_catalog,
+                                            native_admission,
+                                            machine_row,
+                                            front_arena,
+                                            index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        res
+    }
+}
+
+// --- Stage 3: V2-3 (`descriptors_calls_and_scalars`) streaming body & catalog bridge ---
+
+machine run_v23_streaming_stage(
+    summary: @|module_inspection|::ModuleSummary,
+    machines: @[|scalar_inspection|::MachineSummary],
+    machine_count: u64,
+    graph_rows: @[|scope|::GraphMachine],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    scalar_parameters: @[|scalar_body|::ScalarValue],
+    scalar_operations: @[|scalar_body|::ScalarOperation],
+    scalar_arguments: @[u64],
+    block_rows: @[|scalar_body|::ScalarBlock],
+    runtime_indices: @[|scalar_body|::RuntimeIndex],
+    native_admission: bool8
+) -> |refusals|::AspectVerifyOutcome {
+    let m_cat_count: u64 = summary.counts.machine_count;
+    let st_count: u64 = summary.counts.structural_type_count;
+    let bm_count: u64 = summary.counts.boundary_machine_count;
+    let abi_count: u64 = summary.counts.calling_abi_signature_count;
+    let pol_count: u64 = summary.counts.calling_policy_request_count;
+    let cc_count: u64 = summary.counts.callable_contract_count;
+    let cd_count: u64 = summary.counts.callable_descriptor_count;
+    let me_count: u64 = summary.counts.machine_envelope_count;
+    let be_count: u64 = summary.counts.boundary_envelope_count;
+    let bounds_ok: bool8 = machine_count <= machines.length && machine_count <= graph_rows.length && m_cat_count <= catalog_machines.length && st_count <= structural_types.length
+        && bm_count <= boundary_machines.length && abi_count <= calling_abi_signatures.length && pol_count <= calling_policy_requests.length && cc_count <= callable_contracts.length
+        && cd_count <= callable_descriptors.length && me_count <= machine_envelopes.length && be_count <= boundary_envelopes.length;
+    let outcome: |refusals|::AspectVerifyOutcome = match !bounds_ok {
+        true -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+            },
+        false -> {
+            let max_vals: u64 = max_values_for_spans(@machines[0u64..machine_count], 0u64, 0u64);
+            let needed: |v23_stream|::StreamingBodyScratchSizes = |v23_stream|::required_streaming_body_scratch(max_vals);
+            match needed.origin_rows > 0u64 && needed.probe_slots == 0u64 {
+                true -> |refusals|::AspectVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                    },
+                false -> {
+                    let span_cap: u64 = max_u64(machine_count, 1u64);
+                    let val_cap: u64 = max_u64(needed.origin_rows, 1u64);
+                    let probe_cap: u64 = max_u64(needed.probe_slots, 2u64);
+                    match |verify_arena|::create_v23_streaming_arena(span_cap, val_cap, probe_cap) {
+                        |verify_arena|::V23StreamingArenaAlloc::Failed ->
+                            |refusals|::AspectVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                            },
+                        |verify_arena|::V23StreamingArenaAlloc::Ok { arena as created } -> {
+                            mutable stream_arena: |verify_arena|::V23StreamingStageArena = move created;
+                            let checked: |refusals|::AspectVerifyOutcome = run_v23_in_arena(
+                                @machines[0u64..machine_count],
+                                @graph_rows[0u64..machine_count],
+                                @catalog_machines[0u64..m_cat_count],
+                                @structural_types[0u64..st_count],
+                                @boundary_machines[0u64..bm_count],
+                                @calling_abi_signatures[0u64..abi_count],
+                                @calling_policy_requests[0u64..pol_count],
+                                @callable_contracts[0u64..cc_count],
+                                @callable_descriptors[0u64..cd_count],
+                                @machine_envelopes[0u64..me_count],
+                                @boundary_envelopes[0u64..be_count],
+                                scalar_parameters,
+                                scalar_operations,
+                                scalar_arguments,
+                                block_rows,
+                                runtime_indices,
+                                native_admission,
+                                needed.probe_slots,
+                                @mutable stream_arena
+                            );
+                            |verify_arena|::release_v23_streaming_arena(move stream_arena);
+                            checked
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine max_values_for_spans(
+        rows: @[|scalar_inspection|::MachineSummary],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> best,
+            false -> {
+                let row: |scalar_inspection|::MachineSummary = rows[index];
+                let count: u64 = row.body.parameter_count +| row.body.operation_count;
+                max_values_for_spans(rows, index + 1u64, max_u64(best, count))
+            }
+        };
+        outcome
+    }
+
+    machine fill_streaming_spans(
+        rows: @[|scalar_inspection|::MachineSummary],
+        out_spans: @mutable [|v23_stream|::StreamingMachineSpan],
+        index: u64
+    )
+        requires index <= rows.length && rows.length <= out_spans.length
+        terminates by rows.length - index
+    {
+        match index < rows.length {
+            true -> {
+                let row: |scalar_inspection|::MachineSummary = rows[index];
+                out_spans[index] = |v23_stream|::StreamingMachineSpan {
+                    machine_id: row.id,
+                    first_parameter: row.first_parameter,
+                    parameter_count: row.body.parameter_count,
+                    first_operation: row.first_operation,
+                    operation_count: row.body.operation_count,
+                    first_block: row.body.first_block,
+                    block_count: row.body.block_count,
+                    entry_block: row.body.entry_block,
+                    callable_parameter: row.callable_parameter,
+                    recursive_group: row.recursive_group
+                };
+                fill_streaming_spans(rows, out_spans, index + 1u64)
+            },
+            false -> {}
+        };
+    }
+
+    machine run_v23_in_arena(
+        active_machines: @[|scalar_inspection|::MachineSummary],
+        active_graph: @[|scope|::GraphMachine],
+        active_catalog: @[|catalog|::MachineEntryRow],
+        active_st: @[|structural_cat|::StructuralRow],
+        active_bm: @[|access_calling|::BoundaryMachineRow],
+        active_abi: @[|access_calling|::CallingAbiSignatureRow],
+        active_pol: @[|access_calling|::CallingPolicyRequestRow],
+        active_cc: @[|callables|::CallableContractRow],
+        active_cd: @[|callables|::MachineDescriptorRow],
+        active_me: @[|callables|::OptionalEnvelopeRow],
+        active_be: @[|callables|::OptionalEnvelopeRow],
+        scalar_parameters: @[|scalar_body|::ScalarValue],
+        scalar_operations: @[|scalar_body|::ScalarOperation],
+        scalar_arguments: @[u64],
+        block_rows: @[|scalar_body|::ScalarBlock],
+        runtime_indices: @[|scalar_body|::RuntimeIndex],
+        native_admission: bool8,
+        probe_slots_len: u64,
+        stream_arena: @mutable |verify_arena|::V23StreamingStageArena
+    ) -> |refusals|::AspectVerifyOutcome {
+        mutable view: |verify_arena|::V23StreamingStageView = |verify_arena|::bind_v23_streaming(stream_arena);
+        let m_len: u64 = active_machines.length;
+        let outcome: |refusals|::AspectVerifyOutcome = match m_len > view.spans.length || probe_slots_len > view.probe_slots.length {
+            true -> |refusals|::AspectVerifyOutcome::Refused {
+                    reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                },
+            false -> {
+                fill_streaming_spans(active_machines, view.spans, 0u64);
+                let res: |v23_refusals|::StageVerifyOutcome = |v23_stream|::verify_streaming_bodies_with_scratch(
+                    @view.spans[0u64..m_len],
+                    active_graph,
+                    active_catalog,
+                    active_st,
+                    active_bm,
+                    active_abi,
+                    active_pol,
+                    active_cc,
+                    active_cd,
+                    active_me,
+                    active_be,
+                    scalar_parameters,
+                    scalar_operations,
+                    scalar_arguments,
+                    block_rows,
+                    runtime_indices,
+                    native_admission,
+                    view.origin_rows,
+                    view.dfs_frames,
+                    view.visit_marks,
+                    view.done_identities,
+                    @mutable view.probe_slots[0u64..probe_slots_len]
+                );
+                match res {
+                    |v23_refusals|::StageVerifyOutcome::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
+                    |v23_refusals|::StageVerifyOutcome::Refused { reason } -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v23_refusal(reason) }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// --- Full-Vocabulary Wire Body CFG/Op/Sync Audit + Stage 4 (V2-4) Execution Admission ---
+
+machine wire_cmpxchg_orderings_legal(
+    success: u8,
+    failure: u8
+) -> bool8 {
+    transition success {
+        1u8 -> failure == 1u8,
+        2u8 -> failure == 1u8 || failure == 2u8,
+        3u8 -> failure == 1u8,
+        4u8 -> failure == 1u8 || failure == 2u8,
+        5u8 -> failure == 1u8 || failure == 2u8 || failure == 5u8,
+        _ -> false
+    }
+}
+
+// Validates atomic access operation payload & memory orderings starting right
+// after `op_tag` (`93u8` or `131u8`). Returns canonical `sync::TAG_ATOMIC_*`
+// (71..75) on success or `255u8` on illegal ordering / malformed payload.
+machine validate_wire_atomic_tag(
+    bytes: @[u8],
+    payload_offset: u64,
+    is_restricted: bool8
+) -> u8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
+    let obl_status: u8 = match is_restricted {
+        true -> |wire|::read_id(@mutable reader, bytes).status,
+        false -> |codec|::CODEC_OK
+    };
+    let place_status: u8 = match obl_status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(@mutable reader, bytes).status,
+        false -> obl_status
+    };
+    let path_status: u8 = match place_status == |codec|::CODEC_OK {
+        true -> |body_cat|::skip_path_no_sites(@mutable reader, bytes),
+        false -> place_status
+    };
+    let outcome: u8 = match path_status != |codec|::CODEC_OK {
+        true -> 255u8,
+        false -> {
+            let ev: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+            match ev.status != |codec|::CODEC_OK {
+                true -> 255u8,
+                false ->
+                    match ev.value {
+                        1u8 -> {
+                            let ord: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                            match ord.status == |codec|::CODEC_OK && (ord.value == 1u8 || ord.value == 2u8 || ord.value == 5u8) {
+                                true -> |sync|::TAG_ATOMIC_LOAD,
+                                false -> 255u8
+                            }
+                        },
+                        2u8 -> {
+                            let val_s: u8 = |wire|::read_id(@mutable reader, bytes).status;
+                            let ord: |wire|::ReadU8Result = match val_s == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(@mutable reader, bytes),
+                                false -> |wire|::ReadU8Result { status: val_s, value: 0u8 }
+                            };
+                            match ord.status == |codec|::CODEC_OK && (ord.value == 1u8 || ord.value == 3u8 || ord.value == 5u8) {
+                                true -> |sync|::TAG_ATOMIC_STORE,
+                                false -> 255u8
+                            }
+                        },
+                        3u8 -> |sync|::TAG_ATOMIC_RMW,
+                        4u8 -> |sync|::TAG_ATOMIC_SWAP,
+                        5u8 -> {
+                            let id0: u8 = |wire|::read_id(@mutable reader, bytes).status;
+                            let id1: u8 = match id0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(@mutable reader, bytes).status,
+                                false -> id0
+                            };
+                            let succ: |wire|::ReadU8Result = match id1 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(@mutable reader, bytes),
+                                false -> |wire|::ReadU8Result { status: id1, value: 0u8 }
+                            };
+                            let fail: |wire|::ReadU8Result = match succ.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(@mutable reader, bytes),
+                                false -> |wire|::ReadU8Result { status: succ.status, value: 0u8 }
+                            };
+                            match fail.status == |codec|::CODEC_OK && wire_cmpxchg_orderings_legal(succ.value, fail.value) {
+                                true -> |sync|::TAG_ATOMIC_CAS,
+                                false -> 255u8
+                            }
+                        },
+                        6u8 -> {
+                            let cust_s: u8 = |mb_ops|::skip_once_custody(@mutable reader, bytes);
+                            let id0: u8 = match cust_s == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(@mutable reader, bytes).status,
+                                false -> cust_s
+                            };
+                            let id1: u8 = match id0 == |codec|::CODEC_OK {
+                                true -> |wire|::read_id(@mutable reader, bytes).status,
+                                false -> id0
+                            };
+                            let succ: |wire|::ReadU8Result = match id1 == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(@mutable reader, bytes),
+                                false -> |wire|::ReadU8Result { status: id1, value: 0u8 }
+                            };
+                            let fail: |wire|::ReadU8Result = match succ.status == |codec|::CODEC_OK {
+                                true -> |wire|::read_u8(@mutable reader, bytes),
+                                false -> |wire|::ReadU8Result { status: succ.status, value: 0u8 }
+                            };
+                            match fail.status == |codec|::CODEC_OK && wire_cmpxchg_orderings_legal(succ.value, fail.value) {
+                                true -> |sync|::TAG_ATOMIC_CAS,
+                                false -> 255u8
+                            }
+                        },
+                        _ -> 255u8
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+data WireEdgePushOut [copy] {
+    ok: bool8;
+    needs_grow: bool8;
+    edge_count: u64;
+}
+
+data WireMachineScanOut [copy] {
+    ok: bool8;
+    needs_edge_grow: bool8;
+    refusal: |refusals|::VerifyRefusal;
+    blocks_written: u64;
+    ops_written: u64;
+    edges_used: u64;
+}
+
+data WireOpScanOut [copy] {
+    ok: bool8;
+    refusal: |refusals|::VerifyRefusal;
+    ops_written: u64;
+}
+
+data WireTermScanOut [copy] {
+    ok: bool8;
+    needs_edge_grow: bool8;
+    refusal: |refusals|::VerifyRefusal;
+    edges_used: u64;
+    term_kind: u8;
+    exit_boundary_id: u64;
+}
+
+machine wire_boundary_exec_kind(
+    exec: |boundary_exec|::Execution
+) -> u8 {
+    transition exec.tag {
+        |boundary_exec|::PROVIDER -> |sync|::BOUNDARY_EXEC_PROVIDER,
+        |boundary_exec|::STATIC_INTERRUPT_INSTALL -> |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL,
+        7u8 -> |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER,
+        8u8 -> |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER,
+        |boundary_exec|::STATIC_INTERRUPT_FINISH_COMPLETION -> |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER,
+        |boundary_exec|::STATIC_INTERRUPT_ARRIVAL_FRAME -> |sync|::BOUNDARY_EXEC_STATIC_INTERRUPT_HELPER,
+        |boundary_exec|::OWNED_ACTIVATION -> |sync|::BOUNDARY_EXEC_OWNED_ACTIVATION,
+        _ -> |sync|::BOUNDARY_EXEC_ORDINARY
+    }
+}
+
+machine run_wire_bodies_and_v24_admission(
+    semantic_slice: @[u8],
+    policy: @PsiVerifyPolicy,
+    summary: @|module_inspection|::ModuleSummary,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    entry_machine_id: u64
+) -> BodyAudit {
+    let m_count: u64 = summary.counts.machine_count;
+    let bm_count: u64 = summary.counts.boundary_machine_count;
+    let outcome: BodyAudit = match m_count > catalog_machines.length || bm_count > boundary_machines.length {
+        true -> BodyAudit::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+            },
+        false -> {
+            let active_m: @[|catalog|::MachineEntryRow] = @catalog_machines[0u64..m_count];
+            let active_bm: @[|access_calling|::BoundaryMachineRow] = @boundary_machines[0u64..bm_count];
+            let max_blocks: u64 = max_catalog_machine_blocks(active_m, 0u64, 0u64);
+            let total_blocks: u64 = count_catalog_blocks(active_m, m_count, 0u64, 0u64);
+            let total_ops: u64 = count_catalog_operations(active_m, m_count, 0u64, 0u64);
+            let init_edges: u64 = max_u64(max_blocks +| max_blocks, 16u64);
+            match |verify_arena|::create_wire_cfg_and_admission_arena(
+                    max_u64(max_blocks, 1u64),
+                    init_edges,
+                    max_u64(bm_count, 1u64),
+                    max_u64(m_count, 1u64),
+                    max_u64(total_blocks, 1u64),
+                    max_u64(total_ops, 1u64)
+                ) {
+                |verify_arena|::WireCfgAndAdmissionAlloc::Failed ->
+                    BodyAudit::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                    },
+                |verify_arena|::WireCfgAndAdmissionAlloc::Ok { arena as created } -> {
+                    mutable arena: |verify_arena|::WireCfgAndAdmissionArena = move created;
+                    let checked: BodyAudit = run_wire_bodies_and_v24_in_arena(
+                        semantic_slice,
+                        policy,
+                        summary,
+                        active_bm,
+                        active_m,
+                        entry_machine_id,
+                        init_edges,
+                        @mutable arena
+                    );
+                    |verify_arena|::release_wire_cfg_and_admission_arena(move arena);
+                    checked
+                }
+            }
+        }
+    };
+    outcome
+
+    machine max_catalog_machine_blocks(
+        rows: @[|catalog|::MachineEntryRow],
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
+            true -> best,
+            false -> max_catalog_machine_blocks(rows, index + 1u64, max_u64(best, rows[index].body.block_count))
+        };
+        outcome
+    }
+
+    machine fill_sync_boundaries_and_selected(
+        boundaries: @[|access_calling|::BoundaryMachineRow],
+        machines: @[|catalog|::MachineEntryRow],
+        out_boundaries: @mutable [|sync|::BoundaryDeclRow],
+        out_selected: @mutable [u64]
+    ) {
+        fill_bm(boundaries, out_boundaries, 0u64);
+        fill_sel(machines, out_selected, 0u64);
+
+        machine fill_bm(
+            src: @[|access_calling|::BoundaryMachineRow],
+            dst: @mutable [|sync|::BoundaryDeclRow],
+            index: u64
+        )
+            requires index <= src.length
+            terminates by src.length - index
+        {
+            match index < src.length && index < dst.length {
+                true -> {
+                    let row: |access_calling|::BoundaryMachineRow = src[index];
+                    let exec_kind: u8 = wire_boundary_exec_kind(row.execution);
+                    dst[index] = |sync|::BoundaryDeclRow {
+                        boundary_id: row.boundary_id,
+                        has_declaration: row.has_declaration,
+                        execution_kind: exec_kind,
+                        has_synchronous_entries: row.synchronous_count > 0u64,
+                        is_activation_operation: exec_kind == |sync|::BOUNDARY_EXEC_OWNED_ACTIVATION,
+                        is_local_provider_native: false,
+                        is_local_provider_publication: false,
+                        is_pending_package_provider: false
+                    };
+                    fill_bm(src, dst, index + 1u64)
+                },
+                false -> {}
+            };
+        }
+
+        machine fill_sel(
+            src: @[|catalog|::MachineEntryRow],
+            dst: @mutable [u64],
+            index: u64
+        )
+            requires index <= src.length
+            terminates by src.length - index
+        {
+            match index < src.length && index < dst.length {
+                true -> {
+                    dst[index] = src[index].body.machine_id;
+                    fill_sel(src, dst, index + 1u64)
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine push_wire_target(
+        target_ids: @mutable [u64],
+        edge_used: u64,
+        target_block_id: u64
+    ) -> WireEdgePushOut {
+        let outcome: WireEdgePushOut = match edge_used >= target_ids.length {
+            true -> WireEdgePushOut { ok: false, needs_grow: true, edge_count: edge_used },
+            false -> {
+                target_ids[edge_used] = target_block_id;
+                WireEdgePushOut { ok: true, needs_grow: false, edge_count: edge_used + 1u64 }
+            }
+        };
+        outcome
+    }
+
+    machine scan_wire_block_ops(
+        semantic: @[u8],
+        reader: @mutable |wire|::WireReader,
+        machine_id: u64,
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        sync_ops: @mutable [|sync|::SyncOperationRow],
+        op_cursor: u64,
+        remaining_ops: u64
+    ) -> WireOpScanOut
+        terminates by remaining_ops
+    {
+        let res: WireOpScanOut = match remaining_ops == 0u64 {
+            true -> WireOpScanOut {
+                    ok: true,
+                    refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                    ops_written: op_cursor
+                },
+            false ->
+                match op_cursor >= sync_ops.length {
+                    true -> WireOpScanOut {
+                            ok: false,
+                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                            ops_written: op_cursor
+                        },
+                    false -> {
+                        let op_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                        let reach_s: u8 = match op_id.status == |codec|::CODEC_OK {
+                            true -> skip_opt_u32_flag(reader, semantic),
+                            false -> op_id.status
+                        };
+                        let contract_s: u8 = match reach_s == |codec|::CODEC_OK {
+                            true -> skip_opt_id_flag(reader, semantic),
+                            false -> reach_s
+                        };
+                        mutable dummy_sites: |evidence|::SiteMatches;
+                        mutable empty_keys: [|semantic_prefix|::IdentitySlot; 1];
+                        mutable empty_vals: [|evidence|::ValueSlot; 1];
+                        mutable op_result: |mb_fields|::OperationResult;
+                        let res_s: u8 = match contract_s == |codec|::CODEC_OK {
+                            true ->
+                                |mb_fields|::decode_operation_result(
+                                    reader,
+                                    semantic,
+                                    @empty_keys[0u64..0u64],
+                                    @mutable dummy_sites,
+                                    @mutable empty_vals[0u64..0u64],
+                                    @mutable op_result
+                                ),
+                            false -> contract_s
+                        };
+                        let tag_r: |wire|::ReadU8Result = match res_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_u8(reader, semantic),
+                            false -> |wire|::ReadU8Result { status: res_s, value: 0u8 }
+                        };
+                        match tag_r.status != |codec|::CODEC_OK {
+                            true ->
+                                WireOpScanOut {
+                                    ok: false,
+                                    refusal: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: tag_r.value },
+                                    ops_written: op_cursor
+                                },
+                            false -> {
+                                let op_tag: u8 = tag_r.value;
+                                let payload_offset: u64 = reader.offset;
+                                let skip_s: u8 = |body_cat|::skip_operation_kind_payload_pub(reader, semantic, op_tag);
+                                let cross_r: |wire|::ReadOptIdResult = match skip_s == |codec|::CODEC_OK {
+                                    true -> |wire|::read_optional_id(reader, semantic),
+                                    false -> |wire|::ReadOptIdResult { status: skip_s, present: false, value: 0u64 }
+                                };
+                                match cross_r.status != |codec|::CODEC_OK {
+                                    true ->
+                                        WireOpScanOut {
+                                            ok: false,
+                                            refusal: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: op_tag },
+                                            ops_written: op_cursor
+                                        },
+                                    false -> {
+                                        let check_op: WireOpScanOut = classify_wire_op_sync(
+                                            semantic,
+                                            payload_offset,
+                                            op_tag,
+                                            cross_r.present,
+                                            machine_id,
+                                            active_machines,
+                                            active_boundaries,
+                                            contained_mode,
+                                            sync_ops,
+                                            op_cursor
+                                        );
+                                        match !check_op.ok {
+                                            true -> check_op,
+                                            false ->
+                                                scan_wire_block_ops(
+                                                    semantic,
+                                                    reader,
+                                                    machine_id,
+                                                    active_machines,
+                                                    active_boundaries,
+                                                    contained_mode,
+                                                    sync_ops,
+                                                    op_cursor + 1u64,
+                                                    remaining_ops - 1u64
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        res
+
+        machine skip_opt_u32_flag(
+            r: @mutable |wire|::WireReader,
+            b: @[u8]
+        ) -> u8 {
+            let f: |wire|::ReadBoolResult = |wire|::read_bool(r, b);
+            let outcome: u8 = match f.status == |codec|::CODEC_OK {
+                false -> f.status,
+                true ->
+                    match f.value {
+                        true -> |wire|::read_u32(r, b).status,
+                        false -> |codec|::CODEC_OK
+                    }
+            };
+            outcome
+        }
+
+        machine skip_opt_id_flag(
+            r: @mutable |wire|::WireReader,
+            b: @[u8]
+        ) -> u8 {
+            let f: |wire|::ReadBoolResult = |wire|::read_bool(r, b);
+            let outcome: u8 = match f.status == |codec|::CODEC_OK {
+                false -> f.status,
+                true ->
+                    match f.value {
+                        true -> |wire|::read_id(r, b).status,
+                        false -> |codec|::CODEC_OK
+                    }
+            };
+            outcome
+        }
+
+        machine classify_wire_op_sync(
+            semantic: @[u8],
+            payload_offset: u64,
+            op_tag: u8,
+            has_crossing: bool8,
+            machine_id: u64,
+            active_machines: @[|catalog|::MachineEntryRow],
+            active_boundaries: @[|access_calling|::BoundaryMachineRow],
+            contained_mode: bool8,
+            sync_ops: @mutable [|sync|::SyncOperationRow],
+            op_cursor: u64
+        ) -> WireOpScanOut
+            requires op_cursor < sync_ops.length
+        {
+            let outcome: WireOpScanOut = match {
+                op_tag == 33u8 -> {
+                    mutable peek_r: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
+                    let call_kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable peek_r, semantic);
+                    let callee: |wire|::ReadU64Result = match call_kind.status == |codec|::CODEC_OK && call_kind.value >= 1u8 && call_kind.value <= 5u8 {
+                        true -> |wire|::read_id(@mutable peek_r, semantic),
+                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_INVALID_TAG, value: 0u64 }
+                    };
+                    match callee.status != |codec|::CODEC_OK || find_catalog_machine_slot(active_machines, callee.value) >= active_machines.length {
+                        true ->
+                            WireOpScanOut {
+                                ok: false,
+                                refusal: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: callee.value },
+                                ops_written: op_cursor
+                            },
+                        false -> {
+                            sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                                row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+                                has_suspension_crossing: has_crossing,
+                                is_policy_allowed: true,
+                                has_direct_callee: true,
+                                direct_callee_id: callee.value
+                            };
+                            WireOpScanOut {
+                                ok: true,
+                                refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                ops_written: op_cursor + 1u64
+                            }
+                        }
+                    }
+                },
+                op_tag == 35u8 -> {
+                    mutable peek_r: |wire|::WireReader = |wire|::WireReader { offset: payload_offset };
+                    let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable peek_r, semantic);
+                    match boundary.status != |codec|::CODEC_OK || find_boundary_slot(active_boundaries, boundary.value) >= active_boundaries.length {
+                        true ->
+                            WireOpScanOut {
+                                ok: false,
+                                refusal: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: boundary.value },
+                                ops_written: op_cursor
+                            },
+                        false -> {
+                            sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                                row: |sync|::sync_row_boundary_call(boundary.value),
+                                has_suspension_crossing: has_crossing,
+                                is_policy_allowed: false,
+                                has_direct_callee: false,
+                                direct_callee_id: 0u64
+                            };
+                            WireOpScanOut {
+                                ok: true,
+                                refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                ops_written: op_cursor + 1u64
+                            }
+                        }
+                    }
+                },
+                op_tag == 93u8 -> {
+                    let atom_tag: u8 = validate_wire_atomic_tag(semantic, payload_offset, false);
+                    match atom_tag == 255u8 {
+                        true -> WireOpScanOut {
+                                ok: false,
+                                refusal: |refusals|::VerifyRefusal::AtomicOrderingIllegal,
+                                ops_written: op_cursor
+                            },
+                        false -> {
+                            sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                                row: |sync|::sync_row_atomic(atom_tag),
+                                has_suspension_crossing: has_crossing,
+                                is_policy_allowed: false,
+                                has_direct_callee: false,
+                                direct_callee_id: 0u64
+                            };
+                            WireOpScanOut {
+                                ok: true,
+                                refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                ops_written: op_cursor + 1u64
+                            }
+                        }
+                    }
+                },
+                op_tag == 119u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_atomic(|sync|::TAG_ATOMIC_FENCE),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                op_tag == 139u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_catalog_call(),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                op_tag == 36u8 || op_tag == 121u8 || op_tag == 133u8 || op_tag == 134u8 || op_tag == 135u8 || op_tag == 136u8 || op_tag == 137u8 || op_tag == 154u8 ->
+                    match contained_mode {
+                        true ->
+                            WireOpScanOut {
+                                ok: false,
+                                refusal: |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: |sync|::TAG_HARDWARE_OP },
+                                ops_written: op_cursor
+                            },
+                        false -> {
+                            sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                                row: |sync|::sync_row_other(|sync|::TAG_HARDWARE_OP),
+                                has_suspension_crossing: has_crossing,
+                                is_policy_allowed: false,
+                                has_direct_callee: false,
+                                direct_callee_id: 0u64
+                            };
+                            WireOpScanOut {
+                                ok: true,
+                                refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                ops_written: op_cursor + 1u64
+                            }
+                        }
+                    },
+                op_tag == 145u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_other(|sync|::TAG_BORROW_AT),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                op_tag == 146u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_other(|sync|::TAG_UPGRADE_MUTABILITY),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                op_tag == 127u8 || op_tag == 129u8 || op_tag == 130u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_other(|sync|::TAG_CLAIM_ESTABLISH_SPLIT_MERGE),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                op_tag == 128u8 -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_other(|sync|::TAG_CLAIM_RELEASE),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: false,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                },
+                _ -> {
+                    sync_ops[op_cursor] = |sync|::SyncOperationRow {
+                        row: |sync|::sync_row_other(|sync|::TAG_ORDINARY),
+                        has_suspension_crossing: has_crossing,
+                        is_policy_allowed: true,
+                        has_direct_callee: false,
+                        direct_callee_id: 0u64
+                    };
+                    WireOpScanOut {
+                        ok: true,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        ops_written: op_cursor + 1u64
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine scan_wire_terminator(
+        semantic: @[u8],
+        reader: @mutable |wire|::WireReader,
+        machine_id: u64,
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        target_ids: @mutable [u64],
+        edge_used: u64
+    ) -> WireTermScanOut {
+        let tag_r: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+        let outcome: WireTermScanOut = match tag_r.status != |codec|::CODEC_OK {
+            true ->
+                WireTermScanOut {
+                    ok: false,
+                    needs_edge_grow: false,
+                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                        machine_id: machine_id
+                    },
+                    edges_used: edge_used,
+                    term_kind: |sync|::TERM_POLICY_ALLOWED,
+                    exit_boundary_id: 0u64
+                },
+            false -> {
+                let term_tag: u8 = tag_r.value;
+                match term_tag {
+                    14u8 -> {
+                        mutable peek_r: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                        let e_r: |wire|::ReadU64Result = |wire|::read_id(@mutable peek_r, semantic);
+                        let t_r: |wire|::ReadU64Result = match e_r.status == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_r, semantic),
+                            false -> |wire|::ReadU64Result { status: e_r.status, value: 0u64 }
+                        };
+                        let skip_s: u8 = match t_r.status == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_successor_edge_pub(reader, semantic),
+                            false -> t_r.status
+                        };
+                        match skip_s != |codec|::CODEC_OK {
+                            true ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                    exit_boundary_id: 0u64
+                                },
+                            false -> {
+                                let pushed: WireEdgePushOut = push_wire_target(target_ids, edge_used, t_r.value);
+                                WireTermScanOut {
+                                    ok: pushed.ok,
+                                    needs_edge_grow: pushed.needs_grow,
+                                    refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                    edges_used: pushed.edge_count,
+                                    term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                    exit_boundary_id: 0u64
+                                }
+                            }
+                        }
+                    },
+                    15u8 -> {
+                        let cond_s: u8 = |wire|::read_id(reader, semantic).status;
+                        mutable peek_t: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                        let t_e: u8 = match cond_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_t, semantic).status,
+                            false -> cond_s
+                        };
+                        let t_target: |wire|::ReadU64Result = match t_e == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_t, semantic),
+                            false -> |wire|::ReadU64Result { status: t_e, value: 0u64 }
+                        };
+                        let skip_t: u8 = match t_target.status == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_successor_edge_pub(reader, semantic),
+                            false -> t_target.status
+                        };
+                        mutable peek_f: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                        let f_e: u8 = match skip_t == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_f, semantic).status,
+                            false -> skip_t
+                        };
+                        let f_target: |wire|::ReadU64Result = match f_e == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_f, semantic),
+                            false -> |wire|::ReadU64Result { status: f_e, value: 0u64 }
+                        };
+                        let skip_f: u8 = match f_target.status == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_successor_edge_pub(reader, semantic),
+                            false -> f_target.status
+                        };
+                        match skip_f != |codec|::CODEC_OK {
+                            true ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                    exit_boundary_id: 0u64
+                                },
+                            false -> {
+                                let p1: WireEdgePushOut = push_wire_target(target_ids, edge_used, t_target.value);
+                                match !p1.ok {
+                                    true ->
+                                        WireTermScanOut {
+                                            ok: false,
+                                            needs_edge_grow: p1.needs_grow,
+                                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                            edges_used: p1.edge_count,
+                                            term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                            exit_boundary_id: 0u64
+                                        },
+                                    false -> {
+                                        let p2: WireEdgePushOut = push_wire_target(target_ids, p1.edge_count, f_target.value);
+                                        WireTermScanOut {
+                                            ok: p2.ok,
+                                            needs_edge_grow: p2.needs_grow,
+                                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                            edges_used: p2.edge_count,
+                                            term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                            exit_boundary_id: 0u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    16u8 -> {
+                        let src_s: u8 = |wire|::read_id(reader, semantic).status;
+                        let path_s: u8 = match src_s == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_path_no_sites(reader, semantic),
+                            false -> src_s
+                        };
+                        let case_cnt: |wire|::ReadU64Result = match path_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_bounded_count(reader, semantic, 36u64),
+                            false -> |wire|::ReadU64Result { status: path_s, value: 0u64 }
+                        };
+                        match case_cnt.status != |codec|::CODEC_OK {
+                            true ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                    exit_boundary_id: 0u64
+                                },
+                            false -> scan_case_arms(semantic, reader, machine_id, target_ids, edge_used, case_cnt.value)
+                        }
+                    },
+                    17u8 -> {
+                        mutable peek_r: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                        let e_s: u8 = |wire|::read_id(@mutable peek_r, semantic).status;
+                        let b_r: |wire|::ReadU64Result = match e_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_r, semantic),
+                            false -> |wire|::ReadU64Result { status: e_s, value: 0u64 }
+                        };
+                        let skip_s: u8 = match b_r.status == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_terminator_payload_pub(reader, semantic, 17u8),
+                            false -> b_r.status
+                        };
+                        match {
+                            skip_s != |codec|::CODEC_OK ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PROCESS_EXIT,
+                                    exit_boundary_id: 0u64
+                                },
+                            find_boundary_slot(active_boundaries, b_r.value) >= active_boundaries.length ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: b_r.value },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PROCESS_EXIT,
+                                    exit_boundary_id: b_r.value
+                                },
+                            _ ->
+                                WireTermScanOut {
+                                    ok: true,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PROCESS_EXIT,
+                                    exit_boundary_id: b_r.value
+                                }
+                        }
+                    },
+                    19u8 -> {
+                        mutable peek_r: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
+                        let e_s: u8 = |wire|::read_id(@mutable peek_r, semantic).status;
+                        let rf: |wire|::ReadBoolResult = match e_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_bool(@mutable peek_r, semantic),
+                            false -> |wire|::ReadBoolResult { status: e_s, value: false }
+                        };
+                        let r_s: u8 = match rf.status == |codec|::CODEC_OK {
+                            false -> rf.status,
+                            true ->
+                                match rf.value {
+                                    true -> |wire|::read_u32(@mutable peek_r, semantic).status,
+                                    false -> |codec|::CODEC_OK
+                                }
+                        };
+                        let cf: |wire|::ReadBoolResult = match r_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_bool(@mutable peek_r, semantic),
+                            false -> |wire|::ReadBoolResult { status: r_s, value: false }
+                        };
+                        let c_s: u8 = match cf.status == |codec|::CODEC_OK {
+                            false -> cf.status,
+                            true ->
+                                match cf.value {
+                                    true -> |wire|::read_id(@mutable peek_r, semantic).status,
+                                    false -> |codec|::CODEC_OK
+                                }
+                        };
+                        let callee: |wire|::ReadU64Result = match c_s == |codec|::CODEC_OK {
+                            true -> |wire|::read_id(@mutable peek_r, semantic),
+                            false -> |wire|::ReadU64Result { status: c_s, value: 0u64 }
+                        };
+                        let skip_s: u8 = match callee.status == |codec|::CODEC_OK {
+                            true -> |body_cat|::skip_terminator_payload_pub(reader, semantic, 19u8),
+                            false -> callee.status
+                        };
+                        match {
+                            skip_s != |codec|::CODEC_OK ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_INVOKE_NO_NORMAL,
+                                    exit_boundary_id: 0u64
+                                },
+                            find_catalog_machine_slot(active_machines, callee.value) >= active_machines.length ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: callee.value },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_INVOKE_NO_NORMAL,
+                                    exit_boundary_id: 0u64
+                                },
+                            _ ->
+                                WireTermScanOut {
+                                    ok: true,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_INVOKE_NO_NORMAL,
+                                    exit_boundary_id: 0u64
+                                }
+                        }
+                    },
+                    21u8 -> {
+                        let skip_s: u8 = |body_cat|::skip_terminator_payload_pub(reader, semantic, 21u8);
+                        match {
+                            skip_s != |codec|::CODEC_OK ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                        machine_id: machine_id
+                                    },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PRIVILEGE_EXIT,
+                                    exit_boundary_id: 0u64
+                                },
+                            contained_mode ->
+                                WireTermScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: |sync|::TAG_PRIVILEGE_OR_ASM_EXIT },
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PRIVILEGE_EXIT,
+                                    exit_boundary_id: 0u64
+                                },
+                            _ ->
+                                WireTermScanOut {
+                                    ok: true,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                                    edges_used: edge_used,
+                                    term_kind: |sync|::TERM_PRIVILEGE_EXIT,
+                                    exit_boundary_id: 0u64
+                                }
+                        }
+                    },
+                    2u8 -> skip_plain_term(semantic, reader, machine_id, 2u8, edge_used),
+                    4u8 -> skip_plain_term(semantic, reader, machine_id, 4u8, edge_used),
+                    13u8 -> skip_plain_term(semantic, reader, machine_id, 13u8, edge_used),
+                    18u8 -> skip_plain_term(semantic, reader, machine_id, 18u8, edge_used),
+                    20u8 -> skip_plain_term(semantic, reader, machine_id, 20u8, edge_used),
+                    _ ->
+                        WireTermScanOut {
+                            ok: false,
+                            needs_edge_grow: false,
+                            refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                machine_id: machine_id
+                            },
+                            edges_used: edge_used,
+                            term_kind: |sync|::TERM_POLICY_ALLOWED,
+                            exit_boundary_id: 0u64
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine skip_plain_term(
+            semantic: @[u8],
+            reader: @mutable |wire|::WireReader,
+            machine_id: u64,
+            tag: u8,
+            edge_used: u64
+        ) -> WireTermScanOut {
+            let st: u8 = |body_cat|::skip_terminator_payload_pub(reader, semantic, tag);
+            let outcome: WireTermScanOut = match st == |codec|::CODEC_OK {
+                true ->
+                    WireTermScanOut {
+                        ok: true,
+                        needs_edge_grow: false,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        edges_used: edge_used,
+                        term_kind: |sync|::TERM_POLICY_ALLOWED,
+                        exit_boundary_id: 0u64
+                    },
+                false ->
+                    WireTermScanOut {
+                        ok: false,
+                        needs_edge_grow: false,
+                        refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                            code: |control_graph|::ERR_UNKNOWN_TARGET,
+                            machine_id: machine_id
+                        },
+                        edges_used: edge_used,
+                        term_kind: |sync|::TERM_POLICY_ALLOWED,
+                        exit_boundary_id: 0u64
+                    }
+            };
+            outcome
+        }
+
+        machine scan_case_arms(
+            semantic: @[u8],
+            reader: @mutable |wire|::WireReader,
+            machine_id: u64,
+            target_ids: @mutable [u64],
+            edge_used: u64,
+            remaining_arms: u64
+        ) -> WireTermScanOut
+            terminates by remaining_arms
+        {
+            let res: WireTermScanOut = match remaining_arms == 0u64 {
+                true ->
+                    WireTermScanOut {
+                        ok: true,
+                        needs_edge_grow: false,
+                        refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                        edges_used: edge_used,
+                        term_kind: |sync|::TERM_POLICY_ALLOWED,
+                        exit_boundary_id: 0u64
+                    },
+                false -> {
+                    let e_s: u8 = |wire|::read_id(reader, semantic).status;
+                    let target: |wire|::ReadU64Result = match e_s == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, semantic),
+                        false -> |wire|::ReadU64Result { status: e_s, value: 0u64 }
+                    };
+                    let tag_s: u8 = match target.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, semantic).status,
+                        false -> target.status
+                    };
+                    let pay_s: u8 = match tag_s == |codec|::CODEC_OK {
+                        true -> |body_cat|::skip_counted_ids(reader, semantic),
+                        false -> tag_s
+                    };
+                    let st_s: u8 = match pay_s == |codec|::CODEC_OK {
+                        true -> |body_cat|::skip_structural_arguments_pub(reader, semantic),
+                        false -> pay_s
+                    };
+                    let cl_s: u8 = match st_s == |codec|::CODEC_OK {
+                        true -> |body_cat|::skip_cleanup_actions_pub(reader, semantic),
+                        false -> st_s
+                    };
+                    match cl_s != |codec|::CODEC_OK {
+                        true ->
+                            WireTermScanOut {
+                                ok: false,
+                                needs_edge_grow: false,
+                                refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                    code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                    machine_id: machine_id
+                                },
+                                edges_used: edge_used,
+                                term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                exit_boundary_id: 0u64
+                            },
+                        false -> {
+                            let pushed: WireEdgePushOut = push_wire_target(target_ids, edge_used, target.value);
+                            match !pushed.ok {
+                                true ->
+                                    WireTermScanOut {
+                                        ok: false,
+                                        needs_edge_grow: pushed.needs_grow,
+                                        refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                        edges_used: pushed.edge_count,
+                                        term_kind: |sync|::TERM_POLICY_ALLOWED,
+                                        exit_boundary_id: 0u64
+                                    },
+                                false -> scan_case_arms(semantic, reader, machine_id, target_ids, pushed.edge_count, remaining_arms - 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            res
+        }
+    }
+
+    machine resolve_target_slots(
+        sorted_block_ids: @[u64],
+        target_ids: @[u64],
+        target_slots: @mutable [u64],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires count <= target_ids.length && count <= target_slots.length && index <= count
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
+            true -> true,
+            false -> {
+                let slot: u64 = find_sorted_u64_slot(sorted_block_ids, target_ids[index]);
+                match slot >= sorted_block_ids.length {
+                    true -> false,
+                    false -> {
+                        target_slots[index] = slot;
+                        resolve_target_slots(sorted_block_ids, target_ids, target_slots, count, index + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine scan_one_wire_machine_blocks(
+        semantic: @[u8],
+        reader: @mutable |wire|::WireReader,
+        entry: @|catalog|::MachineEntryRow,
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        block_ids: @mutable [u64],
+        target_offsets: @mutable [u64],
+        target_ids: @mutable [u64],
+        sync_blocks: @mutable [|sync|::SyncBlockRow],
+        sync_ops: @mutable [|sync|::SyncOperationRow],
+        blk_index: u64,
+        blk_count: u64,
+        prev_block_id: u64,
+        blk_cursor: u64,
+        op_cursor: u64,
+        edge_used: u64
+    ) -> WireMachineScanOut
+        requires blk_index <= blk_count && blk_count <= block_ids.length && blk_count < target_offsets.length
+        terminates by blk_count - blk_index
+    {
+        let res: WireMachineScanOut = match blk_index == blk_count {
+            true -> {
+                target_offsets[blk_count] = edge_used;
+                WireMachineScanOut {
+                    ok: true,
+                    needs_edge_grow: false,
+                    refusal: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot,
+                    blocks_written: blk_cursor,
+                    ops_written: op_cursor,
+                    edges_used: edge_used
+                }
+            },
+            false ->
+                match blk_cursor >= sync_blocks.length {
+                    true ->
+                        WireMachineScanOut {
+                            ok: false,
+                            needs_edge_grow: false,
+                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                            blocks_written: blk_cursor,
+                            ops_written: op_cursor,
+                            edges_used: edge_used
+                        },
+                    false -> {
+                        let machine_id: u64 = entry.body.machine_id;
+                        target_offsets[blk_index] = edge_used;
+                        let blk_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                        match {
+                            blk_id.status != |codec|::CODEC_OK ->
+                                WireMachineScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_MISSING_ENTRY,
+                                        machine_id: machine_id
+                                    },
+                                    blocks_written: blk_cursor,
+                                    ops_written: op_cursor,
+                                    edges_used: edge_used
+                                },
+                            blk_index > 0u64 && blk_id.value <= prev_block_id ->
+                                WireMachineScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                        code: |control_graph|::ERR_DUPLICATE_BLOCK,
+                                        machine_id: machine_id
+                                    },
+                                    blocks_written: blk_cursor,
+                                    ops_written: op_cursor,
+                                    edges_used: edge_used
+                                },
+                            _ -> {
+                                block_ids[blk_index] = blk_id.value;
+                                let s0: u8 = |body_cat|::skip_value_declarations(reader, semantic);
+                                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                                    true -> |body_cat|::skip_value_declarations(reader, semantic),
+                                    false -> s0
+                                };
+                                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                                    true -> |body_cat|::skip_proof_formals(reader, semantic),
+                                    false -> s1
+                                };
+                                let s3: u8 = match s2 == |codec|::CODEC_OK {
+                                    true -> |body_cat|::skip_block_structural_params_pub(reader, semantic, blk_id.value == entry.body.entry_block),
+                                    false -> s2
+                                };
+                                let op_cnt: |wire|::ReadU64Result = match s3 == |codec|::CODEC_OK {
+                                    true -> |wire|::read_bounded_count(reader, semantic, 12u64),
+                                    false -> |wire|::ReadU64Result { status: s3, value: 0u64 }
+                                };
+                                match op_cnt.status != |codec|::CODEC_OK {
+                                    true ->
+                                        WireMachineScanOut {
+                                            ok: false,
+                                            needs_edge_grow: false,
+                                            refusal: |refusals|::VerifyRefusal::MachineOperationIllegal {
+                                                machine_id: machine_id,
+                                                operation_kind: op_cnt.status
+                                            },
+                                            blocks_written: blk_cursor,
+                                            ops_written: op_cursor,
+                                            edges_used: edge_used
+                                        },
+                                    false -> {
+                                        let op_start: u64 = op_cursor;
+                                        let op_out: WireOpScanOut = scan_wire_block_ops(
+                                            semantic,
+                                            reader,
+                                            machine_id,
+                                            active_machines,
+                                            active_boundaries,
+                                            contained_mode,
+                                            sync_ops,
+                                            op_cursor,
+                                            op_cnt.value
+                                        );
+                                        match !op_out.ok {
+                                            true ->
+                                                WireMachineScanOut {
+                                                    ok: false,
+                                                    needs_edge_grow: false,
+                                                    refusal: op_out.refusal,
+                                                    blocks_written: blk_cursor,
+                                                    ops_written: op_out.ops_written,
+                                                    edges_used: edge_used
+                                                },
+                                            false -> {
+                                                let term_out: WireTermScanOut = scan_wire_terminator(
+                                                    semantic,
+                                                    reader,
+                                                    machine_id,
+                                                    active_machines,
+                                                    active_boundaries,
+                                                    contained_mode,
+                                                    target_ids,
+                                                    edge_used
+                                                );
+                                                match !term_out.ok {
+                                                    true ->
+                                                        WireMachineScanOut {
+                                                            ok: false,
+                                                            needs_edge_grow: term_out.needs_edge_grow,
+                                                            refusal: term_out.refusal,
+                                                            blocks_written: blk_cursor,
+                                                            ops_written: op_out.ops_written,
+                                                            edges_used: term_out.edges_used
+                                                        },
+                                                    false -> {
+                                                        let asm_offset: u64 = reader.offset;
+                                                        let asm_s: u8 = |body_cat|::skip_optional_assembly_exit_wire(reader, semantic);
+                                                        let has_asm: bool8 = asm_offset < semantic.length && semantic[asm_offset] != 0u8;
+                                                        match {
+                                                            asm_s != |codec|::CODEC_OK ->
+                                                                WireMachineScanOut {
+                                                                    ok: false,
+                                                                    needs_edge_grow: false,
+                                                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                                                        code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                                                        machine_id: machine_id
+                                                                    },
+                                                                    blocks_written: blk_cursor,
+                                                                    ops_written: op_out.ops_written,
+                                                                    edges_used: term_out.edges_used
+                                                                },
+                                                            contained_mode && has_asm ->
+                                                                WireMachineScanOut {
+                                                                    ok: false,
+                                                                    needs_edge_grow: false,
+                                                                    refusal: |refusals|::VerifyRefusal::LinearSyncFlowInvalid {
+                                                                        code: |sync|::TAG_PRIVILEGE_OR_ASM_EXIT
+                                                                    },
+                                                                    blocks_written: blk_cursor,
+                                                                    ops_written: op_out.ops_written,
+                                                                    edges_used: term_out.edges_used
+                                                                },
+                                                            _ -> {
+                                                                sync_blocks[blk_cursor] = |sync|::SyncBlockRow {
+                                                                    op_start: op_start,
+                                                                    op_count: op_cnt.value,
+                                                                    terminator_kind: term_out.term_kind,
+                                                                    exit_boundary_id: term_out.exit_boundary_id,
+                                                                    has_assembly_exit: has_asm,
+                                                                    has_cleanup_invoke: false
+                                                                };
+                                                                scan_one_wire_machine_blocks(
+                                                                    semantic,
+                                                                    reader,
+                                                                    entry,
+                                                                    active_machines,
+                                                                    active_boundaries,
+                                                                    contained_mode,
+                                                                    block_ids,
+                                                                    target_offsets,
+                                                                    target_ids,
+                                                                    sync_blocks,
+                                                                    sync_ops,
+                                                                    blk_index + 1u64,
+                                                                    blk_count,
+                                                                    blk_id.value,
+                                                                    blk_cursor + 1u64,
+                                                                    op_out.ops_written,
+                                                                    term_out.edges_used
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        res
+    }
+
+    machine verify_one_wire_machine_once(
+        semantic: @[u8],
+        entry: @|catalog|::MachineEntryRow,
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        m_idx: u64,
+        blk_cursor: u64,
+        op_cursor: u64,
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) -> WireMachineScanOut {
+        let b_start: u64 = entry.body.blocks_start;
+        let b_end: u64 = entry.body.blocks_end;
+        let machine_id: u64 = entry.body.machine_id;
+        let outcome: WireMachineScanOut = match b_start > b_end || b_end > semantic.length || entry.body.block_count == 0u64 {
+            true ->
+                WireMachineScanOut {
+                    ok: false,
+                    needs_edge_grow: false,
+                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                        code: |control_graph|::ERR_MISSING_ENTRY,
+                        machine_id: machine_id
+                    },
+                    blocks_written: blk_cursor,
+                    ops_written: op_cursor,
+                    edges_used: 0u64
+                },
+            false -> {
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: b_start };
+                let blk_cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[0u64..b_end], 30u64);
+                match blk_cnt.status != |codec|::CODEC_OK || blk_cnt.value != entry.body.block_count {
+                    true ->
+                        WireMachineScanOut {
+                            ok: false,
+                            needs_edge_grow: false,
+                            refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                code: |control_graph|::ERR_MISSING_ENTRY,
+                                machine_id: machine_id
+                            },
+                            blocks_written: blk_cursor,
+                            ops_written: op_cursor,
+                            edges_used: 0u64
+                        },
+                    false -> {
+                        mutable cfg_v: |verify_arena|::WireCfgView = |verify_arena|::bind_wire_cfg_part(@mutable arena.cfg);
+                        mutable adm_v: |verify_arena|::V24AdmissionView = |verify_arena|::bind_v24_admission_part(@mutable arena.admission);
+                        let b_count: u64 = blk_cnt.value;
+                        match b_count > cfg_v.block_ids.length || b_count >= cfg_v.target_offsets.length || b_count > cfg_v.reached.length || b_count > cfg_v.pending.length
+                                || m_idx >= adm_v.sync_machines.length {
+                            true ->
+                                WireMachineScanOut {
+                                    ok: false,
+                                    needs_edge_grow: false,
+                                    refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                    blocks_written: blk_cursor,
+                                    ops_written: op_cursor,
+                                    edges_used: 0u64
+                                },
+                            false -> {
+                                let scan: WireMachineScanOut = scan_one_wire_machine_blocks(
+                                    @semantic[0u64..b_end],
+                                    @mutable reader,
+                                    entry,
+                                    active_machines,
+                                    active_boundaries,
+                                    contained_mode,
+                                    cfg_v.block_ids,
+                                    cfg_v.target_offsets,
+                                    cfg_v.target_ids,
+                                    adm_v.sync_blocks,
+                                    adm_v.sync_ops,
+                                    0u64,
+                                    b_count,
+                                    0u64,
+                                    blk_cursor,
+                                    op_cursor,
+                                    0u64
+                                );
+                                match {
+                                    !scan.ok -> scan,
+                                    reader.offset != b_end ->
+                                        WireMachineScanOut {
+                                            ok: false,
+                                            needs_edge_grow: false,
+                                            refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                                code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                                machine_id: machine_id
+                                            },
+                                            blocks_written: blk_cursor,
+                                            ops_written: op_cursor,
+                                            edges_used: scan.edges_used
+                                        },
+                                    scan.edges_used > cfg_v.target_ids.length || scan.edges_used > cfg_v.target_slots.length ->
+                                        WireMachineScanOut {
+                                            ok: false,
+                                            needs_edge_grow: true,
+                                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+                                            blocks_written: blk_cursor,
+                                            ops_written: op_cursor,
+                                            edges_used: scan.edges_used
+                                        },
+                                    !resolve_target_slots(@cfg_v.block_ids[0u64..b_count], @cfg_v.target_ids[0u64..scan.edges_used], cfg_v.target_slots, scan.edges_used, 0u64) ->
+                                        WireMachineScanOut {
+                                            ok: false,
+                                            needs_edge_grow: false,
+                                            refusal: |refusals|::VerifyRefusal::ControlGraphInvalid {
+                                                code: |control_graph|::ERR_UNKNOWN_TARGET,
+                                                machine_id: machine_id
+                                            },
+                                            blocks_written: blk_cursor,
+                                            ops_written: op_cursor,
+                                            edges_used: scan.edges_used
+                                        },
+                                    _ -> {
+                                        let cfg_status: u32 = |control_graph|::csr_validate_control_graph(
+                                            @cfg_v.block_ids[0u64..b_count],
+                                            entry.body.entry_block,
+                                            @cfg_v.target_offsets[0u64..b_count + 1u64],
+                                            @cfg_v.target_slots[0u64..scan.edges_used],
+                                            b_count,
+                                            @mutable cfg_v.reached[0u64..b_count],
+                                            @mutable cfg_v.pending[0u64..b_count]
+                                        );
+                                        match cfg_status != |control_graph|::ERR_OK {
+                                            true ->
+                                                WireMachineScanOut {
+                                                    ok: false,
+                                                    needs_edge_grow: false,
+                                                    refusal: |refusals|::VerifyRefusal::ControlGraphInvalid { code: cfg_status, machine_id: machine_id },
+                                                    blocks_written: blk_cursor,
+                                                    ops_written: op_cursor,
+                                                    edges_used: scan.edges_used
+                                                },
+                                            false -> {
+                                                adm_v.sync_machines[m_idx] = |sync|::SyncMachineRow {
+                                                    machine_id: machine_id,
+                                                    block_start: blk_cursor,
+                                                    block_count: b_count,
+                                                    published_may_block: entry.contract.published_may_block,
+                                                    published_may_suspend: entry.contract.published_may_suspend,
+                                                    declared_must_block: entry.contract.declared_must_block,
+                                                    declared_must_suspend: entry.contract.declared_must_suspend,
+                                                    is_callback_registrar_or_body: false
+                                                };
+                                                scan
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_one_wire_machine_retry(
+        semantic: @[u8],
+        entry: @|catalog|::MachineEntryRow,
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        m_idx: u64,
+        blk_cursor: u64,
+        op_cursor: u64,
+        edge_cap: u64,
+        attempt: u64,
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) -> WireMachineScanOut
+        requires attempt <= 32u64
+        terminates by 32u64 - attempt
+    {
+        let step: WireMachineScanOut = verify_one_wire_machine_once(
+            semantic,
+            entry,
+            active_machines,
+            active_boundaries,
+            contained_mode,
+            m_idx,
+            blk_cursor,
+            op_cursor,
+            arena
+        );
+        let outcome: WireMachineScanOut = match !step.ok && step.needs_edge_grow && attempt < 32u64 {
+            false -> step,
+            true -> {
+                let next_edges: u64 = doubled_u64(edge_cap);
+                match next_edges == 0u64 || !|verify_arena|::grow_wire_cfg_edges(arena, next_edges) {
+                    true -> step,
+                    false ->
+                        verify_one_wire_machine_retry(
+                            semantic,
+                            entry,
+                            active_machines,
+                            active_boundaries,
+                            contained_mode,
+                            m_idx,
+                            blk_cursor,
+                            op_cursor,
+                            next_edges,
+                            attempt + 1u64,
+                            arena
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine verify_all_wire_machines(
+        semantic: @[u8],
+        active_machines: @[|catalog|::MachineEntryRow],
+        active_boundaries: @[|access_calling|::BoundaryMachineRow],
+        contained_mode: bool8,
+        m_idx: u64,
+        blk_cursor: u64,
+        op_cursor: u64,
+        edge_cap: u64,
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) -> BodyAudit
+        requires m_idx <= active_machines.length
+        terminates by active_machines.length - m_idx
+    {
+        let outcome: BodyAudit = match m_idx == active_machines.length {
+            true -> BodyAudit::Checked {
+                    machine_count: active_machines.length,
+                    block_count: blk_cursor,
+                    operation_count: op_cursor
+                },
+            false -> {
+                let res: WireMachineScanOut = verify_one_wire_machine_retry(
+                    semantic,
+                    @active_machines[m_idx],
+                    active_machines,
+                    active_boundaries,
+                    contained_mode,
+                    m_idx,
+                    blk_cursor,
+                    op_cursor,
+                    edge_cap,
+                    0u64,
+                    arena
+                );
+                match !res.ok {
+                    true -> BodyAudit::Refused { reason: res.refusal },
+                    false ->
+                        verify_all_wire_machines(
+                            semantic,
+                            active_machines,
+                            active_boundaries,
+                            contained_mode,
+                            m_idx + 1u64,
+                            res.blocks_written,
+                            res.ops_written,
+                            max_u64(edge_cap, res.edges_used),
+                            arena
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_v24_admission_in_arena(
+        policy: @PsiVerifyPolicy,
+        summary: @|module_inspection|::ModuleSummary,
+        bm_count: u64,
+        m_count: u64,
+        blk_count: u64,
+        op_count: u64,
+        entry_machine_id: u64,
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) -> |refusals|::AspectVerifyOutcome {
+        mutable view: |verify_arena|::V24AdmissionView = |verify_arena|::bind_v24_admission(arena);
+        let bounds_ok: bool8 = bm_count <= view.sync_boundaries.length && m_count <= view.sync_machines.length && blk_count <= view.sync_blocks.length
+            && op_count <= view.sync_ops.length && m_count <= view.selected_machine_ids.length && m_count <= view.selected_body_sorted.length;
+        let outcome: |refusals|::AspectVerifyOutcome = match !bounds_ok {
+            true -> |refusals|::AspectVerifyOutcome::Refused {
+                    reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                },
+            false -> {
+                let admission_input: |v24_admit|::ExecutionAdmissionInput = |v24_admit|::ExecutionAdmissionInput {
+                    qualifications: |v24_admit|::QualificationsInput {
+                        require_opaque_representations_hidden: policy.admission_mode in |refusals|::VerifyAdmissionMode::Contained,
+                        exposed_opaque_representation_count: summary.counts.opaque_representation_count,
+                        check_selected_bodies: true,
+                        ..
+                    },
+                    external_completion: |v24_supply|::ExternalCompletionCheckInput { .. },
+                    synchronization: |v24_admit|::ClosedSynchronizationInput { check_publication_admission: true, .. }
+                };
+                let sync_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+                    entry_kind: |sync|::ENTRY_MACHINE,
+                    entry_id: entry_machine_id,
+                    caller_owned_transfers: false,
+                    direct_transfer_closed: false,
+                    has_task_activation_demands: summary.counts.task_activation_demand_count > 0u64,
+                    has_suspension_tables: summary.counts.suspension_call_site_count > 0u64 || summary.counts.suspension_call_plan_count > 0u64,
+                    has_callback_applications_or_registrar: summary.counts.callback_application_count > 0u64,
+                    has_installed_interrupts: summary.counts.installed_interrupt_count > 0u64,
+                    interrupts_reviewed: false,
+                    catalog_all_local: true,
+                    registrations_ok: true,
+                    has_calling_policy_requests: summary.counts.calling_policy_request_count > 0u64
+                };
+                let transfer_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables { .. };
+                let empty_scalar_domains: [|scalar_quals|::ScalarDomainRow; 0] = [];
+                let empty_scalar_sets: [|scalar_quals|::ScalarSetRow; 0] = [];
+                let empty_u64: [u64; 0] = [];
+                let empty_coercions: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+                let empty_returns: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+                let empty_edges: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+                let empty_struct_domains: [|type_quals|::StructuralDomainDecl; 0] = [];
+                let empty_bool: [bool8; 0] = [];
+                mutable empty_key_idx: [|type_reqs|::DomainKeyIndex; 0];
+                mutable empty_u32_a: [u32; 0];
+                mutable empty_u32_b: [u32; 0];
+                mutable empty_u32_c: [u32; 0];
+                mutable empty_dep_nodes: [|type_reqs|::DependentEdgeNode; 0];
+                mutable empty_bool_a: [bool8; 0];
+                mutable empty_bool_b: [bool8; 0];
+                mutable empty_bool_c: [bool8; 0];
+                mutable empty_bool_d: [bool8; 0];
+                mutable empty_bool_e: [bool8; 0];
+                mutable empty_bool_f: [bool8; 0];
+                mutable empty_u64_a: [u64; 0];
+                mutable empty_u64_b: [u64; 0];
+                mutable empty_u64_c: [u64; 0];
+                mutable empty_u64_d: [u64; 0];
+                mutable empty_u64_e: [u64; 0];
+                mutable empty_u64_f: [u64; 0];
+                mutable empty_u64_g: [u64; 0];
+                mutable empty_u64_h: [u64; 0];
+                let empty_u32: [u32; 0] = [];
+                let empty_ext_blocks: [|external_completions|::ExtBlockRow; 0] = [];
+                mutable empty_ext_frames: [|external_completions|::TraceFrame; 0];
+                mutable empty_ext_done: [|external_completions|::TraceDoneEntry; 0];
+                let empty_tr_boundaries: [|sync|::TransferBoundaryRow; 0] = [];
+                let empty_tr_ops: [|sync|::TransferOperationRow; 0] = [];
+                let empty_port_ops: [|sync|::PortableTransferOpCheck; 0] = [];
+                let empty_waits: [|sync|::BuildCallSite; 0] = [];
+                let empty_plans: [|sync|::SuspensionCallPlanRow; 0] = [];
+                let empty_sites: [|sync|::SuspensionCallSiteRow; 0] = [];
+                let empty_cb_binders: [|sync|::CallbackBinderSiteRow; 0] = [];
+                let empty_cb_apps: [|sync|::CallbackApplicationRow; 0] = [];
+                let empty_cb_inbounds: [|sync|::CallbackInboundBoundaryRow; 0] = [];
+                let empty_cb_bodies: [|sync|::CallbackBodyDeclRow; 0] = [];
+                let empty_cb_cands: [|sync|::CallbackProviderCandidateRow; 0] = [];
+                let empty_irq_calls: [|sync|::InterruptHelperCallRow; 0] = [];
+                let empty_irq_regs: [|sync|::InterruptRegistrationRow; 0] = [];
+                let empty_irq_sels: [|sync|::InterruptMachineSelectionRow; 0] = [];
+                let empty_irq_helpers: [|sync|::InterruptHelperAppRow; 0] = [];
+                let empty_irq_cbs: [|sync|::InterruptRegistrationCallbackRow; 0] = [];
+                let empty_ww_svcs: [|sync|::ServiceWaitWakeRow; 0] = [];
+                let empty_lp_reqs: [|sync|::SyncRequirementNode; 0] = [];
+                let empty_lp_edges: [|sync|::SyncServiceEdge; 0] = [];
+                mutable empty_u8_mut: [u8; 0];
+                let empty_decl_pols: [|sync|::DeclaredPolicyRow; 0] = [];
+                let v24_res: |v24_refusals|::StageOutcome = |stage_v24|::verify_execution_admission_with_scratch(
+                    @admission_input,
+                    @empty_scalar_domains[..],
+                    @empty_scalar_sets[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @view.selected_machine_ids[0u64..m_count],
+                    @view.selected_machine_ids[0u64..m_count],
+                    @mutable view.selected_body_sorted[0u64..m_count],
+                    @empty_coercions[..],
+                    @empty_returns[..],
+                    @empty_edges[..],
+                    @empty_struct_domains[..],
+                    @empty_u64[..],
+                    @empty_bool[..],
+                    @mutable empty_key_idx[..],
+                    @mutable empty_u32_a[..],
+                    @mutable empty_u32_b[..],
+                    @mutable empty_dep_nodes[..],
+                    @mutable empty_u32_c[..],
+                    @mutable empty_bool_a[..],
+                    @empty_u64[..],
+                    @mutable empty_u64_a[..],
+                    @mutable empty_bool_b[..],
+                    @mutable empty_u64_b[..],
+                    @mutable empty_u64_c[..],
+                    @mutable empty_u64_d[..],
+                    @empty_u32[..],
+                    @empty_ext_blocks[..],
+                    @empty_u32[..],
+                    @empty_u32[..],
+                    @mutable empty_ext_frames[..],
+                    @mutable empty_ext_done[..],
+                    @sync_summary,
+                    @transfer_tables,
+                    @view.sync_boundaries[0u64..bm_count],
+                    @empty_tr_boundaries[..],
+                    @view.sync_machines[0u64..m_count],
+                    @view.sync_blocks[0u64..blk_count],
+                    @view.sync_ops[0u64..op_count],
+                    @empty_tr_ops[..],
+                    @empty_port_ops[..],
+                    @empty_waits[..],
+                    @empty_plans[..],
+                    @empty_sites[..],
+                    @mutable empty_bool_c[..],
+                    @empty_cb_binders[..],
+                    @empty_cb_apps[..],
+                    @empty_cb_inbounds[..],
+                    @empty_cb_bodies[..],
+                    @empty_cb_cands[..],
+                    @mutable empty_bool_d[..],
+                    @empty_irq_calls[..],
+                    @empty_irq_regs[..],
+                    @empty_irq_sels[..],
+                    @empty_irq_helpers[..],
+                    @empty_irq_cbs[..],
+                    @mutable empty_bool_e[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @empty_u64[..],
+                    @empty_ww_svcs[..],
+                    @empty_lp_reqs[..],
+                    @empty_lp_edges[..],
+                    @mutable empty_u8_mut[..],
+                    @mutable empty_u64_e[..],
+                    @mutable empty_u64_f[..],
+                    @empty_bool[..],
+                    @empty_decl_pols[..],
+                    @mutable empty_u64_g[..],
+                    @mutable empty_bool_f[..],
+                    @mutable empty_u64_h[..]
+                );
+                match v24_res {
+                    |v24_refusals|::StageOutcome::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
+                    |v24_refusals|::StageOutcome::Refused { reason } -> |refusals|::AspectVerifyOutcome::Refused { reason: map_v24_refusal(reason) }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine init_v24_sync_tables(
+        active_bm: @[|access_calling|::BoundaryMachineRow],
+        active_m: @[|catalog|::MachineEntryRow],
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) {
+        mutable adm_v: |verify_arena|::V24AdmissionView = |verify_arena|::bind_v24_admission(arena);
+        fill_sync_boundaries_and_selected(active_bm, active_m, adm_v.sync_boundaries, adm_v.selected_machine_ids);
+    }
+
+    machine run_wire_bodies_and_v24_in_arena(
+        semantic_slice: @[u8],
+        policy: @PsiVerifyPolicy,
+        summary: @|module_inspection|::ModuleSummary,
+        active_bm: @[|access_calling|::BoundaryMachineRow],
+        active_m: @[|catalog|::MachineEntryRow],
+        entry_machine_id: u64,
+        init_edges: u64,
+        arena: @mutable |verify_arena|::WireCfgAndAdmissionArena
+    ) -> BodyAudit {
+        init_v24_sync_tables(active_bm, active_m, arena);
+        let contained_mode: bool8 = policy.admission_mode in |refusals|::VerifyAdmissionMode::Contained;
+        let wire_res: BodyAudit = verify_all_wire_machines(semantic_slice, active_m, active_bm, contained_mode, 0u64, 0u64, 0u64, init_edges, arena);
+        let outcome: BodyAudit = match wire_res {
+            BodyAudit::Refused { reason } -> BodyAudit::Refused { reason: reason },
+            BodyAudit::Checked { machine_count, block_count, operation_count } -> {
+                let adm_res: |refusals|::AspectVerifyOutcome = run_v24_admission_in_arena(
+                    policy,
+                    summary,
+                    active_bm.length,
+                    machine_count,
+                    block_count,
+                    operation_count,
+                    entry_machine_id,
+                    arena
+                );
+                match adm_res {
+                    |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
+                    |refusals|::AspectVerifyOutcome::Admitted ->
+                        BodyAudit::Checked {
+                            machine_count: machine_count,
+                            block_count: block_count,
+                            operation_count: operation_count
+                        }
+                }
+            }
+        };
+        outcome
+    }
 }

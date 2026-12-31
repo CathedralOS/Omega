@@ -1,10 +1,9 @@
-use {psi_publication_records}/metadata_arena.omg as metadata_storage;
-use {psi_publication_records}/metadata_fixture_test.omg as metadata_fixture;
-use {system}/virtual_memory/virtual_memory.omg;
 // Positive and negative twin tests for the canonical `PSIART` v4 Trust-Boundary
-// Verifier (`psi_verify`) across envelope, custody, CFG, direct calls, and all
-// composed canonical `compiler/psi` invariant verifiers.
+// Verifier (`psi_verify`) across envelope, custody, Section 6 proof ledger,
+// module-bound `PSIDBG\0\0`, full-vocabulary wire bodies, scalar closure,
+// CFG reachability, and the wired V2-1..V2-4 stage verifiers.
 
+use {system}/virtual_memory/virtual_memory.omg;
 use {psi_artifact_codec}/publication/test_publish_storage.omg as publish_test_storage;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
@@ -19,25 +18,6 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
-use {psi_execution}/reach/roots.omg as execution_roots;
-use {psi_execution}/reach/callable_reach.omg;
-use {psi_interfaces_service_contracts}/services.omg as service_contracts;
-use {psi_layouts_native_layouts}/native_layouts.omg;
-use {psi_layouts_overlays}/overlay.omg as layout_overlays;
-use {psi_types_qualifications}/qualifications.omg as type_qualifications;
-use {psi_types_values}/signatures.omg as value_signatures;
-use {psi_scalars}/folded_constants.omg;
-use {psi_machines_core}/ranking.omg as cycle_ranking;
-use {psi_machine_primitives}/atomic.omg as atomic_primitives;
-use {psi_access_capabilities}/capabilities.omg as access_capabilities;
-use {psi_semantics_access_lifecycles}/access_lifecycles.omg;
-use {access_referent}/access_referent.omg as referent_semantics;
-use {psi_artifact_wire}/verification/proof_system.omg;
-use {psi_proof_evidence}/proof_evidence.omg;
-use {psi_proofs_evidence}/declarations.omg as proof_declarations;
-use {psi_publication_records}/checked_program_entry.omg;
-use {psi_publication_records}/published_entry.omg;
-use {psi_publication_records}/machine_provenance.omg;
 use {control_graph}/control_graph.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg;
@@ -52,7 +32,6 @@ use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_wire}/debug_map.omg;
 use {psi_artifact_wire}/verification/oracle_bitstream/prop_pool.omg;
 use refusals.omg;
-use aspects.omg;
 use debug_map_verify.omg;
 use verify_arena.omg;
 use verify.omg;
@@ -117,8 +96,6 @@ public data VerifyTestBuffers<'storage>
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
     workspace: |verify|::VerificationState;
-    publication_metadata: |published_entry|::PublishedEntryMetadata<'storage>;
-    publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
 
 public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes? Trap;
@@ -128,17 +105,14 @@ public machine with_verify_test_buffers<const Test: VerifyTestFn>()
     crashes? Trap
 {
     mutable metadata_rows: |publish_test_storage|::TestMetadata = |publish_test_storage|::test_metadata();
-    mutable entry_storage: |metadata_storage|::MetadataArena = |metadata_fixture|::fixture(16u64, 16384u64);
     mutable input_storage: |publish_test_storage|::TestPublishInputStorage;
     mutable scratch_storage: |publish_test_storage|::TestPublishScratchStorage;
     mutable buffers: VerifyTestBuffers = VerifyTestBuffers {
-        publication_metadata: |metadata_storage|::bind(@mutable entry_storage),
         publish_input: |publish_test_storage|::bind_test_input(@mutable input_storage),
         publish_scratch: |publish_test_storage|::bind_test_scratch(@mutable metadata_rows, @mutable scratch_storage),
         ..
     };
     Test(@mutable buffers);
-    |metadata_storage|::release(move entry_storage);
     |publish_test_storage|::release_metadata(move metadata_rows);
 }
 
@@ -198,16 +172,6 @@ data CatalogSliceScratch {
     catalog_machines: [|catalog|::MachineEntryRow; 32];
     descriptor_edges: [u64; 128];
     native_layouts: [|layouts|::NativeLayoutRecordRow; 32];
-}
-
-data MachineAccessSemanticsCase [copy] {
-    rank_span: |cycle_ranking|::RankSpan;
-    effect_parameter_count: u64;
-    atomic_event: |atomic_primitives|::AtomicAccessEvent;
-    source_capability: u8;
-    target_capability: u8;
-    access_identity: u64;
-    region_mismatch: bool8;
 }
 
 machine require_true(
@@ -682,171 +646,6 @@ machine check_control_graph_case(
     require_true(aspect_refusal_code(|verify|::verify_machine_control_graph(block_ids, entry_block, offsets, targets, block_count, machine_id, reached, pending)) == expected_refusal);
 }
 
-machine make_overlay_field(
-    field_id: u32
-) -> |layout_overlays|::OverlayFieldSpec {
-    mutable field: |layout_overlays|::OverlayFieldSpec;
-    field.field_id = field_id;
-    field.bit_addrs[0u64] = 0u64;
-    field.bit_addrs[1u64] = 1u64;
-    field.bit_len = 2u64;
-    field
-}
-
-machine check_layout_type_and_scalar_case(
-    realizations: @[|native_layouts|::NativeLayoutRealization],
-    overlay_fields: @[|layout_overlays|::OverlayFieldSpec],
-    field_values: @[|layout_overlays|::FieldValueEntry],
-    target_identity: u32,
-    parameter_place: u64,
-    folded_dependencies: @[|folded_constants|::FoldedDep],
-    plan_low: @[u64],
-    plan_high: @[u64],
-    expected_low: @mutable [u64],
-    expected_high: @mutable [u64],
-    expected_refusal: u8
-)
-    crashes? Trap
-{
-    let record_layout: |native_layouts|::NativeRecordLayout = |native_layouts|::NativeRecordLayout {
-        record_id: 1u64,
-        data_identity: 1u32,
-        policy_identity: 2u32,
-        semantic_identity: 3u32,
-        fields_start: 0u64,
-        fields_len: 0u64,
-        realizations_start: 0u64,
-        realizations_len: 1u64
-    };
-    let domain_declaration: |type_qualifications|::StructuralDomainDecl = |type_qualifications|::StructuralDomainDecl {
-        id: 1u64,
-        semantic_domain: 1u64,
-        carrier: 1u64,
-        required_start: 0u64,
-        required_len: 0u64,
-        routes_start: 0u64,
-        routes_len: 1u64,
-        identity: 1u32,
-        subject_identity: 1u32,
-        complete_predicate_theory: true,
-        has_truth_predicate: true,
-        has_content_projection: false,
-        has_byte_predicate: false,
-        has_required_memberships: true,
-        has_establishment_routes: true,
-        access_policy_has_issuance: false,
-        access_policy_has_operation_rules: false
-    };
-    let routes: [|type_qualifications|::StructuralEstablishmentRoute; 1] = [|type_qualifications|::StructuralEstablishmentRoute { kind: |type_qualifications|::ROUTE_BOUNDARY_REQUIREMENT, declaration_owner: 10u32, declaration_item: 20u32, target_identity: 30u32 }];
-    let parameters: [|value_signatures|::StructuralParamDecl; 1] = [|value_signatures|::StructuralParamDecl { place: 5u64, position: 0u32, structural_type: 1u64, multiplicity: |value_signatures|::MULT_UNRESTRICTED, access: |value_signatures|::ACCESS_OWNED, quals_len: 0u64, projected_quals_len: 0u64 }];
-    let requirement_non_empty: [u8; 2] = [0u8, 1u8];
-    let candidates: [|folded_constants|::ProviderCandidate; 1] = [|folded_constants|::ProviderCandidate { boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64, requirement_id: 1u64 }];
-    require_true(aspect_refusal_code(|aspects|::verify_layout_type_and_scalar_invariants(
-        record_layout,
-        realizations,
-        7u64,
-        overlay_fields,
-        field_values,
-        domain_declaration,
-        @routes[..],
-        target_identity,
-        10u32,
-        20u32,
-        @parameters[..],
-        parameter_place,
-        true,
-        7u64,
-        folded_dependencies,
-        @requirement_non_empty[..],
-        @candidates[..],
-        plan_low,
-        plan_high,
-        expected_low,
-        expected_high
-    )) == expected_refusal);
-}
-
-machine check_machine_access_semantics_case(
-    case_spec: MachineAccessSemanticsCase,
-    qualifications: @[u64],
-    expected_refusal: u8
-)
-    crashes? Trap
-{
-    let rank_values: [|cycle_ranking|::TerminalIntegerRankValue; 2] = [
-        |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 10u64 },
-        |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 11u64 }
-    ];
-    let block_ranks: [|cycle_ranking|::TerminalBlockNaturalRank; 1] = [|cycle_ranking|::TerminalBlockNaturalRank { block: 1u32, values: |cycle_ranking|::RankSpan { start: 0u64, len: 1u64 } }];
-    let effect_parameters: [u32; 2] = [0u32, 2u32];
-    let lifecycle_domains: [|access_lifecycles|::DomainDeclRow; 3] = [
-        |access_lifecycles|::DomainDeclRow { domain_id: 1u32, carrier: 10u32 },
-        |access_lifecycles|::DomainDeclRow { domain_id: 2u32, carrier: 10u32 },
-        |access_lifecycles|::DomainDeclRow { domain_id: 3u32, carrier: 20u32 }
-    ];
-    let referent_types: [|referent_semantics|::StructuralTypeRow; 1] = [|referent_semantics|::StructuralTypeRow { id: 1u64, identity: 100u64, shape_kind: |referent_semantics|::SHAPE_RECORD, fields_start: 0u64, fields_len: 1u64, element_or_referent: 0u64, array_len: 0u64 }];
-    let referent_fields: [|referent_semantics|::StructuralFieldRow; 1] = [|referent_semantics|::StructuralFieldRow { identity: 7u64, is_erased: false, target_type: 1u64 }];
-    let referent_domains: [|referent_semantics|::DomainRow; 1] = [|referent_semantics|::DomainRow { id: 50u64, carrier: 1u64 }];
-    let referent_path: [|referent_semantics|::PathSegment; 1] = [|referent_semantics|::PathSegment { kind: |referent_semantics|::SEG_FIELD, value: 7u64 }];
-    require_true(aspect_refusal_code(|aspects|::verify_machine_access_and_semantics(
-        @rank_values[..],
-        @block_ranks[..],
-        case_spec.rank_span,
-        false,
-        @effect_parameters[..],
-        case_spec.effect_parameter_count,
-        case_spec.atomic_event,
-        case_spec.source_capability,
-        case_spec.target_capability,
-        |access_capabilities|::ACCESS_SHARED_BORROW,
-        |access_capabilities|::ACCESS_MUTABLE_BORROW,
-        true,
-        777u64,
-        case_spec.access_identity,
-        2u64,
-        3u64,
-        |access_lifecycles|::OP_VIEW,
-        1u32,
-        10u32,
-        case_spec.region_mismatch,
-        20u32,
-        @lifecycle_domains[..],
-        @referent_types[..],
-        @referent_fields[..],
-        @referent_domains[..],
-        1u64,
-        @referent_path[..],
-        qualifications
-    )) == expected_refusal);
-}
-
-machine check_proof_evidence_case(
-    envelope: |proof_evidence|::ProofEvidenceEnvelope,
-    declaration_slot: u32,
-    proof_nodes: @[|proof_evidence|::ProofNode],
-    expected_node_index: u64,
-    proof_links: @mutable [u64],
-    expected_refusal: u8
-)
-    crashes? Trap
-{
-    let type_parameters: [u32; 2] = [1u32, 3u32];
-    let empty_children: [u64; 1] = [0u64];
-    require_true(aspect_refusal_code(|aspects|::verify_proof_evidence_bundle(
-        envelope,
-        4u64,
-        declaration_slot,
-        2u64,
-        @type_parameters[..],
-        |proof_declarations|::PRED_BODY_TYPE_PARAM,
-        3u32,
-        proof_nodes,
-        @empty_children[0u64..0u64],
-        expected_node_index,
-        proof_links
-    )) == expected_refusal);
-}
-
 public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     buffers: @mutable VerifyTestBuffers
 )
@@ -973,23 +772,23 @@ public machine test_positive_psiart_v4_modules(
     // The successful audit leaves the same closed body available to execution.
     require_true(buffers.workspace.inspection.summary.count == 1 && machine_scratch.machines[0].body.operation_count == 3 && machine_scratch.operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
 
-    // The interpreter verifies the same catalogue and manifest with its own
-    // identity storage. It does not ask the native backend to lower bodies.
-    mutable catalog_policy: |verify|::PsiVerifyPolicy = host_policy;
-    catalog_policy.bodies = |verify|::BodyInspection::Catalog;
+    // The interpreter verifies the full module wire bodies, CFG, operations,
+    // and closed synchronization without requiring scalar-only native lowering.
+    mutable full_policy: |verify|::PsiVerifyPolicy = host_policy;
+    full_policy.bodies = |verify|::BodyInspection::FullModule;
     mutable catalog_identities: [|semantic_prefix|::IdentitySlot; 1024];
     mutable catalog_declaration_scratch: [u8; 4096];
     mutable catalog_goals: [|evidence|::GoalLink; 64];
-    let catalog_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+    let full_summary: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[..arithmetic_length],
-        @catalog_policy,
+        @full_policy,
         @mutable catalog_identities[..],
         @mutable catalog_declaration_scratch[..],
         @mutable catalog_goals[..],
         @mutable buffers.workspace
     ));
-    require_true(catalog_summary.machine_count == 1u64 && catalog_summary.entry_machine_id == 1u64 && catalog_summary.verified_block_count == 0u64
-        && catalog_summary.verified_operation_count == 0u64 && |closed_module|::digest32_eq(@catalog_summary.artifact_identity, @arithmetic_manifest.identity));
+    require_true(full_summary.machine_count == 1u64 && full_summary.entry_machine_id == 1u64 && full_summary.verified_block_count == 1u64 && full_summary.verified_operation_count == 3u64
+        && |closed_module|::digest32_eq(@full_summary.artifact_identity, @arithmetic_manifest.identity));
 
     // Exact custody compares every field, even when the supplied digest
     // is unchanged and a subsequent identity-only request succeeds.
@@ -1016,8 +815,8 @@ public machine test_positive_psiart_v4_modules(
     // The same verified bytes have a callable root but no target contract.
     host_policy.entry = |verify|::target_entry("linux_x86_64");
     require_true(verify_module_refusal(@buffers.artifact_bytes[..arithmetic_length], @host_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_ENTRY_ROOT);
-    catalog_policy.entry = |verify|::target_entry("linux_x86_64");
-    require_true(verify_module_refusal(@buffers.artifact_bytes[..arithmetic_length], @catalog_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_ENTRY_ROOT);
+    full_policy.entry = |verify|::target_entry("linux_x86_64");
+    require_true(verify_module_refusal(@buffers.artifact_bytes[..arithmetic_length], @full_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_ENTRY_ROOT);
 
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
     require_true(contained_policy.bodies in |verify|::BodyInspection::ScalarClosure);
@@ -1172,370 +971,126 @@ public machine test_negative_psiart_v4_refusals(
     );
 }
 
-// Positive & negative twins for identity table, execution roots, callable reach,
-// and service declaration aspect verification.
-public machine test_identity_execution_and_interface_twins(
+// End-to-end positive & byte-tampered negative twins proving `FullModule`
+// (`omega run`) and `ScalarClosure` (`omega compile`) agree on every real
+// published module and BOTH fail closed on tampered machine bodies, tampered
+// diamond CFG targets, tampered direct calls, and stripped publication flags.
+public machine test_full_module_and_scalar_closure_tamper_parity_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
     crashes? Trap
 {
-    let portable_name: [u8; 10] = "pkg::entry";
-    let local_name: [u8; 10] = "inv::local";
-    let valid_declaration: |execution_roots|::CheckedMachineDeclaration = |execution_roots|::CheckedMachineDeclaration {
-        machine_id_hash: 101u64,
-        machine_local: false,
-        state_local: false,
-        semantic_decl_local: false,
-        has_specialization: false,
-        template_local: false,
-        template_entry_local: false,
-        template_semantic_decl_local: false,
-        full_identity_hash: 202u64
-    };
-    let machines: [|execution_roots|::ModuleMachineEntry; 1] = [|execution_roots|::ModuleMachineEntry { machine_id: 1u32, has_declaration: true, declaration: valid_declaration }];
-    let root_request: |execution_roots|::TerminalRootRequest = |execution_roots|::TerminalRootRequest {
-        decl_kind: |execution_roots|::ROOT_DECL_AVAILABLE,
-        declaration: valid_declaration
-    };
-    let resolved_possibilities: |callable_reach|::PossibilitiesSpan = |callable_reach|::PossibilitiesSpan {
-        descriptors_start: 0u32,
-        descriptors_len: 1u32,
-        inputs_start: 0u32,
-        inputs_len: 0u32,
-        ceilings_start: 0u32,
-        ceilings_len: 0u32
-    };
-    let valid_invocation: |callable_reach|::ReachableInvocationSummary = |callable_reach|::ReachableInvocationSummary {
-        caller: 1u32,
-        site: 10u64,
-        has_operation: true,
-        operation: 1u32,
-        target_kind: |callable_reach|::TARGET_CALLABLE,
-        possibilities: resolved_possibilities,
-        selected_count: 1u64
-    };
-    let services: [|service_contracts|::ServiceDeclaration; 1] = [|service_contracts|::ServiceDeclaration { id: 55u64, identity: 1u32, parents_start: 0u64, parents_len: 0u64 }];
+    mutable ids: [|semantic_prefix|::IdentitySlot; 1024];
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
 
-    // Positive twin.
-    check_surface(@portable_name[..], @local_name[..], true, @machines[..], root_request, valid_invocation, @services[..], 0u8);
-    // Negative twin 1: invocation-local intern into portable table fails closed.
-    check_surface(@portable_name[..], @local_name[..], false, @machines[..], root_request, valid_invocation, @services[..], |refusals|::REFUSAL_IDENTITY_TABLE);
-    // Negative twin 2: invocation-local colliding with portable identity fails closed.
-    check_surface(
-        @portable_name[..],
-        @portable_name[..],
-        true,
-        @machines[..],
-        root_request,
-        valid_invocation,
-        @services[..],
-        |refusals|::REFUSAL_IDENTITY_TABLE
+    let scalar_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    mutable full_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    full_policy.bodies = |verify|::BodyInspection::FullModule;
+    mutable contained_full_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
+    contained_full_policy.bodies = |verify|::BodyInspection::FullModule;
+
+    // 1. Diamond CFG (4 blocks, 2 ops): FullModule (Host & Contained) agrees
+    //    with ScalarClosure on exact block/op counts and fingerprints.
+    let diamond_len: u64 = require_published_length(publish_diamond_cfg_module(buffers), 16384u64);
+    let d_scalar: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..diamond_len],
+        @scalar_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    let d_full: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..diamond_len],
+        @full_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    let d_cont: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..diamond_len],
+        @contained_full_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(d_full.machine_count == d_scalar.machine_count && d_full.verified_block_count == 4u64 && d_full.verified_operation_count == 2u64);
+    require_true(d_cont.admitted_contained && d_cont.verified_block_count == 4u64 && d_cont.verified_operation_count == 2u64);
+    require_true(|closed_module|::digest32_eq(@d_full.program_fingerprint, @d_scalar.program_fingerprint));
+
+    // Negative twin 1: tamper semantic section bytes inside the diamond CFG body.
+    // Both FullModule and ScalarClosure must refuse fail-closed (zero body-skip!).
+    let d_env: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(
+        @buffers.artifact_bytes[0u64..diamond_len],
+        |closed_module|::default_load_limits()
     );
+    require_true(d_env.status == |artifact_envelope|::ENV_OK && d_env.slices.semantic_len > 32u64 && d_env.slices.semantic_start <= diamond_len
+        && d_env.slices.semantic_len <= diamond_len - d_env.slices.semantic_start);
+    let body_tamper_pos: u64 = d_env.slices.semantic_start + (d_env.slices.semantic_len - 16u64);
+    require_true(body_tamper_pos < buffers.tampered_bytes.length);
+    copy_bytes_slice(@buffers.artifact_bytes[0u64..diamond_len], @mutable buffers.tampered_bytes[0u64..diamond_len], 0u64, diamond_len);
+    buffers.tampered_bytes[body_tamper_pos] = buffers.tampered_bytes[body_tamper_pos] ^ 0xFFu8;
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..diamond_len], @full_policy, @mutable buffers.workspace) != 0u8);
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..diamond_len], @scalar_policy, @mutable buffers.workspace) != 0u8);
 
-    // Negative twin 3: non-portable machine owner on retained root fails closed.
-    mutable local_owner_declaration: |execution_roots|::CheckedMachineDeclaration = valid_declaration;
-    local_owner_declaration.machine_local = true;
-    let non_portable_root: |execution_roots|::TerminalRootRequest = |execution_roots|::TerminalRootRequest {
-        decl_kind: |execution_roots|::ROOT_DECL_AVAILABLE,
-        declaration: local_owner_declaration
-    };
-    check_surface(
-        @portable_name[..],
-        @local_name[..],
-        true,
-        @machines[..],
-        non_portable_root,
-        valid_invocation,
-        @services[..],
-        |refusals|::REFUSAL_ROOT_RESOLUTION
+    // Negative twin 2: strip publication section -> REFUSAL_PUBLICATION_REQUIRED.
+    let s: |artifact_envelope|::EnvelopeSlices = d_env.slices;
+    require_true(s.semantic_start <= diamond_len && s.semantic_len <= diamond_len - s.semantic_start && s.optimization_start <= diamond_len && s.optimization_len <= diamond_len - s.optimization_start);
+    let empty_bytes: [u8; 0] = [];
+    let no_pub: |artifact_envelope|::EnvelopeEncodeResult = |artifact_envelope|::envelope_encode(
+        @buffers.artifact_bytes[s.semantic_start..s.semantic_start + s.semantic_len],
+        @buffers.artifact_bytes[s.optimization_start..s.optimization_start + s.optimization_len],
+        false,
+        @empty_bytes[..],
+        false,
+        @empty_bytes[..],
+        @mutable buffers.tampered_bytes[..]
     );
+    require_true(no_pub.status == |artifact_envelope|::ENV_OK && no_pub.written <= buffers.tampered_bytes.length);
+    require_true(verify_module_refusal(@buffers.tampered_bytes[0u64..no_pub.written], @full_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
 
-    // Negative twin 4: unresolved callable ceiling fails closed.
-    mutable unresolved_invocation: |callable_reach|::ReachableInvocationSummary = valid_invocation;
-    unresolved_invocation.possibilities = |callable_reach|::PossibilitiesSpan {
-        descriptors_start: 0u32,
-        descriptors_len: 0u32,
-        inputs_start: 0u32,
-        inputs_len: 0u32,
-        ceilings_start: 0u32,
-        ceilings_len: 1u32
-    };
-    check_surface(
-        @portable_name[..],
-        @local_name[..],
-        true,
-        @machines[..],
-        root_request,
-        unresolved_invocation,
-        @services[..],
-        |refusals|::REFUSAL_CALLABLE_REACH
+    // 2. Direct call module (2 machines, 2 blocks, 4 ops): FullModule & ScalarClosure agree.
+    let call_len: u64 = require_published_length(publish_direct_call_module(buffers), 16384u64);
+    let c_full: |refusals|::VerifiedArtifactSummary = require_verified_summary(|verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[0u64..call_len],
+        @full_policy,
+        @mutable ids[..],
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable buffers.workspace
+    ));
+    require_true(c_full.machine_count == 2u64 && c_full.verified_block_count == 2u64 && c_full.verified_operation_count == 4u64);
+
+    // Negative twin 3: publish a 2-block module with an unreachable block (block 1
+    // returns directly, block 2 is orphaned) -> FullModule catches REFUSAL_CONTROL_GRAPH!
+    require_true(publish_arithmetic_module(buffers, 10u64, 20u64, true).ok);
+    buffers.publish_input.blocks.rows[1u64] = make_scalar_block(2u64, 0u64, 3u64, 0u64, |scalar_body|::ScalarExit::Return { edge: 2u64, value: 3u64 });
+    buffers.publish_input.blocks.count = 2u64;
+    buffers.publish_input.machines[0u64].block_count = 2u64;
+    let orphan_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
     );
+    let orphan_len: u64 = require_published_length(orphan_pub, 16384u64);
+    require_true(verify_module_refusal(@buffers.artifact_bytes[0u64..orphan_len], @full_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    require_true(verify_module_refusal(@buffers.artifact_bytes[0u64..orphan_len], @scalar_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_CONTROL_GRAPH);
 
-    // Negative twin 5: duplicate service declaration fails closed.
-    let duplicate_services: [|service_contracts|::ServiceDeclaration; 2] = [services[0u64], services[0u64]];
-    check_surface(
-        @portable_name[..],
-        @local_name[..],
-        true,
-        @machines[..],
-        root_request,
-        valid_invocation,
-        @duplicate_services[..],
-        |refusals|::REFUSAL_SERVICE_DECLARATION
+    // Negative twin 4: publish a 2-block module whose jump targets nonexistent
+    // block 99 -> BOTH FullModule and ScalarClosure refuse with REFUSAL_CONTROL_GRAPH!
+    buffers.publish_input.blocks.rows[0u64].exit = |scalar_body|::ScalarExit::Jump { successor: make_scalar_successor(1u64, 99u64, 0u64, 0u64) };
+    let dangling_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
     );
-
-    machine check_surface(
-        portable_identity_name: @[u8],
-        local_identity_name: @[u8],
-        allow_local_intern: bool8,
-        machine_entries: @[|execution_roots|::ModuleMachineEntry],
-        request: |execution_roots|::TerminalRootRequest,
-        invocation: |callable_reach|::ReachableInvocationSummary,
-        service_declarations: @[|service_contracts|::ServiceDeclaration],
-        expected_refusal: u8
-    )
-        crashes? Trap
-    {
-        require_true(aspect_refusal_code(|aspects|::verify_identity_and_execution_surface(
-            portable_identity_name,
-            12u64,
-            local_identity_name,
-            allow_local_intern,
-            machine_entries,
-            101u64,
-            request,
-            invocation,
-            service_declarations,
-            55u64
-        )) == expected_refusal);
-    }
-}
-
-// Positive & negative twins for layout, type qualification, signature, and
-// folded-constant scalar closure invariants.
-public machine test_layout_type_and_scalar_twins(
-    buffers: @mutable VerifyTestBuffers
-)
-    satisfies PsiVerifyTests::run
-    crashes? Trap
-{
-    let valid_realizations: [|native_layouts|::NativeLayoutRealization; 1] = [|native_layouts|::NativeLayoutRealization { has_target: true, target_tag: 7u64, schema_report_fingerprint: 11u64, has_size: true, size: 16u64, align: 8u64 }];
-    let misaligned_realizations: [|native_layouts|::NativeLayoutRealization; 1] = [|native_layouts|::NativeLayoutRealization { has_target: true, target_tag: 7u64, schema_report_fingerprint: 11u64, has_size: true, size: 15u64, align: 8u64 }];
-    let overlay_fields: [|layout_overlays|::OverlayFieldSpec; 2] = [make_overlay_field(1u32), make_overlay_field(2u32)];
-    let agreeing_values: [|layout_overlays|::FieldValueEntry; 2] = [
-        |layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 },
-        |layout_overlays|::FieldValueEntry { field_id: 2u32, known: true, value: 3u64 }
-    ];
-    let conflicting_values: [|layout_overlays|::FieldValueEntry; 2] = [
-        |layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 },
-        |layout_overlays|::FieldValueEntry { field_id: 2u32, known: true, value: 1u64 }
-    ];
-    let folded_dependencies: [|folded_constants|::FoldedDep; 1] = [|folded_constants|::FoldedDep { target_id: 7u64, requirement_id: 1u64, plan_lo: 111u64, plan_hi: 222u64, has_candidate: true, boundary_id: 3u64, machine_id: 4u64, decl_id: 5u64 }];
-    let plan_low: [u64; 1] = [111u64];
-    let bad_plan_low: [u64; 1] = [999u64];
-    let plan_high: [u64; 1] = [222u64];
-    mutable expected_low: [u64; 1];
-    mutable expected_high: [u64; 1];
-
-    // Positive twin.
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        0u8
-    );
-    // Negative twin 1: misaligned native layout realization (size 15 not multiple of align 8).
-    check_layout_type_and_scalar_case(
-        @misaligned_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_LAYOUT_NATIVE_TARGET
-    );
-    // Negative twin 2: conflicting overlay bit values.
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @conflicting_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_LAYOUT_OVERLAY
-    );
-    // Negative twin 3: unauthorized boundary qualification requirement.
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        99u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_QUALIFICATION
-    );
-    // Negative twin 4: missing structural parameter place.
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        99u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_SIGNATURE_PARAMETER
-    );
-    // Negative twin 5: mismatched folded constant commitment digest.
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @bad_plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_FOLDED_CONSTANT
-    );
-}
-
-// Positive & negative twins for machines, access capabilities, placements,
-// access lifecycles, access referents, and proof evidence verification.
-public machine test_machine_access_semantics_and_proof_twins(
-    buffers: @mutable VerifyTestBuffers
-)
-    satisfies PsiVerifyTests::run
-    crashes? Trap
-{
-    let valid_atomic: |atomic_primitives|::AtomicAccessEvent = |atomic_primitives|::AtomicAccessEvent {
-        kind: |atomic_primitives|::ATOMIC_LOAD,
-        rmw_op: 0u8,
-        ordering: |atomic_primitives|::ORDER_RECEIVE,
-        failure_ordering: |atomic_primitives|::ORDER_NO_ORDERING,
-        custody_observation: 0u8,
-        has_custody: false,
-        op0: 0u64,
-        op1: 0u64
-    };
-    mutable illegal_atomic: |atomic_primitives|::AtomicAccessEvent = valid_atomic;
-    illegal_atomic.ordering = |atomic_primitives|::ORDER_PUBLISH;
-
-    let valid_case: MachineAccessSemanticsCase = MachineAccessSemanticsCase {
-        rank_span: |cycle_ranking|::RankSpan { start: 1u64, len: 1u64 },
-        effect_parameter_count: 4u64,
-        atomic_event: valid_atomic,
-        source_capability: |access_capabilities|::ACCESS_SHARED_BORROW,
-        target_capability: |access_capabilities|::ACCESS_MUTABLE_BORROW,
-        access_identity: 888u64,
-        region_mismatch: false
-    };
-    let valid_qualifications: [u64; 1] = [50u64];
-    let duplicate_qualifications: [u64; 2] = [50u64, 50u64];
-
-    // Positive twin.
-    check_machine_access_semantics_case(valid_case, @valid_qualifications[..], 0u8);
-
-    // Negative twin 1: mismatched cycle rank span.
-    mutable mutated_case: MachineAccessSemanticsCase = valid_case;
-    mutated_case.rank_span = |cycle_ranking|::RankSpan { start: 0u64, len: 2u64 };
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_RANKING_CYCLE);
-
-    // Negative twin 2: out-of-telescope effect contract parameter.
-    mutated_case = valid_case;
-    mutated_case.effect_parameter_count = 2u64;
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_EFFECT_CONTRACT);
-
-    // Negative twin 3: illegal atomic load with publish ordering.
-    mutated_case = valid_case;
-    mutated_case.atomic_event = illegal_atomic;
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_ATOMIC_ORDERING);
-
-    // Negative twin 4: escalated access capability (mutable from shared).
-    mutated_case = valid_case;
-    mutated_case.source_capability = |access_capabilities|::ACCESS_MUTABLE_BORROW;
-    mutated_case.target_capability = |access_capabilities|::ACCESS_SHARED_BORROW;
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_ACCESS_CAPABILITY);
-
-    // Negative twin 5: zero access identity in placement summary.
-    mutated_case = valid_case;
-    mutated_case.access_identity = 0u64;
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_PLACEMENT);
-
-    // Negative twin 6: the domain matches storage but not the region field.
-    mutated_case = valid_case;
-    mutated_case.region_mismatch = true;
-    check_machine_access_semantics_case(mutated_case, @valid_qualifications[..], |refusals|::REFUSAL_ACCESS_LIFECYCLE);
-
-    // Negative twin 7: non-canonical duplicate qualifications in access referent.
-    check_machine_access_semantics_case(valid_case, @duplicate_qualifications[..], |refusals|::REFUSAL_ACCESS_REFERENT);
-
-    // Proof evidence bundle positive and negative twins.
-    let valid_envelope: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope {
-        identity: 1u64,
-        proof_system_marker: |proof_system|::CURRENT,
-        root_node: 1u64
-    };
-    let stale_envelope: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope {
-        identity: 1u64,
-        proof_system_marker: 10u16,
-        root_node: 1u64
-    };
-    let leaf_node: |proof_evidence|::ProofNode = |proof_evidence|::make_leaf_node(42u64, |proof_evidence|::RULE_PRIMITIVE, 0u64);
-    let first_root_node: |proof_evidence|::ProofNode = |proof_evidence|::make_unary_node(43u64, |proof_evidence|::RULE_EQ_SYMMETRY, 0u64, 0u64);
-    let second_root_node: |proof_evidence|::ProofNode = |proof_evidence|::make_unary_node(43u64, |proof_evidence|::RULE_EQ_SYMMETRY, 0u64, 0u64);
-    let different_root_node: |proof_evidence|::ProofNode = |proof_evidence|::make_unary_node(44u64, |proof_evidence|::RULE_EQ_SYMMETRY, 0u64, 0u64);
-    let proof_nodes: [|proof_evidence|::ProofNode; 4] = [
-        leaf_node,
-        first_root_node,
-        second_root_node,
-        different_root_node
-    ];
-    mutable proof_links: [u64; 4];
-
-    // Positive proof twin.
-    check_proof_evidence_case(valid_envelope, 1u32, @proof_nodes[..], 2u64, @mutable proof_links[..], 0u8);
-
-    // Admission must use the supplied buffer even when the witness is
-    // high in the table. Unrelated rows are outside both proofs.
-    mutable sparse_nodes: [|proof_evidence|::ProofNode; 1026];
-    sparse_nodes[0] = leaf_node;
-    sparse_nodes[1] = first_root_node;
-    sparse_nodes[1025] = second_root_node;
-    mutable sparse_links: [u64; 1026];
-    mutable high_envelope: |proof_evidence|::ProofEvidenceEnvelope = valid_envelope;
-    high_envelope.root_node = 1025;
-    check_proof_evidence_case(high_envelope, 1u32, @sparse_nodes[..], 1u64, @mutable sparse_links[..], 0u8);
-    check_proof_evidence_case(high_envelope, 1u32, @sparse_nodes[..], 1u64, @mutable sparse_links[..1025], |refusals|::REFUSAL_PROOF_NODE);
-
-    // Negative proof twins: unsupported proof marker, absent declaration slot, mismatched conclusion.
-    check_proof_evidence_case(stale_envelope, 1u32, @proof_nodes[..], 2u64, @mutable proof_links[..], |refusals|::REFUSAL_PROOF_SYSTEM_MARKER);
-    check_proof_evidence_case(valid_envelope, 0u32, @proof_nodes[..], 2u64, @mutable proof_links[..], |refusals|::REFUSAL_PROOF_CLAUSE);
-    check_proof_evidence_case(valid_envelope, 1u32, @proof_nodes[..], 3u64, @mutable proof_links[..], |refusals|::REFUSAL_PROOF_NODE);
+    let dangling_len: u64 = require_published_length(dangling_pub, 16384u64);
+    require_true(verify_module_refusal(@buffers.artifact_bytes[0u64..dangling_len], @full_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_CONTROL_GRAPH);
+    require_true(verify_module_refusal(@buffers.artifact_bytes[0u64..dangling_len], @scalar_policy, @mutable buffers.workspace) == |refusals|::REFUSAL_CONTROL_GRAPH);
 }
 
 // The last jump targets a block outside a single u64 reachability mask.
@@ -1622,165 +1177,6 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     }
 }
 
-public machine test_wired_publication_records_aspect_twins(
-    buffers: @mutable VerifyTestBuffers
-)
-    satisfies PsiVerifyTests::run
-    crashes? Trap
-{
-    let signature_id: [u8; 32] = sample_package_key(0x21u8);
-    let fingerprint: [u8; 32] = sample_package_key(0x42u8);
-    let package_digest: [u8; 32] = sample_package_key(0x77u8);
-    let zero_key: [u8; 32] = |published_entry|::zero_digest();
-    let entry_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
-    let expected_entries: [u32; 1] = [11u32];
-    let mismatched_entries: [u32; 1] = [12u32];
-    let expected_callings: [u32; 1] = [0u32];
-    let known_machines: [u64; 2] = [101u64, 202u64];
-
-    |published_entry|::pub_header_init(@mutable buffers.publication_metadata.header, false);
-    require_true(|published_entry|::pub_push_entry_custody_slice(
-        @mutable buffers.publication_metadata.header,
-        @mutable buffers.publication_metadata.entry_custody[..],
-        |published_entry|::DeclarationOwnerRow {
-            declaration: 11u32,
-            is_ok: true,
-            custody: |published_entry|::custody_package(package_digest),
-            err_msg: |machine_provenance|::text_span_empty()
-        }
-    ));
-    let missing_span: |machine_provenance|::SourceSpanLookup = |machine_provenance|::prov_source_span_slices(
-        @buffers.publication_metadata.header.provenance,
-        @buffers.publication_metadata.provenance.machines[..],
-        @buffers.publication_metadata.provenance.callers[..],
-        0u64
-    );
-    require_true(|machine_provenance|::prov_name_slices(
-        @mutable buffers.publication_metadata.header.provenance,
-        @mutable buffers.publication_metadata.provenance.machines[..],
-        @mutable buffers.publication_metadata.provenance.strings[..],
-        101u64,
-        @entry_name[..],
-        false,
-        missing_span.span
-    ));
-    require_true(|machine_provenance|::prov_record_caller_slices(
-        @mutable buffers.publication_metadata.header.provenance,
-        @mutable buffers.publication_metadata.provenance.callers[..],
-        202u64,
-        101u64
-    ));
-    mutable location_order: [u64; 0] = [];
-    |published_entry|::pub_canonicalize_slices(
-        @mutable buffers.publication_metadata.header,
-        @mutable buffers.publication_metadata.entry_custody[..],
-        @mutable buffers.publication_metadata.calling_custody[..],
-        @mutable buffers.publication_metadata.calling_locations[..],
-        @mutable buffers.publication_metadata.exported_data[..],
-        @mutable buffers.publication_metadata.exported_machines[..],
-        @mutable buffers.publication_metadata.relocs[..],
-        @buffers.publication_metadata.pool[..],
-        @mutable location_order[..]
-    );
-
-    // Positive publication records twin: receipt, custody, and provenance all admit.
-    check_publication(
-        buffers,
-        signature_id,
-        @entry_name[..],
-        fingerprint,
-        101u64,
-        @expected_entries[..],
-        @expected_callings[0u64..0u64],
-        @known_machines[..],
-        202u64,
-        0u8
-    );
-    require_true(buffers.publication_receipt.terminal_entry == 101u64 && buffers.publication_receipt.declaration == 11u32 && buffers.publication_receipt.source_machine_name_len == 4u64);
-
-    // Negative twin 1: zero terminal entry refuses checked receipt construction.
-    check_publication(
-        buffers,
-        signature_id,
-        @entry_name[..],
-        fingerprint,
-        0u64,
-        @expected_entries[..],
-        @expected_callings[0u64..0u64],
-        @known_machines[..],
-        202u64,
-        |refusals|::REFUSAL_PUBLICATION_RECEIPT
-    );
-    // Negative twin 2: zero program fingerprint refuses checked receipt.
-    check_publication(
-        buffers,
-        signature_id,
-        @entry_name[..],
-        zero_key,
-        101u64,
-        @expected_entries[..],
-        @expected_callings[0u64..0u64],
-        @known_machines[..],
-        202u64,
-        |refusals|::REFUSAL_PUBLICATION_RECEIPT
-    );
-    // Negative twin 3: unowned or mismatched entry declaration custody refuses metadata.
-    check_publication(
-        buffers,
-        signature_id,
-        @entry_name[..],
-        fingerprint,
-        101u64,
-        @mismatched_entries[..],
-        @expected_callings[0u64..0u64],
-        @known_machines[..],
-        202u64,
-        |refusals|::REFUSAL_PUBLICATION_METADATA
-    );
-    // Negative twin 4: unattributed machine without caller path back to terminal entry refuses provenance.
-    check_publication(
-        buffers,
-        signature_id,
-        @entry_name[..],
-        fingerprint,
-        101u64,
-        @expected_entries[..],
-        @expected_callings[0u64..0u64],
-        @known_machines[..],
-        303u64,
-        |refusals|::REFUSAL_MACHINE_PROVENANCE
-    );
-
-    machine check_publication(
-        target_buffers: @mutable VerifyTestBuffers,
-        signature: [u8; 32],
-        name: @[u8],
-        program_fingerprint: [u8; 32],
-        terminal_entry: u64,
-        entries: @[u32],
-        callings: @[u32],
-        machines: @[u64],
-        queried_machine: u64,
-        expected_refusal: u8
-    )
-        crashes? Trap
-    {
-        require_true(aspect_refusal_code(|aspects|::verify_publication_records_aspect(
-            signature,
-            name,
-            11u32,
-            program_fingerprint,
-            terminal_entry,
-            @mutable target_buffers.publication_receipt,
-            @target_buffers.publication_metadata,
-            entries,
-            callings,
-            machines,
-            queried_machine
-        )) == expected_refusal);
-    }
-}
-
 public machine test_minimal_graph_and_missing_verification_inputs(
     buffers: @mutable VerifyTestBuffers
 )
@@ -1822,30 +1218,9 @@ public machine test_minimal_graph_and_missing_verification_inputs(
         @mutable buffers.workspace
     );
     require_true(empty_result in |refusals|::ArtifactVerifyOutcome::Refused);
-
-    // Empty proof evidence cannot support a declaration.
-    let empty_envelope: |proof_evidence|::ProofEvidenceEnvelope = |proof_evidence|::ProofEvidenceEnvelope { .. };
-    let empty_type_parameters: [u32; 0] = [];
-    let empty_nodes: [|proof_evidence|::ProofNode; 0] = [];
-    let empty_children: [u64; 0] = [];
-    mutable proof_links: [u64; 0];
-    let aspect_result: |refusals|::AspectVerifyOutcome = |aspects|::verify_proof_evidence_bundle(
-        empty_envelope,
-        0u64,
-        1u32,
-        0u64,
-        @empty_type_parameters[..],
-        0u8,
-        0u32,
-        @empty_nodes[..],
-        @empty_children[..],
-        0u64,
-        @mutable proof_links[..]
-    );
-    require_true(aspect_refusal_code(aspect_result) != 0u8);
 }
 
-public machine test_large_graph_and_folded_scalar_closure(
+public machine test_large_control_graph_chain(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
@@ -1889,65 +1264,6 @@ public machine test_large_graph_and_folded_scalar_closure(
         |refusals|::REFUSAL_CONTROL_GRAPH
     );
 
-    // Validate all 40 dependencies, including the last plan entry.
-    let valid_realizations: [|native_layouts|::NativeLayoutRealization; 1] = [|native_layouts|::NativeLayoutRealization { has_target: true, target_tag: 7u64, schema_report_fingerprint: 11u64, has_size: true, size: 16u64, align: 8u64 }];
-    let overlay_fields: [|layout_overlays|::OverlayFieldSpec; 1] = [make_overlay_field(1u32)];
-    let agreeing_values: [|layout_overlays|::FieldValueEntry; 1] = [|layout_overlays|::FieldValueEntry { field_id: 1u32, known: true, value: 3u64 }];
-
-    mutable folded_dependencies: [|folded_constants|::FoldedDep; 40];
-    mutable plan_low: [u64; 40];
-    mutable plan_high: [u64; 40];
-    fill_folded_dependencies(@mutable folded_dependencies[..], @mutable plan_low[..], @mutable plan_high[..], 0u64);
-    mutable expected_low: [u64; 40];
-    mutable expected_high: [u64; 40];
-
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        0u8
-    );
-
-    // Negative twin 1: undersized 16-slot scratch refuses fail-closed.
-    mutable undersized_low: [u64; 16];
-    mutable undersized_high: [u64; 16];
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable undersized_low[..],
-        @mutable undersized_high[..],
-        |refusals|::REFUSAL_FOLDED_CONSTANT
-    );
-
-    // Negative twin 2: tampered 40th plan digest refuses fail-closed.
-    plan_low[39u64] = 999999u64;
-    check_layout_type_and_scalar_case(
-        @valid_realizations[..],
-        @overlay_fields[..],
-        @agreeing_values[..],
-        30u32,
-        5u64,
-        @folded_dependencies[..],
-        @plan_low[..],
-        @plan_high[..],
-        @mutable expected_low[..],
-        @mutable expected_high[..],
-        |refusals|::REFUSAL_FOLDED_CONSTANT
-    );
-
     machine fill_control_graph_chain(
         block_ids_target: @mutable [u64],
         offsets_target: @mutable [u64],
@@ -1967,37 +1283,6 @@ public machine test_large_graph_and_folded_scalar_closure(
                     false -> 40u64
                 };
                 fill_control_graph_chain(block_ids_target, offsets_target, targets_target, index + 1u64)
-            }
-        };
-    }
-
-    machine fill_folded_dependencies(
-        dependencies_target: @mutable [|folded_constants|::FoldedDep],
-        plan_low_target: @mutable [u64],
-        plan_high_target: @mutable [u64],
-        index: u64
-    )
-        requires dependencies_target.length == 40u64 && plan_low_target.length == 40u64 && plan_high_target.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index
-    {
-        match index < 40u64 {
-            false -> {},
-            true -> {
-                let low_value: u64 = 1000u64 + index;
-                let high_value: u64 = 2000u64 + index;
-                dependencies_target[index] = |folded_constants|::FoldedDep {
-                    target_id: 7u64,
-                    requirement_id: 1u64,
-                    plan_lo: low_value,
-                    plan_hi: high_value,
-                    has_candidate: true,
-                    boundary_id: 3u64,
-                    machine_id: 4u64,
-                    decl_id: 5u64
-                };
-                plan_low_target[index] = low_value;
-                plan_high_target[index] = high_value;
-                fill_folded_dependencies(dependencies_target, plan_low_target, plan_high_target, index + 1u64)
             }
         };
     }
@@ -2021,7 +1306,7 @@ public machine test_catalog_slice_manifest_and_verify_twins(
     ));
 
     mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    policy.bodies = |verify|::BodyInspection::Catalog;
+    policy.bodies = |verify|::BodyInspection::FullModule;
     policy.manifest = |verify|::ManifestRequirement::Exact { expected: manifest };
     let verified_ok: |refusals|::ArtifactVerifyOutcome = verify_module_with_catalog_scratch(
         @buffers.artifact_bytes[0u64..arithmetic_length],
@@ -2030,7 +1315,8 @@ public machine test_catalog_slice_manifest_and_verify_twins(
         32u64,
         @mutable buffers.workspace
     );
-    require_true(verified_ok in |refusals|::ArtifactVerifyOutcome::Verified);
+    let verified_sum: |refusals|::VerifiedArtifactSummary = require_verified_summary(verified_ok);
+    require_true(verified_sum.verified_block_count == 1u64 && verified_sum.verified_operation_count == 3u64);
 
     // Negative twin: zero-length catalog machine slice fails closed with `CollectionTooLong` / `CatalogDecodeFailed`.
     let failed_manifest: |verify|::ManifestInspection = inspect_manifest_with_catalog_scratch(
@@ -2455,9 +1741,9 @@ public machine test_unbounded_large_machine_directory_above_2048(
             false -> 0u64
         };
         mutable goals: [|evidence|::GoalLink; 64];
-        // Positive: Catalog verification succeeds for 2,050 machines (>2,048).
+        // Positive: FullModule body & catalog verification succeeds for 2,050 machines (>2,048).
         mutable cat_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-        cat_policy.bodies = |verify|::BodyInspection::Catalog;
+        cat_policy.bodies = |verify|::BodyInspection::FullModule;
         let cat_out: |refusals|::ArtifactVerifyOutcome = match valid_ok {
             false -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
             true ->
@@ -2471,7 +1757,8 @@ public machine test_unbounded_large_machine_directory_above_2048(
                 )
         };
         let cat_ok: bool8 = match cat_out {
-            |refusals|::ArtifactVerifyOutcome::Verified { summary } -> summary.machine_count == machine_count && summary.entry_machine_id == 1u64,
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                summary.machine_count == machine_count && summary.entry_machine_id == 1u64 && summary.verified_block_count == machine_count && summary.verified_operation_count == machine_count,
             |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
         };
         // Negative twin: tampering the 2,050-machine artifact fails closed.

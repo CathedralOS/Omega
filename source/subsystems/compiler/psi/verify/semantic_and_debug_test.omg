@@ -1,25 +1,30 @@
+// Positive and negative twin tests for `PSIDBG\0\0` verification and the
+// unified V2-1..V2-4 stage verifiers wired into `psi/verify`.
+
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
-// Positive and negative twin tests for `PSIDBG\0\0` verification and the
-// semantic verifier wrappers in `psi/verify/semantic_aspects.omg`.
-
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_cat;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
 use {psi_artifact_wire}/debug_map.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
-use {psi_ownership_and_sync_verifier}/pillars/affine_verifier.omg;
-use {plain_affine}/permissions.omg as affine_permissions;
-use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg;
-use {caller_matching}/caller_matching.omg;
-use {psi_semantics_sync_linear}/flow_state.omg as sync_flow_state;
-use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
-use {sync_model}/token_wait.omg;
-use {bounded_vocabulary_and_bound_rules}/vocabulary_and_bound_rules.omg as bound_rules;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
-use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as math_int;
+use {psi_semantics_nominal_cleanup_and_carriers}/nominal_cleanup.omg;
+use {psi_semantics_scalar_qualifications}/scalar_qualifications.omg as scalar_quals;
+use {psi_types_qualifications}/qualifications.omg as type_quals;
+use {psi_types_qualifications}/requirements.omg as type_reqs;
+use {psi_semantics_supply_contracts}/external_completions.omg;
+use {psi_verify_stage_declarations_and_access}/wire_foundation.omg as v21_wire;
+use {psi_verify_stage_declarations_and_access}/refusals.omg as v21_refusals;
+use {psi_verify_stage_ownership_and_sync}/machine_ownership.omg as v22_machine;
+use {psi_verify_stage_ownership_and_sync}/refusals.omg as v22_refusals;
+use {psi_verify_content_proofs_and_admission}/content_proofs_and_admission.omg as stage_v24;
+use {psi_verify_content_proofs_and_admission}/admission_and_sync.omg as v24_admit;
+use {psi_verify_content_proofs_and_admission}/supply_and_packages.omg as v24_supply;
+use {psi_verify_content_proofs_and_admission}/refusals.omg as v24_refusals;
 use refusals.omg;
 use debug_map_verify.omg;
-use semantic_aspects.omg;
 use verify.omg;
 
 public trait SemanticAndDebugVerifyTests {
@@ -244,7 +249,6 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
         @mutable sites_out[..]
     );
     require_true(outcome_is_admitted(art_ok));
-    // Valid PSIDBG is now admitted past structural pre-check; empty semantic bytes fail closed at record inspection.
     require_true(verify_debug_envelope_via_psiart(@env_buf[0u64..env_ok.written]) == |refusals|::REFUSAL_RECORD_INSPECTION);
 
     // Positive: artifact without a debug section is admitted by verify_artifact_debug_section.
@@ -333,257 +337,281 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
     require_true(outcome_debug_status(|debug_map_verify|::verify_psidbg_structural_slice(@debug_buf[0u64..12u64])) == |debug_map|::DEBUG_MAP_ERR_TRUNCATED);
 }
 
-public machine test_ownership_and_callables_aspects()
+// Positive & negative twins directly exercising the wired V2-1 (storage graph
+// acyclicity), V2-2 (native borrow Build admission), and V2-4 (opaque hiding &
+// closed synchronization execution admission) stage contracts.
+public machine test_unified_v2_stage_contract_twins()
     satisfies SemanticAndDebugVerifyTests::run
     crashes? Trap
 {
-    // 1. ownership_and_sync_verifier: valid copyable parent holding copyable child.
-    let perm_cfg: |affine_verifier|::AffineFencesAndPermissionsScalarConfig = |affine_verifier|::AffineFencesAndPermissionsScalarConfig {
-        fence_has_checked_and_envelope: true,
-        fence_has_invocations: false,
-        fence_has_published_entries: false,
-        fence_has_service_reach: false,
-        fence_has_fixed_service: false,
-        fence_has_published_ceiling: false,
-        fence_envelope_suspends: false,
-        fence_published_may_suspend: false,
-        allow_nonzero_fence: false
-    };
-    let perm_children: [u64; 1] = [1u64];
-    mutable perm_types: [|affine_permissions|::TypePermDesc; 2] = [
-        |affine_permissions|::TypePermDesc {
-            id: 1u64,
-            shape: |affine_permissions|::SHAPE_OTHER,
-            multiplicity: |affine_permissions|::MULT_UNRESTRICTED,
-            is_copyable: true,
-            has_nominal_cleanup: false,
-            nominal_cleanup_valid: true,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_literal_array_len: false,
-            array_element: 0u64,
-            has_erased_field: false,
-            child_start: 0u64,
-            child_len: 0u64
-        },
-        |affine_permissions|::TypePermDesc {
-            id: 2u64,
-            shape: |affine_permissions|::SHAPE_RECORD_SUM_MIXED,
-            multiplicity: |affine_permissions|::MULT_UNRESTRICTED,
-            is_copyable: true,
-            has_nominal_cleanup: false,
-            nominal_cleanup_valid: true,
-            owns_linear_claim: false,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_literal_array_len: false,
-            array_element: 0u64,
-            has_erased_field: false,
-            child_start: 0u64,
-            child_len: 1u64
-        }
+    // 1. V2-1 StorageTypeGraph acyclicity: DAG admits, 2-cycle refuses fail-closed.
+    let dag_nodes: [|v21_wire|::StorageGraphNode; 2] = [
+        |v21_wire|::StorageGraphNode { edge_start: 0u64, edge_count: 1u64 },
+        |v21_wire|::StorageGraphNode { edge_start: 1u64, edge_count: 0u64 }
     ];
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_affine_fences_and_permissions_aspect(@perm_cfg, @perm_types[..], @perm_children[..])));
-    // Negative twin: non-copyable child inside copyable parent fails closed.
-    perm_types[0u64].is_copyable = false;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_affine_fences_and_permissions_aspect(@perm_cfg, @perm_types[..], @perm_children[..])) == |refusals|::REFUSAL_OWNERSHIP_AND_SYNC);
-
-    // 2. callables_packages_and_content_verifier: valid caller nominal & authorized domain.
-    let nominal: |caller_matching|::CallerNominal = |caller_matching|::CallerNominal {
-        owner: |caller_matching|::OWNER_PACKAGE,
-        has_digest: true,
-        digest: 42u64,
-        path_id: 9u64
-    };
-    let caller_input: |caller_matching|::MachineCallerInput = |caller_matching|::MachineCallerInput {
-        is_exact_machine_route: true,
-        description_is_boundary: false,
-        route_owner: |caller_matching|::OWNER_PACKAGE,
-        expected_owner: |caller_matching|::OWNER_PACKAGE,
-        route_semantic: 5u64,
-        expected_semantic: 5u64,
-        route_machine_identity: 11u64,
-        expected_machine_identity: 11u64,
-        described_sig: 3u64,
-        expected_sig: 3u64,
-        actual_decl: nominal,
-        described_decl: nominal,
-        actual_entry: nominal,
-        described_entry: nominal,
-        revision_digest: 42u64,
-        has_specialization: false,
-        has_closed_reach_app: false,
-        spec_has_capture: false,
-        app_has_capture: false,
-        spec_commitment: 0u64,
-        app_commitment: 0u64,
-        spec_template_id: 0u64,
-        app_template_id: 0u64
-    };
-    let caller_cfg: |callables_verifier|::CallableCallerAndLayoutScalarConfig = |callables_verifier|::CallableCallerAndLayoutScalarConfig {
-        caller_actual_nominal: nominal,
-        caller_declared_nominal: nominal,
-        caller_revision_digest: 42u64,
-        caller_machine_input: caller_input,
-        caller_closure_fuel: 32u64,
-        layout_arg_access: 0u64,
-        layout_expected_access: 0u64,
-        layout_expected_has_projected_quals: false,
-        layout_path_empty: false,
-        layout_expected_is_shared_byte_view: true,
-        layout_field_carrier: 2u64,
-        layout_sealed_decl_matches: true,
-        layout_pure_contract_matches: true,
-        layout_single_structural_param: true,
-        layout_input_is_shared_opaque_target: true,
-        layout_result_is_copyable_packed_4_fields: true,
-        layout_all_fields_relevant_and_typed: true
-    };
-    let empty_u64: [u64; 0] = [];
-    let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
-    mutable domains: [|caller_matching|::DomainDeclRow; 1] = [|caller_matching|::DomainDeclRow { id: 1u64, req_start: 0u64, req_len: 0u64, has_routes: true, caller_authorized: true }];
-    let required_seeds: [u64; 1] = [1u64];
-    mutable req_closure: [u64; 4];
-    mutable deliv_closure: [u64; 4];
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_caller_and_layout_aspect(
-        @caller_cfg,
-        @empty_u64[..],
-        @empty_tel[..],
-        @domains[..],
-        @empty_u64[..],
-        @required_seeds[..],
-        @empty_u64[..],
-        @mutable req_closure[..],
-        @mutable deliv_closure[..]
+    let dag_edges: [u64; 1] = [1u64];
+    mutable colors: [u8; 2];
+    mutable stack: [u64; 4];
+    require_true(|v21_refusals|::substage_is_ok(|v21_wire|::validate_storage_type_graph_acyclic(
+        @dag_nodes[..],
+        @dag_edges[..],
+        @mutable colors[..],
+        @mutable stack[..]
     )));
-    // Negative twin: unauthorized required domain fails closed.
-    domains[0u64].caller_authorized = false;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_caller_and_layout_aspect(
-        @caller_cfg,
-        @empty_u64[..],
-        @empty_tel[..],
-        @domains[..],
-        @empty_u64[..],
-        @required_seeds[..],
-        @empty_u64[..],
-        @mutable req_closure[..],
-        @mutable deliv_closure[..]
-    )) == |refusals|::REFUSAL_CALLABLE_PACKAGE_CONTENT);
-}
 
-public machine test_linear_flow_bounded_and_math_aspects()
-    satisfies SemanticAndDebugVerifyTests::run
-    crashes? Trap
-{
-    // 1. linear/flow: valid empty summary vs capacity error and out-of-bounds site span.
-    let zero_path: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 0u64, start: 0u64, length: 0u64 };
-    let empty_sites: [|sync_flow_state|::FlowSite; 0] = [];
-    let empty_live: [|sync_flow_state|::FlowLiveToken; 0] = [];
-    let empty_proj: [|token_wait|::Projection; 0] = [];
-    let empty_handlers: [|token_wait|::PlacePath; 0] = [];
-    mutable tokens_scratch: [|token_wait|::LiveToken; 1];
-    mutable edges_scratch: [|token_wait|::WaitEdge; 1];
-    let ok_summary: |sync_flow_state|::FlowSummaryMeta = |sync_flow_state|::FlowSummaryMeta {
-        status: |sync_flow_state|::FLOW_STATUS_OK,
-        input_count: 0u64,
-        site_start: 0u64,
-        site_len: 0u64,
-        has_handlers: false,
-        has_returned_origin: false,
-        returned_origin: zero_path,
-        has_returned_task_pool: false,
-        returned_task_pool: zero_path
-    };
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_linear_flow_summary_aspect(
-        ok_summary,
-        @empty_sites[..],
-        @empty_live[..],
-        @empty_proj[..],
-        |sync_verdict|::SCOPE_EXECUTABLE,
-        @empty_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
+    let cyclic_nodes: [|v21_wire|::StorageGraphNode; 2] = [
+        |v21_wire|::StorageGraphNode { edge_start: 0u64, edge_count: 1u64 },
+        |v21_wire|::StorageGraphNode { edge_start: 1u64, edge_count: 1u64 }
+    ];
+    let cyclic_edges: [u64; 2] = [1u64, 0u64];
+    require_true(!|v21_refusals|::substage_is_ok(|v21_wire|::validate_storage_type_graph_acyclic(
+        @cyclic_nodes[..],
+        @cyclic_edges[..],
+        @mutable colors[..],
+        @mutable stack[..]
     )));
-    mutable bad_summary: |sync_flow_state|::FlowSummaryMeta = ok_summary;
-    bad_summary.status = |sync_flow_state|::FLOW_STATUS_CAPACITY_EXHAUSTED;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_linear_flow_summary_aspect(
-        bad_summary,
-        @empty_sites[..],
-        @empty_live[..],
-        @empty_proj[..],
-        |sync_verdict|::SCOPE_EXECUTABLE,
-        @empty_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    )) == |refusals|::REFUSAL_LINEAR_SYNC_FLOW);
-    mutable oob_summary: |sync_flow_state|::FlowSummaryMeta = ok_summary;
-    oob_summary.site_len = 1u64;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_linear_flow_summary_aspect(
-        oob_summary,
-        @empty_sites[..],
-        @empty_live[..],
-        @empty_proj[..],
-        |sync_verdict|::SCOPE_EXECUTABLE,
-        @empty_handlers[..],
-        @mutable tokens_scratch[..],
-        @mutable edges_scratch[..]
-    )) == |refusals|::REFUSAL_LINEAR_SYNC_FLOW);
 
-    // 2. bounded_vocabulary_and_bound_rules: valid rule tuple and negative twins.
-    let rule_ok: |semantic_aspects|::BoundedRuleCheckInput = |semantic_aspects|::BoundedRuleCheckInput {
-        magnitude_negative: false,
-        magnitude_bit_length: 64u64,
-        magnitude_word_count: 1u64,
-        magnitude_word0: 7u64,
-        magnitude_word1: 0u64,
-        first_is_value: true,
-        second_matches_op: true,
-        second_is_value: false,
-        first_matches_op: false,
-        witness_def_count: 2u64,
-        semantic_len: 2u64,
-        assumption_len: 2u64,
-        max_cited_semantic: 1u64,
-        has_semantic_citations: true,
-        lower_bound_ledger: 2u64,
-        upper_bound_ledger: 3u64,
-        cited_rule_kind: |bound_rules|::RULE_AFFINE_BOUND,
-        is_math_remainder_zero: false,
-        is_multiple_remainder: true
+    // 2. V2-2 Decoded scalar body native borrow Build admission:
+    //    unadmitted `OP_BORROW_AT` refuses fail-closed; Build-authorized admits.
+    let blocks: [|scalar_body|::ScalarBlock; 1] = [|scalar_body|::ScalarBlock { id: 1u64, first_op: 0u64, op_count: 1u64,.. }];
+    let ops: [|scalar_body|::ScalarOperation; 1] = [|scalar_body|::ScalarOperation { id: 1u64, kind: |scalar_body|::OP_BORROW_AT, disposition: 2u8,.. }];
+    let body: |scalar_body|::ScalarBodyResult = |scalar_body|::ScalarBodyResult {
+        ok: true,
+        first_block: 0u64,
+        block_count: 1u64,
+        operation_count: 1u64,
+        entry_block: 1u64,
+        ..
     };
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@rule_ok)));
-
-    mutable bad_bits: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    bad_bits.magnitude_bit_length = 129u64;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_bits)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
-
-    mutable bad_orient: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    bad_orient.second_matches_op = false;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_orient)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
-
-    mutable bad_ledger: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    bad_ledger.witness_def_count = 3u64;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_ledger)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
-
-    mutable bad_cited: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    bad_cited.cited_rule_kind = |bound_rules|::RULE_INT_MATH_REMAINDER_ZERO;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@bad_cited)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
-
-    mutable invalid_remainder_rule: |semantic_aspects|::BoundedRuleCheckInput = rule_ok;
-    invalid_remainder_rule.is_multiple_remainder = false;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_bounded_integer_bound_rules_aspect(@invalid_remainder_rule)) == |refusals|::REFUSAL_BOUNDED_PROOF_RULE);
-
-    // 3. psi_mathematical_integer_arithmetic: valid prefix vs out-of-bounds term_count.
-    let empty_terms: [|math_terms|::TermNode; 0] = [];
-    let empty_declarations: [|math_terms|::Declaration; 0] = [];
-    mutable arena: |math_int|::IntegerProofState = |math_int|::IntegerProofState {
-        shift_steps: 0u64,
-        term_count: 0u64,
-        declaration_count: 0u64,
-        status: |math_int|::ARITH_STATUS_OK
+    let meta: |body_cat|::MachineBodyRow = |body_cat|::zero_machine_body_row();
+    let empty_decomp: [|nominal_cleanup|::DecompositionFieldSpec; 0] = [];
+    let denied_policy: |v22_machine|::DecodedBodyOwnershipPolicy = |v22_machine|::DecodedBodyOwnershipPolicy {
+        machine_id: 1u64,
+        native_borrow_authority_mask: 0u64,
+        allow_structural_decomposition: false,
+        require_atomic_sync_summary: true
     };
-    require_true(outcome_is_admitted(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_declarations[..])));
-    arena.term_count = 1u64;
-    require_true(outcome_refusal_code(|semantic_aspects|::verify_mathematical_integer_prefix_aspect(@mutable arena, @empty_terms[..], @empty_declarations[..])) == |refusals|::REFUSAL_MATHEMATICAL_PROOF);
+    let denied_res: |v22_refusals|::OwnershipSyncOutcome = |v22_machine|::verify_decoded_scalar_body_operations(
+        @denied_policy,
+        @body,
+        @meta,
+        @blocks[..],
+        @ops[..],
+        @empty_decomp[..],
+        false
+    );
+    require_true(!denied_res.admitted && denied_res.refusal_family == |v22_refusals|::STAGE_REFUSAL_OWNERSHIP_AND_SYNC);
+
+    let admitted_policy: |v22_machine|::DecodedBodyOwnershipPolicy = |v22_machine|::DecodedBodyOwnershipPolicy {
+        machine_id: 1u64,
+        native_borrow_authority_mask: |v22_machine|::NATIVE_BORROW_AUTH_RAW_READ,
+        allow_structural_decomposition: false,
+        require_atomic_sync_summary: true
+    };
+    let admitted_res: |v22_refusals|::OwnershipSyncOutcome = |v22_machine|::verify_decoded_scalar_body_operations(
+        @admitted_policy,
+        @body,
+        @meta,
+        @blocks[..],
+        @ops[..],
+        @empty_decomp[..],
+        false
+    );
+    require_true(admitted_res.admitted);
+
+    // 3. V2-4 Execution admission: ordinary sync admits; unreviewed TAG_BORROW_AT
+    //    and exposed opaque representation refuse fail-closed.
+    let selected: [u64; 1] = [1u64];
+    mutable selected_sorted: [u64; 1];
+    let sync_machines: [|sync|::SyncMachineRow; 1] = [|sync|::SyncMachineRow { machine_id: 1u64, block_start: 0u64, block_count: 1u64,.. }];
+    let sync_blocks: [|sync|::SyncBlockRow; 1] = [|sync|::SyncBlockRow { op_start: 0u64, op_count: 1u64, terminator_kind: |sync|::TERM_POLICY_ALLOWED,.. }];
+    mutable sync_ops: [|sync|::SyncOperationRow; 1] = [|sync|::SyncOperationRow { row: |sync|::sync_row_other(|sync|::TAG_ORDINARY), is_policy_allowed: true,.. }];
+    let sync_summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
+        entry_kind: |sync|::ENTRY_MACHINE,
+        entry_id: 1u64,
+        catalog_all_local: true,
+        registrations_ok: true,
+        ..
+    };
+    require_true(|v24_refusals|::outcome_is_admitted(check_v24_case(
+        0u64,
+        @selected[..],
+        @mutable selected_sorted[..],
+        @sync_summary,
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..]
+    )));
+    // Negative twin A: exposed opaque representation refused with STAGE_REFUSAL_QUALIFICATION.
+    require_true(|v24_refusals|::outcome_refusal_code(check_v24_case(
+        1u64,
+        @selected[..],
+        @mutable selected_sorted[..],
+        @sync_summary,
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..]
+    )) == |v24_refusals|::STAGE_REFUSAL_QUALIFICATION);
+    // Negative twin B: unreviewed TAG_BORROW_AT refused with STAGE_REFUSAL_LINEAR_SYNC_FLOW.
+    sync_ops[0u64].row = |sync|::sync_row_other(|sync|::TAG_BORROW_AT);
+    require_true(|v24_refusals|::outcome_refusal_code(check_v24_case(
+        0u64,
+        @selected[..],
+        @mutable selected_sorted[..],
+        @sync_summary,
+        @sync_machines[..],
+        @sync_blocks[..],
+        @sync_ops[..]
+    )) == |v24_refusals|::STAGE_REFUSAL_LINEAR_SYNC_FLOW);
+
+    machine check_v24_case(
+        exposed_opaques: u64,
+        selected_ids: @[u64],
+        selected_sort_scratch: @mutable [u64],
+        summary: @|sync|::SyncModuleSummary,
+        machines: @[|sync|::SyncMachineRow],
+        blocks_in: @[|sync|::SyncBlockRow],
+        ops_in: @[|sync|::SyncOperationRow]
+    ) -> |v24_refusals|::StageOutcome {
+        let adm_input: |v24_admit|::ExecutionAdmissionInput = |v24_admit|::ExecutionAdmissionInput {
+            qualifications: |v24_admit|::QualificationsInput {
+                require_opaque_representations_hidden: true,
+                exposed_opaque_representation_count: exposed_opaques,
+                check_selected_bodies: true,
+                ..
+            },
+            external_completion: |v24_supply|::ExternalCompletionCheckInput { .. },
+            synchronization: |v24_admit|::ClosedSynchronizationInput { check_publication_admission: true, .. }
+        };
+        let transfer_tables: |sync|::TransferModuleTables = |sync|::TransferModuleTables { .. };
+        let empty_scalar_domains: [|scalar_quals|::ScalarDomainRow; 0] = [];
+        let empty_scalar_sets: [|scalar_quals|::ScalarSetRow; 0] = [];
+        let empty_u64: [u64; 0] = [];
+        let empty_coercions: [|scalar_quals|::CoercionBodyCheck; 0] = [];
+        let empty_returns: [|scalar_quals|::ReturnBodyCheck; 0] = [];
+        let empty_edges: [|scalar_quals|::MachineEdgeBodyCheck; 0] = [];
+        let empty_struct_domains: [|type_quals|::StructuralDomainDecl; 0] = [];
+        let empty_bool: [bool8; 0] = [];
+        mutable ek: [|type_reqs|::DomainKeyIndex; 0];
+        mutable eu32_a: [u32; 0];
+        mutable eu32_b: [u32; 0];
+        mutable eu32_c: [u32; 0];
+        mutable edn: [|type_reqs|::DependentEdgeNode; 0];
+        mutable eb_a: [bool8; 0];
+        mutable eb_b: [bool8; 0];
+        mutable eb_c: [bool8; 0];
+        mutable eb_d: [bool8; 0];
+        mutable eb_e: [bool8; 0];
+        mutable eb_f: [bool8; 0];
+        mutable eu64_a: [u64; 0];
+        mutable eu64_b: [u64; 0];
+        mutable eu64_c: [u64; 0];
+        mutable eu64_d: [u64; 0];
+        mutable eu64_e: [u64; 0];
+        mutable eu64_f: [u64; 0];
+        mutable eu64_g: [u64; 0];
+        mutable eu64_h: [u64; 0];
+        let empty_u32: [u32; 0] = [];
+        let empty_ext_blocks: [|external_completions|::ExtBlockRow; 0] = [];
+        mutable empty_ext_frames: [|external_completions|::TraceFrame; 0];
+        mutable empty_ext_done: [|external_completions|::TraceDoneEntry; 0];
+        let empty_bm: [|sync|::BoundaryDeclRow; 0] = [];
+        let empty_tr_bm: [|sync|::TransferBoundaryRow; 0] = [];
+        let empty_tr_ops: [|sync|::TransferOperationRow; 0] = [];
+        let empty_port_ops: [|sync|::PortableTransferOpCheck; 0] = [];
+        let empty_waits: [|sync|::BuildCallSite; 0] = [];
+        let empty_plans: [|sync|::SuspensionCallPlanRow; 0] = [];
+        let empty_sites: [|sync|::SuspensionCallSiteRow; 0] = [];
+        let empty_cb_b: [|sync|::CallbackBinderSiteRow; 0] = [];
+        let empty_cb_a: [|sync|::CallbackApplicationRow; 0] = [];
+        let empty_cb_i: [|sync|::CallbackInboundBoundaryRow; 0] = [];
+        let empty_cb_d: [|sync|::CallbackBodyDeclRow; 0] = [];
+        let empty_cb_c: [|sync|::CallbackProviderCandidateRow; 0] = [];
+        let empty_iq_c: [|sync|::InterruptHelperCallRow; 0] = [];
+        let empty_iq_r: [|sync|::InterruptRegistrationRow; 0] = [];
+        let empty_iq_s: [|sync|::InterruptMachineSelectionRow; 0] = [];
+        let empty_iq_h: [|sync|::InterruptHelperAppRow; 0] = [];
+        let empty_iq_k: [|sync|::InterruptRegistrationCallbackRow; 0] = [];
+        let empty_ww: [|sync|::ServiceWaitWakeRow; 0] = [];
+        let empty_lp_r: [|sync|::SyncRequirementNode; 0] = [];
+        let empty_lp_e: [|sync|::SyncServiceEdge; 0] = [];
+        mutable eu8: [u8; 0];
+        let empty_dp: [|sync|::DeclaredPolicyRow; 0] = [];
+        |stage_v24|::verify_execution_admission_with_scratch(
+            @adm_input,
+            @empty_scalar_domains[..],
+            @empty_scalar_sets[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            selected_ids,
+            selected_ids,
+            selected_sort_scratch,
+            @empty_coercions[..],
+            @empty_returns[..],
+            @empty_edges[..],
+            @empty_struct_domains[..],
+            @empty_u64[..],
+            @empty_bool[..],
+            @mutable ek[..],
+            @mutable eu32_a[..],
+            @mutable eu32_b[..],
+            @mutable edn[..],
+            @mutable eu32_c[..],
+            @mutable eb_a[..],
+            @empty_u64[..],
+            @mutable eu64_a[..],
+            @mutable eb_b[..],
+            @mutable eu64_b[..],
+            @mutable eu64_c[..],
+            @mutable eu64_d[..],
+            @empty_u32[..],
+            @empty_ext_blocks[..],
+            @empty_u32[..],
+            @empty_u32[..],
+            @mutable empty_ext_frames[..],
+            @mutable empty_ext_done[..],
+            summary,
+            @transfer_tables,
+            @empty_bm[..],
+            @empty_tr_bm[..],
+            machines,
+            blocks_in,
+            ops_in,
+            @empty_tr_ops[..],
+            @empty_port_ops[..],
+            @empty_waits[..],
+            @empty_plans[..],
+            @empty_sites[..],
+            @mutable eb_c[..],
+            @empty_cb_b[..],
+            @empty_cb_a[..],
+            @empty_cb_i[..],
+            @empty_cb_d[..],
+            @empty_cb_c[..],
+            @mutable eb_d[..],
+            @empty_iq_c[..],
+            @empty_iq_r[..],
+            @empty_iq_s[..],
+            @empty_iq_h[..],
+            @empty_iq_k[..],
+            @mutable eb_e[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_ww[..],
+            @empty_lp_r[..],
+            @empty_lp_e[..],
+            @mutable eu8[..],
+            @mutable eu64_e[..],
+            @mutable eu64_f[..],
+            @empty_bool[..],
+            @empty_dp[..],
+            @mutable eu64_g[..],
+            @mutable eb_f[..],
+            @mutable eu64_h[..]
+        )
+    }
 }

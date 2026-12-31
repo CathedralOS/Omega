@@ -21,7 +21,18 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/debug_map.omg;
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as wire_fv;
 use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
+use {psi_artifact_codec}/publication/synchronization.omg as sync;
+use {psi_semantics_module_analyses}/machine_slots.omg as mod_slots;
+use {psi_semantics_module_analyses}/module_analyses.omg as mod_analyses;
+use {plain_affine}/permissions.omg as affine_permissions;
+use {owned_shape_transfers}/owned_shape_transfers.omg as shape_transfers;
+use {psi_semantics_shared_mutation}/shared_mutation.omg;
+use {psi_semantics_shared_mutation}/inline_carriers.omg;
+use {psi_semantics_scalar_producers}/unchanged_scalar.omg as scalar_producers;
+use {psi_verify_stage_declarations_and_access}/wire_foundation.omg as v21_wire;
+use {psi_verify_descriptors_calls_and_scalars}/streaming_body_bridge.omg as v23_stream;
 
 // --- Catalog tables and attached-publication scratch arena ---
 
@@ -1415,4 +1426,1301 @@ public machine release_identity_arena(
 {
     let IdentityScratchArena { slots } = move arena;
     |dyn|::release::<|semantic_prefix|::IdentitySlot>(move slots);
+}
+
+// --- Stage V2-1 (declarations, storage graph, and module analyses) arena ---
+
+public data V21CatalogPartA [linear] {
+    service_visits: |dyn|::DynamicBuffer<|wire_fv|::ServiceVisit>;
+    machine_ids: |dyn|::DynamicBuffer<u64>;
+    machine_slots: |dyn|::DynamicBuffer<|mod_slots|::MachineSlotEntry>;
+    dense_handles: |dyn|::DynamicBuffer<u32>;
+    seen: |dyn|::DynamicBuffer<bool8>;
+    reached: |dyn|::DynamicBuffer<u64>;
+}
+
+public data V21CatalogPartB [linear] {
+    descriptor_rows: |dyn|::DynamicBuffer<|mod_analyses|::DescriptorRow>;
+    graph_nodes: |dyn|::DynamicBuffer<|v21_wire|::StorageGraphNode>;
+    graph_edges: |dyn|::DynamicBuffer<u64>;
+    graph_colors: |dyn|::DynamicBuffer<u8>;
+    graph_stack: |dyn|::DynamicBuffer<u64>;
+}
+
+public data V21CatalogStageArena [linear] {
+    part_a: V21CatalogPartA;
+    part_b: V21CatalogPartB;
+}
+
+public data V21CatalogStageView<'storage> {
+    service_visits: @'storage mutable [|wire_fv|::ServiceVisit];
+    machine_ids: @'storage mutable [u64];
+    machine_slots: @'storage mutable [|mod_slots|::MachineSlotEntry];
+    dense_handles: @'storage mutable [u32];
+    seen: @'storage mutable [bool8];
+    reached: @'storage mutable [u64];
+    descriptor_rows: @'storage mutable [|mod_analyses|::DescriptorRow];
+    graph_nodes: @'storage mutable [|v21_wire|::StorageGraphNode];
+    graph_edges: @'storage mutable [u64];
+    graph_colors: @'storage mutable [u8];
+    graph_stack: @'storage mutable [u64];
+}
+
+public data V21CatalogArenaAlloc {
+    case Ok(arena: V21CatalogStageArena);
+    case Failed;
+}
+
+data V21PartAAlloc {
+    case Ok(part: V21CatalogPartA);
+    case Failed;
+}
+
+data V21PartBAlloc {
+    case Ok(part: V21CatalogPartB);
+    case Failed;
+}
+
+machine create_v21_part_a(
+    service_cap: u64,
+    machine_cap: u64,
+    dense_cap: u64
+) -> V21PartAAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V21PartAAlloc = match |dyn|::allocate_zeroed::<|wire_fv|::ServiceVisit>(service_cap) {
+        |dyn|::CreateOutcome::Failed -> V21PartAAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as service_visits } ->
+            match |dyn|::allocate_zeroed::<u64>(machine_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+                    V21PartAAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as machine_ids } ->
+                    match |dyn|::allocate_zeroed::<|mod_slots|::MachineSlotEntry>(machine_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move machine_ids);
+                            |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+                            V21PartAAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as machine_slots } ->
+                            match |dyn|::allocate_zeroed::<u32>(dense_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|mod_slots|::MachineSlotEntry>(move machine_slots);
+                                    |dyn|::release::<u64>(move machine_ids);
+                                    |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+                                    V21PartAAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as dense_handles } ->
+                                    match |dyn|::allocate_zeroed::<bool8>(machine_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u32>(move dense_handles);
+                                            |dyn|::release::<|mod_slots|::MachineSlotEntry>(move machine_slots);
+                                            |dyn|::release::<u64>(move machine_ids);
+                                            |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+                                            V21PartAAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as seen } ->
+                                            match |dyn|::allocate_zeroed::<u64>(machine_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<bool8>(move seen);
+                                                    |dyn|::release::<u32>(move dense_handles);
+                                                    |dyn|::release::<|mod_slots|::MachineSlotEntry>(move machine_slots);
+                                                    |dyn|::release::<u64>(move machine_ids);
+                                                    |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+                                                    V21PartAAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as reached } ->
+                                                    V21PartAAlloc::Ok {
+                                                        part: V21CatalogPartA {
+                                                            service_visits: move service_visits,
+                                                            machine_ids: move machine_ids,
+                                                            machine_slots: move machine_slots,
+                                                            dense_handles: move dense_handles,
+                                                            seen: move seen,
+                                                            reached: move reached
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v21_part_a(
+    part: V21CatalogPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V21CatalogPartA {
+        service_visits,
+        machine_ids,
+        machine_slots,
+        dense_handles,
+        seen,
+        reached
+    } = move part;
+    |dyn|::release::<u64>(move reached);
+    |dyn|::release::<bool8>(move seen);
+    |dyn|::release::<u32>(move dense_handles);
+    |dyn|::release::<|mod_slots|::MachineSlotEntry>(move machine_slots);
+    |dyn|::release::<u64>(move machine_ids);
+    |dyn|::release::<|wire_fv|::ServiceVisit>(move service_visits);
+}
+
+machine create_v21_part_b(
+    machine_cap: u64,
+    type_cap: u64,
+    edge_cap: u64
+) -> V21PartBAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let stack_cap: u64 = type_cap +| type_cap;
+    let outcome: V21PartBAlloc = match |dyn|::allocate_zeroed::<|mod_analyses|::DescriptorRow>(machine_cap) {
+        |dyn|::CreateOutcome::Failed -> V21PartBAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as descriptor_rows } ->
+            match |dyn|::allocate_zeroed::<|v21_wire|::StorageGraphNode>(type_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|mod_analyses|::DescriptorRow>(move descriptor_rows);
+                    V21PartBAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as graph_nodes } ->
+                    match |dyn|::allocate_zeroed::<u64>(edge_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|v21_wire|::StorageGraphNode>(move graph_nodes);
+                            |dyn|::release::<|mod_analyses|::DescriptorRow>(move descriptor_rows);
+                            V21PartBAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as graph_edges } ->
+                            match |dyn|::allocate_zeroed::<u8>(type_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move graph_edges);
+                                    |dyn|::release::<|v21_wire|::StorageGraphNode>(move graph_nodes);
+                                    |dyn|::release::<|mod_analyses|::DescriptorRow>(move descriptor_rows);
+                                    V21PartBAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as graph_colors } ->
+                                    match |dyn|::allocate_zeroed::<u64>(stack_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move graph_colors);
+                                            |dyn|::release::<u64>(move graph_edges);
+                                            |dyn|::release::<|v21_wire|::StorageGraphNode>(move graph_nodes);
+                                            |dyn|::release::<|mod_analyses|::DescriptorRow>(move descriptor_rows);
+                                            V21PartBAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as graph_stack } ->
+                                            V21PartBAlloc::Ok {
+                                                part: V21CatalogPartB {
+                                                    descriptor_rows: move descriptor_rows,
+                                                    graph_nodes: move graph_nodes,
+                                                    graph_edges: move graph_edges,
+                                                    graph_colors: move graph_colors,
+                                                    graph_stack: move graph_stack
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v21_part_b(
+    part: V21CatalogPartB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V21CatalogPartB {
+        descriptor_rows,
+        graph_nodes,
+        graph_edges,
+        graph_colors,
+        graph_stack
+    } = move part;
+    |dyn|::release::<u64>(move graph_stack);
+    |dyn|::release::<u8>(move graph_colors);
+    |dyn|::release::<u64>(move graph_edges);
+    |dyn|::release::<|v21_wire|::StorageGraphNode>(move graph_nodes);
+    |dyn|::release::<|mod_analyses|::DescriptorRow>(move descriptor_rows);
+}
+
+public machine create_v21_catalog_arena(
+    service_cap: u64,
+    machine_cap: u64,
+    dense_cap: u64,
+    type_cap: u64,
+    edge_cap: u64
+) -> V21CatalogArenaAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V21CatalogArenaAlloc = match create_v21_part_a(service_cap, machine_cap, dense_cap) {
+        V21PartAAlloc::Failed -> V21CatalogArenaAlloc::Failed,
+        V21PartAAlloc::Ok { part as part_a } ->
+            match create_v21_part_b(machine_cap, type_cap, edge_cap) {
+                V21PartBAlloc::Failed -> {
+                    release_v21_part_a(move part_a);
+                    V21CatalogArenaAlloc::Failed
+                },
+                V21PartBAlloc::Ok { part as part_b } -> V21CatalogArenaAlloc::Ok {
+                        arena: V21CatalogStageArena { part_a: move part_a, part_b: move part_b }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine bind_v21_catalog<'storage>(
+    arena: @'storage mutable V21CatalogStageArena
+) -> V21CatalogStageView<'storage> {
+    V21CatalogStageView {
+        service_visits: |dyn|::as_mut_slice::<|wire_fv|::ServiceVisit>(@mutable arena.part_a.service_visits),
+        machine_ids: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.machine_ids),
+        machine_slots: |dyn|::as_mut_slice::<|mod_slots|::MachineSlotEntry>(@mutable arena.part_a.machine_slots),
+        dense_handles: |dyn|::as_mut_slice::<u32>(@mutable arena.part_a.dense_handles),
+        seen: |dyn|::as_mut_slice::<bool8>(@mutable arena.part_a.seen),
+        reached: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.reached),
+        descriptor_rows: |dyn|::as_mut_slice::<|mod_analyses|::DescriptorRow>(@mutable arena.part_b.descriptor_rows),
+        graph_nodes: |dyn|::as_mut_slice::<|v21_wire|::StorageGraphNode>(@mutable arena.part_b.graph_nodes),
+        graph_edges: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.graph_edges),
+        graph_colors: |dyn|::as_mut_slice::<u8>(@mutable arena.part_b.graph_colors),
+        graph_stack: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.graph_stack)
+    }
+}
+
+public machine release_v21_catalog_arena(
+    arena: V21CatalogStageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V21CatalogStageArena { part_a, part_b } = move arena;
+    release_v21_part_b(move part_b);
+    release_v21_part_a(move part_a);
+}
+
+// --- Stage V2-2 (ownership, permissions, inline carriers, and frontier) arenas ---
+
+public data V22CatalogPartA [linear] {
+    perm_types: |dyn|::DynamicBuffer<|affine_permissions|::TypePermDesc>;
+    perm_children: |dyn|::DynamicBuffer<u64>;
+    shape_types: |dyn|::DynamicBuffer<|shape_transfers|::ShapeType>;
+    shape_fields: |dyn|::DynamicBuffer<|shape_transfers|::ShapeField>;
+    shape_state: |dyn|::DynamicBuffer<u8>;
+    shape_stack_index: |dyn|::DynamicBuffer<u64>;
+    shape_stack_current: |dyn|::DynamicBuffer<u64>;
+}
+
+public data V22CatalogPartB [linear] {
+    shared_types: |dyn|::DynamicBuffer<|shared_mutation|::SharedMutTypeRow>;
+    shared_fields: |dyn|::DynamicBuffer<|shared_mutation|::SharedMutFieldRow>;
+    shared_frames: |dyn|::DynamicBuffer<|shared_mutation|::MutFrame>;
+    shared_marks: |dyn|::DynamicBuffer<u8>;
+    inline_carrier_types: |dyn|::DynamicBuffer<|inline_carriers|::InlineCarrierTypeRow>;
+    inline_carrier_fields: |dyn|::DynamicBuffer<|inline_carriers|::InlineCarrierFieldRow>;
+}
+
+public data V22CatalogStageArena [linear] {
+    part_a: V22CatalogPartA;
+    part_b: V22CatalogPartB;
+}
+
+public data V22CatalogStageView<'storage> {
+    perm_types: @'storage mutable [|affine_permissions|::TypePermDesc];
+    perm_children: @'storage mutable [u64];
+    shape_types: @'storage mutable [|shape_transfers|::ShapeType];
+    shape_fields: @'storage mutable [|shape_transfers|::ShapeField];
+    shape_state: @'storage mutable [u8];
+    shape_stack_index: @'storage mutable [u64];
+    shape_stack_current: @'storage mutable [u64];
+    shared_types: @'storage mutable [|shared_mutation|::SharedMutTypeRow];
+    shared_fields: @'storage mutable [|shared_mutation|::SharedMutFieldRow];
+    shared_frames: @'storage mutable [|shared_mutation|::MutFrame];
+    shared_marks: @'storage mutable [u8];
+    inline_carrier_types: @'storage mutable [|inline_carriers|::InlineCarrierTypeRow];
+    inline_carrier_fields: @'storage mutable [|inline_carriers|::InlineCarrierFieldRow];
+}
+
+public data V22CatalogArenaAlloc {
+    case Ok(arena: V22CatalogStageArena);
+    case Failed;
+}
+
+data V22PartAAlloc {
+    case Ok(part: V22CatalogPartA);
+    case Failed;
+}
+
+data V22PartBAlloc {
+    case Ok(part: V22CatalogPartB);
+    case Failed;
+}
+
+machine create_v22_part_a(
+    type_cap: u64,
+    field_cap: u64,
+    visit_cap: u64
+) -> V22PartAAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22PartAAlloc = match |dyn|::allocate_zeroed::<|affine_permissions|::TypePermDesc>(type_cap) {
+        |dyn|::CreateOutcome::Failed -> V22PartAAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as perm_types } ->
+            match |dyn|::allocate_zeroed::<u64>(field_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                    V22PartAAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as perm_children } ->
+                    match |dyn|::allocate_zeroed::<|shape_transfers|::ShapeType>(type_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move perm_children);
+                            |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                            V22PartAAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as shape_types } ->
+                            match |dyn|::allocate_zeroed::<|shape_transfers|::ShapeField>(field_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|shape_transfers|::ShapeType>(move shape_types);
+                                    |dyn|::release::<u64>(move perm_children);
+                                    |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                                    V22PartAAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as shape_fields } ->
+                                    match |dyn|::allocate_zeroed::<u8>(visit_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|shape_transfers|::ShapeField>(move shape_fields);
+                                            |dyn|::release::<|shape_transfers|::ShapeType>(move shape_types);
+                                            |dyn|::release::<u64>(move perm_children);
+                                            |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                                            V22PartAAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as shape_state } ->
+                                            match |dyn|::allocate_zeroed::<u64>(visit_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u8>(move shape_state);
+                                                    |dyn|::release::<|shape_transfers|::ShapeField>(move shape_fields);
+                                                    |dyn|::release::<|shape_transfers|::ShapeType>(move shape_types);
+                                                    |dyn|::release::<u64>(move perm_children);
+                                                    |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                                                    V22PartAAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as shape_stack_index } ->
+                                                    match |dyn|::allocate_zeroed::<u64>(visit_cap) {
+                                                        |dyn|::CreateOutcome::Failed -> {
+                                                            |dyn|::release::<u64>(move shape_stack_index);
+                                                            |dyn|::release::<u8>(move shape_state);
+                                                            |dyn|::release::<|shape_transfers|::ShapeField>(move shape_fields);
+                                                            |dyn|::release::<|shape_transfers|::ShapeType>(move shape_types);
+                                                            |dyn|::release::<u64>(move perm_children);
+                                                            |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+                                                            V22PartAAlloc::Failed
+                                                        },
+                                                        |dyn|::CreateOutcome::Ok { buffer as shape_stack_current } ->
+                                                            V22PartAAlloc::Ok {
+                                                                part: V22CatalogPartA {
+                                                                    perm_types: move perm_types,
+                                                                    perm_children: move perm_children,
+                                                                    shape_types: move shape_types,
+                                                                    shape_fields: move shape_fields,
+                                                                    shape_state: move shape_state,
+                                                                    shape_stack_index: move shape_stack_index,
+                                                                    shape_stack_current: move shape_stack_current
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v22_part_a(
+    part: V22CatalogPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22CatalogPartA {
+        perm_types,
+        perm_children,
+        shape_types,
+        shape_fields,
+        shape_state,
+        shape_stack_index,
+        shape_stack_current
+    } = move part;
+    |dyn|::release::<u64>(move shape_stack_current);
+    |dyn|::release::<u64>(move shape_stack_index);
+    |dyn|::release::<u8>(move shape_state);
+    |dyn|::release::<|shape_transfers|::ShapeField>(move shape_fields);
+    |dyn|::release::<|shape_transfers|::ShapeType>(move shape_types);
+    |dyn|::release::<u64>(move perm_children);
+    |dyn|::release::<|affine_permissions|::TypePermDesc>(move perm_types);
+}
+
+machine create_v22_part_b(
+    type_cap: u64,
+    field_cap: u64,
+    frames_cap: u64,
+    marks_cap: u64
+) -> V22PartBAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22PartBAlloc = match |dyn|::allocate_zeroed::<|shared_mutation|::SharedMutTypeRow>(type_cap) {
+        |dyn|::CreateOutcome::Failed -> V22PartBAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as shared_types } ->
+            match |dyn|::allocate_zeroed::<|shared_mutation|::SharedMutFieldRow>(field_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+                    V22PartBAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as shared_fields } ->
+                    match |dyn|::allocate_zeroed::<|shared_mutation|::MutFrame>(frames_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|shared_mutation|::SharedMutFieldRow>(move shared_fields);
+                            |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+                            V22PartBAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as shared_frames } ->
+                            match |dyn|::allocate_zeroed::<u8>(marks_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|shared_mutation|::MutFrame>(move shared_frames);
+                                    |dyn|::release::<|shared_mutation|::SharedMutFieldRow>(move shared_fields);
+                                    |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+                                    V22PartBAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as shared_marks } ->
+                                    match |dyn|::allocate_zeroed::<|inline_carriers|::InlineCarrierTypeRow>(type_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move shared_marks);
+                                            |dyn|::release::<|shared_mutation|::MutFrame>(move shared_frames);
+                                            |dyn|::release::<|shared_mutation|::SharedMutFieldRow>(move shared_fields);
+                                            |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+                                            V22PartBAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as inline_carrier_types } ->
+                                            match |dyn|::allocate_zeroed::<|inline_carriers|::InlineCarrierFieldRow>(field_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<|inline_carriers|::InlineCarrierTypeRow>(move inline_carrier_types);
+                                                    |dyn|::release::<u8>(move shared_marks);
+                                                    |dyn|::release::<|shared_mutation|::MutFrame>(move shared_frames);
+                                                    |dyn|::release::<|shared_mutation|::SharedMutFieldRow>(move shared_fields);
+                                                    |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+                                                    V22PartBAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as inline_carrier_fields } ->
+                                                    V22PartBAlloc::Ok {
+                                                        part: V22CatalogPartB {
+                                                            shared_types: move shared_types,
+                                                            shared_fields: move shared_fields,
+                                                            shared_frames: move shared_frames,
+                                                            shared_marks: move shared_marks,
+                                                            inline_carrier_types: move inline_carrier_types,
+                                                            inline_carrier_fields: move inline_carrier_fields
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v22_part_b(
+    part: V22CatalogPartB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22CatalogPartB {
+        shared_types,
+        shared_fields,
+        shared_frames,
+        shared_marks,
+        inline_carrier_types,
+        inline_carrier_fields
+    } = move part;
+    |dyn|::release::<|inline_carriers|::InlineCarrierFieldRow>(move inline_carrier_fields);
+    |dyn|::release::<|inline_carriers|::InlineCarrierTypeRow>(move inline_carrier_types);
+    |dyn|::release::<u8>(move shared_marks);
+    |dyn|::release::<|shared_mutation|::MutFrame>(move shared_frames);
+    |dyn|::release::<|shared_mutation|::SharedMutFieldRow>(move shared_fields);
+    |dyn|::release::<|shared_mutation|::SharedMutTypeRow>(move shared_types);
+}
+
+public machine create_v22_catalog_arena(
+    type_cap: u64,
+    field_cap: u64,
+    visit_cap: u64,
+    frames_cap: u64,
+    marks_cap: u64
+) -> V22CatalogArenaAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22CatalogArenaAlloc = match create_v22_part_a(type_cap, field_cap, visit_cap) {
+        V22PartAAlloc::Failed -> V22CatalogArenaAlloc::Failed,
+        V22PartAAlloc::Ok { part as part_a } ->
+            match create_v22_part_b(type_cap, field_cap, frames_cap, marks_cap) {
+                V22PartBAlloc::Failed -> {
+                    release_v22_part_a(move part_a);
+                    V22CatalogArenaAlloc::Failed
+                },
+                V22PartBAlloc::Ok { part as part_b } -> V22CatalogArenaAlloc::Ok {
+                        arena: V22CatalogStageArena { part_a: move part_a, part_b: move part_b }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine bind_v22_catalog<'storage>(
+    arena: @'storage mutable V22CatalogStageArena
+) -> V22CatalogStageView<'storage> {
+    V22CatalogStageView {
+        perm_types: |dyn|::as_mut_slice::<|affine_permissions|::TypePermDesc>(@mutable arena.part_a.perm_types),
+        perm_children: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.perm_children),
+        shape_types: |dyn|::as_mut_slice::<|shape_transfers|::ShapeType>(@mutable arena.part_a.shape_types),
+        shape_fields: |dyn|::as_mut_slice::<|shape_transfers|::ShapeField>(@mutable arena.part_a.shape_fields),
+        shape_state: |dyn|::as_mut_slice::<u8>(@mutable arena.part_a.shape_state),
+        shape_stack_index: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.shape_stack_index),
+        shape_stack_current: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.shape_stack_current),
+        shared_types: |dyn|::as_mut_slice::<|shared_mutation|::SharedMutTypeRow>(@mutable arena.part_b.shared_types),
+        shared_fields: |dyn|::as_mut_slice::<|shared_mutation|::SharedMutFieldRow>(@mutable arena.part_b.shared_fields),
+        shared_frames: |dyn|::as_mut_slice::<|shared_mutation|::MutFrame>(@mutable arena.part_b.shared_frames),
+        shared_marks: |dyn|::as_mut_slice::<u8>(@mutable arena.part_b.shared_marks),
+        inline_carrier_types: |dyn|::as_mut_slice::<|inline_carriers|::InlineCarrierTypeRow>(@mutable arena.part_b.inline_carrier_types),
+        inline_carrier_fields: |dyn|::as_mut_slice::<|inline_carriers|::InlineCarrierFieldRow>(@mutable arena.part_b.inline_carrier_fields)
+    }
+}
+
+public machine release_v22_catalog_arena(
+    arena: V22CatalogStageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22CatalogStageArena { part_a, part_b } = move arena;
+    release_v22_part_b(move part_b);
+    release_v22_part_a(move part_a);
+}
+
+// --- Stage V2-2 per-body CSR suspension frontier arena ---
+
+public data V22FrontierPartA [linear] {
+    block_uses: |dyn|::DynamicBuffer<u64>;
+    block_defs: |dyn|::DynamicBuffer<u64>;
+    succ_starts: |dyn|::DynamicBuffer<u64>;
+    succ_counts: |dyn|::DynamicBuffer<u64>;
+    succ_targets: |dyn|::DynamicBuffer<u64>;
+    live_in: |dyn|::DynamicBuffer<u64>;
+}
+
+public data V22FrontierPartB [linear] {
+    pred_starts: |dyn|::DynamicBuffer<u64>;
+    pred_counts: |dyn|::DynamicBuffer<u64>;
+    pred_targets: |dyn|::DynamicBuffer<u64>;
+    worklist: |dyn|::DynamicBuffer<u64>;
+    in_worklist: |dyn|::DynamicBuffer<bool8>;
+}
+
+public data V22FrontierStageArena [linear] {
+    part_a: V22FrontierPartA;
+    part_b: V22FrontierPartB;
+}
+
+public data V22FrontierStageView<'storage> {
+    block_uses: @'storage mutable [u64];
+    block_defs: @'storage mutable [u64];
+    succ_starts: @'storage mutable [u64];
+    succ_counts: @'storage mutable [u64];
+    succ_targets: @'storage mutable [u64];
+    live_in: @'storage mutable [u64];
+    pred_starts: @'storage mutable [u64];
+    pred_counts: @'storage mutable [u64];
+    pred_targets: @'storage mutable [u64];
+    worklist: @'storage mutable [u64];
+    in_worklist: @'storage mutable [bool8];
+}
+
+public data V22FrontierArenaAlloc {
+    case Ok(arena: V22FrontierStageArena);
+    case Failed;
+}
+
+data V22FrontAAlloc {
+    case Ok(part: V22FrontierPartA);
+    case Failed;
+}
+
+data V22FrontBAlloc {
+    case Ok(part: V22FrontierPartB);
+    case Failed;
+}
+
+machine create_v22_front_a(
+    block_cap: u64,
+    edge_cap: u64
+) -> V22FrontAAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22FrontAAlloc = match |dyn|::allocate_zeroed::<u64>(block_cap) {
+        |dyn|::CreateOutcome::Failed -> V22FrontAAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as block_uses } ->
+            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move block_uses);
+                    V22FrontAAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as block_defs } ->
+                    match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move block_defs);
+                            |dyn|::release::<u64>(move block_uses);
+                            V22FrontAAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as succ_starts } ->
+                            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move succ_starts);
+                                    |dyn|::release::<u64>(move block_defs);
+                                    |dyn|::release::<u64>(move block_uses);
+                                    V22FrontAAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as succ_counts } ->
+                                    match |dyn|::allocate_zeroed::<u64>(edge_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u64>(move succ_counts);
+                                            |dyn|::release::<u64>(move succ_starts);
+                                            |dyn|::release::<u64>(move block_defs);
+                                            |dyn|::release::<u64>(move block_uses);
+                                            V22FrontAAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as succ_targets } ->
+                                            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u64>(move succ_targets);
+                                                    |dyn|::release::<u64>(move succ_counts);
+                                                    |dyn|::release::<u64>(move succ_starts);
+                                                    |dyn|::release::<u64>(move block_defs);
+                                                    |dyn|::release::<u64>(move block_uses);
+                                                    V22FrontAAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as live_in } ->
+                                                    V22FrontAAlloc::Ok {
+                                                        part: V22FrontierPartA {
+                                                            block_uses: move block_uses,
+                                                            block_defs: move block_defs,
+                                                            succ_starts: move succ_starts,
+                                                            succ_counts: move succ_counts,
+                                                            succ_targets: move succ_targets,
+                                                            live_in: move live_in
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v22_front_a(
+    part: V22FrontierPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22FrontierPartA {
+        block_uses,
+        block_defs,
+        succ_starts,
+        succ_counts,
+        succ_targets,
+        live_in
+    } = move part;
+    |dyn|::release::<u64>(move live_in);
+    |dyn|::release::<u64>(move succ_targets);
+    |dyn|::release::<u64>(move succ_counts);
+    |dyn|::release::<u64>(move succ_starts);
+    |dyn|::release::<u64>(move block_defs);
+    |dyn|::release::<u64>(move block_uses);
+}
+
+machine create_v22_front_b(
+    block_cap: u64,
+    edge_cap: u64
+) -> V22FrontBAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22FrontBAlloc = match |dyn|::allocate_zeroed::<u64>(block_cap) {
+        |dyn|::CreateOutcome::Failed -> V22FrontBAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as pred_starts } ->
+            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move pred_starts);
+                    V22FrontBAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pred_counts } ->
+                    match |dyn|::allocate_zeroed::<u64>(edge_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move pred_counts);
+                            |dyn|::release::<u64>(move pred_starts);
+                            V22FrontBAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as pred_targets } ->
+                            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move pred_targets);
+                                    |dyn|::release::<u64>(move pred_counts);
+                                    |dyn|::release::<u64>(move pred_starts);
+                                    V22FrontBAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as worklist } ->
+                                    match |dyn|::allocate_zeroed::<bool8>(block_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u64>(move worklist);
+                                            |dyn|::release::<u64>(move pred_targets);
+                                            |dyn|::release::<u64>(move pred_counts);
+                                            |dyn|::release::<u64>(move pred_starts);
+                                            V22FrontBAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as in_worklist } ->
+                                            V22FrontBAlloc::Ok {
+                                                part: V22FrontierPartB {
+                                                    pred_starts: move pred_starts,
+                                                    pred_counts: move pred_counts,
+                                                    pred_targets: move pred_targets,
+                                                    worklist: move worklist,
+                                                    in_worklist: move in_worklist
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v22_front_b(
+    part: V22FrontierPartB
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22FrontierPartB {
+        pred_starts,
+        pred_counts,
+        pred_targets,
+        worklist,
+        in_worklist
+    } = move part;
+    |dyn|::release::<bool8>(move in_worklist);
+    |dyn|::release::<u64>(move worklist);
+    |dyn|::release::<u64>(move pred_targets);
+    |dyn|::release::<u64>(move pred_counts);
+    |dyn|::release::<u64>(move pred_starts);
+}
+
+public machine create_v22_frontier_arena(
+    block_cap: u64,
+    edge_cap: u64
+) -> V22FrontierArenaAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V22FrontierArenaAlloc = match create_v22_front_a(block_cap, edge_cap) {
+        V22FrontAAlloc::Failed -> V22FrontierArenaAlloc::Failed,
+        V22FrontAAlloc::Ok { part as part_a } ->
+            match create_v22_front_b(block_cap, edge_cap) {
+                V22FrontBAlloc::Failed -> {
+                    release_v22_front_a(move part_a);
+                    V22FrontierArenaAlloc::Failed
+                },
+                V22FrontBAlloc::Ok { part as part_b } -> V22FrontierArenaAlloc::Ok {
+                        arena: V22FrontierStageArena { part_a: move part_a, part_b: move part_b }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine bind_v22_frontier<'storage>(
+    arena: @'storage mutable V22FrontierStageArena
+) -> V22FrontierStageView<'storage> {
+    V22FrontierStageView {
+        block_uses: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.block_uses),
+        block_defs: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.block_defs),
+        succ_starts: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.succ_starts),
+        succ_counts: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.succ_counts),
+        succ_targets: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.succ_targets),
+        live_in: |dyn|::as_mut_slice::<u64>(@mutable arena.part_a.live_in),
+        pred_starts: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.pred_starts),
+        pred_counts: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.pred_counts),
+        pred_targets: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.pred_targets),
+        worklist: |dyn|::as_mut_slice::<u64>(@mutable arena.part_b.worklist),
+        in_worklist: |dyn|::as_mut_slice::<bool8>(@mutable arena.part_b.in_worklist)
+    }
+}
+
+public machine release_v22_frontier_arena(
+    arena: V22FrontierStageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V22FrontierStageArena { part_a, part_b } = move arena;
+    release_v22_front_b(move part_b);
+    release_v22_front_a(move part_a);
+}
+
+// --- Stage V2-3 (streaming body bridge & scalar origin probes) arena ---
+
+public data V23StreamingStageArena [linear] {
+    spans: |dyn|::DynamicBuffer<|v23_stream|::StreamingMachineSpan>;
+    origin_rows: |dyn|::DynamicBuffer<|scalar_producers|::ScalarOriginRow>;
+    dfs_frames: |dyn|::DynamicBuffer<|scalar_producers|::DfsFrame>;
+    visit_marks: |dyn|::DynamicBuffer<u8>;
+    done_identities: |dyn|::DynamicBuffer<u64>;
+    probe_slots: |dyn|::DynamicBuffer<u32>;
+}
+
+public data V23StreamingStageView<'storage> {
+    spans: @'storage mutable [|v23_stream|::StreamingMachineSpan];
+    origin_rows: @'storage mutable [|scalar_producers|::ScalarOriginRow];
+    dfs_frames: @'storage mutable [|scalar_producers|::DfsFrame];
+    visit_marks: @'storage mutable [u8];
+    done_identities: @'storage mutable [u64];
+    probe_slots: @'storage mutable [u32];
+}
+
+public data V23StreamingArenaAlloc {
+    case Ok(arena: V23StreamingStageArena);
+    case Failed;
+}
+
+public machine create_v23_streaming_arena(
+    machine_cap: u64,
+    value_cap: u64,
+    probe_cap: u64
+) -> V23StreamingArenaAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V23StreamingArenaAlloc = match |dyn|::allocate_zeroed::<|v23_stream|::StreamingMachineSpan>(machine_cap) {
+        |dyn|::CreateOutcome::Failed -> V23StreamingArenaAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as spans } ->
+            match |dyn|::allocate_zeroed::<|scalar_producers|::ScalarOriginRow>(value_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+                    V23StreamingArenaAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as origin_rows } ->
+                    match |dyn|::allocate_zeroed::<|scalar_producers|::DfsFrame>(value_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_producers|::ScalarOriginRow>(move origin_rows);
+                            |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+                            V23StreamingArenaAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as dfs_frames } ->
+                            match |dyn|::allocate_zeroed::<u8>(value_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_producers|::DfsFrame>(move dfs_frames);
+                                    |dyn|::release::<|scalar_producers|::ScalarOriginRow>(move origin_rows);
+                                    |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+                                    V23StreamingArenaAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as visit_marks } ->
+                                    match |dyn|::allocate_zeroed::<u64>(value_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u8>(move visit_marks);
+                                            |dyn|::release::<|scalar_producers|::DfsFrame>(move dfs_frames);
+                                            |dyn|::release::<|scalar_producers|::ScalarOriginRow>(move origin_rows);
+                                            |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+                                            V23StreamingArenaAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as done_identities } ->
+                                            match |dyn|::allocate_zeroed::<u32>(probe_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u64>(move done_identities);
+                                                    |dyn|::release::<u8>(move visit_marks);
+                                                    |dyn|::release::<|scalar_producers|::DfsFrame>(move dfs_frames);
+                                                    |dyn|::release::<|scalar_producers|::ScalarOriginRow>(move origin_rows);
+                                                    |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+                                                    V23StreamingArenaAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as probe_slots } ->
+                                                    V23StreamingArenaAlloc::Ok {
+                                                        arena: V23StreamingStageArena {
+                                                            spans: move spans,
+                                                            origin_rows: move origin_rows,
+                                                            dfs_frames: move dfs_frames,
+                                                            visit_marks: move visit_marks,
+                                                            done_identities: move done_identities,
+                                                            probe_slots: move probe_slots
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine bind_v23_streaming<'storage>(
+    arena: @'storage mutable V23StreamingStageArena
+) -> V23StreamingStageView<'storage> {
+    V23StreamingStageView {
+        spans: |dyn|::as_mut_slice::<|v23_stream|::StreamingMachineSpan>(@mutable arena.spans),
+        origin_rows: |dyn|::as_mut_slice::<|scalar_producers|::ScalarOriginRow>(@mutable arena.origin_rows),
+        dfs_frames: |dyn|::as_mut_slice::<|scalar_producers|::DfsFrame>(@mutable arena.dfs_frames),
+        visit_marks: |dyn|::as_mut_slice::<u8>(@mutable arena.visit_marks),
+        done_identities: |dyn|::as_mut_slice::<u64>(@mutable arena.done_identities),
+        probe_slots: |dyn|::as_mut_slice::<u32>(@mutable arena.probe_slots)
+    }
+}
+
+public machine release_v23_streaming_arena(
+    arena: V23StreamingStageArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V23StreamingStageArena {
+        spans,
+        origin_rows,
+        dfs_frames,
+        visit_marks,
+        done_identities,
+        probe_slots
+    } = move arena;
+    |dyn|::release::<u32>(move probe_slots);
+    |dyn|::release::<u64>(move done_identities);
+    |dyn|::release::<u8>(move visit_marks);
+    |dyn|::release::<|scalar_producers|::DfsFrame>(move dfs_frames);
+    |dyn|::release::<|scalar_producers|::ScalarOriginRow>(move origin_rows);
+    |dyn|::release::<|v23_stream|::StreamingMachineSpan>(move spans);
+}
+
+// --- Full-module wire CFG & Stage V2-4 execution admission arena ---
+
+public data WireCfgPart [linear] {
+    block_ids: |dyn|::DynamicBuffer<u64>;
+    target_offsets: |dyn|::DynamicBuffer<u64>;
+    target_ids: |dyn|::DynamicBuffer<u64>;
+    target_slots: |dyn|::DynamicBuffer<u64>;
+    reached: |dyn|::DynamicBuffer<bool8>;
+    pending: |dyn|::DynamicBuffer<u64>;
+}
+
+public data V24AdmissionPart [linear] {
+    sync_boundaries: |dyn|::DynamicBuffer<|sync|::BoundaryDeclRow>;
+    sync_machines: |dyn|::DynamicBuffer<|sync|::SyncMachineRow>;
+    sync_blocks: |dyn|::DynamicBuffer<|sync|::SyncBlockRow>;
+    sync_ops: |dyn|::DynamicBuffer<|sync|::SyncOperationRow>;
+    selected_machine_ids: |dyn|::DynamicBuffer<u64>;
+    selected_body_sorted: |dyn|::DynamicBuffer<u64>;
+}
+
+public data WireCfgAndAdmissionArena [linear] {
+    cfg: WireCfgPart;
+    admission: V24AdmissionPart;
+}
+
+public data WireCfgView<'storage> {
+    block_ids: @'storage mutable [u64];
+    target_offsets: @'storage mutable [u64];
+    target_ids: @'storage mutable [u64];
+    target_slots: @'storage mutable [u64];
+    reached: @'storage mutable [bool8];
+    pending: @'storage mutable [u64];
+}
+
+public data V24AdmissionView<'storage> {
+    sync_boundaries: @'storage mutable [|sync|::BoundaryDeclRow];
+    sync_machines: @'storage mutable [|sync|::SyncMachineRow];
+    sync_blocks: @'storage mutable [|sync|::SyncBlockRow];
+    sync_ops: @'storage mutable [|sync|::SyncOperationRow];
+    selected_machine_ids: @'storage mutable [u64];
+    selected_body_sorted: @'storage mutable [u64];
+}
+
+public data WireCfgAndAdmissionAlloc {
+    case Ok(arena: WireCfgAndAdmissionArena);
+    case Failed;
+}
+
+data WireCfgPartAlloc {
+    case Ok(part: WireCfgPart);
+    case Failed;
+}
+
+data V24AdmissionPartAlloc {
+    case Ok(part: V24AdmissionPart);
+    case Failed;
+}
+
+machine create_wire_cfg_part(
+    block_cap: u64,
+    edge_cap: u64
+) -> WireCfgPartAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WireCfgPartAlloc = match |dyn|::allocate_zeroed::<u64>(block_cap) {
+        |dyn|::CreateOutcome::Failed -> WireCfgPartAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as block_ids } ->
+            match |dyn|::allocate_zeroed::<u64>(block_cap +| 1u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move block_ids);
+                    WireCfgPartAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as target_offsets } ->
+                    match |dyn|::allocate_zeroed::<u64>(edge_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move target_offsets);
+                            |dyn|::release::<u64>(move block_ids);
+                            WireCfgPartAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as target_ids } ->
+                            match |dyn|::allocate_zeroed::<u64>(edge_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move target_ids);
+                                    |dyn|::release::<u64>(move target_offsets);
+                                    |dyn|::release::<u64>(move block_ids);
+                                    WireCfgPartAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as target_slots } ->
+                                    match |dyn|::allocate_zeroed::<bool8>(block_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<u64>(move target_slots);
+                                            |dyn|::release::<u64>(move target_ids);
+                                            |dyn|::release::<u64>(move target_offsets);
+                                            |dyn|::release::<u64>(move block_ids);
+                                            WireCfgPartAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as reached } ->
+                                            match |dyn|::allocate_zeroed::<u64>(block_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<bool8>(move reached);
+                                                    |dyn|::release::<u64>(move target_slots);
+                                                    |dyn|::release::<u64>(move target_ids);
+                                                    |dyn|::release::<u64>(move target_offsets);
+                                                    |dyn|::release::<u64>(move block_ids);
+                                                    WireCfgPartAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as pending } ->
+                                                    WireCfgPartAlloc::Ok {
+                                                        part: WireCfgPart {
+                                                            block_ids: move block_ids,
+                                                            target_offsets: move target_offsets,
+                                                            target_ids: move target_ids,
+                                                            target_slots: move target_slots,
+                                                            reached: move reached,
+                                                            pending: move pending
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_wire_cfg_part(
+    part: WireCfgPart
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let WireCfgPart {
+        block_ids,
+        target_offsets,
+        target_ids,
+        target_slots,
+        reached,
+        pending
+    } = move part;
+    |dyn|::release::<u64>(move pending);
+    |dyn|::release::<bool8>(move reached);
+    |dyn|::release::<u64>(move target_slots);
+    |dyn|::release::<u64>(move target_ids);
+    |dyn|::release::<u64>(move target_offsets);
+    |dyn|::release::<u64>(move block_ids);
+}
+
+machine create_v24_admission_part(
+    boundary_cap: u64,
+    machine_cap: u64,
+    total_blocks_cap: u64,
+    total_ops_cap: u64
+) -> V24AdmissionPartAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: V24AdmissionPartAlloc = match |dyn|::allocate_zeroed::<|sync|::BoundaryDeclRow>(boundary_cap) {
+        |dyn|::CreateOutcome::Failed -> V24AdmissionPartAlloc::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as sync_boundaries } ->
+            match |dyn|::allocate_zeroed::<|sync|::SyncMachineRow>(machine_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+                    V24AdmissionPartAlloc::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as sync_machines } ->
+                    match |dyn|::allocate_zeroed::<|sync|::SyncBlockRow>(total_blocks_cap) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|sync|::SyncMachineRow>(move sync_machines);
+                            |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+                            V24AdmissionPartAlloc::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as sync_blocks } ->
+                            match |dyn|::allocate_zeroed::<|sync|::SyncOperationRow>(total_ops_cap) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|sync|::SyncBlockRow>(move sync_blocks);
+                                    |dyn|::release::<|sync|::SyncMachineRow>(move sync_machines);
+                                    |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+                                    V24AdmissionPartAlloc::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as sync_ops } ->
+                                    match |dyn|::allocate_zeroed::<u64>(machine_cap) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|sync|::SyncOperationRow>(move sync_ops);
+                                            |dyn|::release::<|sync|::SyncBlockRow>(move sync_blocks);
+                                            |dyn|::release::<|sync|::SyncMachineRow>(move sync_machines);
+                                            |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+                                            V24AdmissionPartAlloc::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as selected_machine_ids } ->
+                                            match |dyn|::allocate_zeroed::<u64>(machine_cap) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    |dyn|::release::<u64>(move selected_machine_ids);
+                                                    |dyn|::release::<|sync|::SyncOperationRow>(move sync_ops);
+                                                    |dyn|::release::<|sync|::SyncBlockRow>(move sync_blocks);
+                                                    |dyn|::release::<|sync|::SyncMachineRow>(move sync_machines);
+                                                    |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+                                                    V24AdmissionPartAlloc::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as selected_body_sorted } ->
+                                                    V24AdmissionPartAlloc::Ok {
+                                                        part: V24AdmissionPart {
+                                                            sync_boundaries: move sync_boundaries,
+                                                            sync_machines: move sync_machines,
+                                                            sync_blocks: move sync_blocks,
+                                                            sync_ops: move sync_ops,
+                                                            selected_machine_ids: move selected_machine_ids,
+                                                            selected_body_sorted: move selected_body_sorted
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    move outcome
+}
+
+machine release_v24_admission_part(
+    part: V24AdmissionPart
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let V24AdmissionPart {
+        sync_boundaries,
+        sync_machines,
+        sync_blocks,
+        sync_ops,
+        selected_machine_ids,
+        selected_body_sorted
+    } = move part;
+    |dyn|::release::<u64>(move selected_body_sorted);
+    |dyn|::release::<u64>(move selected_machine_ids);
+    |dyn|::release::<|sync|::SyncOperationRow>(move sync_ops);
+    |dyn|::release::<|sync|::SyncBlockRow>(move sync_blocks);
+    |dyn|::release::<|sync|::SyncMachineRow>(move sync_machines);
+    |dyn|::release::<|sync|::BoundaryDeclRow>(move sync_boundaries);
+}
+
+public machine create_wire_cfg_and_admission_arena(
+    max_machine_blocks: u64,
+    initial_edge_cap: u64,
+    boundary_cap: u64,
+    machine_cap: u64,
+    total_blocks_cap: u64,
+    total_ops_cap: u64
+) -> WireCfgAndAdmissionAlloc
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: WireCfgAndAdmissionAlloc = match create_wire_cfg_part(max_machine_blocks, initial_edge_cap) {
+        WireCfgPartAlloc::Failed -> WireCfgAndAdmissionAlloc::Failed,
+        WireCfgPartAlloc::Ok { part as cfg } ->
+            match create_v24_admission_part(boundary_cap, machine_cap, total_blocks_cap, total_ops_cap) {
+                V24AdmissionPartAlloc::Failed -> {
+                    release_wire_cfg_part(move cfg);
+                    WireCfgAndAdmissionAlloc::Failed
+                },
+                V24AdmissionPartAlloc::Ok { part as admission } ->
+                    WireCfgAndAdmissionAlloc::Ok {
+                        arena: WireCfgAndAdmissionArena { cfg: move cfg, admission: move admission }
+                    }
+            }
+    };
+    move outcome
+}
+
+public machine grow_wire_cfg_edges(
+    arena: @mutable WireCfgAndAdmissionArena,
+    new_edge_cap: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ok_ids: bool8 = |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable arena.cfg.target_ids, new_edge_cap);
+    let outcome: bool8 = match ok_ids {
+        false -> false,
+        true -> |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable arena.cfg.target_slots, new_edge_cap)
+    };
+    outcome
+}
+
+public machine bind_wire_cfg_part<'storage>(
+    cfg: @'storage mutable WireCfgPart
+) -> WireCfgView<'storage> {
+    WireCfgView {
+        block_ids: |dyn|::as_mut_slice::<u64>(@mutable cfg.block_ids),
+        target_offsets: |dyn|::as_mut_slice::<u64>(@mutable cfg.target_offsets),
+        target_ids: |dyn|::as_mut_slice::<u64>(@mutable cfg.target_ids),
+        target_slots: |dyn|::as_mut_slice::<u64>(@mutable cfg.target_slots),
+        reached: |dyn|::as_mut_slice::<bool8>(@mutable cfg.reached),
+        pending: |dyn|::as_mut_slice::<u64>(@mutable cfg.pending)
+    }
+}
+
+public machine bind_v24_admission_part<'storage>(
+    admission: @'storage mutable V24AdmissionPart
+) -> V24AdmissionView<'storage> {
+    V24AdmissionView {
+        sync_boundaries: |dyn|::as_mut_slice::<|sync|::BoundaryDeclRow>(@mutable admission.sync_boundaries),
+        sync_machines: |dyn|::as_mut_slice::<|sync|::SyncMachineRow>(@mutable admission.sync_machines),
+        sync_blocks: |dyn|::as_mut_slice::<|sync|::SyncBlockRow>(@mutable admission.sync_blocks),
+        sync_ops: |dyn|::as_mut_slice::<|sync|::SyncOperationRow>(@mutable admission.sync_ops),
+        selected_machine_ids: |dyn|::as_mut_slice::<u64>(@mutable admission.selected_machine_ids),
+        selected_body_sorted: |dyn|::as_mut_slice::<u64>(@mutable admission.selected_body_sorted)
+    }
+}
+
+public machine bind_v24_admission<'storage>(
+    arena: @'storage mutable WireCfgAndAdmissionArena
+) -> V24AdmissionView<'storage> {
+    bind_v24_admission_part(@mutable arena.admission)
+}
+
+public machine release_wire_cfg_and_admission_arena(
+    arena: WireCfgAndAdmissionArena
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let WireCfgAndAdmissionArena { cfg, admission } = move arena;
+    release_v24_admission_part(move admission);
+    release_wire_cfg_part(move cfg);
 }
