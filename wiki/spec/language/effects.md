@@ -280,6 +280,21 @@ failure and cancellation use result sums, not `fails` clauses. Resource
 capacity uses explicit capabilities and dependent contracts, not a `budget` or
 quantitative service member.
 
+## Declassification
+
+The [secret core module](secret_data.md#explicit-release) defines the memberless
+boundary trait `Declassification`. Each admitted `declassify` contributes this
+exact reach identity. The compiler records the contribution before erasure
+and optimization. Ordinary inference, explicit ceilings, static callback
+substitution and transitive publication apply. A `reaches none` caller cannot
+release a secret directly or through a helper. Merely processing protected
+values contributes no such reach.
+
+Listing this service adds no runtime authority or provider. Checked code
+needs the explicit operation to release a scalar. An opaque requirement
+that permits release must include the service in its ceiling. A foreign
+call also keeps its [ordinary reach](#native-images-and-foreign-calls).
+
 ## Unsafe reach
 
 `Unsafe` is a memberless boundary parent of `RawMemoryRead`, `RawMemoryWrite`,

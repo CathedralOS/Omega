@@ -11,6 +11,17 @@ Neither a proof evidence record nor canonical encoding grants that trust. Interp
 containment never authorizes optimizing untrusted guest claims into omitted
 checks or lowering them to native code.
 
+## Secret-dependent operations
+
+The [data-oblivious execution contract](../language/secret_data.md#execution-guarantee)
+binds every optimization configuration, including disabled passes. Lower
+secret comparison and selection as value operations. Never rely on optional
+if-conversion to remove secret control flow. Check the selected operations
+against target-owned data-independent timing rules for the affected operands.
+Preserve these obligations through legalization, allocation and final emission.
+Ordinary admission must reject an unsupported realization even without
+[independent validators](command_line.md#independent-stage-validators).
+
 ## Exact selection
 
 `BuildPlan.optimizations` starts with the owner-approved set of proven-sound,

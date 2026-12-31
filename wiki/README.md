@@ -89,6 +89,7 @@ public spellings.
   [domains and qualification](spec/language/domains.md),
   [value-dependent facts and views](spec/language/dependent_values.md),
   [service reach and operational ceilings](spec/language/effects.md),
+  [secret data and data-oblivious execution](spec/language/secret_data.md),
   [inline assembly](spec/language/assembly.md),
   [interpreted instructions and environments](spec/language/assembly.md#interpreted-execution),
   [semantic evaluation](spec/language/evaluation.md),
