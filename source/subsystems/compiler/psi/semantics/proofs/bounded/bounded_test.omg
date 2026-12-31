@@ -1382,6 +1382,73 @@ public machine test_float_meaning_conversion_and_value_denotation()
     require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact(32u16, false, true, 16777217u64, |float_meaning_and_denotation|::FMT_F32));
     require_true(|float_meaning_and_denotation|::check_integer_to_float_exact(32u16, false, false, 0u64, |float_meaning_and_denotation|::FMT_F64));
 
+    // 128-bit magnitude exactness boundaries across f32 (p=24, e_max=127) and f64 (p=53, e_max=1023):
+    // 0 is always exact.
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, 0u64, 24u64, 127u64));
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, 0u64, 53u64, 1023u64));
+    // 1u128 << 100 (hi = 1 << 36) is exact in both f32 and f64; (1u128 << 100) + 1 is inexact in both.
+    let pow2_100_hi: u64 = 1u64 << 36u32;
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, pow2_100_hi, 24u64, 127u64));
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, pow2_100_hi, 53u64, 1023u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(1u64, pow2_100_hi, 24u64, 127u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(1u64, pow2_100_hi, 53u64, 1023u64));
+    // 1u128 << 127 (hi = 1 << 63) is exact in f32 (e_max = 127) and f64, and overflows e_max = 126.
+    let pow2_127_hi: u64 = 1u64 << 63u32;
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, pow2_127_hi, 24u64, 127u64));
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, pow2_127_hi, 53u64, 1023u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, pow2_127_hi, 24u64, 126u64));
+    // f32::MAX = ((1 << 24) - 1) << 104 fits f32; adding bit 103 requires 25 significand bits (inexact in f32, exact in f64).
+    let f32_max_hi: u64 = 0xFFFFFF0000000000u64;
+    let f32_over_prec_hi: u64 = 0xFFFFFF8000000000u64;
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, f32_max_hi, 24u64, 127u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, f32_over_prec_hi, 24u64, 127u64));
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(0u64, f32_over_prec_hi, 53u64, 1023u64));
+    // Cross-word 53-bit significand `((1 << 53) - 1) << 40` spans lo[40..63] and hi[0..28]: exact in f64, inexact in f32.
+    let cross_word_lo: u64 = 0xFFFFFF0000000000u64;
+    let cross_word_hi: u64 = 0x1FFFFFFFu64;
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(cross_word_lo, cross_word_hi, 24u64, 127u64));
+    require_true(|float_meaning_and_denotation|::integer_magnitude_exact_u128(cross_word_lo, cross_word_hi, 53u64, 1023u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(cross_word_lo | (1u64 << 39u32), cross_word_hi, 53u64, 1023u64));
+    // u128::MAX is inexact in both f32 and f64.
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(0xFFFFFFFFFFFFFFFFu64, 0xFFFFFFFFFFFFFFFFu64, 24u64, 127u64));
+    require_true(!|float_meaning_and_denotation|::integer_magnitude_exact_u128(0xFFFFFFFFFFFFFFFFu64, 0xFFFFFFFFFFFFFFFFu64, 53u64, 1023u64));
+
+    // Exact narrow carrier boundaries & 128-bit literal checks through check_integer_to_float_exact_u128:
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(24u16, false, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F32));
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(25u16, true, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F32));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(25u16, false, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F32));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(26u16, true, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F32));
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(53u16, false, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F64));
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(54u16, true, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F64));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(54u16, false, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F64));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(55u16, true, false, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F64));
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(
+        128u16,
+        false,
+        true,
+        0u64,
+        pow2_100_hi,
+        |float_meaning_and_denotation|::FMT_F32
+    ));
+    require_true(|float_meaning_and_denotation|::check_integer_to_float_exact_u128(
+        128u16,
+        false,
+        true,
+        0u64,
+        pow2_127_hi,
+        |float_meaning_and_denotation|::FMT_F32
+    ));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(
+        128u16,
+        false,
+        true,
+        1u64,
+        pow2_127_hi,
+        |float_meaning_and_denotation|::FMT_F64
+    ));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(0u16, false, true, 0u64, 0u64, |float_meaning_and_denotation|::FMT_F32));
+    require_true(!|float_meaning_and_denotation|::check_integer_to_float_exact_u128(16u16, false, false, 0u64, 0u64, 2u8));
+
     // Exact float-to-integer admission (binary32 & binary64):
     // +0.0 accepted, -0.0 rejected, 42.0f32 (0x42280000) accepted, 1.5f32 (0x3fc00000) rejected, NaN/Inf rejected.
     require_true(|float_meaning_and_denotation|::check_f32_bits_to_integer_exact(0u32, -128i64, 127i64));

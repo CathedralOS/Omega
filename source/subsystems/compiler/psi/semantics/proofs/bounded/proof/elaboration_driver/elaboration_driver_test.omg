@@ -682,3 +682,302 @@ public machine test_math_remainder_zero_elaboration_and_refusals()
         @mutable workspace
     ).status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
 }
+
+machine make_prop_int_float_exact_inline(
+    carrier_width: u16,
+    signed: bool8,
+    is_literal: bool8,
+    is_carried_value: bool8,
+    lit_neg: bool8,
+    target_fmt: u8,
+    rhs_value: u32
+) -> |elaboration_driver|::PropDesc {
+    |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_INTEGER_FLOAT_EXACT,
+        lhs: |elaboration_driver|::pack_integer_float_exact_meta(carrier_width, signed, is_literal, is_carried_value, lit_neg, target_fmt),
+        rhs: rhs_value,
+        slice_start: 0u32,
+        slice_len: 0u32
+    }
+}
+
+machine make_prop_int_float_exact_wide(
+    carrier_width: u16,
+    signed: bool8,
+    lit_neg: bool8,
+    target_fmt: u8,
+    slice_start: u32
+) -> |elaboration_driver|::PropDesc {
+    |elaboration_driver|::PropDesc {
+        kind: |elaboration_driver|::PROP_INTEGER_FLOAT_EXACT,
+        lhs: |elaboration_driver|::pack_integer_float_exact_meta(carrier_width, signed, true, false, lit_neg, target_fmt),
+        rhs: 0u32,
+        slice_start: slice_start,
+        slice_len: 4u32
+    }
+}
+
+public machine test_integer_float_exact_elaboration_and_refusals()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let fmt_f32: u8 = |elaboration_driver|::IEEE_FMT_BINARY32;
+    let fmt_f64: u8 = |elaboration_driver|::IEEE_FMT_BINARY64;
+
+    // 1. Verify IntegerTheoryTier::Standard requirement for both proposition and rule.
+    require_true(|elaboration_driver|::rule_required_theory_tier(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT) == |elaboration_driver|::THEORY_TIER_STANDARD);
+    require_true(|elaboration_driver|::prop_required_theory_tier(|elaboration_driver|::PROP_INTEGER_FLOAT_EXACT) == |elaboration_driver|::THEORY_TIER_STANDARD);
+
+    // Wide 128-bit literal magnitudes in prop_lists (4 little-endian u32 words each):
+    // [0..4]:   1u128 << 100 = (lo=0, hi=1<<36) -> [0, 0, 0, 1<<4]
+    // [4..8]:   1u128 << 127 = (lo=0, hi=1<<63) -> [0, 0, 0, 1<<31]
+    // [8..12]:  (1u128 << 53) + 1 = (lo=9007199254740993, hi=0) -> [1, 1<<21, 0, 0]
+    // [12..16]: ((1u128 << 25) - 1) << 103 = (lo=0, hi=0xFFFFFF80_00000000) -> [0, 0, 0, 0xFFFFFF80]
+    // [16..20]: 16777216 = (lo=16777216, hi=0) -> [16777216, 0, 0, 0] (tests inline vs wide props_equal_slice)
+    // [20..22]: conjunct prop IDs [1, 19] for ambient-cache reuse test
+    let prop_lists: [u32; 22] = [
+        0u32, 0u32, 0u32, 16u32, 0u32, 0u32, 0u32, 2147483648u32, 1u32, 2097152u32, 0u32, 0u32, 0u32, 0u32, 0u32, 4294967168u32, 16777216u32, 0u32, 0u32, 0u32,
+        1u32, 19u32
+    ];
+
+    // Propositions:
+    //  0: literal 0 (i32 -> f32) [valid, e=0, k=1]
+    //  1: literal -(1 << 24) (i32 -> f32) [valid, e=24, k=25]
+    //  2: literal 1u128 << 100 (u128 -> f32) [valid, e=100, k=101]
+    //  3: literal 1u128 << 100 (u128 -> f64) [valid, e=100, k=101]
+    //  4: literal 1u128 << 127 (u128 -> f32) [valid, e=127, k=128]
+    //  5: carried u24 -> f32 [valid, e=0, k=25]
+    //  6: carried i25 -> f32 [valid, e=0, k=25]
+    //  7: carried u32 -> f64 [valid, e=0, k=54]
+    //  8: carried i54 -> f64 [valid, e=0, k=54]
+    //  9: zero-width carrier -> f32 [INVALID]
+    // 10: carried u25 -> f32 [INVALID]
+    // 11: carried i26 -> f32 [INVALID]
+    // 12: carried u54 -> f64 [INVALID]
+    // 13: carried i55 -> f64 [INVALID]
+    // 14: literal (1 << 24) + 1 (u32 -> f32) [INVALID]
+    // 15: literal (1 << 53) + 1 (u64 -> f64) [INVALID]
+    // 16: literal ((1 << 25) - 1) << 103 (u128 -> f32) [INVALID in f32]
+    // 17: invalid format tag 9u8 [INVALID]
+    // 18: Atom(77) [wrong conclusion kind]
+    // 19: Imp(Atom(77) -> prop 1) [for ambient reuse test]
+    // 20: Conj(prop 1, prop 19) [for ambient reuse test]
+    // 21: wide encoding of literal -(1 << 24) (i32 -> f32) [equal to prop 1]
+    // 22: unguarded compound expression on u16 -> f32 [INVALID]
+    // 23: malformed slice_len=2 on PROP_INTEGER_FLOAT_EXACT [INVALID]
+    let props: [|elaboration_driver|::PropDesc; 24] = [
+        make_prop_int_float_exact_inline(32u16, true, true, false, false, fmt_f32, 0u32),
+        make_prop_int_float_exact_inline(32u16, true, true, false, true, fmt_f32, 16777216u32),
+        make_prop_int_float_exact_wide(128u16, false, false, fmt_f32, 0u32),
+        make_prop_int_float_exact_wide(128u16, false, false, fmt_f64, 0u32),
+        make_prop_int_float_exact_wide(128u16, false, false, fmt_f32, 4u32),
+        make_prop_int_float_exact_inline(24u16, false, false, true, false, fmt_f32, 1u32),
+        make_prop_int_float_exact_inline(25u16, true, false, true, false, fmt_f32, 2u32),
+        make_prop_int_float_exact_inline(32u16, false, false, true, false, fmt_f64, 3u32),
+        make_prop_int_float_exact_inline(54u16, true, false, true, false, fmt_f64, 4u32),
+        make_prop_int_float_exact_inline(0u16, false, false, true, false, fmt_f32, 5u32),
+        make_prop_int_float_exact_inline(25u16, false, false, true, false, fmt_f32, 6u32),
+        make_prop_int_float_exact_inline(26u16, true, false, true, false, fmt_f32, 7u32),
+        make_prop_int_float_exact_inline(54u16, false, false, true, false, fmt_f64, 8u32),
+        make_prop_int_float_exact_inline(55u16, true, false, true, false, fmt_f64, 9u32),
+        make_prop_int_float_exact_inline(32u16, false, true, false, false, fmt_f32, 16777217u32),
+        make_prop_int_float_exact_wide(64u16, false, false, fmt_f64, 8u32),
+        make_prop_int_float_exact_wide(128u16, false, false, fmt_f32, 12u32),
+        make_prop_int_float_exact_inline(16u16, false, false, true, false, 9u8, 10u32),
+        make_prop_atom(77u32),
+        make_prop_binary(|elaboration_driver|::PROP_IMPLICATION, 18u32, 1u32),
+        make_prop_list(|elaboration_driver|::PROP_CONJUNCTION, 20u32, 2u32),
+        make_prop_int_float_exact_wide(32u16, true, true, fmt_f32, 16u32),
+        make_prop_int_float_exact_inline(16u16, false, false, false, false, fmt_f32, 11u32),
+        |elaboration_driver|::PropDesc {
+            kind: |elaboration_driver|::PROP_INTEGER_FLOAT_EXACT,
+            lhs: |elaboration_driver|::pack_integer_float_exact_meta(32u16, false, true, false, false, fmt_f32),
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 2u32
+        }
+    ];
+
+    // Structural proposition equality: inline and wide encodings of -(1 << 24) match; malformed slice_len fails closed.
+    mutable eq_left: [u32; 8];
+    mutable eq_right: [u32; 8];
+    let eq_inline_wide: |elaboration_driver|::PropsEqualResult = |elaboration_driver|::props_equal_slice(
+        @props[..],
+        @prop_lists[..],
+        1u32,
+        21u32,
+        16u32,
+        @mutable eq_left[..],
+        @mutable eq_right[..]
+    );
+    require_true(eq_inline_wide.ok && eq_inline_wide.equal);
+    require_true(!|elaboration_driver|::props_equal_slice(@props[..], @prop_lists[..], 2u32, 3u32, 16u32, @mutable eq_left[..], @mutable eq_right[..]).equal);
+    require_true(!|elaboration_driver|::props_equal_slice(@props[..], @prop_lists[..], 23u32, 23u32, 16u32, @mutable eq_left[..], @mutable eq_right[..]).equal);
+
+    // Proof nodes:
+    //  0..=8:  positive RULE_INTEGER_FLOAT_EXACT nodes for props 0..=8
+    //  9..=18: negative RULE_INTEGER_FLOAT_EXACT nodes for props 9..=18
+    // 19: ImpIntro(prop 19, body = node 1)
+    // 20: ConjIntro(prop 20, [node 1, node 19]) -> tests ambient cache shift reuse of node 1
+    // 21: RULE_INTEGER_FLOAT_EXACT for prop 0 with non-zero premise count (child_slice_len = 1) -> ELAB_ERR_RULE_PREMISE_MISMATCH
+    // 22: RULE_INTEGER_FLOAT_EXACT for prop 0 with non-zero index_param = 1 -> ELAB_ERR_RULE_PREMISE_MISMATCH
+    // 23: RULE_INTEGER_FLOAT_EXACT for prop 22 (unguarded compound on u16) -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
+    // 24: RULE_INTEGER_FLOAT_EXACT for prop 23 (malformed slice_len=2) -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
+    let nodes: [|elaboration_driver|::ProofNodeDesc; 25] = [
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 0u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 1u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 2u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 3u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 4u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 5u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 6u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 7u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 8u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 9u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 10u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 11u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 12u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 13u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 14u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 15u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 16u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 17u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 18u32, 0u32),
+        make_unary_node(|elaboration_driver|::RULE_IMPLICATION_INTRO, 19u32, 1u32),
+        make_slice_node(|elaboration_driver|::RULE_CONJUNCTION_INTRO, 20u32, 0u32, 0u32, 2u32),
+        make_slice_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 0u32, 0u32, 0u32, 1u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 0u32, 1u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 22u32, 0u32),
+        make_indexed_node(|elaboration_driver|::RULE_INTEGER_FLOAT_EXACT, 23u32, 0u32)
+    ];
+    let child_lists: [u32; 2] = [1u32, 19u32];
+    let no_ambient: [u32; 0] = [];
+    let no_axioms: [u32; 0] = [];
+    mutable workspace: SmallElaborationWorkspace;
+
+    // 2. Positive twins: verify ELAB_OK, TERM_INTEGER_FLOAT_EXACT, and exact (exponent, bit_bound).
+    check_exact_elab_ok(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 0u32, 0u32, 0u32, 1u32, @mutable workspace);
+    check_exact_elab_ok(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @no_ambient[..],
+        @no_axioms[..],
+        1u32,
+        1u32,
+        24u32,
+        25u32,
+        @mutable workspace
+    );
+    check_exact_elab_ok(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @no_ambient[..],
+        @no_axioms[..],
+        2u32,
+        2u32,
+        100u32,
+        101u32,
+        @mutable workspace
+    );
+    check_exact_elab_ok(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @no_ambient[..],
+        @no_axioms[..],
+        3u32,
+        3u32,
+        100u32,
+        101u32,
+        @mutable workspace
+    );
+    check_exact_elab_ok(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @no_ambient[..],
+        @no_axioms[..],
+        4u32,
+        4u32,
+        127u32,
+        128u32,
+        @mutable workspace
+    );
+    check_exact_elab_ok(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 5u32, 5u32, 0u32, 25u32, @mutable workspace);
+    check_exact_elab_ok(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 6u32, 6u32, 0u32, 25u32, @mutable workspace);
+    check_exact_elab_ok(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 7u32, 7u32, 0u32, 54u32, @mutable workspace);
+    check_exact_elab_ok(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 8u32, 8u32, 0u32, 54u32, @mutable workspace);
+
+    // Ambient cache reuse across ImplicationIntroduction.
+    let reuse_outcome: |elaboration_driver|::ElaborationOutcome = elaborate_in_workspace(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @no_ambient[..],
+        @no_axioms[..],
+        20u32,
+        @mutable workspace
+    );
+    require_true(reuse_outcome.status == |elaboration_driver|::ELAB_OK && reuse_outcome.ambient_hits == 1u32);
+
+    // 3. Negative twins: all malformed/inexact/wide/wrong-kind/non-zero-premise nodes fail closed.
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 9u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 10u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 11u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 12u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 13u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 14u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 15u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 16u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 17u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 18u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 21u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 22u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 23u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+    require_true(elaborate_in_workspace(@props[..], @prop_lists[..], @nodes[..], @child_lists[..], @no_ambient[..], @no_axioms[..], 24u32, @mutable workspace).status == |elaboration_driver|::ELAB_ERR_RULE_CONCLUSION_MISMATCH);
+
+    machine check_exact_elab_ok(
+        prop_rows: @[|elaboration_driver|::PropDesc],
+        prop_list_rows: @[u32],
+        node_rows: @[|elaboration_driver|::ProofNodeDesc],
+        child_list_rows: @[u32],
+        ambient_rows: @[u32],
+        axiom_rows: @[u32],
+        root_id: u32,
+        expected_conclusion: u32,
+        expected_exponent: u32,
+        expected_bit_bound: u32,
+        state: @mutable SmallElaborationWorkspace
+    )
+        crashes? Trap
+    {
+        let res: |elaboration_driver|::ElaborationOutcome = elaborate_in_workspace(
+            prop_rows,
+            prop_list_rows,
+            node_rows,
+            child_list_rows,
+            ambient_rows,
+            axiom_rows,
+            root_id,
+            state
+        );
+        require_true(res.status == |elaboration_driver|::ELAB_OK);
+        let root_slot: u64 = res.root_term as u64;
+        let matches_term: bool8 = match root_slot < 64u64 {
+            true -> {
+                let term_node: |elaboration_driver|::TermNode = state.terms[root_slot];
+                term_node.kind == |elaboration_driver|::TERM_INTEGER_FLOAT_EXACT && term_node.a == expected_conclusion && term_node.b == expected_exponent
+                    && term_node.c == expected_bit_bound
+            },
+            false -> false
+        };
+        require_true(matches_term);
+    }
+}
