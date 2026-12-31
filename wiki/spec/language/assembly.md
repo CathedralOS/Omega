@@ -304,6 +304,43 @@ operations belong to that persistent state, with lifetime and sharing governed
 by the execution environment and held authority. Labels and bodies are not
 transactions, isolation domains, or rollback points.
 
+## Adding instruction forms
+
+Every well-defined architectural instruction is eligible for checked
+assembly. This standing decision covers ordinary arithmetic, memory,
+control, vector, cryptographic, atomic, system and privileged operations.
+Additions within the existing semantic and trust rules need no separate
+owner ruling per mnemonic. A change to those rules still requires a
+specification decision.
+
+Admit an exact **form**. Its architectural identity includes its target,
+operand roles and widths, addressing or immediate constraints, and any
+implicit inputs and outputs. One spelling may select several forms.
+Resolve one applicable contract or reject. A supported register form
+grants no other width, memory operand, alias or control exit. A catalog
+entry alone grants no execution rights.
+
+Keep the form definitions declarative. Map them to existing Psi operations
+where those express the exact result and effects. Preserve the selected
+form for [verbatim emission](#verbatim-assembly). Share semantic rules
+across equivalent forms while retaining differences such as implicit
+carry input, flag preservation and upper-register writes. A new effect
+needs an explicit model before use. No instruction may bypass the ordinary
+checker, including through a helper, raw encoding or optimization.
+
+This includes x86-64 AES, SHA, carry-less multiplication, `adcx`, `adox`
+and `mulx`, and AArch64 AES, SHA-2, SHA-3, `pmull`, `adcs` and `umulh`.
+Each form owes its own [feature obligations](#cpu-feature-obligations)
+and exact operand, flag and lane semantics. An extension name cannot
+authorize a whole family. Typed vector forms can be admitted independently
+of scalar register and carry support.
+
+For each supported profile, exercise acceptance and refusal through the
+source checker, saved Psi, [interpreted execution](#interpreted-execution)
+with its required environment, and native realization. Check results,
+effects and exits against independent expectations, including exact bytes
+where promised. Unsupported forms and environments must fail closed.
+
 ## Instruction obligations
 
 An instruction's contract covers operand types/widths and target features;
@@ -318,6 +355,16 @@ the permitted admission route. Moving an instruction into a helper never removes
 its requirements. Direct assembly and a boundary operation for the same
 mechanism create the same normalized reach and authority demand. Assembly never
 makes its enclosing machine a provider.
+
+The [secret execution guarantee](secret_data.md#execution-guarantee) applies
+even to verbatim code. Track dependencies through explicit and implicit
+operands, including flags, lanes, subregister writes and preserved bits,
+memory, spills and reloads. Reject secret-driven control, addresses and
+faults. An instruction can be available yet unsuitable for secret operands.
+Require the actual target realization to meet its timing obligations.
+No assembly operation implicitly releases a value. An explicit release
+retains [Declassification reach](effects.md#declassification) across calls,
+lowering and optimization.
 
 A checked block may establish a conformance for callers when its instruction
 model proves it. Admitted evidence stays recorded in receipts and reports, and
