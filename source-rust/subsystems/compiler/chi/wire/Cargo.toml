@@ -1,0 +1,13 @@
+[package]
+name = "chi-wire"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "chi_wire"
+path = "wire.rs"
+
+[dependencies]
+chi = { path = ".." }
+chi-admission = { path = "../admission" }

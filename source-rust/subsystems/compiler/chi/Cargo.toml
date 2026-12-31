@@ -1,0 +1,18 @@
+[package]
+name = "chi"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "chi"
+path = "chi.rs"
+
+[features]
+default = []
+# Internal-only feature enabling `AdmittedChi` sealing for `chi-admission` and
+# the trusted `source-to-chi` compiler boundary. External generators MUST NOT
+# enable this feature.
+compiler-admission-seal = []
+
+[dependencies]
