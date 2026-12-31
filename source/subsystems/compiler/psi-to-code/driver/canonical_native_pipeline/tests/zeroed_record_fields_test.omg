@@ -29,6 +29,11 @@ data PubStoragePair {
     scratch: |pub_test_storage|::TestPublishScratchStorage;
 }
 
+const TEST_RECORD_OPERATION_CAPACITY: u64 = 2048u64;
+const TEST_RECORD_BLOCK_CAPACITY: u64 = 256u64;
+const TEST_RECORD_ARGUMENT_CAPACITY: u64 = 2048u64;
+const TEST_RECORD_BINDING_CAPACITY: u64 = 256u64;
+
 public data RecordFieldTestBufs<'storage>
     requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
     requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
@@ -91,10 +96,10 @@ public data RecordFieldTestBufs<'storage>
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ad_arg_vals: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_RECORD_OPERATION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_RECORD_BLOCK_CAPACITY];
+    ad_arg_vals: [u32; TEST_RECORD_ARGUMENT_CAPACITY];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_RECORD_BINDING_CAPACITY];
     lf_zext: [u8; 2050];
     lf_fields: [|places|::FieldBytes; |places|::LOCAL_RECORD_FIELDS_CAPACITY];
     lf_homes: [|places|::RecordHome; |places|::LOCAL_HOMES_CAPACITY];
@@ -2311,7 +2316,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
     crashes? Trap
 {
     let count: u64 = 1024;
-    let end: u64 = |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY;
+    let end: u64 = TEST_RECORD_OPERATION_CAPACITY;
     let start: u64 = end - count - 1;
     mutable arguments: [u64; 1024];
     fill(@mutable arguments[..], 0);
@@ -2827,7 +2832,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         }
     );
     mutable locals: |places|::LocalFields;
-    let capacity: u64 = |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY;
+    let capacity: u64 = TEST_RECORD_OPERATION_CAPACITY;
     let start: u64 = capacity - 1;
     let established: |places|::FieldStep = |places|::lower(
         @bufs.test_scalar_blocks.records,
@@ -3498,7 +3503,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         requires zext.length <= |abstract_ir|::VALUE_ID_END
             && homes_buffer.length == |places|::LOCAL_HOMES_CAPACITY
             && arrays_buffer.length == |places|::LOCAL_HOMES_CAPACITY
-            && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+            && admitted_operations.length == TEST_RECORD_OPERATION_CAPACITY
     {
         mutable arguments: [u64; 0];
         |places|::lower(

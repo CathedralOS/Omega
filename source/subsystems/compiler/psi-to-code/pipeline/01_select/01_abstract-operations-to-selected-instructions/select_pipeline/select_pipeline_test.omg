@@ -17,13 +17,13 @@ use select_pipeline_support_test.omg as test_support;
 
 public data SelectTestBufs {
     abstract_program: |abstract_program|::AbstractOperationProgram;
-    ab_functions: [|abstract_program|::AbstractFunctionEntry; |abstract_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    ab_blocks: [|abstract_program|::AbstractBlockEntry; |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ab_terminators: [|abstract_program|::AbstractTerminatorEntry; |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ab_operations: [|abstract_program|::AbstractOperationEntry; |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_arguments: [u32; |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_bindings: [|abstract_program|::ScalarBinding; |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ab_facts: [|proof_and_graph|::AcceptedObligationFactRecord; |abstract_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ab_functions: [|abstract_program|::AbstractFunctionEntry; |test_support|::TEST_SELECT_FUNCTION_CAPACITY];
+    ab_blocks: [|abstract_program|::AbstractBlockEntry; |test_support|::TEST_SELECT_BLOCK_CAPACITY];
+    ab_terminators: [|abstract_program|::AbstractTerminatorEntry; |test_support|::TEST_SELECT_BLOCK_CAPACITY];
+    ab_operations: [|abstract_program|::AbstractOperationEntry; |test_support|::TEST_SELECT_OPERATION_CAPACITY];
+    ab_arguments: [u32; |test_support|::TEST_SELECT_OPERATION_CAPACITY];
+    ab_bindings: [|abstract_program|::ScalarBinding; |test_support|::TEST_SELECT_OPERATION_CAPACITY];
+    ab_facts: [|proof_and_graph|::AcceptedObligationFactRecord; |test_support|::TEST_SELECT_OPERATION_CAPACITY];
     ab_types: [u8; 65536];
     selected_program: |selected_program|::SelectedInstructionProgram;
     carriers: [|arithmetic|::ClosedIntegerDesc; 65536];
@@ -410,7 +410,7 @@ machine seed_block_entry(
     operations_length: u32,
     parameter_count: u64
 )
-    requires block_index < |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+    requires block_index < |test_support|::TEST_SELECT_BLOCK_CAPACITY
 {
     buffers.ab_blocks[block_index] = |test_support|::abstract_block_entry(block_identifier, operations_start, operations_length, parameter_count);
 }
@@ -427,7 +427,7 @@ machine seed_function_range(
     result_kind: u8,
     result_scalar_type: u8
 )
-    requires function_index < |abstract_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
+    requires function_index < |test_support|::TEST_SELECT_FUNCTION_CAPACITY
 {
     buffers.ab_functions[function_index] = |test_support|::abstract_function_entry(
         machine_identifier,
@@ -451,7 +451,7 @@ machine seed_chain_function(
     operations_start: u32,
     operations_length: u32
 )
-    requires function_index < |abstract_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY && function_index < |abstract_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+    requires function_index < |test_support|::TEST_SELECT_FUNCTION_CAPACITY && function_index < |test_support|::TEST_SELECT_BLOCK_CAPACITY
 {
     seed_function_range(
         buffers,

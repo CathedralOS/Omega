@@ -13,17 +13,22 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 
+const TEST_RV64_FUNCTION_CAPACITY: u64 = 64u64;
+const TEST_RV64_BLOCK_CAPACITY: u64 = 128u64;
+const TEST_RV64_OPERATION_CAPACITY: u64 = 1024u64;
+const TEST_RV64_EVIDENCE_CAPACITY: u64 = 64u64;
+
 public data Riscv64TestBufs {
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     pipeline_workspace: |driver|::CanonicalNativeWorkspace;
     ad_types: [u8; 65536];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_args: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_idx: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_RV64_OPERATION_CAPACITY];
+    ad_args: [u32; TEST_RV64_OPERATION_CAPACITY];
+    ad_ev_idx: [u32; TEST_RV64_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; TEST_RV64_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; TEST_RV64_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_RV64_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_RV64_OPERATION_CAPACITY];
     image_output: [u8; 147456];
 }
 
@@ -88,9 +93,7 @@ machine seed_constant_add_input(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     target_arch: u8
 )
-    requires ad_fns.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && ad_blks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && ad_ops.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+    requires ad_fns.length == TEST_RV64_FUNCTION_CAPACITY && ad_blks.length == TEST_RV64_BLOCK_CAPACITY && ad_ops.length == TEST_RV64_OPERATION_CAPACITY
 {
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;

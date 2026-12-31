@@ -20,17 +20,22 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 
+const TEST_INPUT_FUNCTION_CAPACITY: u64 = 256u64;
+const TEST_INPUT_BLOCK_CAPACITY: u64 = 512u64;
+const TEST_INPUT_OPERATION_CAPACITY: u64 = 1024u64;
+const TEST_INPUT_EVIDENCE_CAPACITY: u64 = 256u64;
+
 public data AlphaTestBufs {
     workspace: |driver|::AlphaNativeWorkspace;
     inspection: |scalar_inspection|::InspectionWorkspace;
     input_types: [u8; 65536];
-    input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    input_arguments: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    evidence_indices: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    evidence_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
-    input_functions: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    input_blocks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    input_operations: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    input_bindings: [|abstract_ir|::ScalarBinding; TEST_INPUT_OPERATION_CAPACITY];
+    input_arguments: [u32; TEST_INPUT_OPERATION_CAPACITY];
+    evidence_indices: [u32; TEST_INPUT_OPERATION_CAPACITY];
+    evidence_rows: [|abstract_ir|::IntegerEvidence; TEST_INPUT_EVIDENCE_CAPACITY];
+    input_functions: [|abstract_ir|::AdmittedFunctionInput; TEST_INPUT_FUNCTION_CAPACITY];
+    input_blocks: [|abstract_ir|::AdmittedBlockInput; TEST_INPUT_BLOCK_CAPACITY];
+    input_operations: [|abstract_ir|::AdmittedOpInput; TEST_INPUT_OPERATION_CAPACITY];
     batch_functions: [|abstract_ir|::AbstractFunctionEntry; 128];
     batch_blocks: [|abstract_ir|::AbstractBlockEntry; 2048];
     batch_terminators: [|abstract_ir|::AbstractTerminatorEntry; 2048];

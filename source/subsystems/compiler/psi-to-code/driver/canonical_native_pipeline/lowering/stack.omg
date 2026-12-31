@@ -3,6 +3,7 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 // exports and components inspect an artifact with no process entry ABI,
 // then pass the same admitted operations to the target.
 use {native_machine_forms}/entry.omg as publication;
+use {admit_native_pipeline}/batch_storage.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front;
 use {native_abstract_operations}/abstract_operation_program.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -11,6 +12,7 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {wire}/codec_bytes.omg;
 use {backend_wasm}/emit.omg as wasm;
@@ -249,35 +251,199 @@ data StackBufferCaps [copy] {
     functions: u64;
     blocks: u64;
     operations: u64;
+    arguments: u64;
+    bindings: u64;
     evidence_rows: u64;
+}
+
+data StackMachineDemand [copy] {
+    total_parameters: u64;
+    field_expansion: u64;
+    max_argument_end: u64;
+}
+
+data StackBlockDemand [copy] {
+    live_operations: u64;
+    live_arguments: u64;
+    structural_array_operations: u64;
+}
+
+machine max_stack_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition left >= right {
+        true -> left,
+        false -> right
+    }
 }
 
 machine clamp_stack_cap(
     minimum: u64,
-    scaled: u64
+    requested: u64
 ) -> u64
     ensures result <= ADMITTED_SLICE_U32_LIMIT
 {
-    let raw: u64 = match scaled > minimum {
-        true -> scaled,
-        false -> minimum
-    };
+    let raw: u64 = max_stack_u64(minimum, requested);
     transition raw > ADMITTED_SLICE_U32_LIMIT {
         true -> ADMITTED_SLICE_U32_LIMIT,
         false -> raw
     }
 }
 
-machine compute_stack_caps(
-    artifact_bytes_len: u64
+machine advance_stack_machine_demand(
+    body: @|retained|::Body,
+    accumulated: StackMachineDemand
+) -> StackMachineDemand {
+    let place_multiplier: u64 = max_stack_u64(1u64, body.layout.place_count);
+    let expanded_fields: u64 = clamp_stack_cap(0u64, body.layout.field_count *| place_multiplier);
+    StackMachineDemand {
+        total_parameters: accumulated.total_parameters +| body.parameter_count,
+        field_expansion: clamp_stack_cap(0u64, accumulated.field_expansion +| expanded_fields),
+        max_argument_end: max_stack_u64(accumulated.max_argument_end, body.argument_end)
+    }
+}
+
+machine sum_stack_machine_demand(
+    machines: @[|scalar_inspection|::MachineSummary],
+    limit: u64,
+    machine_index: u64,
+    accumulated: StackMachineDemand
+) -> StackMachineDemand
+    requires machine_index <= limit && limit <= machines.length
+    terminates by limit - machine_index
+{
+    let next: StackMachineDemand = match machine_index < limit {
+        false -> accumulated,
+        true -> advance_stack_machine_demand(@machines[machine_index].body, accumulated)
+    };
+    transition machine_index < limit {
+        false -> next,
+        true -> sum_stack_machine_demand(machines, limit, machine_index + 1u64, next)
+    }
+}
+
+machine advance_stack_block_operation_demand(
+    operation: @|scalar|::ScalarOperation,
+    accumulated: StackBlockDemand
+) -> StackBlockDemand {
+    let extra_array_operations: u64 = match operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY {
+        true -> clamp_stack_cap(0u64, operation.constant *| operation.right),
+        false -> 0u64
+    };
+    StackBlockDemand {
+        live_operations: accumulated.live_operations,
+        live_arguments: accumulated.live_arguments +| operation.argument_count,
+        structural_array_operations: clamp_stack_cap(0u64, accumulated.structural_array_operations +| extra_array_operations)
+    }
+}
+
+machine sum_stack_block_operation_demand(
+    operations: @[|scalar|::ScalarOperation],
+    operation_cursor: u64,
+    operation_end: u64,
+    accumulated: StackBlockDemand
+) -> StackBlockDemand
+    requires operation_cursor <= operation_end && operation_end <= operations.length
+    terminates by operation_end - operation_cursor
+{
+    let next: StackBlockDemand = match operation_cursor < operation_end {
+        false -> accumulated,
+        true -> advance_stack_block_operation_demand(@operations[operation_cursor], accumulated)
+    };
+    transition operation_cursor < operation_end {
+        false -> next,
+        true -> sum_stack_block_operation_demand(operations, operation_cursor + 1u64, operation_end, next)
+    }
+}
+
+machine advance_stack_block_demand(
+    block: @|scalar|::ScalarBlock,
+    operations: @[|scalar|::ScalarOperation],
+    accumulated: StackBlockDemand
+) -> StackBlockDemand {
+    let with_operations: StackBlockDemand = StackBlockDemand {
+        live_operations: accumulated.live_operations +| block.op_count,
+        live_arguments: accumulated.live_arguments,
+        structural_array_operations: accumulated.structural_array_operations
+    };
+    transition block.first_op <= operations.length && block.op_count <= operations.length - block.first_op {
+        true -> sum_stack_block_operation_demand(operations, block.first_op, block.first_op + block.op_count, with_operations),
+        false -> with_operations
+    }
+}
+
+machine sum_stack_block_demand(
+    block_rows: @[|scalar|::ScalarBlock],
+    operations: @[|scalar|::ScalarOperation],
+    limit: u64,
+    block_index: u64,
+    accumulated: StackBlockDemand
+) -> StackBlockDemand
+    requires block_index <= limit && limit <= block_rows.length
+    terminates by limit - block_index
+{
+    let next: StackBlockDemand = match block_index < limit {
+        false -> accumulated,
+        true -> advance_stack_block_demand(@block_rows[block_index], operations, accumulated)
+    };
+    transition block_index < limit {
+        false -> next,
+        true -> sum_stack_block_demand(block_rows, operations, limit, block_index + 1u64, next)
+    }
+}
+
+machine compute_admitted_stack_caps(
+    program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    block_rows: @[|scalar|::ScalarBlock],
+    operations: @[|scalar|::ScalarOperation]
 ) -> StackBufferCaps {
-    let operations_cap: u64 = clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_OPERATION_CAPACITY, artifact_bytes_len / 8u64);
+    let function_count: u64 = program.count;
+    let block_count: u64 = program.blocks.count;
+    let machine_limit: u64 = match function_count <= machines.length {
+        true -> function_count,
+        false -> machines.length
+    };
+    let block_limit: u64 = match block_count <= block_rows.length {
+        true -> block_count,
+        false -> block_rows.length
+    };
+    let machine_demand: StackMachineDemand = sum_stack_machine_demand(machines, machine_limit, 0u64, StackMachineDemand { .. });
+    let block_demand: StackBlockDemand = sum_stack_block_demand(block_rows, operations, block_limit, 0u64, StackBlockDemand { .. });
+    let live_arguments: u64 = max_stack_u64(machine_demand.max_argument_end, block_demand.live_arguments);
+    let operations_demand: u64 = (block_demand.live_operations *| 3u64) +| live_arguments +| block_demand.structural_array_operations +| program.blocks.cases.count +| machine_demand.field_expansion +| program.blocks.records.count;
+    let operations_cap: u64 = clamp_stack_cap(64u64, operations_demand);
+    let parameter_headroom: u64 = max_stack_u64(machine_demand.total_parameters +| program.blocks.param_count, function_count *| 16u64);
     StackBufferCaps {
-        types: clamp_stack_cap(65536u64, artifact_bytes_len),
-        functions: clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_FUNCTION_CAPACITY, artifact_bytes_len / 64u64),
-        blocks: clamp_stack_cap(|abstract_operation_program|::INITIAL_ABSTRACT_BLOCK_CAPACITY, artifact_bytes_len / 32u64),
+        types: clamp_stack_cap(256u64, (operations_cap *| 2u64) +| machine_demand.total_parameters +| machine_demand.field_expansion),
+        functions: clamp_stack_cap(16u64, function_count),
+        blocks: clamp_stack_cap(16u64, (block_count *| 2u64) +| program.blocks.cases.count),
         operations: operations_cap,
+        arguments: clamp_stack_cap(64u64, max_stack_u64(operations_cap *| 2u64, live_arguments)),
+        bindings: clamp_stack_cap(64u64, operations_cap +| parameter_headroom),
         evidence_rows: operations_cap
+    }
+}
+
+machine compute_abstract_stack_caps(
+    input: @|abstract_operation_program|::AdmittedNativeInputProgram,
+    admitted_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    admitted_operations: @[|abstract_operation_program|::AdmittedOpInput]
+) -> StackBufferCaps {
+    let measured_types: u64 = match input.function_count <= admitted_functions.length && input.operation_count <= admitted_operations.length {
+        true -> |batch_storage|::for_program(input, admitted_functions, admitted_operations).types,
+        false -> input.scalar_types.count
+    };
+    let operations_cap: u64 = clamp_stack_cap(64u64, input.operation_count);
+    StackBufferCaps {
+        types: clamp_stack_cap(256u64, max_stack_u64(input.scalar_types.count, measured_types)),
+        functions: clamp_stack_cap(16u64, input.function_count),
+        blocks: clamp_stack_cap(16u64, input.block_count),
+        operations: operations_cap,
+        arguments: clamp_stack_cap(64u64, input.arguments.count),
+        bindings: clamp_stack_cap(64u64, input.bindings.count),
+        evidence_rows: clamp_stack_cap(16u64, operations_cap)
     }
 }
 
@@ -301,7 +467,7 @@ machine ad_alloc_1(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.operations) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.bindings) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             AdmittedInputBuffersOutcome::Failed
@@ -318,7 +484,7 @@ machine ad_alloc_2(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.operations) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.arguments) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -337,7 +503,7 @@ machine ad_alloc_3(
 ) -> AdmittedInputBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.operations) {
+    let outcome: AdmittedInputBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.arguments) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<u8>(move admitted_types);
             |dynamic_buffer|::release::<|abstract_operation_program|::ScalarBinding>(move admitted_bindings);
@@ -601,7 +767,7 @@ machine ab_alloc_4(
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.operations) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(caps.arguments) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -625,7 +791,7 @@ machine ab_alloc_5(
 ) -> AbstractProgramBuffersOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.operations) {
+    let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|abstract_operation_program|::ScalarBinding>(caps.bindings) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -660,7 +826,7 @@ machine ab_alloc_6(
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AbstractProgramBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<|
-    proof|::AcceptedObligationFactRecord>(caps.operations) {
+    proof|::AcceptedObligationFactRecord>(caps.evidence_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> {
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractFunctionEntry>(move abstract_functions);
             |dynamic_buffer|::release::<|abstract_operation_program|::AbstractBlockEntry>(move abstract_blocks);
@@ -730,6 +896,11 @@ public data ModuleWorkspace {
     plan: |abstract_operation_program|::AbstractOperationProgram;
 }
 
+data InspectAbstractOutcome {
+    case Failed(status: u8);
+    case Ok(buffers: AbstractProgramBuffers);
+}
+
 machine inspect_with_bufs(
     artifact: @[u8],
     limits: |closed_module|::PsiLoadLimits,
@@ -747,31 +918,15 @@ machine inspect_with_bufs(
     rr_rows: @mutable [|inputs|::RecordResult],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable ModuleWorkspace,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
-    abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry],
-    abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry],
-    abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
-    abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry],
-    ab_arguments: @mutable [u32],
-    ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
-    ab_types: @mutable [u8]
-) -> u8
+    workspace: @mutable ModuleWorkspace
+) -> InspectAbstractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
-        |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+    let outcome: InspectAbstractOutcome = match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
+        |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
         |psiart_storage|::DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
             mutable dynamic_inspection_buffers: |psiart_storage|::DynamicInspectionBuffers = move dyn_raw;
-            let status: u8 = inspect_with_bufs_with_dyn(
+            let result: InspectAbstractOutcome = inspect_with_bufs_with_dyn(
                 artifact,
                 limits,
                 mode,
@@ -789,6 +944,35 @@ machine inspect_with_bufs(
                 ids,
                 inspection,
                 workspace,
+                @mutable dynamic_inspection_buffers
+            );
+            |psiart_storage|::release_dynamic_inspection_buffers(move dynamic_inspection_buffers);
+            result
+        }
+    };
+    outcome
+}
+
+machine admit_into_abstract_buffers(
+    workspace: @mutable ModuleWorkspace,
+    admitted_types: @[u8],
+    admitted_bindings: @[|abstract_operation_program|::ScalarBinding],
+    admitted_arguments: @[u32],
+    admitted_evidence_index: @[u32],
+    admitted_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+    admitted_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+    admitted_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+    admitted_operations: @[|abstract_operation_program|::AdmittedOpInput]
+) -> InspectAbstractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let abstract_caps: StackBufferCaps = compute_abstract_stack_caps(@workspace.input, admitted_functions, admitted_operations);
+    let outcome: InspectAbstractOutcome = match ab_alloc(abstract_caps) {
+        AbstractProgramBuffersOutcome::Failed -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
+        AbstractProgramBuffersOutcome::Ok { bufs as ab_raw } -> {
+            mutable abstract_buffers: AbstractProgramBuffers = move ab_raw;
+            let admitted_status: u32 = admit_with_abstract_slices(
+                workspace,
                 admitted_types,
                 admitted_bindings,
                 admitted_arguments,
@@ -797,18 +981,139 @@ machine inspect_with_bufs(
                 admitted_functions,
                 admitted_blocks,
                 admitted_operations,
-                abstract_functions,
-                abstract_blocks,
-                abstract_terminators,
-                abstract_operations,
-                ab_arguments,
-                ab_bindings,
-                ab_facts,
-                ab_types,
-                @mutable dynamic_inspection_buffers
+                @mutable abstract_buffers
             );
-            |psiart_storage|::release_dynamic_inspection_buffers(move dynamic_inspection_buffers);
-            status
+            match admitted_status != |abstract_operation_program|::ADMIT_OK {
+                true -> {
+                    ab_release(move abstract_buffers);
+                    InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE }
+                },
+                false -> InspectAbstractOutcome::Ok { buffers: move abstract_buffers }
+            }
+        }
+    };
+    outcome
+
+    machine admit_with_abstract_slices(
+        workspace: @mutable ModuleWorkspace,
+        admitted_types: @[u8],
+        admitted_bindings: @[|abstract_operation_program|::ScalarBinding],
+        admitted_arguments: @[u32],
+        admitted_evidence_index: @[u32],
+        admitted_evidence_rows: @[|abstract_operation_program|::IntegerEvidence],
+        admitted_functions: @[|abstract_operation_program|::AdmittedFunctionInput],
+        admitted_blocks: @[|abstract_operation_program|::AdmittedBlockInput],
+        admitted_operations: @[|abstract_operation_program|::AdmittedOpInput],
+        abstract_buffers: @mutable AbstractProgramBuffers
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |front|::admit(
+            @workspace.input,
+            admitted_types,
+            admitted_bindings,
+            admitted_arguments,
+            admitted_evidence_index,
+            admitted_evidence_rows,
+            admitted_functions,
+            admitted_blocks,
+            admitted_operations,
+            @mutable workspace.plan,
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_functions),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_blocks),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_terminators),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_operations),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_arguments),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_bindings),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_facts),
+            |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_types)
+        )
+    }
+}
+
+machine lower_and_admit_inspected(
+    profile: u8,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_parameters: @mutable [|scalar|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    inspection: @mutable |scalar_inspection|::InspectionWorkspace,
+    workspace: @mutable ModuleWorkspace,
+    dynamic_inspection_buffers: @|psiart_storage|::DynamicInspectionBuffers,
+    admitted_buffers: @mutable AdmittedInputBuffers
+) -> InspectAbstractOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_types);
+    let admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_bindings);
+    let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_args);
+    let admitted_evidence_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_idx);
+    let admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_rows);
+    let admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_fns);
+    let admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_blks);
+    let admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ops);
+    let outcome: InspectAbstractOutcome = match !(admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT
+            && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT
+            && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT) {
+        true -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
+        false -> {
+            mutable imports: |publication|::ExternalImportTable;
+            let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
+            let no_import_params: [u8; 0] = [];
+            let lowered: |bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
+                profile,
+                @mutable inspection.summary,
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
+                |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
+                machines,
+                imports,
+                @no_import_entries[..],
+                @no_import_params[..],
+                parameters,
+                operations,
+                arguments,
+                block_rows,
+                block_parameters,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                @mutable workspace.input,
+                admitted_types,
+                admitted_bindings,
+                admitted_arguments,
+                admitted_evidence_index,
+                admitted_evidence_rows,
+                admitted_functions,
+                admitted_blocks,
+                admitted_operations
+            );
+            match !lowered.ok {
+                true -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE },
+                false ->
+                    admit_into_abstract_buffers(
+                        workspace,
+                        @admitted_types[..],
+                        @admitted_bindings[..],
+                        @admitted_arguments[..],
+                        @admitted_evidence_index[..],
+                        @admitted_evidence_rows[..],
+                        @admitted_functions[..],
+                        @admitted_blocks[..],
+                        @admitted_operations[..]
+                    )
+            }
         }
     };
     outcome
@@ -832,24 +1137,8 @@ machine inspect_with_bufs_with_dyn(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
     workspace: @mutable ModuleWorkspace,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
-    abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry],
-    abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry],
-    abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
-    abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry],
-    ab_arguments: @mutable [u32],
-    ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
-    ab_types: @mutable [u8],
     dynamic_inspection_buffers: @mutable |psiart_storage|::DynamicInspectionBuffers
-) -> u8
+) -> InspectAbstractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
     let profile: u8 = match mode {
@@ -861,7 +1150,7 @@ machine inspect_with_bufs_with_dyn(
         |wasm|::CoreEntry::Component { surface as _ } -> "",
         |wasm|::CoreEntry::Process { memory64 as _ } -> |profiles|::profile_target_name(profile)
     };
-    let outcome: u8 = match |psiart_storage|::inspect_program_dynamic(
+    let outcome: InspectAbstractOutcome = match |psiart_storage|::inspect_program_dynamic(
             artifact,
             limits,
             target,
@@ -881,30 +1170,20 @@ machine inspect_with_bufs_with_dyn(
             inspection,
             dynamic_inspection_buffers
         ) {
-        |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
-        |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } -> |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE,
-        |scalar_inspection|::InspectionStatus::UnsupportedShape -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+        |scalar_inspection|::InspectionStatus::RecordRefusal { reason as _ } ->
+            InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
+        |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
+            InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE },
+        |scalar_inspection|::InspectionStatus::UnsupportedShape -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE },
         |scalar_inspection|::InspectionStatus::Program -> {
-            match !(admitted_operations.length <= ADMITTED_SLICE_U32_LIMIT && admitted_blocks.length <= ADMITTED_SLICE_U32_LIMIT && admitted_functions.length <= ADMITTED_SLICE_U32_LIMIT
-                    && admitted_arguments.length <= ADMITTED_SLICE_U32_LIMIT && admitted_bindings.length <= ADMITTED_SLICE_U32_LIMIT && admitted_evidence_index.length <= ADMITTED_SLICE_U32_LIMIT
-                    && admitted_evidence_rows.length <= ADMITTED_SLICE_U32_LIMIT) {
-                true -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
-                false -> {
-                    mutable imports: |publication|::ExternalImportTable;
-                    let no_import_entries: [|publication|::ExternalImportEntry; 0] = [];
-                    let no_import_params: [u8; 0] = [];
-                    let lowered: |bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
+            let admitted_caps: StackBufferCaps = compute_admitted_stack_caps(@inspection.summary, @machines[..], @block_rows[..], @operations[..]);
+            match ad_alloc(admitted_caps) {
+                AdmittedInputBuffersOutcome::Failed -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
+                AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
+                    mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
+                    let lowered_result: InspectAbstractOutcome = lower_and_admit_inspected(
                         profile,
-                        @mutable inspection.summary,
-                        |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
-                        |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
-                        |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
-                        |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
-                        |dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses),
                         @machines[..],
-                        imports,
-                        @no_import_entries[..],
-                        @no_import_params[..],
                         parameters,
                         operations,
                         arguments,
@@ -915,39 +1194,13 @@ machine inspect_with_bufs_with_dyn(
                         @proof_rows[..],
                         rt_rows,
                         @rr_rows[..],
-                        @mutable workspace.input,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations
+                        inspection,
+                        workspace,
+                        dynamic_inspection_buffers,
+                        @mutable admitted_buffers
                     );
-                    match !lowered.ok || |front|::admit(
-                            @workspace.input,
-                            @admitted_types[..],
-                            @admitted_bindings[..],
-                            @admitted_arguments[..],
-                            @admitted_evidence_index[..],
-                            @admitted_evidence_rows[..],
-                            @admitted_functions[..],
-                            @admitted_blocks[..],
-                            @admitted_operations[..],
-                            @mutable workspace.plan,
-                            abstract_functions,
-                            abstract_blocks,
-                            abstract_terminators,
-                            abstract_operations,
-                            ab_arguments,
-                            ab_bindings,
-                            ab_facts,
-                            ab_types
-                        ) != |abstract_operation_program|::ADMIT_OK {
-                        true -> |wasm|::WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
-                        false -> |wasm|::WASM_COMPILE_OK
-                    }
+                    ad_release(move admitted_buffers);
+                    lowered_result
                 }
             }
         }
@@ -1088,40 +1341,24 @@ machine inspect(
     mode: |wasm|::CoreEntry,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable ModuleWorkspace,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
-    abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry],
-    abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry],
-    abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
-    abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry],
-    ab_arguments: @mutable [u32],
-    ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
-    ab_types: @mutable [u8]
-) -> u8
+    workspace: @mutable ModuleWorkspace
+) -> InspectAbstractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(65536u64) {
-        |dynamic_buffer|::CreateOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+    let outcome: InspectAbstractOutcome = match |dynamic_buffer|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(65536u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
         |dynamic_buffer|::CreateOutcome::Ok { buffer as m_ready } ->
             match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarValue>(262144u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
-                    |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                    InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT }
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as p_ready } ->
                     match |dynamic_buffer|::allocate_zeroed::<|scalar|::ScalarOperation>(49152u64) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                             |dynamic_buffer|::release::<|scalar|::ScalarValue>(move p_ready);
-                            |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                            InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT }
                         },
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as o_ready } ->
                             match |dynamic_buffer|::allocate_zeroed::<u64>(49152u64 +| 16384u64) {
@@ -1129,14 +1366,14 @@ machine inspect(
                                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move p_ready);
                                     |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move o_ready);
-                                    |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT
+                                    InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT }
                                 },
                                 |dynamic_buffer|::CreateOutcome::Ok { buffer as a_ready } -> {
                                     mutable machines_buffer: |dynamic_buffer|::DynamicBuffer<|scalar_inspection|::MachineSummary> = move m_ready;
                                     mutable parameters_buffer: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarValue> = move p_ready;
                                     mutable operations_buffer: |dynamic_buffer|::DynamicBuffer<|scalar|::ScalarOperation> = move o_ready;
                                     mutable arguments_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move a_ready;
-                                    let status: u8 = inspect_with_sbufs(
+                                    let result: InspectAbstractOutcome = inspect_with_sbufs(
                                         artifact,
                                         limits,
                                         mode,
@@ -1146,29 +1383,13 @@ machine inspect(
                                         |dynamic_buffer|::as_mut_slice::<u64>(@mutable arguments_buffer),
                                         ids,
                                         inspection,
-                                        workspace,
-                                        admitted_types,
-                                        admitted_bindings,
-                                        admitted_arguments,
-                                        admitted_evidence_index,
-                                        admitted_evidence_rows,
-                                        admitted_functions,
-                                        admitted_blocks,
-                                        admitted_operations,
-                                        abstract_functions,
-                                        abstract_blocks,
-                                        abstract_terminators,
-                                        abstract_operations,
-                                        ab_arguments,
-                                        ab_bindings,
-                                        ab_facts,
-                                        ab_types
+                                        workspace
                                     );
                                     |dynamic_buffer|::release::<|scalar_inspection|::MachineSummary>(move machines_buffer);
                                     |dynamic_buffer|::release::<|scalar|::ScalarValue>(move parameters_buffer);
                                     |dynamic_buffer|::release::<|scalar|::ScalarOperation>(move operations_buffer);
                                     |dynamic_buffer|::release::<u64>(move arguments_buffer);
-                                    status
+                                    result
                                 }
                             }
                     }
@@ -1187,31 +1408,15 @@ machine inspect_with_sbufs(
     arguments: @mutable [u64],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     inspection: @mutable |scalar_inspection|::InspectionWorkspace,
-    workspace: @mutable ModuleWorkspace,
-    admitted_types: @mutable [u8],
-    admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    admitted_arguments: @mutable [u32],
-    admitted_evidence_index: @mutable [u32],
-    admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence],
-    admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput],
-    admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput],
-    admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
-    abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry],
-    abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry],
-    abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry],
-    abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry],
-    ab_arguments: @mutable [u32],
-    ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding],
-    ab_facts: @mutable [|proof|::AcceptedObligationFactRecord],
-    ab_types: @mutable [u8]
-) -> u8
+    workspace: @mutable ModuleWorkspace
+) -> InspectAbstractOutcome
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: u8 = match alloc_stack_block_bufs() {
-        StackBlockBuffersOutcome::Failed -> |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT,
+    let outcome: InspectAbstractOutcome = match alloc_stack_block_bufs() {
+        StackBlockBuffersOutcome::Failed -> InspectAbstractOutcome::Failed { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT },
         StackBlockBuffersOutcome::Ok { bufs as s_raw } -> {
             mutable sbufs: StackBlockBuffers = move s_raw;
-            let res: u8 = inspect_with_bufs(
+            let result: InspectAbstractOutcome = inspect_with_bufs(
                 artifact,
                 limits,
                 mode,
@@ -1228,26 +1433,10 @@ machine inspect_with_sbufs(
                 |dynamic_buffer|::as_mut_slice::<|inputs|::RecordResult>(@mutable sbufs.rr_rows),
                 ids,
                 inspection,
-                workspace,
-                admitted_types,
-                admitted_bindings,
-                admitted_arguments,
-                admitted_evidence_index,
-                admitted_evidence_rows,
-                admitted_functions,
-                admitted_blocks,
-                admitted_operations,
-                abstract_functions,
-                abstract_blocks,
-                abstract_terminators,
-                abstract_operations,
-                ab_arguments,
-                ab_bindings,
-                ab_facts,
-                ab_types
+                workspace
             );
             release_stack_block_bufs(move sbufs);
-            res
+            result
         }
     };
     outcome
@@ -1264,86 +1453,32 @@ public machine compile_module(
 ) -> |wasm|::CompiledWasmModule
     reaches |virtual_memory|::OsPageMemory
 {
-    let caps: StackBufferCaps = compute_stack_caps(artifact.length);
-    let selected_outcome: |wasm|::CompiledWasmModule = match ad_alloc(caps) {
-        AdmittedInputBuffersOutcome::Failed -> |wasm|::CompiledWasmModule { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. },
-        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } ->
-            match ab_alloc(caps) {
-                AbstractProgramBuffersOutcome::Failed -> {
-                    ad_release(move ad_raw);
-                    |wasm|::CompiledWasmModule { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. }
-                },
-                AbstractProgramBuffersOutcome::Ok { bufs as ab_raw } -> {
-                    mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-                    mutable abstract_buffers: AbstractProgramBuffers = move ab_raw;
-                    let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_types);
-                    let admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_bindings);
-                    let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_args);
-                    let admitted_evidence_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_idx);
-                    let admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_rows);
-                    let admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_fns);
-                    let admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_blks);
-                    let admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ops);
-                    let abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_functions);
-                    let abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_blocks);
-                    let abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_terminators);
-                    let abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_operations);
-                    let ab_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_arguments);
-                    let ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_bindings);
-                    let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_facts);
-                    let ab_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_types);
-                    let status: u8 = inspect(
-                        artifact,
-                        limits,
-                        mode,
-                        ids,
-                        inspection,
-                        workspace,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        abstract_functions,
-                        abstract_blocks,
-                        abstract_terminators,
-                        abstract_operations,
-                        ab_arguments,
-                        ab_bindings,
-                        ab_facts,
-                        ab_types
-                    );
-                    let name: @[u8] = match mode {
-                        |wasm|::CoreEntry::Function -> "main",
-                        |wasm|::CoreEntry::Component { surface as _ } -> "main",
-                        |wasm|::CoreEntry::Process { memory64 as _ } -> "_start"
-                    };
-                    let outcome: |wasm|::CompiledWasmModule = match status == |wasm|::WASM_COMPILE_OK {
-                        false -> |wasm|::CompiledWasmModule { status: status, .. },
-                        true ->
-                            |wasm|::emit_program(
-                                mode,
-                                name,
-                                @workspace.plan,
-                                @abstract_functions[..],
-                                @abstract_blocks[..],
-                                @abstract_terminators[..],
-                                @abstract_operations[..],
-                                @ab_bindings[..],
-                                @ab_arguments[..],
-                                @ab_types[..],
-                                @mutable workspace.target,
-                                output
-                            )
-                    };
-                    ab_release(move abstract_buffers);
-                    ad_release(move admitted_buffers);
-                    outcome
-                }
-            }
+    let selected_outcome: |wasm|::CompiledWasmModule = match inspect(artifact, limits, mode, ids, inspection, workspace) {
+        InspectAbstractOutcome::Failed { status } -> |wasm|::CompiledWasmModule { status: status, .. },
+        InspectAbstractOutcome::Ok { buffers as ab_raw } -> {
+            mutable abstract_buffers: AbstractProgramBuffers = move ab_raw;
+            let name: @[u8] = match mode {
+                |wasm|::CoreEntry::Function -> "main",
+                |wasm|::CoreEntry::Component { surface as _ } -> "main",
+                |wasm|::CoreEntry::Process { memory64 as _ } -> "_start"
+            };
+            let outcome: |wasm|::CompiledWasmModule = |wasm|::emit_program(
+                mode,
+                name,
+                @workspace.plan,
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_functions),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_blocks),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_terminators),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_operations),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_bindings),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_arguments),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_types),
+                @mutable workspace.target,
+                output
+            );
+            ab_release(move abstract_buffers);
+            outcome
+        }
     };
     selected_outcome
 }
@@ -1361,83 +1496,36 @@ public machine compile_component(
 ) -> |wasm|::CompiledWasmComponent
     reaches |virtual_memory|::OsPageMemory
 {
-    let caps: StackBufferCaps = compute_stack_caps(artifact.length);
-    let selected_outcome: |wasm|::CompiledWasmComponent = match ad_alloc(caps) {
-        AdmittedInputBuffersOutcome::Failed -> |wasm|::CompiledWasmComponent { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. },
-        AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } ->
-            match ab_alloc(caps) {
-                AbstractProgramBuffersOutcome::Failed -> {
-                    ad_release(move ad_raw);
-                    |wasm|::CompiledWasmComponent { status: |wasm|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT, .. }
-                },
-                AbstractProgramBuffersOutcome::Ok { bufs as ab_raw } -> {
-                    mutable admitted_buffers: AdmittedInputBuffers = move ad_raw;
-                    mutable abstract_buffers: AbstractProgramBuffers = move ab_raw;
-                    let admitted_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_types);
-                    let admitted_bindings: @mutable [|abstract_operation_program|::ScalarBinding] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_bindings);
-                    let admitted_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_args);
-                    let admitted_evidence_index: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_idx);
-                    let admitted_evidence_rows: @mutable [|abstract_operation_program|::IntegerEvidence] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ev_rows);
-                    let admitted_functions: @mutable [|abstract_operation_program|::AdmittedFunctionInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_fns);
-                    let admitted_blocks: @mutable [|abstract_operation_program|::AdmittedBlockInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_blks);
-                    let admitted_operations: @mutable [|abstract_operation_program|::AdmittedOpInput] = |dynamic_buffer|::as_mut_slice(@mutable admitted_buffers.ad_ops);
-                    let abstract_functions: @mutable [|abstract_operation_program|::AbstractFunctionEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_functions);
-                    let abstract_blocks: @mutable [|abstract_operation_program|::AbstractBlockEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_blocks);
-                    let abstract_terminators: @mutable [|abstract_operation_program|::AbstractTerminatorEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_terminators);
-                    let abstract_operations: @mutable [|abstract_operation_program|::AbstractOperationEntry] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_operations);
-                    let ab_arguments: @mutable [u32] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_arguments);
-                    let ab_bindings: @mutable [|abstract_operation_program|::ScalarBinding] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_bindings);
-                    let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_facts);
-                    let ab_types: @mutable [u8] = |dynamic_buffer|::as_mut_slice(@mutable abstract_buffers.ab_types);
-                    let status: u8 = inspect(
-                        artifact,
-                        limits,
-                        |wasm|::CoreEntry::Component { surface: |wasm|::ComponentExport::Function },
-                        ids,
-                        inspection,
-                        workspace,
-                        admitted_types,
-                        admitted_bindings,
-                        admitted_arguments,
-                        admitted_evidence_index,
-                        admitted_evidence_rows,
-                        admitted_functions,
-                        admitted_blocks,
-                        admitted_operations,
-                        abstract_functions,
-                        abstract_blocks,
-                        abstract_terminators,
-                        abstract_operations,
-                        ab_arguments,
-                        ab_bindings,
-                        ab_facts,
-                        ab_types
-                    );
-                    let outcome: |wasm|::CompiledWasmComponent = match status == |wasm|::WASM_COMPILE_OK {
-                        false -> |wasm|::CompiledWasmComponent { status: status, .. },
-                        true ->
-                            |wasm|::emit_component(
-                                @workspace.plan,
-                                @abstract_functions[..],
-                                @abstract_blocks[..],
-                                @abstract_terminators[..],
-                                @abstract_operations[..],
-                                @ab_bindings[..],
-                                @ab_arguments[..],
-                                @ab_types[..],
-                                |wasm|::ComponentExport::Function,
-                                package_name,
-                                export_name,
-                                @mutable workspace.target,
-                                component,
-                                wit
-                            )
-                    };
-                    ab_release(move abstract_buffers);
-                    ad_release(move admitted_buffers);
-                    outcome
-                }
-            }
+    let selected_outcome: |wasm|::CompiledWasmComponent = match inspect(
+            artifact,
+            limits,
+            |wasm|::CoreEntry::Component { surface: |wasm|::ComponentExport::Function },
+            ids,
+            inspection,
+            workspace
+        ) {
+        InspectAbstractOutcome::Failed { status } -> |wasm|::CompiledWasmComponent { status: status, .. },
+        InspectAbstractOutcome::Ok { buffers as ab_raw } -> {
+            mutable abstract_buffers: AbstractProgramBuffers = move ab_raw;
+            let outcome: |wasm|::CompiledWasmComponent = |wasm|::emit_component(
+                @workspace.plan,
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_functions),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_blocks),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_terminators),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_operations),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_bindings),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_arguments),
+                |dynamic_buffer|::as_slice(@abstract_buffers.ab_types),
+                |wasm|::ComponentExport::Function,
+                package_name,
+                export_name,
+                @mutable workspace.target,
+                component,
+                wit
+            );
+            ab_release(move abstract_buffers);
+            outcome
+        }
     };
     selected_outcome
 }

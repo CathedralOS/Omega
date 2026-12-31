@@ -35,6 +35,13 @@ data PubStoragePair {
     scratch: |pub_test_storage|::TestPublishScratchStorage;
 }
 
+const TEST_ADMITTED_FUNCTION_CAPACITY: u64 = 128u64;
+const TEST_ADMITTED_BLOCK_CAPACITY: u64 = 4096u64;
+const TEST_ADMITTED_OPERATION_CAPACITY: u64 = 10240u64;
+const TEST_ADMITTED_ARGUMENT_CAPACITY: u64 = 1024u64;
+const TEST_ADMITTED_BINDING_CAPACITY: u64 = 1024u64;
+const TEST_ADMITTED_EVIDENCE_CAPACITY: u64 = 256u64;
+
 public data CanonicalNativeTestBufs<'storage>
     requires self.publish_input.blocks.rows.length == |pub_test_storage|::TEST_BLOCKS
     requires self.publish_input.blocks.params.length == |pub_test_storage|::TEST_BLOCK_PARAMS
@@ -98,13 +105,13 @@ public data CanonicalNativeTestBufs<'storage>
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     ad_types: [u8; 65536];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_args: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_idx: [u32; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::INITIAL_INTEGER_EVIDENCE_CAPACITY];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_ADMITTED_BINDING_CAPACITY];
+    ad_args: [u32; TEST_ADMITTED_ARGUMENT_CAPACITY];
+    ad_ev_idx: [u32; TEST_ADMITTED_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; TEST_ADMITTED_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; TEST_ADMITTED_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_ADMITTED_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_ADMITTED_OPERATION_CAPACITY];
     wasm_workspace: |driver|::WasmCompileWorkspace;
     image_output: [u8; 131072];
 }
@@ -195,9 +202,9 @@ machine seed_constant_add_input(
     admitted_types: @mutable [u8],
     target_arch: u8
 )
-    requires admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+    requires admitted_functions.length == TEST_ADMITTED_FUNCTION_CAPACITY
+        && admitted_blocks.length == TEST_ADMITTED_BLOCK_CAPACITY
+        && admitted_operations.length == TEST_ADMITTED_OPERATION_CAPACITY
         && admitted_types.length == 65536
 {
     input.target_arch = target_arch;
@@ -315,11 +322,11 @@ machine seed_local_call(
     admitted_arguments: @mutable [u32],
     arch: u8
 )
-    requires admitted_functions.length == |abstract_ir|::INITIAL_ABSTRACT_FUNCTION_CAPACITY
-        && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-        && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+    requires admitted_functions.length == TEST_ADMITTED_FUNCTION_CAPACITY
+        && admitted_blocks.length == TEST_ADMITTED_BLOCK_CAPACITY
+        && admitted_operations.length == TEST_ADMITTED_OPERATION_CAPACITY
         && admitted_types.length == 65536
-        && admitted_arguments.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        && admitted_arguments.length == TEST_ADMITTED_ARGUMENT_CAPACITY
 {
     seed_constant_add_input(input, admitted_functions, admitted_blocks, admitted_operations, admitted_types, arch);
     let word: u8 = |abstract_ir|::SCALAR_TYPE_U64;
@@ -518,7 +525,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     let count: u64 = 8192u64;
     let blocks: u64 = 2048u64;
     let per_block: u64 = count / blocks;
-    require_ok(count >= 8192u64 && blocks >= 2048u64 && per_block >= 1u64 && per_block <= 16u64 && per_block * blocks == count && count < |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY);
+    require_ok(count >= 8192u64 && blocks >= 2048u64 && per_block >= 1u64 && per_block <= 4u64 && per_block * blocks == count && count < TEST_ADMITTED_OPERATION_CAPACITY);
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
         @mutable bufs.ad_fns[..],
@@ -577,7 +584,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     require_ok(over_batch.admitted && over_batch.image_byte_length > 0u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instruction_count == count + 1u64);
     // A declared operation past the supplied slice must still fail at admission.
-    bufs.bridge_workspace.input_program.operation_count = |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY + 1u64;
+    bufs.bridge_workspace.input_program.operation_count = TEST_ADMITTED_OPERATION_CAPACITY + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         "",
         @bufs.bridge_workspace.input_program,
@@ -636,12 +643,12 @@ public machine test_full_operation_span_and_capacity_refusal(
         requires index <
         blocks &&
         blocks == 2048u64
-            && admitted_blocks.length == |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
-            && admitted_operations.length == |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+            && admitted_blocks.length == TEST_ADMITTED_BLOCK_CAPACITY
+            && admitted_operations.length == TEST_ADMITTED_OPERATION_CAPACITY
             && per_block >= 1u64
-            && per_block <= 16u64
+            && per_block <= 4u64
             &&
-        blocks * per_block <= |abstract_ir|::INITIAL_ABSTRACT_OPERATION_CAPACITY
+        blocks * per_block <= TEST_ADMITTED_OPERATION_CAPACITY
         terminates by
         blocks - index
     {
@@ -677,7 +684,7 @@ public machine test_full_block_span_and_capacity_refusal(
     crashes? Trap
 {
     let count: u64 = 2048u64;
-    require_ok(count >= 2048u64 && count < |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY);
+    require_ok(count >= 2048u64 && count < TEST_ADMITTED_BLOCK_CAPACITY);
     check_span(bufs, count);
     // Keep one function live across the 2,049th block.
     bufs.ad_blks[count - 1u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
@@ -713,7 +720,7 @@ public machine test_full_block_span_and_capacity_refusal(
     require_ok(over_batch.admitted && over_batch.image_byte_length > 0u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.block_count == count + 1u64);
     // The admitted input still needs a real backing row for every block.
-    bufs.bridge_workspace.input_program.block_count = |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY + 1u64;
+    bufs.bridge_workspace.input_program.block_count = TEST_ADMITTED_BLOCK_CAPACITY + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         "",
         @bufs.bridge_workspace.input_program,
@@ -738,7 +745,7 @@ machine check_span(
     buffers: @mutable CanonicalNativeTestBufs,
     count: u64
 )
-    requires count > 0 && count <= |abstract_ir|::INITIAL_ABSTRACT_BLOCK_CAPACITY
+    requires count > 0 && count <= TEST_ADMITTED_BLOCK_CAPACITY
     crashes? Trap
 {
     // Keep the entry sum live through a full page of forward edges. The
