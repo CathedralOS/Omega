@@ -671,18 +671,18 @@ machine emit(
                         |parser|::Root::Trait { declaration } -> {
                             let owner: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT);
                             retain_requirement_crash_ceilings(roots, resolved, typed, prepared, declaration.machines, owner, program, 0u32);
+                            |service_ceilings|::retain_requirements(
+                                @roots.tables.type_references,
+                                resolved,
+                                typed,
+                                @roots.signatures,
+                                declaration.machines,
+                                owner,
+                                program,
+                                0
+                            );
                             match declaration.is_boundary {
                                 true -> {
-                                    |service_ceilings|::retain_requirements(
-                                        @roots.tables.type_references,
-                                        resolved,
-                                        typed,
-                                        @roots.signatures,
-                                        declaration.machines,
-                                        owner,
-                                        program,
-                                        0
-                                    );
                                     retain_boundary_ensures(roots, resolved, typed, prepared, declaration.machines, owner, program, 0u32);
                                 },
                                 false -> {}
