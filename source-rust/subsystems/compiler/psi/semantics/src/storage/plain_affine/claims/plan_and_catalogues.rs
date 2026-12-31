@@ -545,6 +545,15 @@ pub(super) fn validate_binding_paths<P: AsRef<[Path]>>(
             "claim bindings do not cover the exact guarded type catalogue",
         ));
     }
+    if complete
+        && expected.len() == supplied.len()
+        && expected
+            .iter()
+            .zip(supplied)
+            .all(|(expected_path, row)| expected_path.as_ref() == row.path.as_ref())
+    {
+        return Ok(());
+    }
     let mut paths = supplied
         .iter()
         .map(|row| row.path.as_ref())

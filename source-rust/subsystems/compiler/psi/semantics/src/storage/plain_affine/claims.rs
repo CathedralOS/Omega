@@ -48,6 +48,7 @@ struct LiveClaim {
 pub(super) struct ClaimsState {
     claim_ids: Arc<[ClaimId]>, // Sorted unique declared ClaimIds for this machine; defines dense claim slots.
     place_ids: Arc<[PlaceId]>, // Sorted unique declared PlaceIds for this machine; defines dense place slots.
+    live_claim_bits: Box<[u64]>, // Exact dense occupancy bitset indexed by `claim_slot` for O(1) duplicate checks.
     live: Vec<LiveClaim>, // Sorted by `(place_slot, claim_slot)`; only live claims reside here.
     /// Array fields vacated at a runtime index. Their claims retired with the
     /// take; the store that closes the vacancy re-issues them.
@@ -797,5 +798,175 @@ mod claims_plan_table_tests {
             .map(|loc| (loc.identity, loc.path.clone()))
             .collect();
         assert_eq!(moved_to_3, vec![(claim(1), vec![field(8)])]);
+    }
+
+    #[test]
+    fn put_batch_matches_sequential_put_and_fails_closed_without_mutation() {
+        let claim = |raw: u64| ClaimId::new(raw).expect("nonzero claim");
+        let place = |raw: u64| PlaceId::new(raw).expect("nonzero place");
+        let field = |raw: u32| Path::Field(terminal_psi::TerminalIdentityIndex(raw));
+
+        let total_claims: u64 = 64;
+        let claim_ids: Arc<[ClaimId]> =
+            Arc::from((1..=total_claims).map(claim).collect::<Vec<_>>());
+        let place_ids: Arc<[PlaceId]> = Arc::from([place(1), place(2), place(3)]);
+
+        // Large batch across multiple places matches sequential `put` identically.
+        let mut sequential = ClaimsState {
+            claim_ids: Arc::clone(&claim_ids),
+            place_ids: Arc::clone(&place_ids),
+            ..Default::default()
+        };
+        let mut batched = ClaimsState {
+            claim_ids: Arc::clone(&claim_ids),
+            place_ids: Arc::clone(&place_ids),
+            ..Default::default()
+        };
+        let mut batch = Vec::new();
+        for index in 0..total_claims {
+            let target_place = place((index % 2) + 1);
+            let location = ClaimLocation {
+                identity: claim(index + 1),
+                place: target_place,
+                path: vec![field((index / 2 + 1) as u32), field(1)],
+            };
+            sequential.put(location.clone()).unwrap();
+            batch.push(location);
+        }
+        // Reverse order exercises the unsorted path-overlap and live-slot sort paths.
+        batch.reverse();
+        batched.put_batch(batch).unwrap();
+        assert_eq!(batched, sequential);
+
+        // Zero-allocation `matches_bindings` agrees on exact match and fails closed on mismatch.
+        let expected_at_1: Vec<Binding> = batched
+            .at(place(1))
+            .map(|loc| Binding {
+                claim: loc.identity,
+                path: Arc::from(loc.path.as_slice()),
+            })
+            .collect();
+        assert!(batched.matches_bindings(place(1), &expected_at_1));
+        assert!(!batched.matches_bindings(place(2), &expected_at_1));
+        let mut mutated = expected_at_1.clone();
+        mutated[0].path = Arc::from([field(99)]);
+        assert!(!batched.matches_bindings(place(1), &mutated));
+
+        // Fail-closed checks: errors must leave `ClaimsState` completely unchanged.
+        let mut state = ClaimsState {
+            claim_ids: Arc::from((1..=6).map(claim).collect::<Vec<_>>()),
+            place_ids,
+            ..Default::default()
+        };
+        state
+            .put_batch(vec![
+                ClaimLocation {
+                    identity: claim(1),
+                    place: place(1),
+                    path: vec![field(1), field(2)],
+                },
+                ClaimLocation {
+                    identity: claim(2),
+                    place: place(2),
+                    path: vec![field(3)],
+                },
+            ])
+            .unwrap();
+        let snapshot = state.clone();
+
+        // Duplicate live identity.
+        assert!(
+            state
+                .put_batch(vec![
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(1),
+                        path: vec![field(4)],
+                    },
+                    ClaimLocation {
+                        identity: claim(1),
+                        place: place(2),
+                        path: vec![field(5)],
+                    },
+                ])
+                .is_err()
+        );
+        assert_eq!(state, snapshot);
+
+        // Intra-batch duplicate identity.
+        assert!(
+            state
+                .put_batch(vec![
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(1),
+                        path: vec![field(4)],
+                    },
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(2),
+                        path: vec![field(5)],
+                    },
+                ])
+                .is_err()
+        );
+        assert_eq!(state, snapshot);
+
+        // Prefix overlap against an existing live path.
+        assert!(
+            state
+                .put_batch(vec![
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(1),
+                        path: vec![field(4)],
+                    },
+                    ClaimLocation {
+                        identity: claim(4),
+                        place: place(1),
+                        path: vec![field(1)],
+                    },
+                ])
+                .is_err()
+        );
+        assert_eq!(state, snapshot);
+
+        // Intra-batch prefix overlap on the same place.
+        assert!(
+            state
+                .put_batch(vec![
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(3),
+                        path: vec![field(7), field(1)],
+                    },
+                    ClaimLocation {
+                        identity: claim(4),
+                        place: place(3),
+                        path: vec![field(7)],
+                    },
+                ])
+                .is_err()
+        );
+        assert_eq!(state, snapshot);
+
+        // Undeclared place.
+        assert!(
+            state
+                .put_batch(vec![
+                    ClaimLocation {
+                        identity: claim(3),
+                        place: place(1),
+                        path: vec![field(4)],
+                    },
+                    ClaimLocation {
+                        identity: claim(4),
+                        place: place(99),
+                        path: vec![field(1)],
+                    },
+                ])
+                .is_err()
+        );
+        assert_eq!(state, snapshot);
     }
 }

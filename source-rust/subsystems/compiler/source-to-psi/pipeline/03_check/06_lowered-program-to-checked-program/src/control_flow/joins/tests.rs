@@ -1691,3 +1691,100 @@ machine join_relative(path_length: u64, needs_separator: bool8, rel_len: u64) ->
         "offset exceeding separator_bytes must fail call requirement"
     );
 }
+
+#[test]
+fn chained_short_circuit_booleans_inside_loop_and_multi_arm_or_stay_flat_and_sound() {
+    // Positive twin: chained short-circuit boolean locals inside a tail-recursive loop
+    // (non-loop-head joins inside a CFG cycle) and an 8-arm `||` of 4-arm `&&` clauses
+    // both verify cleanly without exponential nested disjunction growth, and still prove
+    // downstream array bounds guarded by chained boolean joins.
+    let positive = r#"
+        data Branch { op: u32; left_value: u32; right_value: u32; }
+        machine helper_val(value: u32) -> u32 { value }
+        machine has_slot(slot: u64) -> bool8 { slot < 100u64 }
+        machine loop_ltl_chain(
+            branch: @Branch, slot: u64, limit: u64, truth: bool8,
+            loc_a: u32, loc_b: u32, need_strict: bool8
+        ) -> bool8
+            requires slot <= limit
+            terminates by limit - slot
+        {
+            let outcome: bool8 = match slot == limit || slot >= 1000u64 {
+                true -> false,
+                false -> {
+                    let is_lt: bool8 = (truth && branch.op == 1u32) || (!truth && branch.op == 4u32);
+                    let is_le: bool8 = (truth && branch.op == 2u32) || (!truth && branch.op == 3u32);
+                    let is_gt: bool8 = (truth && branch.op == 3u32) || (!truth && branch.op == 2u32);
+                    let is_ge: bool8 = (truth && branch.op == 4u32) || (!truth && branch.op == 1u32);
+                    let left: u32 = helper_val(branch.left_value);
+                    let right: u32 = helper_val(branch.right_value);
+                    let forward: bool8 = left == loc_a && right == loc_b && (is_lt || (!need_strict && is_le));
+                    let reverse: bool8 = left == loc_b && right == loc_a && (is_gt || (!need_strict && is_ge));
+                    match has_slot(slot) && (forward || reverse) {
+                        true -> true,
+                        false -> loop_ltl_chain(branch, slot + 1u64, limit, truth, loc_a, loc_b, need_strict)
+                    }
+                }
+            };
+            outcome
+        }
+        machine multi_arm_flag_chain(
+            branch: @Branch, is_bool: bool8, want_val: bool8,
+            pos: bool8, neg: bool8, same_l: bool8, same_r: bool8,
+            r0: bool8, l0: bool8
+        ) -> bool8 {
+            !is_bool && !want_val && pos != neg && (
+                (same_l && branch.op == 1u32 && r0 && pos)
+                || (same_r && branch.op == 1u32 && l0 && pos)
+                || (same_l && branch.op == 2u32 && r0 && neg)
+                || (same_r && branch.op == 2u32 && l0 && neg)
+                || (same_l && branch.op == 3u32 && r0 && neg)
+                || (same_l && branch.op == 4u32 && r0 && pos)
+                || (same_r && branch.op == 5u32 && l0 && neg)
+                || (same_r && branch.op == 6u32 && l0 && pos)
+            )
+        }
+        machine guarded_leaf_index(kinds: @[u8], position: u64, limit: u64) -> u8
+            requires limit <= 1000000u64 && limit <= kinds.length
+        {
+            let type_lead: u8 = match position < limit {
+                true -> kinds[position],
+                false -> 0u8
+            };
+            let is_plain: bool8 = type_lead == 2u8 && position < limit;
+            let is_qual: bool8 = type_lead == 3u8
+                && position + 4u64 < limit
+                && kinds[position + 1u64] == 2u8
+                && kinds[position + 2u64] == 3u8
+                && kinds[position + 3u64] == 4u8
+                && kinds[position + 4u64] == 2u8;
+            let ident_position: u64 = match is_qual {
+                true -> position + 4u64,
+                false -> position
+            };
+            let result: u8 = match is_plain || is_qual {
+                true -> kinds[ident_position],
+                false -> 0u8
+            };
+            result
+        }
+    "#;
+    let verdicts = judged_with_core(positive);
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "positive chained short-circuit boolean suite must accept: {verdicts:?}"
+    );
+
+    // Negative twin: replacing `position + 4u64` with `position + 5u64` is not proved `< limit`
+    // by `is_plain || is_qual` and must fail closed.
+    let negative = positive.replace("true -> position + 4u64", "true -> position + 5u64");
+    let negative_verdicts = judged_with_core(&negative);
+    assert!(
+        negative_verdicts
+            .iter()
+            .any(|verdict| !matches!(verdict, crate::RouteVerdict::Accepted(_))),
+        "negative twin must refuse unproved index after chained short-circuit boolean join"
+    );
+}

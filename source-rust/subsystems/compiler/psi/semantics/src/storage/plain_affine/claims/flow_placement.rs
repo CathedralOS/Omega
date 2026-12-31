@@ -52,13 +52,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                         )?;
                         bindings
                     };
-                    for binding in bindings {
-                        state.put(ClaimLocation {
-                            identity: binding.claim,
-                            place: result.place,
-                            path: binding.path.to_vec(),
-                        })?;
-                    }
+                    state.put_batch(bindings.into_iter().map(|binding| ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.to_vec(),
+                    }))?;
                 }
             }
         } else if matches!(&backing, FieldCustody::Local { resident, .. } if state.at(resident.place).any(|claim| claim.path.starts_with(&resident.path)))
@@ -226,13 +224,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     ))?;
                     let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
                     validate_bindings(self.catalogues.paths(result.structural_type)?, &bindings)?;
-                    for binding in bindings {
-                        state.put(ClaimLocation {
-                            identity: binding.claim,
-                            place: result.place,
-                            path: binding.path.to_vec(),
-                        })?;
-                    }
+                    state.put_batch(bindings.into_iter().map(|binding| ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.to_vec(),
+                    }))?;
                 }
                 Kind::Write => {
                     let Some(open) = open else {
@@ -291,13 +287,11 @@ impl<'shared, 'types> Flow<'shared, 'types> {
                     state.windows.insert(insert_index, entry);
                 }
             }
-            for binding in &completion.claims {
-                state.put(ClaimLocation {
-                    identity: binding.claim,
-                    place,
-                    path: binding.path.to_vec(),
-                })?;
-            }
+            state.put_batch(completion.claims.iter().map(|binding| ClaimLocation {
+                identity: binding.claim,
+                place,
+                path: binding.path.to_vec(),
+            }))?;
             if settled {
                 let rows = &mut self.plan.loan_completions;
                 let completion_key = (
