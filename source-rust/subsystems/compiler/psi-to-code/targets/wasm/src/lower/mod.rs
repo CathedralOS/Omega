@@ -20,12 +20,13 @@
 // - `operations/`: core and extended operation lowering (`ops`, `ops_ext`).
 // - `post_lowering/`: post-lowering Wasm-to-Wasm passes (`arithmetic`, `reductions`, `rotate`).
 // - `vectorize/` + `vectorize.rs`: SIMD loop vectorization.
-// - root: `scalar.rs`, `storage.rs`, and `integer_arithmetic.rs`.
+// - root: `const_data.rs`, `scalar.rs`, `storage.rs`, and `integer_arithmetic.rs`.
 
 // Scope boundary: this module produces structured `DefinedFunction` IR only. Binary encoding
 // (`codec`), peephole compaction (`peephole`), validation (`validate`), and Component Model
 // wrapping (`component`) happen in `crate::wasm::emit`.
 
+pub(crate) mod const_data;
 pub mod functions;
 mod integer_arithmetic;
 pub(crate) mod operations;
