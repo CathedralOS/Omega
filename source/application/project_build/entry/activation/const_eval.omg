@@ -1,0 +1,619 @@
+// Pure-Psi compile-time constant and domain-access-plan evaluator sponsored by
+// `project_build/entry/activation`.
+//
+// Enforces the closed pure build-time evaluation contract before running a
+// single interpreter instruction:
+// - bounded work budget in `(0, PURE_PSI_WORK_BUDGET]`
+// - zero crash routes (`declared_crash_route_count`, `crash_route_count`, `declared_must_crash`)
+// - zero service reach, suspension, or blocking effects
+// - zero runtime scalar or structural parameters
+// - exact 32-byte artifact fingerprint binding and zero host supplies
+// - exhaustive fail-closed `RunEvent` and returned-value decoding.
+
+use {compiler_foundation}/native_bindings.omg as native;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/record_views.omg as views;
+use activation/returned_product.omg as product;
+
+// Canonical pure build-time evaluation work budget matching
+// `build/build-time/receipts.omg` and `build_time_evaluation::scalars::PURE_PSI_WORK_BUDGET`.
+public const PURE_PSI_WORK_BUDGET: u64 = 100000u64;
+
+public const CONST_EVAL_OK: u8 = 0u8;
+public const CONST_EVAL_INVALID_BUDGET: u8 = 1u8;
+public const CONST_EVAL_INVALID_ARTIFACT: u8 = 2u8;
+public const CONST_EVAL_MISSING_ENTRY: u8 = 3u8;
+public const CONST_EVAL_FINGERPRINT_MISMATCH: u8 = 4u8;
+public const CONST_EVAL_CRASH_ROUTE_REFUSED: u8 = 5u8;
+public const CONST_EVAL_IMPURE_EFFECT_REFUSED: u8 = 6u8;
+public const CONST_EVAL_PARAMETER_REFUSED: u8 = 7u8;
+public const CONST_EVAL_BUDGET_EXHAUSTED: u8 = 8u8;
+public const CONST_EVAL_TRAPPED: u8 = 9u8;
+public const CONST_EVAL_UNSUPPORTED_RESULT: u8 = 10u8;
+public const CONST_EVAL_EXECUTION_REFUSED: u8 = 11u8;
+
+public const CONST_VALUE_NONE: u8 = 0u8;
+public const CONST_VALUE_UNIT: u8 = 1u8;
+public const CONST_VALUE_BOOL: u8 = 2u8;
+public const CONST_VALUE_UINT: u8 = 3u8;
+public const CONST_VALUE_INT: u8 = 4u8;
+public const CONST_VALUE_INT128: u8 = 5u8;
+public const CONST_VALUE_FLOAT32: u8 = 6u8;
+public const CONST_VALUE_FLOAT64: u8 = 7u8;
+public const CONST_VALUE_STRUCTURAL: u8 = 8u8;
+
+public const ISSUANCE_RULE_NONE: u8 = 0u8;
+public const ISSUANCE_RULE_UNRESTRICTED: u8 = 1u8;
+public const ISSUANCE_RULE_ONLY: u8 = 2u8;
+
+public data ConstEvalValue [copy] {
+    kind: u8;
+    width_bits: u16;
+    is_signed: bool8;
+    lo: u64;
+    hi: u64;
+    structural_root: u64;
+    structural_type_id: u64;
+}
+
+public data ConstEvalOutcome [copy] {
+    status: u8;
+    value: ConstEvalValue;
+    detail_code: u64;
+    work_used: u64;
+    entry_machine_id: u64;
+}
+
+public data DecodedDomainAccessPlan [copy] {
+    valid: bool8;
+    issuance_kind: u8;
+    route_count: u64;
+    field_count: u64;
+    reader_count: u64;
+    writer_count: u64;
+    consumer_count: u64;
+}
+
+data StructuralHome [copy] {
+    root: u64;
+    type_id: u64;
+    path: |storage|::PathKey;
+}
+
+data ReadU64Field [copy] {
+    present: bool8;
+    bits: u64;
+}
+
+machine empty_value(
+) -> ConstEvalValue {
+    ConstEvalValue { kind: CONST_VALUE_NONE, .. }
+}
+
+machine set_failure_outcome(
+    outcome: @mutable ConstEvalOutcome,
+    status: u8,
+    entry_machine_id: u64,
+    detail_code: u64,
+    work_used: u64
+) -> u8 {
+    $outcome = ConstEvalOutcome {
+        status: status,
+        value: empty_value(),
+        detail_code: detail_code,
+        work_used: work_used,
+        entry_machine_id: entry_machine_id
+    };
+    status
+}
+
+// Pre-execution contract gate: a compile-time pure constant or policy entry
+// must be crash-free, effect-free, non-suspending, non-blocking, and take zero
+// runtime parameters.
+public machine check_pure_entry_contract(
+    contract: @|callable|::MachineContractSummary
+) -> u8 {
+    let has_crash: bool8 = contract.declared_crash_route_count > 0u64 || contract.crash_route_count > 0u64 || contract.declared_must_crash;
+    let has_reach: bool8 = contract.declared_service_reach_count > 0u64 || contract.declared_synchronous_entry_count > 0u64 || contract.published_service_ceiling_count > 0u64;
+    let has_suspension: bool8 = (contract.has_declared_suspension && contract.declared_suspension) || contract.published_may_suspend || contract.declared_must_suspend;
+    let has_blocking: bool8 = (contract.has_declared_blocking && contract.declared_blocking) || contract.published_may_block || contract.declared_must_block;
+    let has_params: bool8 = contract.scalar_parameter_count > 0u64 || contract.structural_parameter_count > 0u64;
+    transition {
+        has_crash -> CONST_EVAL_CRASH_ROUTE_REFUSED,
+        has_reach || has_suspension || has_blocking -> CONST_EVAL_IMPURE_EFFECT_REFUSED,
+        has_params -> CONST_EVAL_PARAMETER_REFUSED,
+        _ -> CONST_EVAL_OK
+    }
+}
+
+// Decode a finished interpreter `EntryResult` into a typed `ConstEvalValue`.
+// Callable handles, absent results, wide integers, and malformed booleans fail
+// closed with `CONST_VALUE_NONE`.
+public machine decode_entry_result(
+    entry_result: |storage|::EntryResult
+) -> ConstEvalValue {
+    let outcome: ConstEvalValue = match entry_result {
+        |storage|::EntryResult::Absent -> empty_value(),
+        |storage|::EntryResult::Scalar { value } -> decode_scalar_val(value),
+        |storage|::EntryResult::Structural { binding } ->
+            match binding.root_id != 0u64 && binding.type_id != 0u64 && binding.kind == |storage|::PLACE_HOME && binding.access == |tags|::ACCESS_OWNED {
+                true -> ConstEvalValue {
+                        kind: CONST_VALUE_STRUCTURAL,
+                        structural_root: binding.root_id,
+                        structural_type_id: binding.type_id,
+                        ..
+                    },
+                false -> empty_value()
+            }
+    };
+    outcome
+
+    machine decode_scalar_val(
+        scalar_value: |values|::ScalarVal
+    ) -> ConstEvalValue {
+        let result: ConstEvalValue = match {
+            scalar_value.tag == |values|::VAL_UNIT -> ConstEvalValue { kind: CONST_VALUE_UNIT, .. },
+            scalar_value.tag == |values|::VAL_BOOL ->
+                match scalar_value.hi == 0u64 && scalar_value.lo <= 1u64 && scalar_value.width_bits > 0u16 {
+                    true -> ConstEvalValue {
+                            kind: CONST_VALUE_BOOL,
+                            width_bits: scalar_value.width_bits,
+                            lo: scalar_value.lo,
+                            ..
+                        },
+                    false -> empty_value()
+                },
+            scalar_value.tag == |values|::VAL_INT -> decode_integer_val(scalar_value),
+            scalar_value.tag == |values|::VAL_FLOAT32 -> ConstEvalValue {
+                    kind: CONST_VALUE_FLOAT32,
+                    width_bits: 32u16,
+                    lo: scalar_value.lo,
+                    ..
+                },
+            scalar_value.tag == |values|::VAL_FLOAT64 -> ConstEvalValue {
+                    kind: CONST_VALUE_FLOAT64,
+                    width_bits: 64u16,
+                    lo: scalar_value.lo,
+                    ..
+                },
+            _ -> empty_value()
+        };
+        result
+    }
+
+    machine decode_integer_val(
+        scalar_value: |values|::ScalarVal
+    ) -> ConstEvalValue {
+        let is_unsigned_carrier: bool8 = scalar_value.sign == |places|::INT_WIRE_UNSIGNED || scalar_value.sign == |places|::INT_WIRE_ADDRESS || scalar_value.sign == |places|::INT_WIRE_UNBOUNDED_UNSIGNED;
+        let is_signed_carrier: bool8 = scalar_value.sign == |places|::INT_WIRE_SIGNED || scalar_value.sign == |places|::INT_WIRE_UNBOUNDED_SIGNED;
+        let result: ConstEvalValue = match {
+            is_unsigned_carrier ->
+                match scalar_value.width_bits > 64u16 || scalar_value.hi != 0u64 {
+                    true ->
+                        ConstEvalValue {
+                            kind: CONST_VALUE_INT128,
+                            width_bits: scalar_value.width_bits,
+                            is_signed: false,
+                            lo: scalar_value.lo,
+                            hi: scalar_value.hi,
+                            ..
+                        },
+                    false -> ConstEvalValue {
+                            kind: CONST_VALUE_UINT,
+                            width_bits: scalar_value.width_bits,
+                            is_signed: false,
+                            lo: scalar_value.lo,
+                            hi: 0u64,
+                            ..
+                        }
+                },
+            is_signed_carrier -> {
+                let sign_extended_64: bool8 = scalar_value.hi == 0u64 || scalar_value.hi == 18446744073709551615u64;
+                match scalar_value.width_bits > 64u16 || !sign_extended_64 {
+                    true ->
+                        ConstEvalValue {
+                            kind: CONST_VALUE_INT128,
+                            width_bits: scalar_value.width_bits,
+                            is_signed: true,
+                            lo: scalar_value.lo,
+                            hi: scalar_value.hi,
+                            ..
+                        },
+                    false ->
+                        ConstEvalValue {
+                            kind: CONST_VALUE_INT,
+                            width_bits: scalar_value.width_bits,
+                            is_signed: true,
+                            lo: scalar_value.lo,
+                            hi: scalar_value.hi,
+                            ..
+                        }
+                }
+            },
+            _ -> empty_value()
+        };
+        result
+    }
+}
+
+machine classify_run_event(
+    event: |engine|::RunEvent,
+    entry_machine_id: u64,
+    vm: @|storage|::InterpreterState,
+    outcome: @mutable ConstEvalOutcome
+) -> u8 {
+    let status: u8 = match event {
+        |engine|::RunEvent::CompleteUnit -> {
+            $outcome = ConstEvalOutcome {
+                status: CONST_EVAL_OK,
+                value: ConstEvalValue { kind: CONST_VALUE_UNIT, .. },
+                detail_code: 0u64,
+                work_used: 0u64,
+                entry_machine_id: entry_machine_id
+            };
+            CONST_EVAL_OK
+        },
+        |engine|::RunEvent::CompleteNonUnit -> {
+            let decoded: ConstEvalValue = decode_entry_result(vm.entry_result);
+            match decoded.kind == CONST_VALUE_NONE {
+                true -> set_failure_outcome(outcome, CONST_EVAL_UNSUPPORTED_RESULT, entry_machine_id, 0u64, 0u64),
+                false -> {
+                    $outcome = ConstEvalOutcome {
+                        status: CONST_EVAL_OK,
+                        value: decoded,
+                        detail_code: 0u64,
+                        work_used: 0u64,
+                        entry_machine_id: entry_machine_id
+                    };
+                    CONST_EVAL_OK
+                }
+            }
+        },
+        |engine|::RunEvent::WorkExhausted { work_used, required_units,.. } ->
+            set_failure_outcome(outcome, CONST_EVAL_BUDGET_EXHAUSTED, entry_machine_id, required_units, work_used),
+        |engine|::RunEvent::Crashed { cause } -> set_failure_outcome(outcome, CONST_EVAL_TRAPPED, entry_machine_id, cause as u64, 0u64),
+        |engine|::RunEvent::ScalarObligationViolated { obligation } -> set_failure_outcome(outcome, CONST_EVAL_TRAPPED, entry_machine_id, obligation, 0u64),
+        |engine|::RunEvent::ManifestMismatch -> set_failure_outcome(outcome, CONST_EVAL_FINGERPRINT_MISMATCH, entry_machine_id, 0u64, 0u64),
+        |engine|::RunEvent::InvalidArtifact -> set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, 0u64, 0u64),
+        |engine|::RunEvent::NoTargetEntry -> set_failure_outcome(outcome, CONST_EVAL_MISSING_ENTRY, entry_machine_id, 0u64, 0u64),
+        |engine|::RunEvent::Malformed { code } -> set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, code as u64, 0u64),
+        |engine|::RunEvent::Unavailable -> set_failure_outcome(outcome, CONST_EVAL_EXECUTION_REFUSED, entry_machine_id, 0u64, 0u64),
+        |engine|::RunEvent::Filesystem -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, 1u64, 0u64),
+        |engine|::RunEvent::WaitTimer { milliseconds } ->
+            set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, milliseconds as u64, 0u64),
+        |engine|::RunEvent::ReadClock -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, 2u64, 0u64),
+        |engine|::RunEvent::ReadStdin { length } -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, length, 0u64),
+        |engine|::RunEvent::WriteStdout { length } -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, length, 0u64),
+        |engine|::RunEvent::WriteStderr { length } -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, length, 0u64),
+        |engine|::RunEvent::ExternalCompletion { boundary_id,.. } ->
+            set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, boundary_id, 0u64),
+        |engine|::RunEvent::SynchronizationRefused -> set_failure_outcome(outcome, CONST_EVAL_IMPURE_EFFECT_REFUSED, entry_machine_id, 3u64, 0u64)
+    };
+    status
+}
+
+// Execute a closed pure Psi artifact entry under an explicit work budget in
+// `(0, PURE_PSI_WORK_BUDGET]` with zero host supplies and strict contract
+// gating before execution begins. Writes full result details into `outcome`
+// and returns the `CONST_EVAL_*` status code.
+public machine execute_pure_const(
+    artifact: @[u8],
+    fingerprint: @[u8; 32],
+    entry_machine_id: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState,
+    outcome: @mutable ConstEvalOutcome
+) -> u8
+    terminates?
+{
+    let status: u8 = match work_budget == 0u64 || work_budget > PURE_PSI_WORK_BUDGET {
+        true -> set_failure_outcome(outcome, CONST_EVAL_INVALID_BUDGET, entry_machine_id, work_budget, 0u64),
+        false ->
+            match entry_machine_id == 0u64 {
+                true -> set_failure_outcome(outcome, CONST_EVAL_MISSING_ENTRY, entry_machine_id, 0u64, 0u64),
+                false -> {
+                    let inspection: |module_inspection|::ModuleInspection = |engine|::read_catalog_for_execution(
+                        artifact,
+                        |closed|::default_load_limits(),
+                        identities,
+                        declaration_scratch,
+                        tables,
+                        catalog_bufs
+                    );
+                    match inspection {
+                        |module_inspection|::ModuleInspection::Module { summary } -> {
+                            let machine_count: u64 = summary.counts.machine_count;
+                            let machine_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
+                            match machine_count > machine_rows.length {
+                                true -> set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, machine_count, 0u64),
+                                false -> {
+                                    let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@machine_rows[..machine_count], entry_machine_id);
+                                    match !selected.found || selected.index >= machine_count {
+                                        true -> set_failure_outcome(outcome, CONST_EVAL_MISSING_ENTRY, entry_machine_id, 0u64, 0u64),
+                                        false -> {
+                                            let contract_status: u8 = check_pure_entry_contract(@machine_rows[selected.index].contract);
+                                            match contract_status != CONST_EVAL_OK {
+                                                true -> set_failure_outcome(outcome, contract_status, entry_machine_id, 0u64, 0u64),
+                                                false -> {
+                                                    let empty_spans: [|views|::FieldSpan; 0] = [];
+                                                    let empty_published: [|native|::Published; 0] = [];
+                                                    let event: |engine|::RunEvent = |engine|::execute_compilation(
+                                                        false,
+                                                        @empty_spans[..],
+                                                        "",
+                                                        "",
+                                                        @empty_published[..],
+                                                        artifact,
+                                                        $fingerprint,
+                                                        entry_machine_id,
+                                                        "",
+                                                        work_budget,
+                                                        identities,
+                                                        declaration_scratch,
+                                                        tables,
+                                                        catalog_bufs,
+                                                        vm
+                                                    );
+                                                    classify_run_event(event, entry_machine_id, vm, outcome)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |module_inspection|::ModuleInspection::RecordRefusal { .. } ->
+                            set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, 1u64, 0u64),
+                        |module_inspection|::ModuleInspection::InvalidCatalog { status as cat_status,.. } ->
+                            set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, cat_status as u64, 0u64),
+                        |module_inspection|::ModuleInspection::UnsupportedDebugSection ->
+                            set_failure_outcome(outcome, CONST_EVAL_INVALID_ARTIFACT, entry_machine_id, 2u64, 0u64)
+                    }
+                }
+            }
+    };
+    status
+}
+
+// Execute a pure compile-time entry using the canonical `PURE_PSI_WORK_BUDGET`.
+public machine execute_pure_const_with_default_budget(
+    artifact: @[u8],
+    fingerprint: @[u8; 32],
+    entry_machine_id: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers,
+    vm: @mutable |storage|::InterpreterState,
+    outcome: @mutable ConstEvalOutcome
+) -> u8
+    terminates?
+{
+    execute_pure_const(artifact, fingerprint, entry_machine_id, PURE_PSI_WORK_BUDGET, identities, declaration_scratch, tables, catalog_bufs, vm, outcome)
+}
+
+machine structural_child(
+    parent: StructuralHome,
+    field: |structural|::NamedField
+) -> StructuralHome {
+    let absent: StructuralHome = StructuralHome { .. };
+    let outcome: StructuralHome = match field {
+        |structural|::NamedField::Found { value } ->
+            match value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> absent,
+                false ->
+                    match value.field_type {
+                        |fields|::FieldType::Structural { type_id } ->
+                            StructuralHome {
+                                root: parent.root,
+                                type_id: type_id,
+                                path: |storage|::path_append(parent.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
+                            },
+                        _ -> absent
+                    }
+            },
+        _ -> absent
+    };
+    outcome
+}
+
+machine read_u64_record_field(
+    interpreter: @|storage|::InterpreterState,
+    parent: StructuralHome,
+    field: |structural|::NamedField
+) -> ReadU64Field {
+    let absent: ReadU64Field = ReadU64Field { .. };
+    let outcome: ReadU64Field = match field {
+        |structural|::NamedField::Found { value } -> {
+            let valid_u64: bool8 = match value.field_type {
+                |fields|::FieldType::Scalar { value as carrier } ->
+                    carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED && carrier.width_bits == 64u16,
+                _ -> false
+            };
+            match !valid_u64 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::CANONICAL_PATH_SEGMENTS {
+                true -> absent,
+                false -> {
+                    let path: |storage|::PathKey = |storage|::path_append(parent.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(interpreter, parent.root, path);
+                    match {
+                        // Ordinary zero-initialized record fields are implicit in interpreter storage.
+                        !cell.found -> ReadU64Field { present: true, bits: 0u64 },
+                        cell.val.hi != 0u64 || cell.val.width_bits != 64u16 || cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED ->
+                            absent,
+                        _ -> ReadU64Field { present: true, bits: cell.val.lo }
+                    }
+                }
+            }
+        },
+        _ -> absent
+    };
+    outcome
+}
+
+machine read_array_field_extent(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|structural|::StructuralRow],
+    interpreter: @|storage|::InterpreterState,
+    parent: StructuralHome,
+    field_name: @[u8]
+) -> ReadU64Field {
+    let child_home: StructuralHome = structural_child(parent, |structural|::find_field(semantic, identities, records, parent.type_id, field_name));
+    let outcome: ReadU64Field = match child_home.type_id == 0u64 {
+        true -> ReadU64Field { .. },
+        false -> {
+            let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(interpreter, child_home.type_id);
+            match shape.element == 0u64 {
+                true -> ReadU64Field { .. },
+                false -> ReadU64Field { present: true, bits: shape.extent }
+            }
+        }
+    };
+    outcome
+}
+
+// Project a returned `AccessPlan` (from `omega::language::core::memory::layout`)
+// out of interpreter storage before the VM workspace is reused.
+//
+// Validates:
+// - owned top-level structural home matching the entry contract's result type
+// - `issuance` sum variant (`Unrestricted` with 0 fields, or `Only` with 1
+//   structural `routes` array field whose reflected `ArrayShape` gives `route_count`)
+// - `field_count`, `reader_count`, `writer_count`, and `consumer_count` u64 fields
+//   bounded by their reflected array field extents (`fields`, `readers`, `writers`, `consumers`).
+public machine decode_returned_domain_access_plan(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|structural|::StructuralRow],
+    contract: @|callable|::MachineContractSummary,
+    vm: @|storage|::InterpreterState
+) -> DecodedDomainAccessPlan {
+    let invalid: DecodedDomainAccessPlan = DecodedDomainAccessPlan { .. };
+    let outcome: DecodedDomainAccessPlan = match vm.entry_result {
+        |storage|::EntryResult::Structural { binding } -> {
+            let home: StructuralHome = StructuralHome {
+                root: binding.root_id,
+                type_id: binding.type_id,
+                path: binding.path
+            };
+            match {
+                vm.frame_depth != 0u64 || vm.waiting.call.available || home.root == 0u64 || home.root > vm.next_root_id -> invalid,
+                binding.kind != |storage|::PLACE_HOME || binding.access != |tags|::ACCESS_OWNED || home.type_id == 0u64 -> invalid,
+                contract.result_tag != |callable|::MACHINE_RESULT_STRUCTURAL || contract.result_structural_type_id != home.type_id -> invalid,
+                _ -> decode_plan_fields(semantic, identities, records, vm, home)
+            }
+        },
+        _ -> invalid
+    };
+    outcome
+
+    machine decode_plan_fields(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|structural|::StructuralRow],
+        vm: @|storage|::InterpreterState,
+        home: StructuralHome
+    ) -> DecodedDomainAccessPlan {
+        let invalid: DecodedDomainAccessPlan = DecodedDomainAccessPlan { .. };
+        let issuance_home: StructuralHome = structural_child(home, |structural|::find_field(semantic, identities, records, home.type_id, "issuance"));
+        let field_count: ReadU64Field = read_u64_record_field(vm, home, |structural|::find_field(semantic, identities, records, home.type_id, "field_count"));
+        let reader_count: ReadU64Field = read_u64_record_field(vm, home, |structural|::find_field(semantic, identities, records, home.type_id, "reader_count"));
+        let writer_count: ReadU64Field = read_u64_record_field(vm, home, |structural|::find_field(semantic, identities, records, home.type_id, "writer_count"));
+        let consumer_count: ReadU64Field = read_u64_record_field(
+            vm,
+            home,
+            |structural|::find_field(semantic, identities, records, home.type_id, "consumer_count")
+        );
+        let fields_cap: ReadU64Field = read_array_field_extent(semantic, identities, records, vm, home, "fields");
+        let readers_cap: ReadU64Field = read_array_field_extent(semantic, identities, records, vm, home, "readers");
+        let writers_cap: ReadU64Field = read_array_field_extent(semantic, identities, records, vm, home, "writers");
+        let consumers_cap: ReadU64Field = read_array_field_extent(semantic, identities, records, vm, home, "consumers");
+        let counts_valid: bool8 = field_count.present && reader_count.present && writer_count.present && consumer_count.present && fields_cap.present
+            && readers_cap.present && writers_cap.present && consumers_cap.present && field_count.bits <= fields_cap.bits && reader_count.bits <= readers_cap.bits
+            && writer_count.bits <= writers_cap.bits && consumer_count.bits <= consumers_cap.bits;
+        let result: DecodedDomainAccessPlan = match issuance_home.type_id == 0u64 || !counts_valid {
+            true -> invalid,
+            false ->
+                decode_issuance(semantic, identities, records, vm, issuance_home, field_count.bits, reader_count.bits, writer_count.bits, consumer_count.bits)
+        };
+        result
+    }
+
+    machine decode_issuance(
+        semantic: @[u8],
+        identities: @[|prefix|::IdentitySlot],
+        records: @[|structural|::StructuralRow],
+        vm: @|storage|::InterpreterState,
+        issuance_home: StructuralHome,
+        field_count: u64,
+        reader_count: u64,
+        writer_count: u64,
+        consumer_count: u64
+    ) -> DecodedDomainAccessPlan {
+        let invalid: DecodedDomainAccessPlan = DecodedDomainAccessPlan { .. };
+        let active: |storage|::CaseLookupResult = |storage|::case_get(vm, issuance_home.root, issuance_home.path);
+        let selected: |structural|::CaseLookup = |structural|::find_case(semantic, records, issuance_home.type_id, active.case_id);
+        let result: DecodedDomainAccessPlan = match selected {
+            |structural|::CaseLookup::Found { identity, field_count as payload_fields,.. } -> {
+                let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
+                match {
+                    !active.found -> invalid,
+                    payload_fields == 0u64 && |views|::view_bytes_equal(semantic, label, "Unrestricted") ->
+                        DecodedDomainAccessPlan {
+                            valid: true,
+                            issuance_kind: ISSUANCE_RULE_UNRESTRICTED,
+                            route_count: 0u64,
+                            field_count: field_count,
+                            reader_count: reader_count,
+                            writer_count: writer_count,
+                            consumer_count: consumer_count
+                        },
+                    payload_fields == 1u64 && |views|::view_bytes_equal(semantic, label, "Only") -> {
+                        let routes_field: |structural|::NamedField = |structural|::find_case_field(semantic, identities, selected, "routes");
+                        match routes_field {
+                            |structural|::NamedField::Found { value } ->
+                                match value.field_type {
+                                    |fields|::FieldType::Structural { type_id } -> {
+                                        let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, type_id);
+                                        match value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || shape.element == 0u64 {
+                                            true -> invalid,
+                                            false ->
+                                                DecodedDomainAccessPlan {
+                                                    valid: true,
+                                                    issuance_kind: ISSUANCE_RULE_ONLY,
+                                                    route_count: shape.extent,
+                                                    field_count: field_count,
+                                                    reader_count: reader_count,
+                                                    writer_count: writer_count,
+                                                    consumer_count: consumer_count
+                                                }
+                                        }
+                                    },
+                                    _ -> invalid
+                                },
+                            _ -> invalid
+                        }
+                    },
+                    _ -> invalid
+                }
+            },
+            _ -> invalid
+        };
+        result
+    }
+}

@@ -2,6 +2,11 @@
 
 use {omega}/language/core/memory/layout.omg;
 use refusals.omg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use side_table/side_table.omg as st_core;
+use side_table/calls.omg as st_calls;
+use side_table/constants.omg as st_constants;
+use side_table/domain_access_plans.omg as st_domains;
 use orchestration/demand_and_frontier.omg as demand_stage;
 use orchestration/constants.omg as constants_stage;
 use orchestration/fixed_layouts.omg as layouts_stage;
@@ -2912,4 +2917,459 @@ public machine test_wide_constants_and_insufficient_scratch()
     // Negative twin 3: undersized override_used (11 < 12) fails closed.
     let small_overrides: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::OverrideUsed);
     require_ok(small_overrides.refusal.code == |refusals|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED);
+}
+
+public trait SideTableTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_side_table_demand_schedule_diamond_and_round_limit()
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let requests: [|st_core|::SideTableExecutionRequest; 4] = [
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_CONSTANT,
+            holder_symbol: 10u32,
+            declaration_index: 0u32,
+            expression_id: 1u32,
+            source_module: 0u32,
+            entry_specialization: 1u32,
+            prereq_start: 0u64,
+            prereq_count: 0u64
+        },
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_CONSTANT,
+            holder_symbol: 20u32,
+            declaration_index: 1u32,
+            expression_id: 2u32,
+            source_module: 0u32,
+            entry_specialization: 2u32,
+            prereq_start: 0u64,
+            prereq_count: 1u64
+        },
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_INITIALIZER,
+            holder_symbol: 30u32,
+            declaration_index: 2u32,
+            expression_id: 3u32,
+            source_module: 0u32,
+            entry_specialization: 0u32,
+            prereq_start: 1u64,
+            prereq_count: 1u64
+        },
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_CONSTANT,
+            holder_symbol: 40u32,
+            declaration_index: 3u32,
+            expression_id: 4u32,
+            source_module: 0u32,
+            entry_specialization: 3u32,
+            prereq_start: 2u64,
+            prereq_count: 2u64
+        }
+    ];
+    let prereqs: [u32; 4] = [10u32, 10u32, 20u32, 30u32];
+    mutable holder_spans: [|demand_order_pkg|::SliceSpan; 4];
+    mutable holder_keys: [|demand_order_pkg|::SymbolKey; 4];
+    mutable read_spans: [|demand_order_pkg|::SliceSpan; 4];
+    mutable read_keys: [|demand_order_pkg|::SymbolKey; 4];
+    mutable waits_for_itself: [bool8; 4];
+    mutable waiting_for: [u32; 4];
+    mutable need_starts: [u32; 5];
+    mutable needs: [u32; 8];
+    mutable reader_starts: [u32; 5];
+    mutable readers: [u32; 8];
+    mutable settled: [bool8; 4];
+    mutable ready: [u32; 4];
+    mutable held_scratch: [|demand_order_pkg|::HolderEntry; 4];
+    mutable reader_counts_scratch: [u32; 4];
+    mutable next_cursor_scratch: [u32; 4];
+    mutable step_scratch: [u64; 4];
+    mutable walk_scratch: [u32; 4];
+    mutable round_items: [u32; 4];
+    mutable ordered_requests: [u32; 4];
+    mutable round_records: [|st_core|::DemandRoundRecord; 4];
+
+    let diamond: |st_core|::SideTableScheduleOutcome = |st_core|::build_demand_schedule_from_requests(
+        @requests[..],
+        @prereqs[..],
+        8u64,
+        @mutable holder_spans[..],
+        @mutable holder_keys[..],
+        @mutable read_spans[..],
+        @mutable read_keys[..],
+        @mutable waits_for_itself[..],
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..],
+        @mutable ordered_requests[..],
+        @mutable round_records[..]
+    );
+    require_ok(|refusals|::refusal_is_ok(diamond.refusal));
+    require_ok(diamond.round_count == 3u64 && diamond.ordered_count == 4u64);
+    require_ok(round_records[0u64].item_count == 1u64 && ordered_requests[0u64] == 0u32);
+    require_ok(round_records[1u64].item_count == 2u64);
+    require_ok(round_records[2u64].item_count == 1u64 && ordered_requests[3u64] == 3u32);
+
+    let limited: |st_core|::SideTableScheduleOutcome = |st_core|::build_demand_schedule_from_requests(
+        @requests[..],
+        @prereqs[..],
+        2u64,
+        @mutable holder_spans[..],
+        @mutable holder_keys[..],
+        @mutable read_spans[..],
+        @mutable read_keys[..],
+        @mutable waits_for_itself[..],
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..],
+        @mutable ordered_requests[..],
+        @mutable round_records[..]
+    );
+    require_ok(limited.refusal.code == |refusals|::CTI_ERR_DEMAND_ROUND_LIMIT);
+}
+
+public machine test_side_table_demand_schedule_self_cycle_twin()
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let self_cycle_reqs: [|st_core|::SideTableExecutionRequest; 1] = [|st_core|::SideTableExecutionRequest { kind: |st_core|::REQUEST_KIND_INITIALIZER, holder_symbol: 10u32, declaration_index: 0u32, expression_id: 1u32, source_module: 0u32, entry_specialization: 0u32, prereq_start: 0u64, prereq_count: 1u64 }];
+    let self_prereqs: [u32; 1] = [10u32];
+    mutable holder_spans: [|demand_order_pkg|::SliceSpan; 1];
+    mutable holder_keys: [|demand_order_pkg|::SymbolKey; 1];
+    mutable read_spans: [|demand_order_pkg|::SliceSpan; 1];
+    mutable read_keys: [|demand_order_pkg|::SymbolKey; 1];
+    mutable waits_for_itself: [bool8; 1];
+    mutable waiting_for: [u32; 1];
+    mutable need_starts: [u32; 2];
+    mutable needs: [u32; 2];
+    mutable reader_starts: [u32; 2];
+    mutable readers: [u32; 2];
+    mutable settled: [bool8; 1];
+    mutable ready: [u32; 1];
+    mutable held_scratch: [|demand_order_pkg|::HolderEntry; 1];
+    mutable reader_counts_scratch: [u32; 1];
+    mutable next_cursor_scratch: [u32; 1];
+    mutable step_scratch: [u64; 1];
+    mutable walk_scratch: [u32; 1];
+    mutable round_items: [u32; 1];
+    mutable ordered_requests: [u32; 1];
+    mutable round_records: [|st_core|::DemandRoundRecord; 1];
+
+    let self_cycle: |st_core|::SideTableScheduleOutcome = |st_core|::build_demand_schedule_from_requests(
+        @self_cycle_reqs[..],
+        @self_prereqs[..],
+        4u64,
+        @mutable holder_spans[..],
+        @mutable holder_keys[..],
+        @mutable read_spans[..],
+        @mutable read_keys[..],
+        @mutable waits_for_itself[..],
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..],
+        @mutable ordered_requests[..],
+        @mutable round_records[..]
+    );
+    require_ok(self_cycle.refusal.code == |refusals|::CTI_ERR_DEMAND_CYCLE_SELF);
+    require_ok(self_cycle.cycle_first_symbol == 10u32);
+}
+
+public machine test_side_table_demand_schedule_two_cycle_and_encoding_twins()
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let two_cycle_reqs: [|st_core|::SideTableExecutionRequest; 2] = [
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_CONSTANT,
+            holder_symbol: 50u32,
+            declaration_index: 0u32,
+            expression_id: 1u32,
+            source_module: 0u32,
+            entry_specialization: 1u32,
+            prereq_start: 0u64,
+            prereq_count: 1u64
+        },
+        |st_core|::SideTableExecutionRequest {
+            kind: |st_core|::REQUEST_KIND_CONSTANT,
+            holder_symbol: 60u32,
+            declaration_index: 1u32,
+            expression_id: 2u32,
+            source_module: 0u32,
+            entry_specialization: 2u32,
+            prereq_start: 1u64,
+            prereq_count: 1u64
+        }
+    ];
+    let two_prereqs: [u32; 2] = [60u32, 50u32];
+    mutable holder_spans: [|demand_order_pkg|::SliceSpan; 2];
+    mutable holder_keys: [|demand_order_pkg|::SymbolKey; 2];
+    mutable read_spans: [|demand_order_pkg|::SliceSpan; 2];
+    mutable read_keys: [|demand_order_pkg|::SymbolKey; 2];
+    mutable waits_for_itself: [bool8; 2];
+    mutable waiting_for: [u32; 2];
+    mutable need_starts: [u32; 3];
+    mutable needs: [u32; 4];
+    mutable reader_starts: [u32; 3];
+    mutable readers: [u32; 4];
+    mutable settled: [bool8; 2];
+    mutable ready: [u32; 2];
+    mutable held_scratch: [|demand_order_pkg|::HolderEntry; 2];
+    mutable reader_counts_scratch: [u32; 2];
+    mutable next_cursor_scratch: [u32; 2];
+    mutable step_scratch: [u64; 2];
+    mutable walk_scratch: [u32; 2];
+    mutable round_items: [u32; 2];
+    mutable ordered_requests: [u32; 2];
+    mutable round_records: [|st_core|::DemandRoundRecord; 2];
+
+    let two_cycle: |st_core|::SideTableScheduleOutcome = |st_core|::build_demand_schedule_from_requests(
+        @two_cycle_reqs[..],
+        @two_prereqs[..],
+        4u64,
+        @mutable holder_spans[..],
+        @mutable holder_keys[..],
+        @mutable read_spans[..],
+        @mutable read_keys[..],
+        @mutable waits_for_itself[..],
+        @mutable waiting_for[..],
+        @mutable need_starts[..],
+        @mutable needs[..],
+        @mutable reader_starts[..],
+        @mutable readers[..],
+        @mutable settled[..],
+        @mutable ready[..],
+        @mutable held_scratch[..],
+        @mutable reader_counts_scratch[..],
+        @mutable next_cursor_scratch[..],
+        @mutable step_scratch[..],
+        @mutable walk_scratch[..],
+        @mutable round_items[..],
+        @mutable ordered_requests[..],
+        @mutable round_records[..]
+    );
+    require_ok(two_cycle.refusal.code == |refusals|::CTI_ERR_DEMAND_CYCLE_MULTI);
+    require_ok((two_cycle.cycle_first_symbol == 50u32 && two_cycle.cycle_second_symbol == 60u32) || (two_cycle.cycle_first_symbol == 60u32 && two_cycle.cycle_second_symbol == 50u32));
+
+    let uint_enc: |prepared_table|::ConstValue = |st_core|::materialized_value_to_prepared_const(|st_core|::SideTableMaterializedValue {
+        kind: |st_core|::VALUE_KIND_UINT,
+        u64_val: 42u64,
+        ..
+    });
+    require_ok(uint_enc.kind == |prepared_table|::CONST_UINT && uint_enc.u64_val == 42u64);
+    let int_enc: |prepared_table|::ConstValue = |st_core|::materialized_value_to_prepared_const(|st_core|::SideTableMaterializedValue {
+        kind: |st_core|::VALUE_KIND_INT,
+        i64_val: -7i64,
+        ..
+    });
+    require_ok(int_enc.kind == |prepared_table|::CONST_INT && int_enc.i64_val == -7i64);
+    let bool_enc: |prepared_table|::ConstValue = |st_core|::materialized_value_to_prepared_const(|st_core|::SideTableMaterializedValue {
+        kind: |st_core|::VALUE_KIND_BOOL,
+        bool_val: true,
+        ..
+    });
+    require_ok(bool_enc.kind == |prepared_table|::CONST_BOOL && bool_enc.bool_val);
+    let bad_enc: |prepared_table|::ConstValue = |st_core|::materialized_value_to_prepared_const(|st_core|::SideTableMaterializedValue { kind: 99u8,.. });
+    require_ok(bad_enc.kind == |prepared_table|::CONST_NONE);
+}
+
+public machine test_side_table_domain_access_plan_decode_and_binding_twins()
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let discovered: [|st_domains|::SideTableDomainAccessDemand; 2] = [
+        |st_domains|::SideTableDomainAccessDemand {
+            domain_symbol_id: 12u32,
+            target_type_id: 5u32,
+            policy_symbol_id: 30u32,
+            policy_specialization: 2u32,
+            declaration_index: 0u32,
+            has_provider_binding: true
+        },
+        |st_domains|::SideTableDomainAccessDemand {
+            domain_symbol_id: 24u32,
+            target_type_id: 8u32,
+            policy_symbol_id: 31u32,
+            policy_specialization: 3u32,
+            declaration_index: 1u32,
+            has_provider_binding: true
+        }
+    ];
+    let valid_reqs: [u32; 2] = [12u32, 24u32];
+    require_ok(|refusals|::refusal_is_ok(|st_domains|::validate_domain_access_plan_bindings(@discovered[..], 2u64, @valid_reqs[..])));
+    let bad_reqs: [u32; 2] = [12u32, 99u32];
+    let bad_bind: |refusals|::CtiRefusal = |st_domains|::validate_domain_access_plan_bindings(@discovered[..], 2u64, @bad_reqs[..]);
+    require_ok(bad_bind.code == |refusals|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE && bad_bind.offending_index == 99u64);
+
+    // Positive decode twins: Unrestricted, Only(0) deny-all, Only(3).
+    let unrestricted: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        12u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: true,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: |st_domains|::ISSUANCE_RULE_UNRESTRICTED,
+            issuance_payload_count: 0u64,
+            route_count: 0u64,
+            allows_direct_read: true,
+            allows_direct_write: false
+        }
+    );
+    require_ok(|refusals|::refusal_is_ok(unrestricted.refusal));
+    require_ok(unrestricted.plan.issuance_kind == |st_domains|::ISSUANCE_RULE_UNRESTRICTED && unrestricted.plan.allows_direct_read && !unrestricted.plan.allows_direct_write);
+
+    let deny_all: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        24u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: true,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: |st_domains|::ISSUANCE_RULE_ONLY,
+            issuance_payload_count: 1u64,
+            route_count: 0u64,
+            allows_direct_read: false,
+            allows_direct_write: false
+        }
+    );
+    require_ok(|refusals|::refusal_is_ok(deny_all.refusal));
+    require_ok(deny_all.plan.issuance_kind == |st_domains|::ISSUANCE_RULE_ONLY && deny_all.plan.route_count == 0u64);
+
+    // Negative decode twins: Unrestricted with payload, Only without payload, unknown variant, missing field.
+    let bad_unrestricted: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        12u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: true,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: |st_domains|::ISSUANCE_RULE_UNRESTRICTED,
+            issuance_payload_count: 1u64,
+            route_count: 0u64,
+            allows_direct_read: true,
+            allows_direct_write: true
+        }
+    );
+    require_ok(bad_unrestricted.refusal.code == |refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA);
+
+    let bad_only: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        24u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: true,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: |st_domains|::ISSUANCE_RULE_ONLY,
+            issuance_payload_count: 0u64,
+            route_count: 2u64,
+            allows_direct_read: true,
+            allows_direct_write: false
+        }
+    );
+    require_ok(bad_only.refusal.code == |refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA);
+
+    let unknown_variant: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        24u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: true,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: 77u8,
+            issuance_payload_count: 0u64,
+            route_count: 0u64,
+            allows_direct_read: false,
+            allows_direct_write: false
+        }
+    );
+    require_ok(unknown_variant.refusal.code == |refusals|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED);
+
+    let missing_field: |st_domains|::DomainAccessDecodeOutcome = |st_domains|::decode_returned_access_plan_from_side_tables(
+        24u32,
+        |st_domains|::ReturnedAccessPlanInput {
+            is_record: true,
+            has_issuance_field: false,
+            has_direct_read_field: true,
+            has_direct_write_field: true,
+            issuance_variant_tag: |st_domains|::ISSUANCE_RULE_UNRESTRICTED,
+            issuance_payload_count: 0u64,
+            route_count: 0u64,
+            allows_direct_read: true,
+            allows_direct_write: true
+        }
+    );
+    require_ok(missing_field.refusal.code == |refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA);
+}
+
+public machine test_side_table_pure_call_limits_and_crash_freedom_twins()
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let defaults: |st_calls|::PureInvocationLimits = |st_calls|::default_pure_invocation_limits();
+    require_ok(|st_constants|::POLICY_ISSUANCE_UNRESTRICTED != |st_constants|::POLICY_ISSUANCE_RESTRICTED);
+    require_ok(defaults.work_budget == |st_calls|::PURE_PSI_WORK_BUDGET && |st_calls|::pure_limits_are_valid(defaults));
+
+    mutable zero_budget: |st_calls|::PureInvocationLimits = defaults;
+    zero_budget.work_budget = 0u64;
+    require_ok(!|st_calls|::pure_limits_are_valid(zero_budget));
+
+    mutable oversized_budget: |st_calls|::PureInvocationLimits = defaults;
+    oversized_budget.work_budget = |st_calls|::PURE_PSI_WORK_BUDGET + 1u64;
+    require_ok(!|st_calls|::pure_limits_are_valid(oversized_budget));
+
+    mutable host_effects_enabled: |st_calls|::PureInvocationLimits = defaults;
+    host_effects_enabled.allow_host_effects = true;
+    require_ok(!|st_calls|::pure_limits_are_valid(host_effects_enabled));
+
+    mutable crash_routes_enabled: |st_calls|::PureInvocationLimits = defaults;
+    crash_routes_enabled.allow_crash_routes = true;
+    require_ok(!|st_calls|::pure_limits_are_valid(crash_routes_enabled));
+
+    let specs: [|schema_input_pkg|::IntSpec; 2] = [
+        |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 8u8 },
+        |schema_input_pkg|::IntSpec { is_signed: true, width_bits: 8u8 }
+    ];
+    let good_args: [i64; 2] = [255i64, -128i64];
+    let bad_args: [i64; 2] = [256i64, -128i64];
+    require_ok(|st_calls|::admit_scalar_arguments_for_call(@specs[..], @good_args[..], 2u64));
+    require_ok(!|st_calls|::admit_scalar_arguments_for_call(@specs[..], @bad_args[..], 2u64));
+
+    let clean_closure: [bool8; 3] = [false, false, false];
+    let crashing_closure: [bool8; 3] = [false, true, false];
+    require_ok(|refusals|::refusal_is_ok(|st_calls|::require_pure_crash_free_closure(@clean_closure[..], 3u64)));
+    let crash_refusal: |refusals|::CtiRefusal = |st_calls|::require_pure_crash_free_closure(@crashing_closure[..], 3u64);
+    require_ok(crash_refusal.code == |refusals|::CTI_ERR_CONST_RECEIPT_INVALID);
 }

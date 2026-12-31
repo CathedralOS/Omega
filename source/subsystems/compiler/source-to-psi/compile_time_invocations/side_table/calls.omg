@@ -1,0 +1,290 @@
+// Pure compile-time invocation planning and admission over frozen Stage 02-04
+// additive side-tables.
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/calls/{side_table,execution}.rs`.
+// Pure (`reaches none`): produces admitted invocation plans and crash-freedom
+// verdicts consumed by the live `omega_interpreter` sponsor (`activation/const_eval.omg`).
+
+use {compiler_compile_time_calls_schema_input}/schema_input.omg as schema_input_pkg;
+use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use refusals.omg;
+
+public data ScalarIntSpec = |schema_input_pkg|::IntSpec;
+
+// Canonical pure Terminal Psi work budget for compile-time evaluation
+// (mirrors `build/build-time/receipts.omg::PURE_PSI_WORK_BUDGET`).
+public const PURE_PSI_WORK_BUDGET: u64 = 100000u64;
+
+public const CALL_ADMISSION_OK: u8 = 0u8;
+public const CALL_ADMISSION_PREPARED_REFUSED: u8 = 1u8;
+public const CALL_ADMISSION_MISSING_SPEC: u8 = 2u8;
+public const CALL_ADMISSION_ARITY_MISMATCH: u8 = 3u8;
+public const CALL_ADMISSION_CRASH_ROUTE: u8 = 4u8;
+public const CALL_ADMISSION_BUDGET_INVALID: u8 = 5u8;
+public const CALL_ADMISSION_SCALAR_ARG_UNADMITTED: u8 = 6u8;
+public const CALL_ADMISSION_IMPURE_EFFECT: u8 = 7u8;
+
+// Pure sponsor limits mirroring `calls/execution.rs::pure_terminal_invocation_account`.
+public data PureInvocationLimits [copy] {
+    work_budget: u64;
+    max_invocations: u64;
+    max_nesting: u64;
+    max_active: u64;
+    allow_host_effects: bool8;
+    allow_crash_routes: bool8;
+}
+
+public data PureCallAdmissionPlan [copy] {
+    status: u8;
+    refusal: |refusals|::CtiRefusal;
+    entry_specialization: u32;
+    template_symbol: u32;
+    provider_symbol: u32;
+    work_budget: u64;
+    expected_scalar_params: u64;
+    supplied_scalar_args: u64;
+}
+
+public machine default_pure_invocation_limits(
+) -> PureInvocationLimits
+    reaches none
+{
+    PureInvocationLimits {
+        work_budget: PURE_PSI_WORK_BUDGET,
+        max_invocations: 1u64,
+        max_nesting: 1u64,
+        max_active: 1u64,
+        allow_host_effects: false,
+        allow_crash_routes: false
+    }
+}
+
+public machine pure_limits_are_valid(
+    limits: PureInvocationLimits
+) -> bool8
+    reaches none
+{
+    limits.work_budget > 0u64 && limits.work_budget <= PURE_PSI_WORK_BUDGET && limits.max_invocations == 1u64 && limits.max_nesting == 1u64 && limits.max_active == 1u64
+        && !limits.allow_host_effects && !limits.allow_crash_routes
+}
+
+// Verify every reached machine in a compile-time call closure has proved
+// crash-freedom (`calls/side_table.rs::require_crash_free`).
+public machine require_pure_crash_free_closure(
+    reached_can_crash: @[bool8],
+    reached_count: u64
+) -> |refusals|::CtiRefusal
+    requires reached_count <= reached_can_crash.length
+    reaches none
+{
+    let status: u8 = |const_val_pkg|::validate_constant_evaluation_crash_freedom(reached_can_crash, reached_count);
+    transition status == |const_val_pkg|::CONST_VAL_OK {
+        true -> |refusals|::refusal_ok(),
+        false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_RECEIPT_INVALID, status, reached_count)
+    }
+}
+
+// Admit a single scalar argument against its declared integer specification.
+public machine admit_scalar_argument(
+    spec: |schema_input_pkg|::IntSpec,
+    raw_value: i64
+) -> bool8
+    reaches none
+{
+    |schema_input_pkg|::integer_admits(spec, raw_value)
+}
+
+// Admit each scalar argument against its declared integer specification.
+public machine admit_scalar_arguments_for_call(
+    specs: @[|schema_input_pkg|::IntSpec],
+    raw_arguments: @[i64],
+    argument_count: u64
+) -> bool8
+    requires argument_count <= specs.length && argument_count <= raw_arguments.length
+    reaches none
+{
+    check_args_loop(specs, raw_arguments, 0u64, argument_count)
+
+    machine check_args_loop(
+        arg_specs: @[|schema_input_pkg|::IntSpec],
+        args: @[i64],
+        arg_index: u64,
+        total_args: u64
+    ) -> bool8
+        requires arg_index <= total_args && total_args <= arg_specs.length && total_args <= args.length
+        terminates by total_args - arg_index
+        reaches none
+    {
+        let outcome: bool8 = match arg_index < total_args {
+            false -> true,
+            true ->
+                match |schema_input_pkg|::integer_admits(arg_specs[arg_index], args[arg_index]) {
+                    false -> false,
+                    true -> check_args_loop(arg_specs, args, arg_index + 1u64, total_args)
+                }
+        };
+        outcome
+    }
+}
+
+machine refused_call_plan(
+    status: u8,
+    refusal: |refusals|::CtiRefusal,
+    entry_specialization: u32,
+    template_symbol: u32,
+    provider_symbol: u32,
+    work_budget: u64,
+    expected_scalar_params: u64,
+    supplied_scalar_args: u64
+) -> PureCallAdmissionPlan
+    reaches none
+{
+    PureCallAdmissionPlan {
+        status: status,
+        refusal: refusal,
+        entry_specialization: entry_specialization,
+        template_symbol: template_symbol,
+        provider_symbol: provider_symbol,
+        work_budget: work_budget,
+        expected_scalar_params: expected_scalar_params,
+        supplied_scalar_args: supplied_scalar_args
+    }
+}
+
+// Plan and validate a pure compile-time invocation targeting `entry_specialization`
+// directly over frozen Stage 02/04 side-tables. Fails closed on refused preparation,
+// invalid sponsor limits, missing specialization, arity mismatch, crash routes,
+// impure effects, or unadmitted scalar arguments.
+public machine plan_pure_side_table_invocation(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    entry_specialization: u32,
+    limits: PureInvocationLimits,
+    expected_scalar_params: u64,
+    scalar_specs: @[|schema_input_pkg|::IntSpec],
+    scalar_arguments: @[i64],
+    reached_can_crash: @[bool8],
+    reached_count: u64,
+    requires_host_effect: bool8
+) -> PureCallAdmissionPlan
+    requires reached_count <= reached_can_crash.length
+    reaches none
+{
+    let spec_count: u64 = prepared.specs.count as u64;
+    let outcome: PureCallAdmissionPlan = match {
+        !|resolved_table|::is_ok(resolved) || !|prepared_table|::is_ok(prepared) ->
+            refused_call_plan(
+                CALL_ADMISSION_PREPARED_REFUSED,
+                |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_INIT_MISSING_ENTRY, 0u8, prepared.refusal.kind as u64),
+                entry_specialization,
+                0u32,
+                0u32,
+                limits.work_budget,
+                expected_scalar_params,
+                scalar_arguments.length
+            ),
+        !pure_limits_are_valid(limits) ->
+            refused_call_plan(
+                CALL_ADMISSION_BUDGET_INVALID,
+                |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_RECEIPT_INVALID, CALL_ADMISSION_BUDGET_INVALID, limits.work_budget),
+                entry_specialization,
+                0u32,
+                0u32,
+                limits.work_budget,
+                expected_scalar_params,
+                scalar_arguments.length
+            ),
+        requires_host_effect ->
+            refused_call_plan(
+                CALL_ADMISSION_IMPURE_EFFECT,
+                |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_RECEIPT_INVALID, CALL_ADMISSION_IMPURE_EFFECT, entry_specialization as u64),
+                entry_specialization,
+                0u32,
+                0u32,
+                limits.work_budget,
+                expected_scalar_params,
+                scalar_arguments.length
+            ),
+        entry_specialization == 0u32 || (entry_specialization as u64) > spec_count || (entry_specialization as u64) > prepared.specs.template_sym.length || (entry_specialization as u64) > prepared.specs.provider.length ->
+            refused_call_plan(
+                CALL_ADMISSION_MISSING_SPEC,
+                |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_INIT_MISSING_ENTRY, CALL_ADMISSION_MISSING_SPEC, entry_specialization as u64),
+                entry_specialization,
+                0u32,
+                0u32,
+                limits.work_budget,
+                expected_scalar_params,
+                scalar_arguments.length
+            ),
+        _ -> {
+            let spec_slot: u64 = (entry_specialization - 1u32) as u64;
+            let template_sym: u32 = |prepared_table|::spec_template_sym_get(@prepared.specs, spec_slot);
+            let provider_sym: u32 = |prepared_table|::spec_provider_get(@prepared.specs, spec_slot);
+            let crash_check: |refusals|::CtiRefusal = require_pure_crash_free_closure(reached_can_crash, reached_count);
+            match {
+                template_sym == 0u32 ->
+                    refused_call_plan(
+                        CALL_ADMISSION_MISSING_SPEC,
+                        |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_INIT_MISSING_ENTRY, CALL_ADMISSION_MISSING_SPEC, entry_specialization as u64),
+                        entry_specialization,
+                        0u32,
+                        0u32,
+                        limits.work_budget,
+                        expected_scalar_params,
+                        scalar_arguments.length
+                    ),
+                scalar_arguments.length != expected_scalar_params || scalar_specs.length < scalar_arguments.length ->
+                    refused_call_plan(
+                        CALL_ADMISSION_ARITY_MISMATCH,
+                        |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_ARGUMENT_UNADMITTED, CALL_ADMISSION_ARITY_MISMATCH, scalar_arguments.length),
+                        entry_specialization,
+                        template_sym,
+                        provider_sym,
+                        limits.work_budget,
+                        expected_scalar_params,
+                        scalar_arguments.length
+                    ),
+                !|refusals|::refusal_is_ok(crash_check) ->
+                    refused_call_plan(
+                        CALL_ADMISSION_CRASH_ROUTE,
+                        crash_check,
+                        entry_specialization,
+                        template_sym,
+                        provider_sym,
+                        limits.work_budget,
+                        expected_scalar_params,
+                        scalar_arguments.length
+                    ),
+                !admit_scalar_arguments_for_call(scalar_specs, scalar_arguments, scalar_arguments.length) ->
+                    refused_call_plan(
+                        CALL_ADMISSION_SCALAR_ARG_UNADMITTED,
+                        |refusals|::refusal_with_detail(
+                            |refusals|::CTI_ERR_CONST_ARGUMENT_UNADMITTED,
+                            CALL_ADMISSION_SCALAR_ARG_UNADMITTED,
+                            scalar_arguments.length
+                        ),
+                        entry_specialization,
+                        template_sym,
+                        provider_sym,
+                        limits.work_budget,
+                        expected_scalar_params,
+                        scalar_arguments.length
+                    ),
+                _ ->
+                    PureCallAdmissionPlan {
+                        status: CALL_ADMISSION_OK,
+                        refusal: |refusals|::refusal_ok(),
+                        entry_specialization: entry_specialization,
+                        template_symbol: template_sym,
+                        provider_symbol: provider_sym,
+                        work_budget: limits.work_budget,
+                        expected_scalar_params: expected_scalar_params,
+                        supplied_scalar_args: scalar_arguments.length
+                    }
+            }
+        }
+    };
+    outcome
+}

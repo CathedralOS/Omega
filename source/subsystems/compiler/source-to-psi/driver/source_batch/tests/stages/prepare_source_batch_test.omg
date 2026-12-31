@@ -15,6 +15,11 @@ use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as c
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use driver/source_batch/stages/prepare_source_batch.omg as prepare;
+use {source_to_psi_compile_time_invocations}/refusals.omg as cti_refusals;
+use {source_to_psi_compile_time_invocations}/side_table/calls.omg as cti_calls;
+use {source_to_psi_compile_time_invocations}/side_table/constants.omg as cti_constants;
+use {source_to_psi_compile_time_invocations}/side_table/domain_access_plans.omg as cti_domain_plans;
+use {source_to_psi_compile_time_invocations}/side_table/side_table.omg as cti_side_table;
 use driver/source_batch/stages/prepare_record_layouts.omg as record_layout_prep;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
@@ -2588,4 +2593,337 @@ public machine test_prepare_source_batch_with_section6_imported_interfaces()
         );
         |test_helpers|::require_true(prep_result in |prepare|::ModuleResult::Complete && batch_prepared.pending_bodies == 0u64);
     }
+}
+
+machine find_root_symbol_by_name_and_kind(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    name: @[u8],
+    expected_kind: u8
+) -> u32 {
+    let name_id: u32 = |resolved_table|::lookup_name_id(@resolved.names, name);
+    let outcome: u32 = match name_id == 0u32 {
+        true -> 0u32,
+        false -> scan_symbols(resolved, name_id, expected_kind, 0u64, resolved.symbol_count as u64)
+    };
+    outcome
+
+    machine scan_symbols(
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        target_name_id: u32,
+        kind: u8,
+        slot: u64,
+        limit: u64
+    ) -> u32
+        requires slot <= limit && limit <= 0xffff_ffffu64
+        terminates by limit - slot
+    {
+        let found: u32 = match slot == limit || slot >= res_table.symbol_name.length || slot >= res_table.symbol_kind.length {
+            true -> 0u32,
+            false ->
+                match |resolved_table|::symbol_name_get(res_table, slot) == target_name_id && |resolved_table|::symbol_kind_get(res_table, slot) == kind {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan_symbols(res_table, target_name_id, kind, slot + 1u64, limit)
+                }
+        };
+        found
+    }
+}
+
+public machine test_cti_side_table_const_chain_and_settlement_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let chain_src: @[u8] = "machine compute() -> u64 { 21u64 } const BASE: u64 = compute(); const DOUBLE: u64 = BASE + BASE; const ARRAY_LEN: u64 = 4u64; data Holder { items: [u8; ARRAY_LEN]; }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(chain_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+    |test_helpers|::require_true(parsed.roots.count <= parsed.roots.items.length);
+
+    let summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(@parsed.roots, @resolved, @typed, @empty_symbols[..], @prepared);
+    |test_helpers|::require_true(summary.ok);
+    |test_helpers|::require_true(summary.const_count == 3u64);
+    |test_helpers|::require_true(summary.demand_count == 2u64);
+    |test_helpers|::require_true(summary.deferred_call_count == 2u64);
+    |test_helpers|::require_true(summary.schedule_round_count == 2u64);
+
+    let base_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "BASE", |resolved_table|::KIND_CONSTANT);
+    let double_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "DOUBLE", |resolved_table|::KIND_CONSTANT);
+    let array_len_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "ARRAY_LEN", |resolved_table|::KIND_CONSTANT);
+    |test_helpers|::require_true(base_sym != 0u32 && double_sym != 0u32 && array_len_sym != 0u32);
+    let array_type: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_U8, |types|::FixedArrayLength::ConstParameter { symbol: array_len_sym });
+    let extent: |cti_constants|::ArrayExtentResolution = |cti_constants|::resolve_array_extent_from_side_tables(@typed, @prepared, array_type);
+    |test_helpers|::require_true(extent.resolved && extent.length == 4u64);
+
+    let reqs: [|cti_side_table|::SideTableExecutionRequest; 2] = [
+        |cti_side_table|::SideTableExecutionRequest {
+            kind: |cti_side_table|::REQUEST_KIND_INITIALIZER,
+            holder_symbol: base_sym,
+            ..
+        },
+        |cti_side_table|::SideTableExecutionRequest {
+            kind: |cti_side_table|::REQUEST_KIND_INITIALIZER,
+            holder_symbol: double_sym,
+            ..
+        }
+    ];
+    let vals: [|cti_side_table|::SideTableMaterializedValue; 2] = [
+        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 21u64, .. },
+        |cti_side_table|::SideTableMaterializedValue { kind: |cti_side_table|::VALUE_KIND_UINT, u64_val: 42u64, .. }
+    ];
+    let ordered: [u32; 2] = [0u32, 1u32];
+    let rounds: [|cti_side_table|::DemandRoundRecord; 2] = [
+        |cti_side_table|::DemandRoundRecord { round_index: 0u64, item_start: 0u64, item_count: 1u64 },
+        |cti_side_table|::DemandRoundRecord { round_index: 1u64, item_start: 1u64, item_count: 1u64 }
+    ];
+    let settled: |cti_side_table|::SideTableSettlementOutcome = |cti_side_table|::settle_scheduled_rounds_into_prepared(
+        @mutable prepared,
+        @reqs[..],
+        @vals[..],
+        @ordered[..],
+        @rounds[..],
+        2u64
+    );
+    |test_helpers|::require_true(|cti_refusals|::refusal_is_ok(settled.refusal) && settled.settled_count == 2u64 && settled.evaluated_const_count == 2u64);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, base_sym).kind == |prepared_table|::CONST_UINT);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, base_sym).u64_val == 21u64);
+    |test_helpers|::require_true(|prepared_table|::get_sym_const(@prepared, double_sym).u64_val == 42u64);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_cti_side_table_const_carrier_refusal_twin()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let carrier_src: @[u8] = "const VALUE: u64 = 7u64;";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(carrier_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared) && parsed.roots.count <= parsed.roots.items.length);
+
+    let val_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "VALUE", |resolved_table|::KIND_CONSTANT);
+    |test_helpers|::require_true(val_sym != 0u32);
+    let ref_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, |types|::TYPE_U64, 0u32, 0u32);
+    |test_helpers|::require_true(!|cti_constants|::type_is_unrestricted_const_carrier(@typed, ref_type));
+    |types|::sym_types_set(@mutable typed, (val_sym - 1u32) as u64, ref_type);
+    let bad_carrier_summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(@parsed.roots, @resolved, @typed, @empty_symbols[..], @prepared);
+    |test_helpers|::require_true(!bad_carrier_summary.ok && bad_carrier_summary.refusal_code == |cti_refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED);
+    |prepare|::validate_and_schedule_page_cti(@parsed.roots, @resolved, @typed, @empty_symbols[..], @mutable prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@prepared) && prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_cti_side_table_const_cycle_refusal_twin()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let cycle_src: @[u8] = "const CYCLE_A: u64 = CYCLE_B + 1u64; const CYCLE_B: u64 = CYCLE_A + 1u64;";
+    mutable cyc_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable cyc_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable cyc_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable cyc_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(cycle_src, @mutable cyc_parsed, @mutable cyc_resolved, @mutable cyc_typed);
+    |prepare|::prepare_typed_file(@cyc_parsed.roots, @cyc_resolved, @mutable cyc_typed, @mutable cyc_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@cyc_prepared) && cyc_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_CONST_CYCLE);
+
+    |syntax|::parsed_text_release(move cyc_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move cyc_prepared);
+    |types|::typed_syntax_side_table_release(move cyc_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move cyc_resolved);
+}
+
+public machine test_cti_side_table_const_domain_issuance_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let empty_symbols: [u32; 0] = [];
+    let dom_src: @[u8] = "data Block { size: u64; } domain Block::Guarded; const GUARDED_VAL: Block in Guarded = Block { size: 5u64 } as +Guarded;";
+    mutable dom_parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable dom_resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable dom_typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable dom_prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(dom_src, @mutable dom_parsed, @mutable dom_resolved, @mutable dom_typed);
+    |prepare|::prepare_typed_file(@dom_parsed.roots, @dom_resolved, @mutable dom_typed, @mutable dom_prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@dom_prepared));
+    |test_helpers|::require_true(dom_parsed.roots.count <= dom_parsed.roots.items.length);
+
+    let dom_sym: u32 = |resolved_table|::domain_at(@dom_resolved, 0u64).symbol;
+    |test_helpers|::require_true(dom_sym != 0u32);
+    let open_plan: |cti_domain_plans|::SideTableDomainAccessPlan = |cti_domain_plans|::SideTableDomainAccessPlan {
+        domain_symbol_id: dom_sym,
+        issuance_kind: |cti_domain_plans|::ISSUANCE_RULE_UNRESTRICTED,
+        route_count: 0u64,
+        allows_direct_read: true,
+        allows_direct_write: false
+    };
+    |test_helpers|::require_true(|cti_domain_plans|::sync_domain_access_plan_to_prepared(@mutable dom_prepared, open_plan));
+    let open_summary: |prepare|::PageCtiSummary = |prepare|::inspect_page_cti_demands(
+        @dom_parsed.roots,
+        @dom_resolved,
+        @dom_typed,
+        @empty_symbols[..],
+        @dom_prepared
+    );
+    |test_helpers|::require_true(open_summary.ok);
+
+    let deny_all_plan: |cti_domain_plans|::SideTableDomainAccessPlan = |cti_domain_plans|::SideTableDomainAccessPlan {
+        domain_symbol_id: dom_sym,
+        issuance_kind: |cti_domain_plans|::ISSUANCE_RULE_ONLY,
+        route_count: 0u64,
+        allows_direct_read: true,
+        allows_direct_write: false
+    };
+    |test_helpers|::require_true(|cti_domain_plans|::sync_domain_access_plan_to_prepared(@mutable dom_prepared, deny_all_plan));
+    |prepare|::validate_and_schedule_page_cti(@dom_parsed.roots, @dom_resolved, @dom_typed, @empty_symbols[..], @mutable dom_prepared);
+    |test_helpers|::require_true(!|prepared_table|::is_ok(@dom_prepared) && dom_prepared.refusal.kind == |prepared_table|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+    |syntax|::parsed_text_release(move dom_parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move dom_prepared);
+    |types|::typed_syntax_side_table_release(move dom_typed);
+    |resolved_table|::resolved_syntax_side_table_release(move dom_resolved);
+}
+
+public machine test_cti_side_table_domain_access_and_pure_call_twins()
+    satisfies Stage04PrepFixesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Real parsed/resolved/typed/prepared pure machine with monomorphic specialization.
+    let pure_src: @[u8] = "machine pure_answer() -> u64 { 42u64 } machine main() -> u64 { pure_answer() }";
+    mutable parsed: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
+    |test_helpers|::parse_resolve_and_type_single(pure_src, @mutable parsed, @mutable resolved, @mutable typed);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
+    |test_helpers|::require_true(|prepared_table|::is_ok(@prepared));
+
+    let callee_sym: u32 = find_root_symbol_by_name_and_kind(@resolved, "pure_answer", |resolved_table|::KIND_MACHINE);
+    |test_helpers|::require_true(callee_sym != 0u32);
+    let spec_id: u32 = |prepared_table|::find_monomorphic_spec(@prepared.specs, callee_sym);
+    |test_helpers|::require_true(spec_id != 0u32);
+
+    let limits: |cti_calls|::PureInvocationLimits = |cti_calls|::default_pure_invocation_limits();
+    let empty_specs: [|cti_calls|::ScalarIntSpec; 0] = [];
+    let empty_args: [i64; 0] = [];
+    let crash_free: [bool8; 1] = [false];
+    let can_crash: [bool8; 1] = [true];
+
+    // Positive twin: crash-free, pure, bounded invocation plan admitted.
+    let ok_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(ok_plan.status == |cti_calls|::CALL_ADMISSION_OK && |cti_refusals|::refusal_is_ok(ok_plan.refusal));
+    |test_helpers|::require_true(ok_plan.work_budget == |cti_calls|::PURE_PSI_WORK_BUDGET && ok_plan.template_symbol == callee_sym);
+
+    // Negative twin 1: crash-route closure refused fail-closed.
+    let crash_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @can_crash[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(crash_plan.status == |cti_calls|::CALL_ADMISSION_CRASH_ROUTE && !|cti_refusals|::refusal_is_ok(crash_plan.refusal));
+
+    // Negative twin 2: host effect refused fail-closed.
+    let impure_plan: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        true
+    );
+    |test_helpers|::require_true(impure_plan.status == |cti_calls|::CALL_ADMISSION_IMPURE_EFFECT);
+
+    // Negative twin 3: invalid work budget refused fail-closed.
+    mutable zero_limits: |cti_calls|::PureInvocationLimits = limits;
+    zero_limits.work_budget = 0u64;
+    let bad_budget: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        zero_limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(bad_budget.status == |cti_calls|::CALL_ADMISSION_BUDGET_INVALID);
+
+    // Negative twin 4: missing specialization refused fail-closed.
+    let missing_spec: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        0u32,
+        limits,
+        0u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(missing_spec.status == |cti_calls|::CALL_ADMISSION_MISSING_SPEC);
+
+    // Negative twin 5: arity mismatch refused fail-closed.
+    let bad_arity: |cti_calls|::PureCallAdmissionPlan = |cti_calls|::plan_pure_side_table_invocation(
+        @resolved,
+        @prepared,
+        spec_id,
+        limits,
+        1u64,
+        @empty_specs[..],
+        @empty_args[..],
+        @crash_free[..],
+        1u64,
+        false
+    );
+    |test_helpers|::require_true(bad_arity.status == |cti_calls|::CALL_ADMISSION_ARITY_MISMATCH);
+
+    |syntax|::parsed_text_release(move parsed);
+    |prepared_table|::prepared_syntax_side_table_release(move prepared);
+    |types|::typed_syntax_side_table_release(move typed);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }

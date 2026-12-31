@@ -9,6 +9,10 @@ use {syntax_trees_text}/storage/relocation.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {prepared_source}/prepared_syntax_side_table.omg;
+use {source_to_psi_compile_time_invocations}/refusals.omg as cti_refusals;
+use {source_to_psi_compile_time_invocations}/side_table/constants.omg as cti_constants;
+use {source_to_psi_compile_time_invocations}/side_table/domain_access_plans.omg as cti_domain_plans;
+use {source_to_psi_compile_time_invocations}/side_table/side_table.omg as cti_side_table;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
 use driver/source_batch/support/adapter_requests.omg;
@@ -223,6 +227,10 @@ machine prepare_page(
                         );
                         progress.advanced = progress.advanced +| outcome.advanced;
                         progress.waiting = progress.waiting || outcome.waiting;
+                        match !allow_wait && |prepared_syntax_side_table|::is_ok(prepared) {
+                            true -> validate_and_schedule_page_cti(roots, resolved, typed, symbols, prepared),
+                            false -> {}
+                        };
                     },
                     false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                 }
@@ -1185,6 +1193,7 @@ public machine prepare_typed_file(
                     true -> prepare_page(roots, resolved, typed, symbols_view, Pass::Constants { allow_wait: false }, prepared, @mutable progress),
                     false -> {}
                 };
+                validate_and_schedule_page_cti(roots, resolved, typed, symbols_view, prepared);
                 prepare_page(roots, resolved, typed, symbols_view, Pass::Bodies, prepared, @mutable progress);
                 |stage04_prepare|::close_applications(resolved, typed, prepared);
             }
@@ -2592,4 +2601,1318 @@ machine commit_string_const_row(
         }
     };
     outcome
+}
+
+// Summary of side-table compile-time constant and domain-access-plan demands
+// inspected on a syntax page through `compile_time_invocations/side_table`.
+public data PageCtiSummary [copy] {
+    ok: bool8;
+    refusal_code: u64;
+    refusal_detail: u8;
+    offending_symbol: u32;
+    const_count: u64;
+    demand_count: u64;
+    deferred_call_count: u64;
+    schedule_round_count: u64;
+    policy_domain_count: u64;
+}
+
+data PageCtiRootCounts [copy] {
+    const_count: u64;
+    policy_domain_count: u64;
+}
+
+machine count_page_cti_roots(
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    const_count: u64,
+    policy_domain_count: u64
+) -> PageCtiRootCounts
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    let outcome: PageCtiRootCounts = match index < roots.count {
+        false -> PageCtiRootCounts {
+                const_count: const_count,
+                policy_domain_count: policy_domain_count
+            },
+        true -> {
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
+            match root {
+                |parser|::Root::Constant { .. } -> count_page_cti_roots(roots, index + 1u64, const_count +| 1u64, policy_domain_count),
+                |parser|::Root::Domain { declaration } ->
+                    match declaration.access_policy.arena_index != 0u32 {
+                        true -> count_page_cti_roots(roots, index + 1u64, const_count, policy_domain_count +| 1u64),
+                        false -> count_page_cti_roots(roots, index + 1u64, const_count, policy_domain_count)
+                    },
+                _ -> count_page_cti_roots(roots, index + 1u64, const_count, policy_domain_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_const_page_decls(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbols: @[u32],
+    index: u64,
+    out_decls: @mutable [|cti_constants|::ConstPageDeclInput],
+    written: u64
+) -> u64
+    requires index <= roots.count && roots.count <= roots.items.length && written <= out_decls.length
+    ensures result <= out_decls.length
+    terminates by roots.count - index
+{
+    let outcome: u64 = match index < roots.count {
+        false -> written,
+        true -> {
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
+            match root {
+                |parser|::Root::Constant { declaration } ->
+                    match written < out_decls.length {
+                        false -> written,
+                        true -> {
+                            let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONSTANT);
+                            let decl_idx: u32 = match index <= 0xffff_ffffu64 {
+                                true -> index as u32,
+                                false -> 0u32
+                            };
+                            out_decls[written] = |cti_constants|::ConstPageDeclInput {
+                                symbol_id: sym,
+                                type_reference: declaration.type_reference,
+                                initializer: declaration.initializer,
+                                source_module: 0u32,
+                                declaration_index: decl_idx
+                            };
+                            collect_const_page_decls(roots, resolved, symbols, index + 1u64, out_decls, written + 1u64)
+                        }
+                    },
+                _ -> collect_const_page_decls(roots, resolved, symbols, index + 1u64, out_decls, written)
+            }
+        }
+    };
+    outcome
+}
+
+machine collect_policy_domain_decls(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    symbols: @[u32],
+    index: u64,
+    out_decls: @mutable [|cti_domain_plans|::DomainPageDeclInput],
+    written: u64
+) -> u64
+    requires index <= roots.count && roots.count <= roots.items.length && written <= out_decls.length
+    ensures result <= out_decls.length
+    terminates by roots.count - index
+{
+    let outcome: u64 = match index < roots.count {
+        false -> written,
+        true -> {
+            let root: |parser|::Root = |parser|::root_items_get(roots, index);
+            match root {
+                |parser|::Root::Domain { declaration } ->
+                    match declaration.access_policy.arena_index != 0u32 && written < out_decls.length {
+                        false -> collect_policy_domain_decls(roots, resolved, symbols, index + 1u64, out_decls, written),
+                        true -> {
+                            let dom_sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN);
+                            let pol_slot: u64 = (declaration.access_policy.arena_index - 1u32) as u64;
+                            let pol_sym: u32 = match pol_slot < resolved.expr_syms.length {
+                                true -> |resolved_syntax_side_table|::expr_syms_get(resolved, pol_slot),
+                                false -> 0u32
+                            };
+                            let decl_idx: u32 = match index <= 0xffff_ffffu64 {
+                                true -> index as u32,
+                                false -> 0u32
+                            };
+                            out_decls[written] = |cti_domain_plans|::DomainPageDeclInput {
+                                domain_symbol_id: dom_sym,
+                                target_type: declaration.target_type,
+                                access_policy: declaration.access_policy,
+                                policy_symbol_id: pol_sym,
+                                declaration_index: decl_idx
+                            };
+                            collect_policy_domain_decls(roots, resolved, symbols, index + 1u64, out_decls, written + 1u64)
+                        }
+                    },
+                _ -> collect_policy_domain_decls(roots, resolved, symbols, index + 1u64, out_decls, written)
+            }
+        }
+    };
+    outcome
+}
+
+machine schedule_capacity_refusal(
+    request_count: u64
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    |cti_side_table|::SideTableScheduleOutcome {
+        refusal: |cti_refusals|::refusal_with_detail(|cti_refusals|::CTI_ERR_DEMAND_CAPACITY, 9u8, request_count),
+        round_count: 0u64,
+        ordered_count: 0u64,
+        cycle_first_symbol: 0u32,
+        cycle_second_symbol: 0u32
+    }
+}
+
+machine schedule_step_20(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32],
+    next_cursor: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32],
+    ordered_requests: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::DemandRoundRecord>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable round_records: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::DemandRoundRecord> = move buffer;
+            let scheduled: |cti_side_table|::SideTableScheduleOutcome = |cti_side_table|::build_demand_schedule_from_requests(
+                requests,
+                prereqs,
+                request_count +| 1u64,
+                holder_spans,
+                holder_keys,
+                read_spans,
+                read_keys,
+                waits_self,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                settled,
+                ready,
+                held_scratch,
+                reader_counts,
+                next_cursor,
+                step_scratch,
+                walk_scratch,
+                round_items,
+                ordered_requests,
+                |dynamic_buffer|::as_mut_slice::<|cti_side_table|::DemandRoundRecord>(@mutable round_records)
+            );
+            |dynamic_buffer|::release::<|cti_side_table|::DemandRoundRecord>(move round_records);
+            scheduled
+        }
+    };
+    outcome
+}
+
+machine schedule_step_19(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32],
+    next_cursor: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable ordered_requests: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_20(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                reader_counts,
+                next_cursor,
+                step_scratch,
+                walk_scratch,
+                round_items,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable ordered_requests)
+            );
+            |dynamic_buffer|::release::<u32>(move ordered_requests);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_18(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32],
+    next_cursor: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable round_items: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_19(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                reader_counts,
+                next_cursor,
+                step_scratch,
+                walk_scratch,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable round_items)
+            );
+            |dynamic_buffer|::release::<u32>(move round_items);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_17(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32],
+    next_cursor: @mutable [u32],
+    step_scratch: @mutable [u64]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable walk_scratch: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_18(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                reader_counts,
+                next_cursor,
+                step_scratch,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable walk_scratch)
+            );
+            |dynamic_buffer|::release::<u32>(move walk_scratch);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_16(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32],
+    next_cursor: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable step_scratch: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_17(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                reader_counts,
+                next_cursor,
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable step_scratch)
+            );
+            |dynamic_buffer|::release::<u64>(move step_scratch);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_15(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry],
+    reader_counts: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable next_cursor: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_16(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                reader_counts,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable next_cursor)
+            );
+            |dynamic_buffer|::release::<u32>(move next_cursor);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_14(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|cti_side_table|::ScheduleHolderEntry]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable reader_counts: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_15(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                held_scratch,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable reader_counts)
+            );
+            |dynamic_buffer|::release::<u32>(move reader_counts);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_13(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    ready: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::ScheduleHolderEntry>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable held_scratch: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::ScheduleHolderEntry> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_14(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                ready,
+                |dynamic_buffer|::as_mut_slice::<|cti_side_table|::ScheduleHolderEntry>(@mutable held_scratch)
+            );
+            |dynamic_buffer|::release::<|cti_side_table|::ScheduleHolderEntry>(move held_scratch);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_12(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable ready: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_13(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                readers,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable ready)
+            );
+            |dynamic_buffer|::release::<u32>(move ready);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_11(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let edge_capacity: u64 = prereqs.length +| 1u64;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(requests.length),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable readers: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_12(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                reader_starts,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable readers)
+            );
+            |dynamic_buffer|::release::<u32>(move readers);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_10(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let node_plus_one: u64 = requests.length +| 1u64;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(node_plus_one) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(requests.length),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable reader_starts: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_11(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                needs,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable reader_starts)
+            );
+            |dynamic_buffer|::release::<u32>(move reader_starts);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_09(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let edge_capacity: u64 = prereqs.length +| 1u64;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(edge_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(requests.length),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable needs: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_10(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                need_starts,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable needs)
+            );
+            |dynamic_buffer|::release::<u32>(move needs);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_08(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8],
+    waiting_for: @mutable [u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let node_plus_one: u64 = requests.length +| 1u64;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(node_plus_one) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(requests.length),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable need_starts: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_09(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                waiting_for,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable need_starts)
+            );
+            |dynamic_buffer|::release::<u32>(move need_starts);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_07(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8],
+    settled: @mutable [bool8]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable waiting_for: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_08(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                settled,
+                |dynamic_buffer|::as_mut_slice::<u32>(@mutable waiting_for)
+            );
+            |dynamic_buffer|::release::<u32>(move waiting_for);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_06(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    waits_self: @mutable [bool8]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable settled: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_07(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                waits_self,
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable settled)
+            );
+            |dynamic_buffer|::release::<bool8>(move settled);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_05(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey],
+    read_keys: @mutable [|cti_side_table|::ScheduleSymbolKey]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable waits_self: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_06(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                read_keys,
+                |dynamic_buffer|::as_mut_slice::<bool8>(@mutable waits_self)
+            );
+            |dynamic_buffer|::release::<bool8>(move waits_self);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_04(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    holder_keys: @mutable [|cti_side_table|::ScheduleSymbolKey]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let edge_capacity: u64 = prereqs.length +| 1u64;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::ScheduleSymbolKey>(edge_capacity) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(requests.length),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable read_keys: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::ScheduleSymbolKey> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_05(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                holder_keys,
+                |dynamic_buffer|::as_mut_slice::<|cti_side_table|::ScheduleSymbolKey>(@mutable read_keys)
+            );
+            |dynamic_buffer|::release::<|cti_side_table|::ScheduleSymbolKey>(move read_keys);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_03(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan],
+    read_spans: @mutable [|cti_side_table|::ScheduleSliceSpan]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::ScheduleSymbolKey>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable holder_keys: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::ScheduleSymbolKey> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_04(
+                requests,
+                prereqs,
+                holder_spans,
+                read_spans,
+                |dynamic_buffer|::as_mut_slice::<|cti_side_table|::ScheduleSymbolKey>(@mutable holder_keys)
+            );
+            |dynamic_buffer|::release::<|cti_side_table|::ScheduleSymbolKey>(move holder_keys);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_step_02(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32],
+    holder_spans: @mutable [|cti_side_table|::ScheduleSliceSpan]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::ScheduleSliceSpan>(request_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable read_spans: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::ScheduleSliceSpan> = move buffer;
+            let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_03(
+                requests,
+                prereqs,
+                holder_spans,
+                |dynamic_buffer|::as_mut_slice::<|cti_side_table|::ScheduleSliceSpan>(@mutable read_spans)
+            );
+            |dynamic_buffer|::release::<|cti_side_table|::ScheduleSliceSpan>(move read_spans);
+            res
+        }
+    };
+    outcome
+}
+
+machine schedule_discovered_requests(
+    requests: @[|cti_side_table|::SideTableExecutionRequest],
+    prereqs: @[u32]
+) -> |cti_side_table|::SideTableScheduleOutcome {
+    let request_count: u64 = requests.length;
+    let outcome: |cti_side_table|::SideTableScheduleOutcome = match request_count == 0u64 {
+        true ->
+            |cti_side_table|::SideTableScheduleOutcome {
+                refusal: |cti_refusals|::refusal_ok(),
+                round_count: 0u64,
+                ordered_count: 0u64,
+                cycle_first_symbol: 0u32,
+                cycle_second_symbol: 0u32
+            },
+        false ->
+            match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::ScheduleSliceSpan>(request_count) {
+                |dynamic_buffer|::CreateOutcome::Failed -> schedule_capacity_refusal(request_count),
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable holder_spans: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::ScheduleSliceSpan> = move buffer;
+                    let res: |cti_side_table|::SideTableScheduleOutcome = schedule_step_02(
+                        requests,
+                        prereqs,
+                        |dynamic_buffer|::as_mut_slice::<|cti_side_table|::ScheduleSliceSpan>(@mutable holder_spans)
+                    );
+                    |dynamic_buffer|::release::<|cti_side_table|::ScheduleSliceSpan>(move holder_spans);
+                    res
+                }
+            }
+    };
+    outcome
+}
+
+// Inspect, validate, and topologically schedule compile-time constant and
+// policy-governed domain demands on a syntax page using `compile_time_invocations/side_table`.
+// Returns immediately in O(roots) with zero allocations when the page has no
+// constants and no policy-governed domains.
+public machine inspect_page_cti_demands(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    symbols: @[u32],
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable
+) -> PageCtiSummary
+    requires roots.count <= roots.items.length
+{
+    let counts: PageCtiRootCounts = count_page_cti_roots(roots, 0u64, 0u64, 0u64);
+    let outcome: PageCtiSummary = match counts.const_count == 0u64 && counts.policy_domain_count == 0u64 {
+        true -> PageCtiSummary { ok: true, .. },
+        false -> inspect_non_empty(roots, resolved, typed, symbols, prepared, counts)
+    };
+    outcome
+
+    machine inspect_non_empty(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        root_syms: @[u32],
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        counts: PageCtiRootCounts
+    ) -> PageCtiSummary
+        requires page_roots.count <= page_roots.items.length
+    {
+        mutable summary: PageCtiSummary = PageCtiSummary { ok: true, const_count: counts.const_count, .. };
+        match counts.const_count > 0u64 {
+            false -> {},
+            true -> inspect_consts(page_roots, res_table, typ_table, root_syms, prep_table, counts.const_count, @mutable summary)
+        };
+        match summary.ok && counts.policy_domain_count > 0u64 {
+            false -> {},
+            true -> inspect_domains(page_roots, res_table, typ_table, root_syms, prep_table, counts.policy_domain_count, @mutable summary)
+        };
+        summary
+    }
+
+    machine inspect_consts(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        root_syms: @[u32],
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        const_count: u64,
+        summary: @mutable PageCtiSummary
+    )
+        requires page_roots.count <= page_roots.items.length
+    {
+        match |dynamic_buffer|::allocate_zeroed::<|cti_constants|::ConstPageDeclInput>(const_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_decls } -> {
+                mutable decls_buf: |dynamic_buffer|::DynamicBuffer<|cti_constants|::ConstPageDeclInput> = move owned_decls;
+                let decls_mut: @mutable [|cti_constants|::ConstPageDeclInput] = |dynamic_buffer|::as_mut_slice::<|cti_constants|::ConstPageDeclInput>(@mutable decls_buf);
+                let collected: u64 = collect_const_page_decls(page_roots, res_table, root_syms, 0u64, decls_mut, 0u64);
+                inspect_consts_with_stack(page_roots, res_table, typ_table, prep_table, @decls_mut[..collected], collected, summary);
+                |dynamic_buffer|::release::<|cti_constants|::ConstPageDeclInput>(move decls_buf);
+            }
+        };
+    }
+
+    machine inspect_consts_with_stack(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        decls_view: @[|cti_constants|::ConstPageDeclInput],
+        collected: u64,
+        summary: @mutable PageCtiSummary
+    ) {
+        let stack_cap: u64 = page_roots.tables.type_references.nodes.length +| page_roots.tables.type_references.arguments.length +| page_roots.tables.expressions.nodes.length +| page_roots.tables.expressions.expression_handles.length +| 1u64;
+        match |dynamic_buffer|::allocate_zeroed::<u32>(stack_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_stack } -> {
+                mutable work_stack: |dynamic_buffer|::DynamicBuffer<u32> = move owned_stack;
+                let validation: |cti_constants|::ConstantValidationOutcome = |cti_constants|::validate_constants_from_side_tables(
+                    @page_roots.tables,
+                    res_table,
+                    typ_table,
+                    prep_table,
+                    decls_view,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable work_stack),
+                    false
+                );
+                match !|cti_refusals|::refusal_is_ok(validation.refusal) {
+                    true -> {
+                        summary.ok = false;
+                        summary.refusal_code = validation.refusal.code;
+                        summary.refusal_detail = validation.refusal.detail;
+                        summary.offending_symbol = validation.offending_symbol;
+                    },
+                    false -> {
+                        summary.deferred_call_count = validation.deferred_count;
+                        discover_step_demands(
+                            page_roots,
+                            res_table,
+                            prep_table,
+                            decls_view,
+                            collected,
+                            |dynamic_buffer|::as_mut_slice::<u32>(@mutable work_stack),
+                            summary
+                        );
+                    }
+                };
+                |dynamic_buffer|::release::<u32>(move work_stack);
+            }
+        };
+    }
+
+    machine discover_step_demands(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        decls_view: @[|cti_constants|::ConstPageDeclInput],
+        const_count: u64,
+        expr_stack: @mutable [u32],
+        summary: @mutable PageCtiSummary
+    ) {
+        match |dynamic_buffer|::allocate_zeroed::<|cti_constants|::SideTableConstantDemand>(const_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_demands } -> {
+                mutable demands_buf: |dynamic_buffer|::DynamicBuffer<|cti_constants|::SideTableConstantDemand> = move owned_demands;
+                discover_step_requests(
+                    page_roots,
+                    res_table,
+                    prep_table,
+                    decls_view,
+                    const_count,
+                    expr_stack,
+                    |dynamic_buffer|::as_mut_slice::<|cti_constants|::SideTableConstantDemand>(@mutable demands_buf),
+                    summary
+                );
+                |dynamic_buffer|::release::<|cti_constants|::SideTableConstantDemand>(move demands_buf);
+            }
+        };
+    }
+
+    machine discover_step_requests(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        decls_view: @[|cti_constants|::ConstPageDeclInput],
+        const_count: u64,
+        expr_stack: @mutable [u32],
+        demands_out: @mutable [|cti_constants|::SideTableConstantDemand],
+        summary: @mutable PageCtiSummary
+    ) {
+        match |dynamic_buffer|::allocate_zeroed::<|cti_side_table|::SideTableExecutionRequest>(const_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_reqs } -> {
+                mutable reqs_buf: |dynamic_buffer|::DynamicBuffer<|cti_side_table|::SideTableExecutionRequest> = move owned_reqs;
+                discover_step_prereqs(
+                    page_roots,
+                    res_table,
+                    prep_table,
+                    decls_view,
+                    const_count,
+                    expr_stack,
+                    demands_out,
+                    |dynamic_buffer|::as_mut_slice::<|cti_side_table|::SideTableExecutionRequest>(@mutable reqs_buf),
+                    summary
+                );
+                |dynamic_buffer|::release::<|cti_side_table|::SideTableExecutionRequest>(move reqs_buf);
+            }
+        };
+    }
+
+    machine discover_step_prereqs(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        decls_view: @[|cti_constants|::ConstPageDeclInput],
+        const_count: u64,
+        expr_stack: @mutable [u32],
+        demands_out: @mutable [|cti_constants|::SideTableConstantDemand],
+        reqs_out: @mutable [|cti_side_table|::SideTableExecutionRequest],
+        summary: @mutable PageCtiSummary
+    ) {
+        let prereq_cap: u64 = page_roots.tables.expressions.count +| const_count +| 1u64;
+        match |dynamic_buffer|::allocate_zeroed::<u32>(prereq_cap) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_prereqs } -> {
+                mutable prereqs_buf: |dynamic_buffer|::DynamicBuffer<u32> = move owned_prereqs;
+                let disc: |cti_constants|::ConstantDiscoveryOutcome = |cti_constants|::discover_constant_demands_from_side_tables(
+                    @page_roots.tables,
+                    res_table,
+                    prep_table,
+                    decls_view,
+                    expr_stack,
+                    demands_out,
+                    reqs_out,
+                    |dynamic_buffer|::as_mut_slice::<u32>(@mutable prereqs_buf)
+                );
+                match !|cti_refusals|::refusal_is_ok(disc.refusal) {
+                    true -> {
+                        summary.ok = false;
+                        summary.refusal_code = disc.refusal.code;
+                        summary.refusal_detail = disc.refusal.detail;
+                        summary.offending_symbol = disc.offending_symbol;
+                    },
+                    false -> {
+                        summary.demand_count = disc.demand_count;
+                        summary.deferred_call_count = disc.deferred_call_count;
+                        let prereq_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prereqs_buf);
+                        match disc.demand_count > 0u64 && disc.demand_count <= reqs_out.length && disc.prerequisite_count <= prereq_slice.length {
+                            false -> {},
+                            true -> {
+                                let sched: |cti_side_table|::SideTableScheduleOutcome = schedule_discovered_requests(
+                                    @reqs_out[..disc.demand_count],
+                                    @prereq_slice[..disc.prerequisite_count]
+                                );
+                                match !|cti_refusals|::refusal_is_ok(sched.refusal) {
+                                    true -> {
+                                        summary.ok = false;
+                                        summary.refusal_code = sched.refusal.code;
+                                        summary.refusal_detail = sched.refusal.detail;
+                                        summary.offending_symbol = sched.cycle_first_symbol;
+                                    },
+                                    false -> {
+                                        summary.schedule_round_count = sched.round_count;
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                |dynamic_buffer|::release::<u32>(move prereqs_buf);
+            }
+        };
+    }
+
+    machine inspect_domains(
+        page_roots: @|parser|::ParsedRootItems,
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        root_syms: @[u32],
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        policy_domain_count: u64,
+        summary: @mutable PageCtiSummary
+    )
+        requires page_roots.count <= page_roots.items.length
+    {
+        match |dynamic_buffer|::allocate_zeroed::<|cti_domain_plans|::DomainPageDeclInput>(policy_domain_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_decls } -> {
+                mutable decls_buf: |dynamic_buffer|::DynamicBuffer<|cti_domain_plans|::DomainPageDeclInput> = move owned_decls;
+                let decls_mut: @mutable [|cti_domain_plans|::DomainPageDeclInput] = |dynamic_buffer|::as_mut_slice::<|cti_domain_plans|::DomainPageDeclInput>(@mutable decls_buf);
+                let collected: u64 = collect_policy_domain_decls(page_roots, res_table, root_syms, 0u64, decls_mut, 0u64);
+                inspect_domains_with_out(res_table, typ_table, prep_table, @decls_mut[..collected], policy_domain_count, summary);
+                |dynamic_buffer|::release::<|cti_domain_plans|::DomainPageDeclInput>(move decls_buf);
+            }
+        };
+    }
+
+    machine inspect_domains_with_out(
+        res_table: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prep_table: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
+        decls_view: @[|cti_domain_plans|::DomainPageDeclInput],
+        policy_domain_count: u64,
+        summary: @mutable PageCtiSummary
+    ) {
+        match |dynamic_buffer|::allocate_zeroed::<|cti_domain_plans|::SideTableDomainAccessDemand>(policy_domain_count) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                summary.ok = false;
+                summary.refusal_code = |cti_refusals|::CTI_ERR_DEMAND_CAPACITY;
+            },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_out } -> {
+                mutable out_buf: |dynamic_buffer|::DynamicBuffer<|cti_domain_plans|::SideTableDomainAccessDemand> = move owned_out;
+                let disc: |cti_domain_plans|::DomainAccessDiscoveryOutcome = |cti_domain_plans|::discover_domain_access_plans_from_side_tables(
+                    res_table,
+                    typ_table,
+                    prep_table,
+                    decls_view,
+                    |dynamic_buffer|::as_mut_slice::<|cti_domain_plans|::SideTableDomainAccessDemand>(@mutable out_buf)
+                );
+                match !|cti_refusals|::refusal_is_ok(disc.refusal) {
+                    true -> {
+                        summary.ok = false;
+                        summary.refusal_code = disc.refusal.code;
+                        summary.refusal_detail = disc.refusal.detail;
+                    },
+                    false -> {
+                        summary.policy_domain_count = disc.demand_count;
+                    }
+                };
+                |dynamic_buffer|::release::<|cti_domain_plans|::SideTableDomainAccessDemand>(move out_buf);
+            }
+        };
+    }
+}
+
+// Validate constant carriers, restricted domain issuance, and pending demand
+// acyclicity on `roots` through `compile_time_invocations/side_table`, failing
+// closed into `prepared.refusal` on violation.
+public machine validate_and_schedule_page_cti(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    symbols: @[u32],
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
+)
+    requires roots.count <= roots.items.length
+{
+    match |prepared_syntax_side_table|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let summary: PageCtiSummary = inspect_page_cti_demands(roots, resolved, typed, symbols, prepared);
+            match summary.ok {
+                true -> {},
+                false -> {
+                    let refusal_kind: u8 = match {
+                        summary.refusal_code == |cti_refusals|::CTI_ERR_DEMAND_CYCLE_SELF || summary.refusal_code == |cti_refusals|::CTI_ERR_DEMAND_CYCLE_MULTI ->
+                            |prepared_syntax_side_table|::PREP_REFUSAL_CONST_CYCLE,
+                        summary.refusal_code == |cti_refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED && summary.refusal_detail == |cti_constants|::REFUSAL_DETAIL_RESTRICTED_ISSUANCE ->
+                            |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                        summary.refusal_code == |cti_refusals|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE || summary.refusal_code == |cti_refusals|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA || summary.refusal_code == |cti_refusals|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED ->
+                            |prepared_syntax_side_table|::PREP_REFUSAL_DOMAIN_APPLICATION,
+                        summary.refusal_code == |cti_refusals|::CTI_ERR_DEMAND_CAPACITY -> |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY,
+                        _ -> |prepared_syntax_side_table|::PREP_REFUSAL_NON_CONST_EXPR
+                    };
+                    |prepared_syntax_side_table|::record_refusal(prepared, refusal_kind, 0u64, 0u64, summary.offending_symbol);
+                }
+            };
+        }
+    };
 }

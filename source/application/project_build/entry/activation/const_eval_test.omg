@@ -1,0 +1,644 @@
+// Positive and negative twin tests for `activation/const_eval.omg`.
+// Covers live pure-Psi constant execution (u64 arithmetic, bool8, signed i64,
+// unit), budget/fingerprint/entry/contract refusals, and `AccessPlan` decoding.
+
+use activation/const_eval.omg as eval;
+use activation/receiver_inputs_test.omg as fixtures;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+public trait ConstEvalTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine u64_value(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::unsigned_type(64u16) }
+}
+
+machine i64_value(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::signed_type(64u16) }
+}
+
+machine bool_value(
+    id: u64
+) -> |scalar|::ScalarValue {
+    |scalar|::ScalarValue { id: id, scalar_type: |scalar|::boolean_storage_type(8u64) }
+}
+
+machine publish_single_machine(
+    buffers: @mutable |fixtures|::Buffers,
+    result_value: |scalar|::ScalarValue,
+    promises: |publish|::ScalarPromises,
+    may_suspend: bool8,
+    may_block: bool8,
+    param_count: u64
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+    let name_start: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::const_eval");
+    mutable package_key: [u8; 32];
+    package_key[0] = 23u8;
+    buffers.input.machines[0] = |publish|::PublishedMachineSpec {
+        package_key: package_key,
+        promises: promises,
+        id: 1u64,
+        name_start: name_start,
+        name_len: 15u64,
+        param_count: param_count,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: result_value,
+        may_suspend: may_suspend,
+        may_block: may_block,
+        ..
+    };
+    buffers.input.machine_count = 1u64;
+    let published: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(published.ok && published.written > 0u64 && published.written <= buffers.artifact.length);
+    published
+}
+
+machine run_default_eval(
+    buffers: @mutable |fixtures|::Buffers,
+    artifact_len: u64,
+    fingerprint: @[u8; 32],
+    entry_machine_id: u64,
+    outcome: @mutable |eval|::ConstEvalOutcome
+) -> u8
+    terminates?
+    crashes? Trap
+{
+    let status: u8 = match artifact_len <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |eval|::execute_pure_const_with_default_budget(
+                @buffers.artifact[..artifact_len],
+                fingerprint,
+                entry_machine_id,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.tables,
+                @mutable buffers.session_buffers.catalog_bufs,
+                @mutable buffers.vm,
+                outcome
+            )
+    };
+    status
+}
+
+machine run_budgeted_eval(
+    buffers: @mutable |fixtures|::Buffers,
+    artifact_len: u64,
+    fingerprint: @[u8; 32],
+    entry_machine_id: u64,
+    work_budget: u64,
+    outcome: @mutable |eval|::ConstEvalOutcome
+) -> u8
+    terminates?
+    crashes? Trap
+{
+    let status: u8 = match artifact_len <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |eval|::execute_pure_const(
+                @buffers.artifact[..artifact_len],
+                fingerprint,
+                entry_machine_id,
+                work_budget,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.tables,
+                @mutable buffers.session_buffers.catalog_bufs,
+                @mutable buffers.vm,
+                outcome
+            )
+    };
+    status
+}
+
+public machine test_pure_scalar_const_eval_positive_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ConstEvalTests::run
+    terminates?
+    crashes? Trap
+{
+    let pure_promises: |publish|::ScalarPromises = |publish|::ScalarPromises { termination: true, .. };
+
+    // Positive twin 1: pure u64 arithmetic (40 + 2 = 42).
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, u64_value(1u64), 40u64, 0u64);
+    buffers.input.ops[1] = |scalar|::integer_constant(2u64, u64_value(2u64), 2u64, 0u64);
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        result: u64_value(3u64),
+        ..
+    };
+    buffers.input.op_count = 3u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 3u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pub_u64: |publish|::CanonicalPublishResult = publish_single_machine(buffers, u64_value(4u64), pure_promises, false, false, 0u64);
+    check(pub_u64.written <= buffers.artifact.length);
+    mutable out_u64: |eval|::ConstEvalOutcome;
+    check(run_default_eval(buffers, pub_u64.written, @pub_u64.fingerprint, 1u64, @mutable out_u64) == |eval|::CONST_EVAL_OK);
+    check(out_u64.status == |eval|::CONST_EVAL_OK);
+    check(out_u64.value.kind == |eval|::CONST_VALUE_UINT);
+    check(!out_u64.value.is_signed && out_u64.value.width_bits == 64u16 && out_u64.value.lo == 42u64 && out_u64.value.hi == 0u64);
+
+    // Positive twin 2: pure bool8 constant (`true`).
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        kind: |scalar|::BOOLEAN_CONSTANT,
+        constant: 1u64,
+        result: bool_value(1u64),
+        ..
+    };
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pub_bool: |publish|::CanonicalPublishResult = publish_single_machine(buffers, bool_value(2u64), pure_promises, false, false, 0u64);
+    check(pub_bool.written <= buffers.artifact.length);
+    mutable out_bool: |eval|::ConstEvalOutcome;
+    check(run_default_eval(buffers, pub_bool.written, @pub_bool.fingerprint, 1u64, @mutable out_bool) == |eval|::CONST_EVAL_OK);
+    check(out_bool.status == |eval|::CONST_EVAL_OK);
+    check(out_bool.value.kind == |eval|::CONST_VALUE_BOOL && out_bool.value.lo == 1u64);
+
+    // Positive twin 3: pure signed i64 constant (-17 in two's complement).
+    |publish|::reset_publish_input(@mutable buffers.input);
+    let neg_seventeen_lo: u64 = 18446744073709551599u64;
+    let sign_ext_hi: u64 = 18446744073709551615u64;
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, i64_value(1u64), neg_seventeen_lo, sign_ext_hi);
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pub_i64: |publish|::CanonicalPublishResult = publish_single_machine(buffers, i64_value(2u64), pure_promises, false, false, 0u64);
+    check(pub_i64.written <= buffers.artifact.length);
+    mutable out_i64: |eval|::ConstEvalOutcome;
+    check(run_default_eval(buffers, pub_i64.written, @pub_i64.fingerprint, 1u64, @mutable out_i64) == |eval|::CONST_EVAL_OK);
+    check(out_i64.status == |eval|::CONST_EVAL_OK);
+    check(out_i64.value.kind == |eval|::CONST_VALUE_INT && out_i64.value.is_signed);
+    check(out_i64.value.lo == neg_seventeen_lo && out_i64.value.hi == sign_ext_hi);
+
+    // Positive twin 4: pure unit return.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pub_unit: |publish|::CanonicalPublishResult = publish_single_machine(
+        buffers,
+        |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        pure_promises,
+        false,
+        false,
+        0u64
+    );
+    check(pub_unit.written <= buffers.artifact.length);
+    mutable out_unit: |eval|::ConstEvalOutcome;
+    check(run_default_eval(buffers, pub_unit.written, @pub_unit.fingerprint, 1u64, @mutable out_unit) == |eval|::CONST_EVAL_OK);
+    check(out_unit.status == |eval|::CONST_EVAL_OK && out_unit.value.kind == |eval|::CONST_VALUE_UNIT);
+}
+
+public machine test_pure_const_eval_budget_and_fingerprint_negative_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ConstEvalTests::run
+    terminates?
+    crashes? Trap
+{
+    let pure_promises: |publish|::ScalarPromises = |publish|::ScalarPromises { termination: true, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, u64_value(1u64), 10u64, 0u64);
+    buffers.input.ops[1] = |scalar|::integer_constant(2u64, u64_value(2u64), 20u64, 0u64);
+    buffers.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        result: u64_value(3u64),
+        ..
+    };
+    buffers.input.ops[3] = |scalar|::integer_constant(4u64, u64_value(4u64), 12u64, 0u64);
+    buffers.input.ops[4] = |scalar|::ScalarOperation {
+        id: 5u64,
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 3u64,
+        right: 4u64,
+        result: u64_value(5u64),
+        ..
+    };
+    buffers.input.op_count = 5u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 5u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 5u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let published: |publish|::CanonicalPublishResult = publish_single_machine(buffers, u64_value(6u64), pure_promises, false, false, 0u64);
+    check(published.written <= buffers.artifact.length);
+
+    // Negative twin 1: zero work budget refused before inspection.
+    mutable eval_outcome: |eval|::ConstEvalOutcome;
+    check(run_budgeted_eval(buffers, published.written, @published.fingerprint, 1u64, 0u64, @mutable eval_outcome) == |eval|::CONST_EVAL_INVALID_BUDGET);
+    check(eval_outcome.status == |eval|::CONST_EVAL_INVALID_BUDGET);
+
+    // Negative twin 2: budget exceeding PURE_PSI_WORK_BUDGET refused.
+    check(run_budgeted_eval(buffers, published.written, @published.fingerprint, 1u64, |eval|::PURE_PSI_WORK_BUDGET + 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_INVALID_BUDGET);
+
+    // Negative twin 3: 1-bit tampered fingerprint refused.
+    mutable bad_fp: [u8; 32] = published.fingerprint;
+    bad_fp[0] = bad_fp[0] ^ 1u8;
+    check(run_default_eval(buffers, published.written, @bad_fp, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_FINGERPRINT_MISMATCH);
+
+    // Negative twin 4: missing entry machine ID refused.
+    check(run_default_eval(buffers, published.written, @published.fingerprint, 99u64, @mutable eval_outcome) == |eval|::CONST_EVAL_MISSING_ENTRY);
+
+    // Negative twin 5: tight work budget (1 unit for 5 ops) exhausts deterministically.
+    check(run_budgeted_eval(buffers, published.written, @published.fingerprint, 1u64, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_BUDGET_EXHAUSTED);
+
+    // Control: default budget still succeeds and yields 42.
+    check(run_default_eval(buffers, published.written, @published.fingerprint, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_OK);
+    check(eval_outcome.value.lo == 42u64);
+}
+
+public machine test_pure_const_eval_contract_refusal_negative_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ConstEvalTests::run
+    terminates?
+    crashes? Trap
+{
+    // Negative twin 1: crash-route-declaring machine refused BEFORE execution.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, u64_value(1u64), 7u64, 0u64);
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let crash_promises: |publish|::ScalarPromises = |publish|::ScalarPromises { termination: true, crash_mask: |scalar|::CRASH_MASK_TRAP, .. };
+    let pub_crash: |publish|::CanonicalPublishResult = publish_single_machine(buffers, u64_value(2u64), crash_promises, false, false, 0u64);
+    check(pub_crash.written <= buffers.artifact.length);
+    mutable eval_outcome: |eval|::ConstEvalOutcome;
+    check(run_default_eval(buffers, pub_crash.written, @pub_crash.fingerprint, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_CRASH_ROUTE_REFUSED);
+
+    // Negative twin 2: suspending machine refused BEFORE execution.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, u64_value(1u64), 7u64, 0u64);
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pure_promises: |publish|::ScalarPromises = |publish|::ScalarPromises { termination: true, .. };
+    let pub_suspend: |publish|::CanonicalPublishResult = publish_single_machine(buffers, u64_value(2u64), pure_promises, true, false, 0u64);
+    check(pub_suspend.written <= buffers.artifact.length);
+    check(run_default_eval(buffers, pub_suspend.written, @pub_suspend.fingerprint, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+
+    // Negative twin 3: blocking machine refused BEFORE execution.
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.ops[0] = |scalar|::integer_constant(1u64, u64_value(1u64), 7u64, 0u64);
+    buffers.input.op_count = 1u64;
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    buffers.input.blocks.count = 1u64;
+    let pub_block: |publish|::CanonicalPublishResult = publish_single_machine(buffers, u64_value(2u64), pure_promises, false, true, 0u64);
+    check(pub_block.written <= buffers.artifact.length);
+    check(run_default_eval(buffers, pub_block.written, @pub_block.fingerprint, 1u64, @mutable eval_outcome) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+
+    // Direct contract gate coverage for present-but-empty clauses, service reach,
+    // must-crash, synchronous entries, and scalar/structural params.
+    mutable contract: |callable|::MachineContractSummary;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_OK);
+    // Present-but-zero optional wire clauses remain pure (`crashes none`, `reaches none`, false flags).
+    contract.has_declared_crash_routes = true;
+    contract.has_declared_service_reach = true;
+    contract.has_declared_suspension = true;
+    contract.has_declared_blocking = true;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_OK);
+    contract.declared_crash_route_count = 1u64;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_CRASH_ROUTE_REFUSED);
+    contract.declared_crash_route_count = 0u64;
+    contract.declared_must_crash = true;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_CRASH_ROUTE_REFUSED);
+    contract.declared_must_crash = false;
+    contract.declared_service_reach_count = 1u64;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+    contract.declared_service_reach_count = 0u64;
+    contract.declared_synchronous_entry_count = 1u64;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+    contract.declared_synchronous_entry_count = 0u64;
+    contract.declared_suspension = true;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+    contract.declared_suspension = false;
+    contract.declared_blocking = true;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_IMPURE_EFFECT_REFUSED);
+    contract.declared_blocking = false;
+    contract.scalar_parameter_count = 1u64;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_PARAMETER_REFUSED);
+    contract.scalar_parameter_count = 0u64;
+    contract.structural_parameter_count = 1u64;
+    check(|eval|::check_pure_entry_contract(@contract) == |eval|::CONST_EVAL_PARAMETER_REFUSED);
+}
+
+data AccessPlanFixture {
+    writer: |wire|::WireWriter;
+    bytes: [u8; 2048];
+    names: [|prefix|::IdentitySlot; 24];
+    records: [|structural|::StructuralRow; 4];
+    contract: |callable|::MachineContractSummary;
+}
+
+machine fixture_name(
+    fixture: @mutable AccessPlanFixture,
+    identity: u64,
+    text: @[u8]
+)
+    requires identity < fixture.names.length
+    crashes? Trap
+{
+    let start: u64 = fixture.writer.offset;
+    check(|wire|::write_bytes(@mutable fixture.writer, @mutable fixture.bytes[..], text) == |codec|::CODEC_OK);
+    fixture.names[identity] = |prefix|::IdentitySlot { start: start, end: fixture.writer.offset };
+}
+
+machine fixture_field(
+    fixture: @mutable AccessPlanFixture,
+    identity: u32,
+    child_type_id: u64
+)
+    crashes? Trap
+{
+    mutable member: |fields|::FieldDeclaration;
+    member.header = |fields|::StructuralFieldHeader {
+        field_id: 100u64 + (identity as u64),
+        identity: identity,
+        declaration_identity: identity,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    member.field_type = match child_type_id != 0u64 {
+        true -> |fields|::FieldType::Structural { type_id: child_type_id },
+        false ->
+            |fields|::FieldType::Scalar {
+                value: |places|::ScalarTypeWire {
+                    tag: |places|::SCALAR_INTEGER,
+                    sub_tag: |places|::INT_WIRE_UNSIGNED,
+                    width_bits: 64u16,
+                    ..
+                }
+            }
+    };
+    check(|fields|::encode_field(@mutable fixture.writer, @mutable fixture.bytes[..], @member) == |codec|::CODEC_OK);
+}
+
+machine build_access_plan_fixture(
+    fixture: @mutable AccessPlanFixture
+)
+    crashes? Trap
+{
+    fixture.writer = |wire|::writer_new();
+    fixture.contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    fixture.contract.result_structural_type_id = 101u64;
+    fixture_name(fixture, 1u64, "issuance");
+    fixture_name(fixture, 2u64, "fields");
+    fixture_name(fixture, 3u64, "field_count");
+    fixture_name(fixture, 4u64, "readers");
+    fixture_name(fixture, 5u64, "reader_count");
+    fixture_name(fixture, 6u64, "writers");
+    fixture_name(fixture, 7u64, "writer_count");
+    fixture_name(fixture, 8u64, "consumers");
+    fixture_name(fixture, 9u64, "consumer_count");
+    fixture_name(fixture, 10u64, "Issuance::Only");
+    fixture_name(fixture, 11u64, "routes");
+    fixture_name(fixture, 12u64, "Issuance::Unrestricted");
+    fixture_name(fixture, 13u64, "Issuance::Bogus");
+
+    // Record 0: AccessPlan (type 101)
+    fixture.records[0].header.type_id = 101u64;
+    fixture.records[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[0].header.shape.offset = fixture.writer.offset;
+    fixture.records[0].field_count = 9u64;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 9u32) == 0u8);
+    fixture_field(fixture, 1u32, 102u64);
+    fixture_field(fixture, 2u32, 103u64);
+    fixture_field(fixture, 3u32, 0u64);
+    fixture_field(fixture, 4u32, 103u64);
+    fixture_field(fixture, 5u32, 0u64);
+    fixture_field(fixture, 6u32, 103u64);
+    fixture_field(fixture, 7u32, 0u64);
+    fixture_field(fixture, 8u32, 103u64);
+    fixture_field(fixture, 9u32, 0u64);
+    fixture.records[0].payload_end = fixture.writer.offset;
+
+    // Record 1: Issuance sum (type 102)
+    fixture.records[1].header.type_id = 102u64;
+    fixture.records[1].header.shape.shape_tag = |types|::TAG_SUM;
+    fixture.records[1].header.shape.offset = fixture.writer.offset;
+    fixture.records[1].cases_start = fixture.writer.offset;
+    fixture.records[1].case_count = 3u64;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 3u32) == 0u8);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 10u32, 1u64, 10u32, 1u64) == 0u32);
+    fixture_field(fixture, 11u32, 104u64);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 12u32, 2u64, 12u32, 0u64) == 0u32);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 13u32, 3u64, 13u32, 0u64) == 0u32);
+    fixture.records[1].payload_end = fixture.writer.offset;
+}
+
+public machine test_decode_entry_result_and_domain_access_plan_twins(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ConstEvalTests::run
+    terminates?
+    crashes? Trap
+{
+    // Scalar decode positive & negative twins.
+    check(|eval|::decode_entry_result(|storage|::EntryResult::Absent).kind == |eval|::CONST_VALUE_NONE);
+    let callable_val: |values|::ScalarVal = |values|::ScalarVal { tag: |values|::VAL_CALLABLE, lo: 1u64, hi: 2u64, .. };
+    check(|eval|::decode_entry_result(|storage|::EntryResult::Scalar { value: callable_val }).kind == |eval|::CONST_VALUE_NONE);
+    let bad_bool: |values|::ScalarVal = |values|::ScalarVal { tag: |values|::VAL_BOOL, width_bits: 8u16, lo: 2u64, .. };
+    check(|eval|::decode_entry_result(|storage|::EntryResult::Scalar { value: bad_bool }).kind == |eval|::CONST_VALUE_NONE);
+    let wide_u128: |values|::ScalarVal = |values|::ScalarVal {
+        tag: |values|::VAL_INT,
+        sign: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 128u16,
+        lo: 9u64,
+        hi: 1u64,
+        ..
+    };
+    let dec_u128: |eval|::ConstEvalValue = |eval|::decode_entry_result(|storage|::EntryResult::Scalar { value: wide_u128 });
+    check(dec_u128.kind == |eval|::CONST_VALUE_INT128 && !dec_u128.is_signed && dec_u128.lo == 9u64 && dec_u128.hi == 1u64);
+    let f64_val: |values|::ScalarVal = |values|::ScalarVal {
+        tag: |values|::VAL_FLOAT64,
+        width_bits: 64u16,
+        lo: 4614256656552045848u64,
+        ..
+    };
+    let dec_f64: |eval|::ConstEvalValue = |eval|::decode_entry_result(|storage|::EntryResult::Scalar { value: f64_val });
+    check(dec_f64.kind == |eval|::CONST_VALUE_FLOAT64 && dec_f64.lo == 4614256656552045848u64);
+
+    // Domain AccessPlan structural decode positive & negative twins.
+    mutable fixture: AccessPlanFixture;
+    build_access_plan_fixture(@mutable fixture);
+    |storage|::reset_interpreter_state(@mutable buffers.vm);
+    let home_path: |storage|::PathKey = |storage|::empty_path();
+    let issuance_path: |storage|::PathKey = |storage|::path_append(home_path, |storage|::SEG_KIND_FIELD, 1u64);
+    buffers.vm.next_root_id = 1u64;
+    buffers.vm.entry_result = |storage|::EntryResult::Structural {
+        binding: |storage|::PlaceBinding {
+            access: |tags|::ACCESS_OWNED,
+            kind: |storage|::PLACE_HOME,
+            root_id: 1u64,
+            type_id: 101u64,
+            path: home_path,
+            ..
+        }
+    };
+    check(|storage|::register_array_shape(@mutable buffers.vm, 103u64, 200u64, 32u64));
+    check(|storage|::register_array_shape(@mutable buffers.vm, 104u64, 201u64, 2u64));
+    check(|storage|::cell_set(@mutable buffers.vm, 1u64, |storage|::path_append(home_path, |storage|::SEG_KIND_FIELD, 3u64), |values|::u64_val(1u64)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1u64, |storage|::path_append(home_path, |storage|::SEG_KIND_FIELD, 5u64), |values|::u64_val(2u64)));
+
+    // Positive twin 1: `Issuance::Only { routes: [CallableInfo; 2] }`.
+    check(|storage|::case_set(@mutable buffers.vm, 1u64, issuance_path, 1u64));
+    let only_plan: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(only_plan.valid && only_plan.issuance_kind == |eval|::ISSUANCE_RULE_ONLY && only_plan.route_count == 2u64);
+    check(only_plan.field_count == 1u64 && only_plan.reader_count == 2u64 && only_plan.writer_count == 0u64 && only_plan.consumer_count == 0u64);
+
+    // Positive twin 2: `Issuance::Only { routes: [CallableInfo; 0] }` (deny-all).
+    |fixtures|::set_array_extent(@mutable buffers.vm, 1u64, 0u64);
+    let deny_all: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(deny_all.valid && deny_all.issuance_kind == |eval|::ISSUANCE_RULE_ONLY && deny_all.route_count == 0u64);
+
+    // Positive twin 3: `Issuance::Unrestricted`.
+    check(|storage|::case_set(@mutable buffers.vm, 1u64, issuance_path, 2u64));
+    let unrestricted: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(unrestricted.valid && unrestricted.issuance_kind == |eval|::ISSUANCE_RULE_UNRESTRICTED && unrestricted.route_count == 0u64);
+
+    // Negative twin 1: unknown Issuance variant refused.
+    check(|storage|::case_set(@mutable buffers.vm, 1u64, issuance_path, 3u64));
+    let bogus_case: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(!bogus_case.valid);
+
+    // Negative twin 2: `field_count` exceeding reflected array extent (33 > 32) refused.
+    check(|storage|::case_set(@mutable buffers.vm, 1u64, issuance_path, 2u64));
+    check(|storage|::cell_set(@mutable buffers.vm, 1u64, |storage|::path_append(home_path, |storage|::SEG_KIND_FIELD, 3u64), |values|::u64_val(33u64)));
+    let over_count: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(!over_count.valid);
+
+    // Negative twin 3: mismatched contract structural type ID refused.
+    check(|storage|::cell_set(@mutable buffers.vm, 1u64, |storage|::path_append(home_path, |storage|::SEG_KIND_FIELD, 3u64), |values|::u64_val(1u64)));
+    fixture.contract.result_structural_type_id = 999u64;
+    let wrong_type: |eval|::DecodedDomainAccessPlan = |eval|::decode_returned_domain_access_plan(
+        @fixture.bytes[..],
+        @fixture.names[..],
+        @fixture.records[..2],
+        @fixture.contract,
+        @buffers.vm
+    );
+    check(!wrong_type.valid);
+}

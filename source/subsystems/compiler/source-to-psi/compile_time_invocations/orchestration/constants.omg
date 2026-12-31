@@ -12,6 +12,7 @@ use {compiler_compile_time_constants_providers}/providers.omg as const_prov_pkg;
 use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
 use {compiler_compile_time_calls_schema_input}/schema_input.omg as schema_input_pkg;
 use refusals.omg;
+use side_table/calls.omg as st_calls;
 
 public data ConstantInitializerCheck [copy] {
     int_spec: |schema_input_pkg|::IntSpec;
@@ -420,7 +421,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     reaches none
 {
     // 3. Enforce constant initializer integer range/overflow check.
-    let value_admitted: bool8 = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
+    let value_admitted: bool8 = |st_calls|::admit_scalar_argument(initializer_check.int_spec, initializer_check.evaluated_value);
     let outcome: ConstantsPipelineOutcome = match value_admitted {
         false -> empty_constants_outcome(|refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_INIT_OVERFLOW, initializer_check.int_spec.width_bits, 0u64)),
         true -> {
