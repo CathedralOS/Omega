@@ -780,6 +780,25 @@ machine find_root_place_id_in_table(
     }
 }
 
+machine find_case_projection_place_in_table(
+    nodes: @[|lp_bind|::PlaceNode],
+    parent_exact: u64,
+    case_value: u64,
+    start: u64,
+    limit: u64
+) -> u64
+    requires start <= limit && limit <= nodes.length
+    reaches none
+    terminates by limit - start
+{
+    transition {
+        start == limit -> 0u64,
+        nodes[start].origin_kind == |lp_bind|::PLACE_ORIGIN_PROJECTION && nodes[start].parent_exact_id == parent_exact && nodes[start].segment.kind == |lp_bind|::SEG_CASE && nodes[start].segment.value == case_value ->
+            start +| 1u64,
+        _ -> find_case_projection_place_in_table(nodes, parent_exact, case_value, start + 1u64, limit)
+    }
+}
+
 machine find_invocation_result_place_for_op(
     inv_rows: @[|lp_edges|::InvocationRow],
     inv_start: u64,
@@ -840,10 +859,10 @@ machine resolve_return_place_id(
                             };
                             match from_inv != 0u64 {
                                 true -> from_inv,
-                                false -> find_root_place_id_in_table(places, op_id, p_s, p_end)
+                                false -> find_root_place_id_in_table(places, program.locals.length +| op_id, p_s, p_end)
                             }
                         },
-                        _ -> find_root_place_id_in_table(places, op_id, p_s, p_end)
+                        _ -> find_root_place_id_in_table(places, program.locals.length +| op_id, p_s, p_end)
                     }
                 },
                 _ -> 0u64
@@ -2680,6 +2699,141 @@ machine collect_exact_arith_goals_for_prop(
     }
 }
 
+machine check_rank_entry_well_formedness(
+    program: @|lp_ir|::LoweredProgram,
+    wave_span: |sym_tables|::MachineWaveSpan,
+    work_arena: @mutable |sa|::SymbolicPropArena,
+    discharge_scratch: @mutable |goals|::DischargeScratch
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let obl_rows: @[|lp_obl|::ObligationRow] = |dynamic_buffer|::as_slice::<|lp_obl|::ObligationRow>(@program.wave_tables.obligations.rows);
+    let o_start: u64 = wave_span.obligation_start as u64;
+    let o_len: u64 = wave_span.obligation_len as u64;
+    let has_rank_wf: bool8 = o_len > 0u64 && o_start <= obl_rows.length && o_len <= obl_rows.length - o_start && scan_has_rank_wf_goal(
+        obl_rows,
+        o_start,
+        o_len,
+        0u64
+    );
+    let outcome: bool8 = match !has_rank_wf {
+        true -> true,
+        false ->
+            match |dynamic_buffer|::allocate::<u32>(8u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as p_init } -> {
+                    mutable prems: |dynamic_buffer|::DynamicBuffer<u32> = move p_init;
+                    let k_rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+                    let k_start: u64 = wave_span.knowledge_start as u64;
+                    let k_len: u64 = wave_span.knowledge_len as u64;
+                    let gathered: bool8 = match k_len == 0u64 || k_start > k_rows.length || k_len > k_rows.length - k_start {
+                        true -> true,
+                        false -> gather_entry_reqs(@$work_arena, k_rows, k_start, k_len, 0u64, @mutable prems)
+                    };
+                    let prems_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@prems);
+                    let proved: bool8 = gathered && prove_rank_wf_goals(work_arena, discharge_scratch, obl_rows, o_start, o_len, 0u64, prems_ro);
+                    |dynamic_buffer|::release::<u32>(move prems);
+                    proved
+                }
+            }
+    };
+    outcome
+
+    machine scan_has_rank_wf_goal(
+        rows: @[|lp_obl|::ObligationRow],
+        o_start: u64,
+        o_len: u64,
+        pos: u64
+    ) -> bool8
+        requires o_start <= rows.length && o_len <= rows.length - o_start && pos <= o_len
+        reaches none
+        terminates by o_len - pos
+    {
+        transition {
+            pos == o_len -> false,
+            rows[o_start + pos].kind == |lp_obl|::OBL_WELL_FOUNDEDNESS && rows[o_start + pos].aux_tag == 1u8 && rows[o_start + pos].aux_id != 0u64 -> true,
+            _ -> scan_has_rank_wf_goal(rows, o_start, o_len, pos + 1u64)
+        }
+    }
+
+    machine gather_entry_reqs(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        k_start: u64,
+        k_len: u64,
+        pos: u64,
+        out_prems: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires k_start <= rows.length && k_len <= rows.length - k_start && pos <= k_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by k_len - pos
+    {
+        let r: bool8 = match pos == k_len {
+            true -> true,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[k_start + pos];
+                let ok: bool8 = match row.justification.kind == |lp_val|::JUST_ENTRY_REQUIREMENT && row.proposition != |sa|::SYMBOLIC_NONE {
+                    true -> collect_prop_conjuncts_flat(arena, row.proposition, out_prems),
+                    false -> true
+                };
+                match ok {
+                    false -> false,
+                    true -> gather_entry_reqs(arena, rows, k_start, k_len, pos + 1u64, out_prems)
+                }
+            }
+        };
+        r
+    }
+
+    machine prove_rank_wf_goals(
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        discharge_scratch: @mutable |goals|::DischargeScratch,
+        rows: @[|lp_obl|::ObligationRow],
+        o_start: u64,
+        o_len: u64,
+        pos: u64,
+        prems: @[u32]
+    ) -> bool8
+        requires o_start <= rows.length && o_len <= rows.length - o_start && pos <= o_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by o_len - pos
+    {
+        let r: bool8 = match pos == o_len {
+            true -> true,
+            false -> {
+                let row: |lp_obl|::ObligationRow = rows[o_start + pos];
+                let step_ok: bool8 = match row.kind == |lp_obl|::OBL_WELL_FOUNDEDNESS && row.aux_tag == 1u8 && row.aux_id > 0u64 && row.aux_id <= 4294967295u64 {
+                    false -> true,
+                    true -> {
+                        mutable opts: |splitting|::SearchOptions = |splitting|::default_options();
+                        opts.mode = match discharge_scratch.floor_only {
+                            true -> |search_tables|::MODE_FLOOR_ONLY,
+                            false -> |search_tables|::MODE_FULL
+                        };
+                        let empty_ax: [u32; 0] = [];
+                        let empty_sh: [u64; 0] = [];
+                        let sr: |splitting|::SearchResult = |splitting|::symbolic_prove_under(
+                            work_arena,
+                            @mutable discharge_scratch.search_scratch,
+                            prems,
+                            @empty_ax[..],
+                            row.aux_id as u32,
+                            opts,
+                            @empty_sh[..]
+                        );
+                        sr.valid && sr.proved
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true -> prove_rank_wf_goals(work_arena, discharge_scratch, rows, o_start, o_len, pos + 1u64, prems)
+                }
+            }
+        };
+        r
+    }
+}
+
 machine check_requires_well_formedness(
     program: @|lp_ir|::LoweredProgram,
     wave_span: |sym_tables|::MachineWaveSpan,
@@ -3696,6 +3850,7 @@ machine inject_assembly_return_facts(
     machine inject_matching_param_reads(
         param_ord: u64,
         root_place: u64,
+        exit_place: u64,
         carrier_ty: u32,
         val: |asm_scalar|::Value,
         cursor: u64,
@@ -3717,7 +3872,8 @@ machine inject_assembly_return_facts(
                     false -> false,
                     true -> {
                         let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$work_arena, lk.node.a);
-                        clk.found && (clk.row.primary_id == param_ord || (root_place != 0u64 && clk.row.primary_id == root_place))
+                        clk.found && (clk.row.primary_id == param_ord || (root_place != 0u64 && clk.row.primary_id == root_place) || (exit_place != 0u64
+                            && clk.row.primary_id == exit_place))
                     }
                 };
                 let ok1: bool8 = match matched {
@@ -3736,7 +3892,18 @@ machine inject_assembly_return_facts(
                 match !ok1 {
                     true -> false,
                     false ->
-                        inject_matching_param_reads(param_ord, root_place, carrier_ty, val, cursor + 1u64, end_excl, work_arena, prover_pool, discharge_scratch)
+                        inject_matching_param_reads(
+                            param_ord,
+                            root_place,
+                            exit_place,
+                            carrier_ty,
+                            val,
+                            cursor + 1u64,
+                            end_excl,
+                            work_arena,
+                            prover_pool,
+                            discharge_scratch
+                        )
                 }
             }
         };
@@ -3777,8 +3944,24 @@ machine inject_assembly_return_facts(
                             true -> {
                                 let places_ro: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
                                 let root_p: u64 = find_root_place_id_in_table(places_ro, l_idx +| 1u64, 0u64, places_ro.length);
+                                let exit_p: u64 = match root_p != 0u64 {
+                                    true ->
+                                        find_case_projection_place_in_table(places_ro, root_p, 6341068275337658368u64 | (l_idx +| 1u64), 0u64, places_ro.length),
+                                    false -> 0u64
+                                };
                                 let end_sc: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
-                                inject_matching_param_reads(p_idx +| 1u64, root_p, referent, exit_val, 1u64, end_sc, work_arena, prover_pool, discharge_scratch)
+                                inject_matching_param_reads(
+                                    p_idx +| 1u64,
+                                    root_p,
+                                    exit_p,
+                                    referent,
+                                    exit_val,
+                                    1u64,
+                                    end_sc,
+                                    work_arena,
+                                    prover_pool,
+                                    discharge_scratch
+                                )
                             }
                         }
                     }
@@ -5032,11 +5215,15 @@ machine run_dominator_dfs_discharge(
             },
         false -> {
             let req_wf_ok: bool8 = check_requires_well_formedness(program, wave_span, work_arena, discharge_scratch);
-            match !req_wf_ok {
+            let rank_wf_ok: bool8 = req_wf_ok && check_rank_entry_well_formedness(program, wave_span, work_arena, discharge_scratch);
+            match !rank_wf_ok {
                 true ->
                     BlockDischargeStats {
                         ok: false,
-                        refusal_kind: |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                        refusal_kind: match !req_wf_ok {
+                            true -> |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                            false -> |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW
+                        },
                         failed_inst: 0u32,
                         failed_obligation: 0u32,
                         failed_goal_prop_id: 0u32,
