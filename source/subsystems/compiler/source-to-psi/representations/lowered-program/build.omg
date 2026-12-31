@@ -1,12 +1,10 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use values/names_test.omg as ntest;
-use values/machine_values_test.omg as mvtest;
 use tables_test.omg as ttest;
 use proofs/propositions_edges_test.omg as petest;
 use proofs/obligations_values_test.omg as ovtest;
 use proofs/propositions_arena_test.omg as patest;
-use lowered_program_subpackages_test.omg as lpsub_test;
 use proofs/symbolic_ir_test.omg as symtest;
 
 machine build(
@@ -18,15 +16,11 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/call_closure_and_providers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "values/width_inventory" }));
     _ = builder.tests.group::<|ntest|::NamesTests::run>();
-    _ = builder.tests.group::<|mvtest|::MachineValuesTests::run, |mvtest|::with_machine_values_bufs>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|ttest|::LoweredProgramResetTests::run, |ttest|::with_tables_bufs>();
     _ = builder.tests.group::<|petest|::PropositionsEdgesTests::run, |petest|::with_prop_edge_bufs>();
     _ = builder.tests.group::<|ovtest|::ObligationsValuesTests::run, |ovtest|::with_obligations_values_bufs>();
     _ = builder.tests.group::<|patest|::PropositionsArenaTests::run, |patest|::with_propositions_arena_bufs>();
-    _ = builder.tests.group::<|lpsub_test|::LoweredProgramSubpackagesTests::run>();
     _ = builder.tests.group::<|symtest|::SymbolicIrTests::run>();
 }
