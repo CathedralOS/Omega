@@ -1,5 +1,4 @@
-// Only the operation prefix changes between the digest record and the
-// operations column. The result and kind payloads use their field codecs.
+// Compact operation header. The structural result spans are handled in machine_columns.
 use varint.omg;
 
 public data OperationHeader [copy] {

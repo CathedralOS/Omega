@@ -3,6 +3,7 @@
 use {psi_declaration_encoding}/wire.omg as fields;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_packed_tables}/operations.omg;
+use codecs/sections/structure/structural_columns.omg as results;
 use codecs/sections/structure/machine_body/body_fields.omg as body;
 use codecs/sections/structure/machine_body/terminators_and_exit.omg as exits;
 use codecs/sections/structure/machine_body_catalog.omg as catalog;
@@ -216,25 +217,67 @@ machine payload(
     reader: @mutable |fields|::WireReader,
     tag: u8
 ) -> bool8 {
-    let status: u8 = match tag {
-        0u8 -> |err|::CODEC_OK,
-        1u8 -> |contracts|::decode_value_declaration(reader, input).status,
-        2u8 -> |catalog|::read_structural_result(reader, input).status,
-        _ -> |err|::CODEC_ERR_INVALID_TAG
+    // The structural result was handled before this span. Scalar results
+    // and the operation kind retain their original wire bytes.
+    let ready: bool8 = match tag {
+        0u8 -> true,
+        1u8 -> |contracts|::decode_value_declaration(reader, input).status == |err|::CODEC_OK,
+        2u8 -> true,
+        _ -> false
     };
-    let outcome: bool8 = match status != |err|::CODEC_OK {
-        true -> false,
-        false -> {
+    let valid: bool8 = match ready {
+        false -> false,
+        true -> {
             let kind: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
             kind.status == |err|::CODEC_OK && |catalog|::skip_operation_kind_payload_pub(reader, input, kind.value) == |err|::CODEC_OK
         }
     };
-    outcome
+    valid
+}
+
+// Three u64 varints, one u32 varint and one flag byte, plus two u64
+// varints and one flag byte for structural results.
+public const PREFIX_BYTES: u64 = 57;
+
+public machine operation_prefix(
+    header: |operations|::OperationHeader,
+    structural: @|results|::Result,
+    output: @mutable [u8]
+) -> u64 {
+    let length: u64 = |operations|::write(header, output);
+    transition length == 0 || header.result_tag != 2u8 {
+        true -> length,
+        false -> |results|::write_header(output, length, structural)
+    }
+}
+
+machine write_span(
+    input: @[u8],
+    span: |results|::Span,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    span.end == 0 || transfer(input, span.start, span.end, output, writer)
+}
+
+machine write_lists(
+    input: @[u8],
+    row: @|results|::Result,
+    output: @mutable [u8],
+    writer: @mutable |fields|::WireWriter
+) -> bool8 {
+    write_span(input, row.ordinary, output, writer) && write_span(input, |results|::inline_projection(row), output, writer) && write_span(
+        input,
+        row.additional,
+        output,
+        writer
+    ) && write_span(input, row.establishments, output, writer) && write_span(input, row.claims, output, writer)
 }
 
 machine read_operation(
     input: @[u8],
-    reader: @mutable |fields|::WireReader
+    reader: @mutable |fields|::WireReader,
+    previous: @mutable |results|::Previous
 ) -> Fragment {
     let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
     let bound: |fields|::ReadBoolResult = |fields|::read_bool(reader, input);
@@ -244,10 +287,12 @@ machine read_operation(
     };
     let required: |fields|::ReadOptIdResult = |fields|::read_optional_id(reader, input);
     let tag: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
+    mutable structural: |results|::Result;
+    let ok: bool8 = tag.value != 2u8 || |results|::read_digest(input, reader, previous, @mutable structural);
     let start: u64 = reader.offset;
     let outcome: Fragment = match {
         identity.status != |err|::CODEC_OK || bound.status != |err|::CODEC_OK || binding.status != |err|::CODEC_OK -> Fragment::Invalid,
-        required.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || !payload(input, reader, tag.value) -> Fragment::Invalid,
+        required.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || !ok || !payload(input, reader, tag.value) -> Fragment::Invalid,
         _ -> {
             let end: u64 = reader.offset;
             let crossing: |fields|::ReadOptIdResult = |fields|::read_optional_id(reader, input);
@@ -260,7 +305,12 @@ machine read_operation(
                 crossing: crossing.value
             };
             match crossing.status == |err|::CODEC_OK {
-                true -> Fragment::Operation { header: header, start: start, end: end },
+                true -> Fragment::Operation {
+                        header: header,
+                        structural: structural,
+                        start: start,
+                        end: end
+                    },
                 false -> Fragment::Invalid
             }
         }
@@ -272,7 +322,8 @@ machine join_operation(
     input: @[u8],
     reader: @mutable |fields|::WireReader,
     output: @mutable [u8],
-    writer: @mutable |fields|::WireWriter
+    writer: @mutable |fields|::WireWriter,
+    previous: @mutable |results|::Previous
 ) -> bool8 {
     let offset: u64 = reader.offset;
     let outcome: bool8 = match offset >= input.length {
@@ -288,9 +339,10 @@ machine join_operation(
                 |fields|::write_optional_id(writer, output, row.contract != 0, row.contract) != |err|::CODEC_OK || |fields|::write_u8(writer, output, row.result_tag) != |err|::CODEC_OK ->
                     false,
                 _ -> {
-                    let start: u64 = offset + header.next;
-                    reader.offset = start;
-                    payload(input, reader, row.result_tag) && transfer(input, start, reader.offset, output, writer) && |fields|::write_optional_id(
+                    reader.offset = offset + header.next;
+                    let ok: bool8 = row.result_tag != 2u8 || |results|::expand(input, reader, output, writer, previous);
+                    let start: u64 = reader.offset;
+                    ok && payload(input, reader, row.result_tag) && transfer(input, start, reader.offset, output, writer) && |fields|::write_optional_id(
                         writer,
                         output,
                         row.crossing != 0,
@@ -303,18 +355,19 @@ machine join_operation(
     outcome
 }
 
-// A cursor borrows no body bytes. Only the compact operation header
-// changes representation. All other fields are spans into the current body.
+// All spans refer to the input machine body. Only the operation header
+// and structural result header need to be rebuilt.
 public data Fragment [copy] {
     case Invalid;
     case Machine(start: u64, end: u64);
     case Block(start: u64, end: u64);
-    case Operation(header: |operations|::OperationHeader, start: u64, end: u64);
+    case Operation(header: |operations|::OperationHeader, structural: |results|::Result, start: u64, end: u64);
 }
 
 public data Cursor [copy] {
     offset: u64;
     previous_machine: u64;
+    projection: |results|::Previous;
     entry: u64;
     previous_block: u64;
     blocks: u64;
@@ -337,6 +390,7 @@ public machine next(
                 true -> Fragment::Invalid,
                 false -> {
                     cursor.previous_machine = parent.identity;
+                    cursor.projection = |results|::Previous { .. };
                     cursor.entry = parent.entry;
                     cursor.previous_block = 0;
                     cursor.blocks = parent.count;
@@ -347,7 +401,7 @@ public machine next(
         },
         cursor.in_block && cursor.operations > 0 -> {
             cursor.operations = cursor.operations -| 1;
-            read_operation(input, @mutable reader)
+            read_operation(input, @mutable reader, @mutable cursor.projection)
         },
         cursor.in_block -> {
             cursor.in_block = false;
@@ -402,17 +456,17 @@ machine split_fragments(
                 Fragment::Invalid -> false,
                 Fragment::Machine { start, end } -> transfer(input, start, end, machines, parents),
                 Fragment::Block { start, end } -> transfer(input, start, end, blocks, children),
-                Fragment::Operation { header, start, end } -> {
+                Fragment::Operation { header, structural, start, end } -> {
                     let offset: u64 = leaves.offset;
                     match offset >= rows.length {
                         true -> false,
                         false -> {
-                            let length: u64 = |operations|::write(header, @mutable rows[offset..]);
+                            let length: u64 = operation_prefix(header, @structural, @mutable rows[offset..]);
                             match length == 0 || length > rows.length - offset {
                                 true -> false,
                                 false -> {
                                     leaves.offset = offset + length;
-                                    transfer(input, start, end, rows, leaves)
+                                    (header.result_tag != 2u8 || write_lists(input, @structural, rows, leaves)) && transfer(input, start, end, rows, leaves)
                                 }
                             }
                         }
@@ -450,9 +504,10 @@ machine join_machines(
         true -> true,
         false -> {
             let parent: Parent = machine_header(machines, parents, output, destination);
+            mutable projection: |results|::Previous;
             match {
                 !parent.valid || parent.identity <= previous -> false,
-                !join_blocks(blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0) -> false,
+                !join_blocks(blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0, @mutable projection) -> false,
                 !contract(machines, parents, output, destination) -> false,
                 _ -> join_machines(machines, parents, blocks, children, rows, leaves, output, destination, remaining - 1, parent.identity)
             }
@@ -470,7 +525,8 @@ machine join_blocks(
     destination: @mutable |fields|::WireWriter,
     entry: u64,
     remaining: u64,
-    previous: u64
+    previous: u64,
+    projection: @mutable |results|::Previous
 ) -> bool8
     terminates by remaining
 {
@@ -480,9 +536,9 @@ machine join_blocks(
             let block: Parent = block_header(blocks, children, output, destination, entry);
             match {
                 !block.valid || block.identity <= previous -> false,
-                !join_operations(rows, leaves, output, destination, block.count) -> false,
+                !join_operations(rows, leaves, output, destination, block.count, projection) -> false,
                 !exit_fields(blocks, children, output, destination) -> false,
-                _ -> join_blocks(blocks, children, rows, leaves, output, destination, entry, remaining - 1, block.identity)
+                _ -> join_blocks(blocks, children, rows, leaves, output, destination, entry, remaining - 1, block.identity, projection)
             }
         }
     };
@@ -494,14 +550,15 @@ machine join_operations(
     leaves: @mutable |fields|::WireReader,
     output: @mutable [u8],
     destination: @mutable |fields|::WireWriter,
-    remaining: u64
+    remaining: u64,
+    projection: @mutable |results|::Previous
 ) -> bool8
     terminates by remaining
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        !join_operation(rows, leaves, output, destination) -> false,
-        _ -> join_operations(rows, leaves, output, destination, remaining - 1)
+        !join_operation(rows, leaves, output, destination, projection) -> false,
+        _ -> join_operations(rows, leaves, output, destination, remaining - 1, projection)
     };
     outcome
 }
