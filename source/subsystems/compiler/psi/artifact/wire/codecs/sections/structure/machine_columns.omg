@@ -492,7 +492,8 @@ machine join_operation(
                     let ok: bool8 = match row.result_tag {
                         1u8 -> expand_scalar(directory, input, reader, output, writer),
                         2u8 -> |results|::expand(directory, input, reader, output, writer, previous),
-                        _ -> true
+                        0u8 -> true,
+                        _ -> false
                     };
                     let start: u64 = reader.offset;
                     ok && payload(input, reader) && transfer(input, start, reader.offset, output, writer) && |fields|::write_optional_id(
@@ -740,7 +741,8 @@ machine split_fragments(
                                             copied && after != 0
                                         },
                                         2u8 -> write_lists(input, @structural, rows, leaves),
-                                        _ -> true
+                                        0u8 -> true,
+                                        _ -> false
                                     };
                                     ok && transfer(input, start, end, rows, leaves)
                                 }
