@@ -826,7 +826,7 @@ machine symbolic_data_invariants_cover(
         let total: u64 = match cursor == rows.length {
             true -> matched,
             false -> {
-                let next_matched: u64 = match rows[cursor].type_id == owner {
+                let next_matched: u64 = match rows[cursor].type_id == owner && (rows[cursor].flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) == 0u32 {
                     true -> matched +| 1u64,
                     false -> matched
                 };

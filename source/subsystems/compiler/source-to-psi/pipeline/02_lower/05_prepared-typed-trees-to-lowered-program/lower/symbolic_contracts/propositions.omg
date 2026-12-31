@@ -6231,3 +6231,876 @@ public machine remap_contract_prop_params_in_arena(
         outcome
     }
 }
+
+// Substitute a structural/scalar domain predicate (`DomainPredicateRow.prop_id`)
+// into a field of `self` (`PLACE_ID_SELF_BASE`) for `lower_data_field_domain_invariants`.
+// - Replaces `binder_place_id` with `field_scalar_term` / `field_math_term` (or prepends
+//   `PATH_SEG_FIELD(field_sym)` for nested field paths on `binder_place_id`).
+// - Replaces positional domain generic arguments `PLACE_ID_DOMAIN_ARG_BASE + k` with
+//   `arg_scalar_terms[k]` / `arg_math_terms[k]`.
+// - Fails closed (`SYMBOLIC_NONE`) on `TRUTH`, `FALSEHOOD`, opaque `ATOM`, any unbound
+//   free value/place, or any unsupported proposition/term node.
+public machine substitute_domain_predicate_in_arena(
+    arena: @mutable |sa|::SymbolicPropArena,
+    prop_id: u32,
+    binder_place_id: u32,
+    field_sym: u32,
+    field_scalar_term: u32,
+    field_math_term: u32,
+    arg_scalar_terms: @[u32],
+    arg_math_terms: @[u32]
+) -> u32
+    requires arg_scalar_terms.length == arg_math_terms.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match prop_id == |sa|::SYMBOLIC_NONE {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match |dynamic_buffer|::allocate::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move work_init);
+                            |sa|::SYMBOLIC_NONE
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                            mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                            mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                            let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, prop_id as u64);
+                            let fuel: u64 = (arena.props.prop_nodes.length *| 4u64) +| 64u64;
+                            let res: u32 = match pushed {
+                                false -> |sa|::SYMBOLIC_NONE,
+                                true ->
+                                    run_dom_prop_sub(
+                                        arena,
+                                        binder_place_id,
+                                        field_sym,
+                                        field_scalar_term,
+                                        field_math_term,
+                                        arg_scalar_terms,
+                                        arg_math_terms,
+                                        @mutable work_stack,
+                                        @mutable eval_stack,
+                                        fuel
+                                    )
+                            };
+                            |dynamic_buffer|::release::<u32>(move eval_stack);
+                            |dynamic_buffer|::release::<u64>(move work_stack);
+                            res
+                        }
+                    }
+            }
+    };
+    outcome
+
+    machine sub_scalar_in_arena(
+        arena: @mutable |sa|::SymbolicPropArena,
+        term_id: u32,
+        binder_place_id: u32,
+        field_sym: u32,
+        field_scalar_term: u32,
+        arg_scalar_terms: @[u32]
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match term_id == |sa|::SYMBOLIC_NONE {
+            true -> |sa|::SYMBOLIC_NONE,
+            false ->
+                match |dynamic_buffer|::allocate::<u64>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move work_init);
+                                |sa|::SYMBOLIC_NONE
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                                mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                                mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, term_id as u64);
+                                let fuel: u64 = (arena.scalars.scalar_nodes.length *| 8u64) +| 256u64;
+                                let res: u32 = match pushed {
+                                    false -> |sa|::SYMBOLIC_NONE,
+                                    true ->
+                                        run_dom_scalar_sub(
+                                            arena,
+                                            binder_place_id,
+                                            field_sym,
+                                            field_scalar_term,
+                                            arg_scalar_terms,
+                                            @mutable work_stack,
+                                            @mutable eval_stack,
+                                            fuel
+                                        )
+                                };
+                                |dynamic_buffer|::release::<u32>(move eval_stack);
+                                |dynamic_buffer|::release::<u64>(move work_stack);
+                                res
+                            }
+                        }
+                }
+        };
+        outcome
+
+        machine run_dom_scalar_sub(
+            arena: @mutable |sa|::SymbolicPropArena,
+            binder_place_id: u32,
+            field_sym: u32,
+            field_scalar_term: u32,
+            arg_scalar_terms: @[u32],
+            work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+            eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            fuel: u64
+        ) -> u32
+            reaches |virtual_memory|::OsPageMemory
+            terminates by fuel
+        {
+            let pending: u64 = work_stack.length;
+            let outcome: u32 = match {
+                pending == 0u64 -> {
+                    let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                    match vals.length == 1u64 {
+                        true -> vals[0u64],
+                        false -> |sa|::SYMBOLIC_NONE
+                    }
+                },
+                fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+                _ -> {
+                    let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                    |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                    let tag: u64 = entry >> 32u64;
+                    let tid: u32 = (entry & 4294967295u64) as u32;
+                    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(@$arena, tid);
+                    match !lk.found {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> {
+                            let n: |sa|::ScalarTermNode = lk.node;
+                            match {
+                                tag == 0u64 -> {
+                                    let is_leaf: bool8 = n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_LITERAL || n.kind == |st|::SCALAR_KIND_BOOLEAN
+                                        || n.kind == |st|::SCALAR_KIND_INTEGER || n.kind == |st|::SCALAR_KIND_WIDE_INTEGER;
+                                    let is_unary: bool8 = n.kind == |st|::SCALAR_KIND_BOOLEAN_NOT || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_NOT
+                                        || n.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || n.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_BITS;
+                                    let is_binary: bool8 = n.kind == |st|::SCALAR_KIND_BOOLEAN_EQUAL || n.kind == |st|::SCALAR_KIND_INTEGER_EQUAL
+                                        || n.kind == |st|::SCALAR_KIND_INTEGER_LESS_THAN || n.kind == |st|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL
+                                        || n.kind == |st|::SCALAR_KIND_EXACT_ADD || n.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || n.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY
+                                        || n.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || n.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || n.kind == |st|::SCALAR_KIND_WRAPPING_ADD
+                                        || n.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT || n.kind == |st|::SCALAR_KIND_WRAPPING_MULTIPLY || n.kind == |st|::SCALAR_KIND_WRAPPING_DIVIDE
+                                        || n.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || n.kind == |st|::SCALAR_KIND_SATURATING_ADD || n.kind == |st|::SCALAR_KIND_SATURATING_SUBTRACT
+                                        || n.kind == |st|::SCALAR_KIND_SATURATING_MULTIPLY || n.kind == |st|::SCALAR_KIND_SATURATING_DIVIDE || n.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER
+                                        || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR || n.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_XOR
+                                        || n.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || n.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT || n.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_LEFT
+                                        || n.kind == |st|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT;
+                                    match {
+                                        is_leaf ->
+                                            match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, tid) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            },
+                                        n.kind == |st|::SCALAR_KIND_VALUE -> {
+                                            let out_id: u32 = match {
+                                                n.a == binder_place_id && field_scalar_term != |sa|::SYMBOLIC_NONE -> field_scalar_term,
+                                                n.a >= |sc|::PLACE_ID_DOMAIN_ARG_BASE && n.a < |sc|::PLACE_ID_DOMAIN_ARG_LIMIT -> {
+                                                    let pos: u64 = (n.a - |sc|::PLACE_ID_DOMAIN_ARG_BASE) as u64;
+                                                    match pos < arg_scalar_terms.length {
+                                                        true -> arg_scalar_terms[pos],
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    }
+                                                },
+                                                _ -> |sa|::SYMBOLIC_NONE
+                                            };
+                                            match out_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, out_id) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        n.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD || n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_IEEE_FLOAT_FIELD || n.kind == |st|::SCALAR_KIND_VIEW_EXTENT -> {
+                                            let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$arena, n.a);
+                                            let rebuilt: u32 = match !clk.found || clk.row.primary_id != (binder_place_id as u64) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    match clk.row.span_len == 0u32 && (n.kind == |st|::SCALAR_KIND_INTEGER_FIELD || n.kind == |st|::SCALAR_KIND_BOOLEAN_FIELD) {
+                                                        true -> field_scalar_term,
+                                                        false ->
+                                                            match field_sym == 0u32 {
+                                                                true -> |sa|::SYMBOLIC_NONE,
+                                                                false ->
+                                                                    match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>((clk.row.span_len as u64) +| 1u64) {
+                                                                        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as seg_buf_init } -> {
+                                                                            mutable seg_buf: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move seg_buf_init;
+                                                                            let ok_head: bool8 = |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(
+                                                                                @mutable seg_buf,
+                                                                                |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }
+                                                                            );
+                                                                            let ok_copy: bool8 = ok_head && copy_arena_path_segs(
+                                                                                @$arena,
+                                                                                clk.row.span_start,
+                                                                                clk.row.span_len,
+                                                                                0u32,
+                                                                                @mutable seg_buf
+                                                                            );
+                                                                            let rid: u32 = match ok_copy {
+                                                                                false -> |sa|::SYMBOLIC_NONE,
+                                                                                true ->
+                                                                                    |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                                                        arena,
+                                                                                        n.kind,
+                                                                                        clk.row.sub_tag,
+                                                                                        clk.row.aux_tag,
+                                                                                        |sc|::PLACE_ID_SELF_BASE as u64,
+                                                                                        clk.row.secondary_id,
+                                                                                        |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@seg_buf)
+                                                                                    )
+                                                                            };
+                                                                            |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move seg_buf);
+                                                                            rid
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            };
+                                            match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        is_unary -> {
+                                            let ok_p: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (1u64 << 32u64) | (tid as u64))
+                                                && |dynamic_buffer|::push_in_place::<u64>(work_stack, n.a as u64);
+                                            match !ok_p {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        is_binary -> {
+                                            let ok_p: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (2u64 << 32u64) | (tid as u64))
+                                                && |dynamic_buffer|::push_in_place::<u64>(work_stack, n.b as u64) && |dynamic_buffer|::push_in_place::<u64>(
+                                                work_stack,
+                                                n.a as u64
+                                            );
+                                            match !ok_p {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        _ -> |sa|::SYMBOLIC_NONE
+                                    }
+                                },
+                                tag == 1u64 -> {
+                                    let vlen: u64 = eval_stack.length;
+                                    match vlen == 0u64 {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> {
+                                            let new_a: u32 = |dynamic_buffer|::as_slice::<u32>(@$eval_stack)[vlen - 1u64];
+                                            |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 1u64);
+                                            let rebuilt: u32 = |sa|::symbolic_arena_intern_scalar_unary(arena, n.kind, new_a, n.b, n.aux);
+                                            match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                tag == 2u64 -> {
+                                    let vlen: u64 = eval_stack.length;
+                                    match vlen < 2u64 {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> {
+                                            let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                            let new_a: u32 = vals[vlen - 2u64];
+                                            let new_b: u32 = vals[vlen - 1u64];
+                                            |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                            let rebuilt: u32 = |sa|::symbolic_arena_intern_scalar_binary(arena, n.kind, new_a, new_b, n.aux);
+                                            match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_scalar_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        arg_scalar_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |sa|::SYMBOLIC_NONE
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine sub_math_in_arena(
+        arena: @mutable |sa|::SymbolicPropArena,
+        math_id: u32,
+        binder_place_id: u32,
+        field_sym: u32,
+        field_scalar_term: u32,
+        field_math_term: u32,
+        arg_scalar_terms: @[u32],
+        arg_math_terms: @[u32]
+    ) -> u32
+        requires arg_scalar_terms.length == arg_math_terms.length
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match math_id == |sa|::SYMBOLIC_NONE {
+            true -> |sa|::SYMBOLIC_NONE,
+            false ->
+                match |dynamic_buffer|::allocate::<u64>(0u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as work_init } ->
+                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> {
+                                |dynamic_buffer|::release::<u64>(move work_init);
+                                |sa|::SYMBOLIC_NONE
+                            },
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as eval_init } -> {
+                                mutable work_stack: |dynamic_buffer|::DynamicBuffer<u64> = move work_init;
+                                mutable eval_stack: |dynamic_buffer|::DynamicBuffer<u32> = move eval_init;
+                                let pushed: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable work_stack, math_id as u64);
+                                let fuel: u64 = (arena.maths.math_nodes.length *| 4u64) +| 64u64;
+                                let res: u32 = match pushed {
+                                    false -> |sa|::SYMBOLIC_NONE,
+                                    true ->
+                                        run_dom_math_sub(
+                                            arena,
+                                            binder_place_id,
+                                            field_sym,
+                                            field_scalar_term,
+                                            field_math_term,
+                                            arg_scalar_terms,
+                                            arg_math_terms,
+                                            @mutable work_stack,
+                                            @mutable eval_stack,
+                                            fuel
+                                        )
+                                };
+                                |dynamic_buffer|::release::<u32>(move eval_stack);
+                                |dynamic_buffer|::release::<u64>(move work_stack);
+                                res
+                            }
+                        }
+                }
+        };
+        outcome
+
+        machine run_dom_math_sub(
+            arena: @mutable |sa|::SymbolicPropArena,
+            binder_place_id: u32,
+            field_sym: u32,
+            field_scalar_term: u32,
+            field_math_term: u32,
+            arg_scalar_terms: @[u32],
+            arg_math_terms: @[u32],
+            work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+            eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            fuel: u64
+        ) -> u32
+            requires arg_scalar_terms.length == arg_math_terms.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by fuel
+        {
+            let pending: u64 = work_stack.length;
+            let outcome: u32 = match {
+                pending == 0u64 -> {
+                    let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                    match vals.length == 1u64 {
+                        true -> vals[0u64],
+                        false -> |sa|::SYMBOLIC_NONE
+                    }
+                },
+                fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+                _ -> {
+                    let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                    |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                    let tag: u64 = entry >> 32u64;
+                    let mid: u32 = (entry & 4294967295u64) as u32;
+                    let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(@$arena, mid);
+                    match !lk.found {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> {
+                            let n: |sa|::MathTermNode = lk.node;
+                            match {
+                                tag == 0u64 ->
+                                    match {
+                                        n.kind == |st|::MATH_KIND_LITERAL ->
+                                            match !|dynamic_buffer|::push_in_place::<u32>(eval_stack, mid) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_math_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        field_math_term,
+                                                        arg_scalar_terms,
+                                                        arg_math_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            },
+                                        n.kind == |st|::MATH_KIND_VALUE -> {
+                                            let out_id: u32 = match {
+                                                n.b == binder_place_id && field_math_term != |sa|::SYMBOLIC_NONE -> field_math_term,
+                                                n.b >= |sc|::PLACE_ID_DOMAIN_ARG_BASE && n.b < |sc|::PLACE_ID_DOMAIN_ARG_LIMIT -> {
+                                                    let pos: u64 = (n.b - |sc|::PLACE_ID_DOMAIN_ARG_BASE) as u64;
+                                                    match pos < arg_math_terms.length {
+                                                        true -> arg_math_terms[pos],
+                                                        false -> |sa|::SYMBOLIC_NONE
+                                                    }
+                                                },
+                                                _ -> |sa|::SYMBOLIC_NONE
+                                            };
+                                            match out_id == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, out_id) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_math_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        field_math_term,
+                                                        arg_scalar_terms,
+                                                        arg_math_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        n.kind == |st|::MATH_KIND_EMBED -> {
+                                            let ns: u32 = sub_scalar_in_arena(arena, n.a, binder_place_id, field_sym, field_scalar_term, arg_scalar_terms);
+                                            let rebuilt: u32 = match ns == |sa|::SYMBOLIC_NONE {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false -> |sa|::symbolic_arena_intern_math_embed(arena, ns)
+                                            };
+                                            match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_math_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        field_math_term,
+                                                        arg_scalar_terms,
+                                                        arg_math_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        n.kind >= |st|::MATH_KIND_ADD && n.kind <= |st|::MATH_KIND_REMAINDER -> {
+                                            let ok_p: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (1u64 << 32u64) | (mid as u64))
+                                                && |dynamic_buffer|::push_in_place::<u64>(work_stack, n.b as u64) && |dynamic_buffer|::push_in_place::<u64>(
+                                                work_stack,
+                                                n.a as u64
+                                            );
+                                            match !ok_p {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_math_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        field_math_term,
+                                                        arg_scalar_terms,
+                                                        arg_math_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        },
+                                        _ -> |sa|::SYMBOLIC_NONE
+                                    },
+                                tag == 1u64 -> {
+                                    let vlen: u64 = eval_stack.length;
+                                    match vlen < 2u64 {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> {
+                                            let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                            let new_a: u32 = vals[vlen - 2u64];
+                                            let new_b: u32 = vals[vlen - 1u64];
+                                            |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                            let rebuilt: u32 = |sa|::symbolic_arena_intern_math_binary(arena, n.kind, new_a, new_b);
+                                            match rebuilt == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, rebuilt) {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    run_dom_math_sub(
+                                                        arena,
+                                                        binder_place_id,
+                                                        field_sym,
+                                                        field_scalar_term,
+                                                        field_math_term,
+                                                        arg_scalar_terms,
+                                                        arg_math_terms,
+                                                        work_stack,
+                                                        eval_stack,
+                                                        fuel - 1u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |sa|::SYMBOLIC_NONE
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine push_dom_members_rev(
+        arena: @|sa|::SymbolicPropArena,
+        node: |sa|::PropositionNode,
+        remaining: u32,
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u32 {
+            true -> true,
+            false -> {
+                let slot: u64 = (node.a as u64) +| ((remaining - 1u32) as u64);
+                let members: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.members);
+                match slot >= members.length || !|dynamic_buffer|::push_in_place::<u64>(work_stack, members[slot] as u64) {
+                    true -> false,
+                    false -> push_dom_members_rev(arena, node, remaining - 1u32, work_stack)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine run_dom_prop_sub(
+        arena: @mutable |sa|::SymbolicPropArena,
+        binder_place_id: u32,
+        field_sym: u32,
+        field_scalar_term: u32,
+        field_math_term: u32,
+        arg_scalar_terms: @[u32],
+        arg_math_terms: @[u32],
+        work_stack: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        eval_stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        fuel: u64
+    ) -> u32
+        requires arg_scalar_terms.length == arg_math_terms.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by fuel
+    {
+        let pending: u64 = work_stack.length;
+        let outcome: u32 = match {
+            pending == 0u64 -> {
+                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                match vals.length == 1u64 {
+                    true -> vals[0u64],
+                    false -> |sa|::SYMBOLIC_NONE
+                }
+            },
+            fuel == 0u64 -> |sa|::SYMBOLIC_NONE,
+            _ -> {
+                let entry: u64 = |dynamic_buffer|::as_slice::<u64>(@$work_stack)[pending - 1u64];
+                |dynamic_buffer|::truncate::<u64>(work_stack, pending - 1u64);
+                let tag: u64 = entry >> 32u64;
+                let arg: u32 = (entry & 4294967295u64) as u32;
+                match {
+                    tag == 0u64 -> {
+                        let lk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(@$arena, arg);
+                        match !lk.found {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let p: |sa|::PropositionNode = lk.node;
+                                match {
+                                    p.kind == |sa|::PROP_NODE_EQUAL || p.kind == |sa|::PROP_NODE_LESS_THAN || p.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                        let nl: u32 = sub_scalar_in_arena(arena, p.a, binder_place_id, field_sym, field_scalar_term, arg_scalar_terms);
+                                        let nr: u32 = match nl != |sa|::SYMBOLIC_NONE {
+                                            true -> sub_scalar_in_arena(arena, p.b, binder_place_id, field_sym, field_scalar_term, arg_scalar_terms),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nl != |sa|::SYMBOLIC_NONE && nr != |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::symbolic_arena_intern_scalar_relation(arena, p.kind, nl, nr),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_dom_prop_sub(
+                                                    arena,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_MATH_EQUAL || p.kind == |sa|::PROP_NODE_MATH_LESS_THAN || p.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
+                                        let nl: u32 = sub_math_in_arena(
+                                            arena,
+                                            p.a,
+                                            binder_place_id,
+                                            field_sym,
+                                            field_scalar_term,
+                                            field_math_term,
+                                            arg_scalar_terms,
+                                            arg_math_terms
+                                        );
+                                        let nr: u32 = match nl != |sa|::SYMBOLIC_NONE {
+                                            true ->
+                                                sub_math_in_arena(
+                                                    arena,
+                                                    p.b,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms
+                                                ),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        let built: u32 = match nl != |sa|::SYMBOLIC_NONE && nr != |sa|::SYMBOLIC_NONE {
+                                            true -> |sa|::symbolic_arena_intern_math_relation(arena, p.kind, nl, nr),
+                                            false -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_dom_prop_sub(
+                                                    arena,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                                        let ok_i: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (1u64 << 32u64) | (arg as u64)) && |dynamic_buffer|::push_in_place::<u64>(
+                                            work_stack,
+                                            p.b as u64
+                                        ) && |dynamic_buffer|::push_in_place::<u64>(work_stack, p.a as u64);
+                                        match !ok_i {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_dom_prop_sub(
+                                                    arena,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_CONJUNCTION -> {
+                                        let ok_c: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (2u64 << 32u64) | (p.b as u64)) && push_dom_members_rev(
+                                            @$arena,
+                                            p,
+                                            p.b,
+                                            work_stack
+                                        );
+                                        match !ok_c {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_dom_prop_sub(
+                                                    arena,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    p.kind == |sa|::PROP_NODE_DISJUNCTION -> {
+                                        let ok_d: bool8 = |dynamic_buffer|::push_in_place::<u64>(work_stack, (3u64 << 32u64) | (p.b as u64)) && push_dom_members_rev(
+                                            @$arena,
+                                            p,
+                                            p.b,
+                                            work_stack
+                                        );
+                                        match !ok_d {
+                                            true -> |sa|::SYMBOLIC_NONE,
+                                            false ->
+                                                run_dom_prop_sub(
+                                                    arena,
+                                                    binder_place_id,
+                                                    field_sym,
+                                                    field_scalar_term,
+                                                    field_math_term,
+                                                    arg_scalar_terms,
+                                                    arg_math_terms,
+                                                    work_stack,
+                                                    eval_stack,
+                                                    fuel - 1u64
+                                                )
+                                        }
+                                    },
+                                    _ -> |sa|::SYMBOLIC_NONE
+                                }
+                            }
+                        }
+                    },
+                    tag == 1u64 -> {
+                        let vlen: u64 = eval_stack.length;
+                        match vlen < 2u64 {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let vals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let na: u32 = vals[vlen - 2u64];
+                                let nb: u32 = vals[vlen - 1u64];
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, vlen - 2u64);
+                                let built: u32 = |sa|::symbolic_arena_intern_implication(arena, na, nb);
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false ->
+                                        run_dom_prop_sub(
+                                            arena,
+                                            binder_place_id,
+                                            field_sym,
+                                            field_scalar_term,
+                                            field_math_term,
+                                            arg_scalar_terms,
+                                            arg_math_terms,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    tag == 2u64 || tag == 3u64 -> {
+                        let count: u64 = arg as u64;
+                        let vlen: u64 = eval_stack.length;
+                        match count == 0u64 || vlen < count {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false -> {
+                                let start: u64 = vlen - count;
+                                let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@$eval_stack);
+                                let built: u32 = match tag == 2u64 {
+                                    true -> |sa|::symbolic_arena_intern_conjunction(arena, @slice[start..vlen]),
+                                    false -> |sa|::symbolic_arena_intern_disjunction(arena, @slice[start..vlen])
+                                };
+                                |dynamic_buffer|::truncate::<u32>(eval_stack, start);
+                                match built == |sa|::SYMBOLIC_NONE || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, built) {
+                                    true -> |sa|::SYMBOLIC_NONE,
+                                    false ->
+                                        run_dom_prop_sub(
+                                            arena,
+                                            binder_place_id,
+                                            field_sym,
+                                            field_scalar_term,
+                                            field_math_term,
+                                            arg_scalar_terms,
+                                            arg_math_terms,
+                                            work_stack,
+                                            eval_stack,
+                                            fuel - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> |sa|::SYMBOLIC_NONE
+                }
+            }
+        };
+        outcome
+    }
+}

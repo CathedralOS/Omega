@@ -5,6 +5,7 @@
 // Cross-wave persistent: writes exclusively into `program.symbolic_catalog`,
 // which survives `clear_wave` across 256-machine streaming waves.
 
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
@@ -16,6 +17,7 @@ use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as reloc;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as syntax_types;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
@@ -30,6 +32,7 @@ public const CLAUSE_FLAG_CRASH_GUARD: u32 = 2u32;
 public const CLAUSE_FLAG_CRASH_TRAP: u32 = 4u32;
 public const CLAUSE_FLAG_CRASH_ABORT: u32 = 8u32;
 public const CLAUSE_FLAG_CRASH_GUARANTEED: u32 = 16u32;
+public const CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION: u32 = 32u32;
 
 // Flags on `BoundaryContractRow.flags`.
 public const BOUNDARY_FLAG_COMPLETE: u8 = 0u8;
@@ -503,6 +506,7 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                                             is_mutable: false
                                         }
                                     );
+                                    bind_domain_target_generic_args(tables, resolved, typed, declaration.target_type, domain_symbol, @mutable scope);
                                     // Inherit parent domain predicate if declared on a refined domain target.
                                     let target_ref_idx: u64 = declaration.target_type.arena_index as u64;
                                     match target_ref_idx > 0u64 && target_ref_idx <= resolved.type_syms.length {
@@ -4853,5 +4857,615 @@ public machine lower_math_identity_table(
             }
         };
         ok
+    }
+}
+
+// Bind generic value/const parameters appearing positionally in `declaration.target_type`
+// (e.g. `domain<..., base: address, length: u64> Region<..., base, length>::Backed`)
+// to canonical positional IDs `PLACE_ID_DOMAIN_ARG_BASE + arg_index` so field-level
+// domain applications can instantiate them across files without re-reading the domain AST.
+machine bind_domain_target_generic_args(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    target_type: |reloc|::PageHandle,
+    domain_symbol: u32,
+    scope: @mutable |sc|::ClauseScope
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let tidx: u64 = target_type.arena_index as u64;
+    let gen: u32 = page_generation(tables);
+    match target_type.generation == gen && tidx > 0u64 && tidx <= tables.type_references.count && tidx <= tables.type_references.nodes.length {
+        false -> {},
+        true ->
+            match |syntax_types|::tref_nodes_get(@tables.type_references, tidx - 1u64) {
+                |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
+                    match arguments.start.generation == gen && arguments.start.arena_index > 0u32 && arguments.count > 0u32 {
+                        true -> bind_arg_loop(tables, resolved, typed, gen, domain_symbol, arguments.start.arena_index - 1u32, arguments.count, 0u32, scope),
+                        false -> {}
+                    },
+                _ -> {}
+            }
+    };
+
+    machine bind_arg_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        gen: u32,
+        domain_symbol: u32,
+        start_slot: u32,
+        count: u32,
+        offset: u32,
+        scope: @mutable |sc|::ClauseScope
+    )
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        match offset == count {
+            true -> {},
+            false -> {
+                let arg_slot: u64 = (start_slot as u64) +| (offset as u64);
+                match arg_slot < tables.type_references.arguments.length && arg_slot < tables.type_references.argument_count && offset < 65520u32 {
+                    false -> {},
+                    true -> {
+                        let arg_handle: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, arg_slot);
+                        let node_idx: u64 = arg_handle.arena_index as u64;
+                        match arg_handle.generation == gen && node_idx > 0u64 && node_idx <= resolved.type_syms.length {
+                            false -> {},
+                            true -> {
+                                let arg_sym: u32 = |resolved_side|::type_syms_get(resolved, node_idx - 1u64);
+                                let sym_idx: u64 = (arg_sym as u64) -| 1u64;
+                                match arg_sym != |resolved_side|::SYMBOL_NONE && sym_idx < resolved.symbol_kind.length && sym_idx < resolved.symbol_parent.length
+                                        && sym_idx < typed.sym_types.length && |resolved_side|::symbol_kind_get(resolved, sym_idx) == |resolved_side|::KIND_GENERIC_PARAM
+                                        && |resolved_side|::symbol_parent_get(resolved, sym_idx) == domain_symbol && !|sc|::clause_scope_lookup_symbol(
+                                        @$scope,
+                                        arg_sym
+                                    ).found {
+                                    true -> {
+                                        let arg_ty: u32 = |typed_side|::sym_types_get(typed, sym_idx);
+                                        match |sc|::is_fixed_or_address_int_type(@typed.pool, arg_ty) || |sc|::is_bool_type(@typed.pool, arg_ty) {
+                                            true -> {
+                                                _ = |sc|::clause_scope_bind(
+                                                    scope,
+                                                    |sc|::ClauseBindingRow {
+                                                        symbol_id: arg_sym,
+                                                        place_id: |sc|::PLACE_ID_DOMAIN_ARG_BASE +| offset,
+                                                        type_id: arg_ty,
+                                                        param_position: offset +| 1u32,
+                                                        is_result: false,
+                                                        is_self: false,
+                                                        is_mutable: false
+                                                    }
+                                                );
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                bind_arg_loop(tables, resolved, typed, gen, domain_symbol, start_slot, count, offset + 1u32, scope)
+            }
+        };
+    }
+}
+
+// Derive field-domain assumptions for all `DataField` members of `definition` whose
+// type carries a domain constraint `in Domain` (e.g. `AcquiredRegion.region [erased]:
+// Region<..., base, length> in Region::Backed & Region::Vacant` -> `no_wrap(self.base, self.length)`).
+// Must run after all `Root::Domain` predicates have populated `catalog.domain_predicates`.
+public machine lower_data_field_domain_invariants(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    definition: |syntax_decl|::DataDefinition,
+    data_symbol: u32,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let gen: u32 = page_generation(tables);
+    let outcome: bool8 = match {
+        data_symbol == |resolved_side|::SYMBOL_NONE || definition.members.count == 0u32 || definition.members.start.arena_index == 0u32 || definition.members.start.generation != gen || catalog.domain_predicates.length == 0u64 ->
+            true,
+        _ ->
+            walk_data_fields_for_domains(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                gen,
+                data_symbol,
+                definition.members.start.arena_index - 1u32,
+                definition.members.count,
+                0u32,
+                0u32,
+                catalog
+            )
+    };
+    outcome
+
+    machine intern_self_field_scalar_term(
+        arena: @mutable |sa|::SymbolicPropArena,
+        pool: @|typed_side|::TypePool,
+        field_sym: u32,
+        field_ty: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let unwrapped: u32 = |sc|::unwrap_policy_type(pool, field_ty);
+        let seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: field_sym as u64 }];
+        let term_res: u32 = match {
+            |sc|::is_fixed_or_address_int_type(pool, unwrapped) -> {
+                let ity: u32 = |sc|::intern_typed_int_type(arena, pool, unwrapped);
+                match ity == |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::SYMBOLIC_NONE,
+                    false ->
+                        |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                            arena,
+                            |st|::SCALAR_KIND_INTEGER_FIELD,
+                            |st|::PLACE_VERSION_CURRENT,
+                            0u8,
+                            |sc|::PLACE_ID_SELF_BASE as u64,
+                            ity,
+                            @seg[..]
+                        )
+                }
+            },
+            |sc|::is_bool_type(pool, unwrapped) ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    arena,
+                    |st|::SCALAR_KIND_BOOLEAN_FIELD,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    |sc|::PLACE_ID_SELF_BASE as u64,
+                    0u32,
+                    @seg[..]
+                ),
+            _ -> |sa|::SYMBOLIC_NONE
+        };
+        term_res
+    }
+
+    machine build_generic_arg_terms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        gen: u32,
+        data_symbol: u32,
+        arg_start: u32,
+        arg_count: u32,
+        offset: u32,
+        arena: @mutable |sa|::SymbolicPropArena,
+        out_scalars: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        out_maths: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by arg_count - offset
+    {
+        let step_res: bool8 = match offset == arg_count {
+            true -> true,
+            false -> {
+                let slot: u64 = (arg_start as u64) +| (offset as u64);
+                mutable sc_term: u32 = |sa|::SYMBOLIC_NONE;
+                mutable ma_term: u32 = |sa|::SYMBOLIC_NONE;
+                match slot < tables.type_references.arguments.length && slot < tables.type_references.argument_count {
+                    false -> {},
+                    true -> {
+                        let ah: |reloc|::PageHandle = |syntax_types|::tref_arguments_get(@tables.type_references, slot);
+                        let nidx: u64 = ah.arena_index as u64;
+                        match ah.generation == gen && nidx > 0u64 && nidx <= tables.type_references.nodes.length && nidx <= tables.type_references.count {
+                            false -> {},
+                            true -> {
+                                let anode: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@tables.type_references, nidx - 1u64);
+                                match anode {
+                                    |syntax_types|::TypeReferenceNode::Named { .. } ->
+                                        match nidx <= resolved.type_syms.length {
+                                            true -> {
+                                                let asym: u32 = |resolved_side|::type_syms_get(resolved, nidx - 1u64);
+                                                let sidx: u64 = (asym as u64) -| 1u64;
+                                                match asym != |resolved_side|::SYMBOL_NONE && sidx < resolved.symbol_kind.length && sidx < resolved.symbol_parent.length
+                                                        && sidx < typed.sym_types.length && |resolved_side|::symbol_kind_get(resolved, sidx) == |resolved_side|::KIND_FIELD
+                                                        && |resolved_side|::symbol_parent_get(resolved, sidx) == data_symbol {
+                                                    true -> {
+                                                        let aty: u32 = |typed_side|::sym_types_get(typed, sidx);
+                                                        sc_term = intern_self_field_scalar_term(arena, @typed.pool, asym, aty);
+                                                        match sc_term != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
+                                                                @typed.pool,
+                                                                |sc|::unwrap_policy_type(@typed.pool, aty)
+                                                            ) {
+                                                            true -> {
+                                                                ma_term = |sa|::symbolic_arena_intern_math_embed(arena, sc_term);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        },
+                                    |syntax_types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                        let eidx: u64 = expression.arena_index as u64;
+                                        match expression.generation == gen && eidx > 0u64 && eidx <= tables.expressions.count && eidx <= typed.expr_types.length {
+                                            true -> {
+                                                let cv: |prepared_side|::ConstValue = |prepared_side|::get_expr_const(prepared, (eidx - 1u64) as u32);
+                                                let ety: u32 = |typed_side|::expr_types_get(typed, eidx - 1u64);
+                                                match {
+                                                    cv.kind == |prepared_side|::CONST_UINT -> {
+                                                        let ity: u32 = |sc|::intern_typed_int_type(
+                                                            arena,
+                                                            @typed.pool,
+                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
+                                                        );
+                                                        match ity != |sa|::SYMBOLIC_NONE {
+                                                            true -> {
+                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, cv.u64_val, false);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, cv.u64_val, false);
+                                                    },
+                                                    cv.kind == |prepared_side|::CONST_INT -> {
+                                                        let is_neg: bool8 = cv.i64_val < 0i64;
+                                                        let mag: u64 = match {
+                                                            cv.i64_val == -9223372036854775808i64 -> 9223372036854775808u64,
+                                                            is_neg -> (0i64 - cv.i64_val) as u64,
+                                                            _ -> cv.i64_val as u64
+                                                        };
+                                                        let ity: u32 = |sc|::intern_typed_int_type(
+                                                            arena,
+                                                            @typed.pool,
+                                                            |sc|::unwrap_policy_type(@typed.pool, ety)
+                                                        );
+                                                        match ity != |sa|::SYMBOLIC_NONE {
+                                                            true -> {
+                                                                sc_term = |sa|::symbolic_arena_intern_scalar_int(arena, ity, mag, is_neg);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        ma_term = |sa|::symbolic_arena_intern_math_literal_inline(arena, mag, is_neg);
+                                                    },
+                                                    cv.kind == |prepared_side|::CONST_BOOL -> {
+                                                        sc_term = |sa|::symbolic_arena_intern_scalar_bool(arena, cv.bool_val);
+                                                    },
+                                                    _ -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                            }
+                        };
+                    }
+                };
+                match !|dynamic_buffer|::push_in_place::<u32>(out_scalars, sc_term) || !|dynamic_buffer|::push_in_place::<u32>(out_maths, ma_term) {
+                    true -> false,
+                    false ->
+                        build_generic_arg_terms(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            gen,
+                            data_symbol,
+                            arg_start,
+                            arg_count,
+                            offset + 1u32,
+                            arena,
+                            out_scalars,
+                            out_maths
+                        )
+                }
+            }
+        };
+        step_res
+    }
+
+    machine emit_domain_rows_for_constraint(
+        data_symbol: u32,
+        dom_sym: u32,
+        field_sym: u32,
+        field_scalar_term: u32,
+        field_math_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        row_cursor: u64,
+        row_limit: u64,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires row_cursor <= row_limit && row_limit <= catalog.domain_predicates.length && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by row_limit - row_cursor
+    {
+        let emit_res: bool8 = match row_cursor == row_limit {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DomainPredicateRow = |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)[row_cursor];
+                let step_ok: bool8 = match row.domain_id != dom_sym || row.prop_id == |sa|::SYMBOLIC_NONE {
+                    true -> true,
+                    false -> {
+                        let sub_prop: u32 = |props|::substitute_domain_predicate_in_arena(
+                            @mutable catalog.contract_props,
+                            row.prop_id,
+                            row.binder_place_id,
+                            field_sym,
+                            field_scalar_term,
+                            field_math_term,
+                            arg_scalars,
+                            arg_maths
+                        );
+                        match sub_prop == |sa|::SYMBOLIC_NONE {
+                            true -> true,
+                            false -> {
+                                let cidx: u32 = $next_clause_idx;
+                                $next_clause_idx = cidx +| 1u32;
+                                |sym_tables|::symbolic_catalog_push_data_invariant(
+                                    catalog,
+                                    |sym_tables|::DataInvariantRow {
+                                        type_id: data_symbol,
+                                        clause_index: cidx,
+                                        prop_id: sub_prop,
+                                        flags: CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION
+                                    }
+                                ) != 0u32
+                            }
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        emit_domain_rows_for_constraint(
+                            data_symbol,
+                            dom_sym,
+                            field_sym,
+                            field_scalar_term,
+                            field_math_term,
+                            arg_scalars,
+                            arg_maths,
+                            row_cursor + 1u64,
+                            row_limit,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        emit_res
+    }
+
+    machine walk_field_constraints(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        data_symbol: u32,
+        field_sym: u32,
+        field_scalar_term: u32,
+        field_math_term: u32,
+        arg_scalars: @[u32],
+        arg_maths: @[u32],
+        c_start: u32,
+        c_count: u32,
+        c_offset: u32,
+        next_clause_idx: @mutable u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires c_offset <= c_count && arg_scalars.length == arg_maths.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by c_count - c_offset
+    {
+        let walk_c_res: bool8 = match c_offset == c_count {
+            true -> true,
+            false -> {
+                let cslot: u64 = (c_start as u64) +| (c_offset as u64);
+                let step_ok: bool8 = match cslot < tables.type_references.constraints.length && cslot < tables.type_references.constraint_count {
+                    false -> true,
+                    true -> {
+                        let constraint: |syntax_types|::DomainConstraint = |syntax_types|::tref_constraints_get(@tables.type_references, cslot);
+                        let dom_sym: u32 = |resolved_side|::constraint_symbol(resolved, cslot);
+                        match constraint.arguments.count != 0u32 || dom_sym == |resolved_side|::SYMBOL_NONE {
+                            true -> true,
+                            false ->
+                                emit_domain_rows_for_constraint(
+                                    data_symbol,
+                                    dom_sym,
+                                    field_sym,
+                                    field_scalar_term,
+                                    field_math_term,
+                                    arg_scalars,
+                                    arg_maths,
+                                    0u64,
+                                    catalog.domain_predicates.length,
+                                    next_clause_idx,
+                                    catalog
+                                )
+                        }
+                    }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        walk_field_constraints(
+                            tables,
+                            resolved,
+                            data_symbol,
+                            field_sym,
+                            field_scalar_term,
+                            field_math_term,
+                            arg_scalars,
+                            arg_maths,
+                            c_start,
+                            c_count,
+                            c_offset + 1u32,
+                            next_clause_idx,
+                            catalog
+                        )
+                }
+            }
+        };
+        walk_c_res
+    }
+
+    machine walk_data_fields_for_domains(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        gen: u32,
+        data_symbol: u32,
+        member_start: u32,
+        member_count: u32,
+        offset: u32,
+        clause_counter: u32,
+        catalog: @mutable |sym_tables|::SymbolicCatalog
+    ) -> bool8
+        requires offset <= member_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by member_count - offset
+    {
+        let walk_f_res: bool8 = match offset == member_count {
+            true -> true,
+            false -> {
+                let mslot: u64 = (member_start as u64) +| (offset as u64);
+                mutable next_clause: u32 = clause_counter;
+                let step_ok: bool8 = match mslot < tables.data_member_count && mslot < tables.data_members.length {
+                    false -> true,
+                    true ->
+                        match |trees|::tables_data_members_get(tables, mslot) {
+                            |syntax_decl|::DataMember::Field { value as field } -> {
+                                let tref_idx: u64 = field.type_reference.arena_index as u64;
+                                match field.type_reference.generation == gen && tref_idx > 0u64 && tref_idx <= tables.type_references.count && tref_idx <= tables.type_references.nodes.length {
+                                    false -> true,
+                                    true ->
+                                        match |syntax_types|::tref_nodes_get(@tables.type_references, tref_idx - 1u64) {
+                                            |syntax_types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                                                match constraints.count > 0u32 && constraints.start.arena_index > 0u32 && constraints.start.generation == gen {
+                                                    false -> true,
+                                                    true -> {
+                                                        let field_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(
+                                                            resolved,
+                                                            data_symbol,
+                                                            offset,
+                                                            |resolved_side|::KIND_FIELD
+                                                        );
+                                                        let field_ty: u32 = match field_sym != |resolved_side|::SYMBOL_NONE && ((field_sym - 1u32) as u64) < typed.sym_types.length {
+                                                            true -> |typed_side|::sym_types_get(typed, (field_sym - 1u32) as u64),
+                                                            false -> |typed_side|::TYPE_NONE
+                                                        };
+                                                        let field_sc: u32 = match field_sym != |resolved_side|::SYMBOL_NONE && field_ty != |typed_side|::TYPE_NONE {
+                                                            true ->
+                                                                intern_self_field_scalar_term(@mutable catalog.contract_props, @typed.pool, field_sym, field_ty),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        let field_ma: u32 = match field_sc != |sa|::SYMBOLIC_NONE && |sc|::is_fixed_or_address_int_type(
+                                                                @typed.pool,
+                                                                |sc|::unwrap_policy_type(@typed.pool, field_ty)
+                                                            ) {
+                                                            true -> |sa|::symbolic_arena_intern_math_embed(@mutable catalog.contract_props, field_sc),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as sc_init } ->
+                                                                match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                                    |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                                        |dynamic_buffer|::release::<u32>(move sc_init);
+                                                                        false
+                                                                    },
+                                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ma_init } -> {
+                                                                        mutable arg_scalars: |dynamic_buffer|::DynamicBuffer<u32> = move sc_init;
+                                                                        mutable arg_maths: |dynamic_buffer|::DynamicBuffer<u32> = move ma_init;
+                                                                        let bidx: u64 = base_type.arena_index as u64;
+                                                                        let args_ok: bool8 = match base_type.generation == gen && bidx > 0u64
+                                                                                && bidx <= tables.type_references.count && bidx <= tables.type_references.nodes.length {
+                                                                            false -> true,
+                                                                            true ->
+                                                                                match |syntax_types|::tref_nodes_get(@tables.type_references, bidx - 1u64) {
+                                                                                    |syntax_types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                                                        match arguments.count > 0u32 && arguments.start.arena_index > 0u32
+                                                                                                && arguments.start.generation == gen {
+                                                                                            true ->
+                                                                                                build_generic_arg_terms(
+                                                                                                    tables,
+                                                                                                    resolved,
+                                                                                                    typed,
+                                                                                                    prepared,
+                                                                                                    gen,
+                                                                                                    data_symbol,
+                                                                                                    arguments.start.arena_index - 1u32,
+                                                                                                    arguments.count,
+                                                                                                    0u32,
+                                                                                                    @mutable catalog.contract_props,
+                                                                                                    @mutable arg_scalars,
+                                                                                                    @mutable arg_maths
+                                                                                                ),
+                                                                                            false -> true
+                                                                                        },
+                                                                                    _ -> true
+                                                                                }
+                                                                        };
+                                                                        let walk_ok: bool8 = args_ok && arg_scalars.length == arg_maths.length
+                                                                            && walk_field_constraints(
+                                                                            tables,
+                                                                            resolved,
+                                                                            data_symbol,
+                                                                            field_sym,
+                                                                            field_sc,
+                                                                            field_ma,
+                                                                            |dynamic_buffer|::as_slice::<u32>(@arg_scalars),
+                                                                            |dynamic_buffer|::as_slice::<u32>(@arg_maths),
+                                                                            constraints.start.arena_index - 1u32,
+                                                                            constraints.count,
+                                                                            0u32,
+                                                                            @mutable next_clause,
+                                                                            catalog
+                                                                        );
+                                                                        |dynamic_buffer|::release::<u32>(move arg_maths);
+                                                                        |dynamic_buffer|::release::<u32>(move arg_scalars);
+                                                                        walk_ok
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                },
+                                            _ -> true
+                                        }
+                                }
+                            },
+                            |syntax_decl|::DataMember::Variant { .. } -> true
+                        }
+                };
+                match step_ok {
+                    false -> false,
+                    true ->
+                        walk_data_fields_for_domains(
+                            tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            gen,
+                            data_symbol,
+                            member_start,
+                            member_count,
+                            offset + 1u32,
+                            next_clause,
+                            catalog
+                        )
+                }
+            }
+        };
+        walk_f_res
     }
 }

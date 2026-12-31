@@ -9072,7 +9072,7 @@ machine build_machine_with_scratch(
             true -> true,
             false -> {
                 let row: |sym_tables|::DataInvariantRow = invs[cursor];
-                let step_ok: bool8 = match row.type_id != data_sym {
+                let step_ok: bool8 = match row.type_id != data_sym || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
                     true -> true,
                     false -> {
                         let empty_u32: [u32; 0] = [];
@@ -13532,9 +13532,16 @@ machine build_machine_with_scratch(
                     true -> write_u32_map(@mutable scratch.extra.mut_state.inst_eff_place, inst_id, eff_proj_place),
                     false -> mapped
                 };
-                let fr_arr_ok: bool8 = match eff_proj_ok && op == |lowered_program|::OP_FIELD_READ && eff_proj_place != 0u32 {
+                let fr_arr_base_ok: bool8 = match eff_proj_ok && op == |lowered_program|::OP_FIELD_READ && eff_proj_place != 0u32 {
                     true -> maybe_emit_fixed_array_extent(program, block_id, eff_proj_place, inst.type_id),
                     false -> eff_proj_ok
+                };
+                let fr_arr_ok: bool8 = match fr_arr_base_ok && op == |lowered_program|::OP_FIELD_READ && eff_proj_place != 0u32 && nominal_data_symbol_for_type(
+                        @program.types.pool,
+                        inst.type_id
+                    ) != 0u32 {
+                    true -> assume_data_invariants_for_param(program, block_id, eff_proj_place, inst.type_id, 0u64),
+                    false -> fr_arr_base_ok
                 };
                 let live_fr: LiveFieldLookup = match op == |lowered_program|::OP_FIELD_READ && eff_base_place != 0u32 {
                     true ->

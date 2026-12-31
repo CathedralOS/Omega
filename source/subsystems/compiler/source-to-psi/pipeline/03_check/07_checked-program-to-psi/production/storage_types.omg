@@ -2290,7 +2290,7 @@ machine index_data_invariants(
             false -> {
                 let row: |sym_tables|::DataInvariantRow = rows[index];
                 let key: u64 = (row.type_id as u64) -| 1u64;
-                match row.type_id != 0u32 && key < bounds.length {
+                match row.type_id != 0u32 && (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) == 0u32 && key < bounds.length {
                     true -> {
                         match bounds[key].total == 0u64 {
                             true -> {
