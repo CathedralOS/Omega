@@ -34,6 +34,7 @@ pub use checked_facts::{
     CheckedFact, CheckedFactTransport, CheckedSemanticFacts, MachineBoundaryAccounting,
     UnresolvedCheckedFact, UnresolvedFactReason, WithheldGuaranteeFact,
 };
+pub use terminal_check_tables::mathematics::CheckedNamedMathematicalExports;
 
 use crate::issuer::CheckerIssuer;
 use semantic_vocabulary::{FactTransportValidationError, MachineId};
@@ -54,6 +55,7 @@ pub struct CheckedProgram {
     seals: EvidenceSealList, // One proof seal per checked operation in `elaboration`.
     optimization: Option<terminal_codec::PendingOptimization>, // Present only when Psi optimizations ran and were rechecked.
     semantic_facts: Option<Arc<CheckedSemanticFacts>>, // `None` in default compilation; populated only under opt-in accounting.
+    named_mathematical_exports: Option<Arc<CheckedNamedMathematicalExports>>, // `None` unless the Build selected named mathematical exports.
     published: Option<terminal_codec::ClosedTerminalModule>, // Identity source after moving the module into publication.
     tables_validated: bool, // True once `validate_rigid_values` succeeded and `CheckTables` were released.
     guarantees_withheld: bool, // True once unpublishable `ensures` clauses were withheld on `elaboration.module`.
@@ -71,6 +73,7 @@ pub struct CheckedProgramJudgment {
     pub seals: EvidenceSealList,
     pub optimization: Option<terminal_codec::PendingOptimization>,
     pub semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+    pub named_mathematical_exports: Option<Arc<CheckedNamedMathematicalExports>>,
 }
 
 impl CheckedProgram {
@@ -85,12 +88,14 @@ impl CheckedProgram {
             seals,
             optimization,
             semantic_facts,
+            named_mathematical_exports,
         } = judgment;
         Ok(Self {
             elaboration,
             seals,
             optimization,
             semantic_facts,
+            named_mathematical_exports,
             published: None,
             tables_validated: false,
             guarantees_withheld: false,
@@ -152,6 +157,10 @@ impl CheckedProgram {
 
     pub fn semantic_facts(&self) -> Option<&Arc<CheckedSemanticFacts>> {
         self.semantic_facts.as_ref()
+    }
+
+    pub fn named_mathematical_exports(&self) -> Option<&Arc<CheckedNamedMathematicalExports>> {
+        self.named_mathematical_exports.as_ref()
     }
 
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
@@ -226,6 +235,7 @@ impl CheckedProgram {
             waits: &[],
             optimization: self.optimization.as_ref(),
             semantic_facts: self.semantic_facts.as_ref(),
+            named_mathematical_exports: self.named_mathematical_exports.as_ref(),
             lowered_instructions,
         };
         let (prepared, semantic_facts) = if let Some(published) = self.published.take() {
@@ -357,6 +367,7 @@ impl CheckedProgram {
                     waits,
                     optimization: self.optimization.as_ref(),
                     semantic_facts: self.semantic_facts.as_ref(),
+                    named_mathematical_exports: self.named_mathematical_exports.as_ref(),
                     lowered_instructions: self.elaboration.lowered_instruction_count(),
                 },
                 published.clone(),
@@ -372,6 +383,7 @@ impl CheckedProgram {
             self.seals.clone(),
             self.optimization.as_ref(),
             self.semantic_facts.as_ref(),
+            self.named_mathematical_exports.as_ref(),
         )
     }
 
@@ -427,6 +439,7 @@ pub fn prepare_accepted_publication(
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
+        None,
         None,
     )
 }
@@ -517,6 +530,7 @@ pub struct CheckedPublicationModule {
     optimization: Option<terminal_codec::PendingOptimization>,
     seals: terminal_codec::DeferredEvidence,
     semantic_facts: Option<Arc<CheckedSemanticFacts>>,
+    named_mathematical_exports: Option<Arc<CheckedNamedMathematicalExports>>,
     lowered_instructions: u64,
 }
 
@@ -531,6 +545,10 @@ impl CheckedPublicationModule {
 
     pub fn semantic_facts(&self) -> Option<&Arc<CheckedSemanticFacts>> {
         self.semantic_facts.as_ref()
+    }
+
+    pub fn named_mathematical_exports(&self) -> Option<&Arc<CheckedNamedMathematicalExports>> {
+        self.named_mathematical_exports.as_ref()
     }
 
     pub fn publish(
@@ -594,6 +612,7 @@ struct FinalizePublicationRequest<'a> {
     waits: &'a [terminal_codec::BuildTransfer],
     optimization: Option<&'a terminal_codec::PendingOptimization>,
     semantic_facts: Option<&'a Arc<CheckedSemanticFacts>>,
+    named_mathematical_exports: Option<&'a Arc<CheckedNamedMathematicalExports>>,
     lowered_instructions: u64,
 }
 
@@ -629,6 +648,7 @@ fn finish_closed_publication(
         purpose,
         waits,
         optimization,
+        named_mathematical_exports,
         lowered_instructions,
         ..
     } = request;
@@ -657,6 +677,7 @@ fn finish_closed_publication(
             module,
             optimization: optimization.cloned(),
             semantic_facts,
+            named_mathematical_exports: named_mathematical_exports.cloned(),
             lowered_instructions,
         },
         retained_facts,
@@ -670,6 +691,7 @@ fn prepare(
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PendingOptimization>,
     semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
+    named_mathematical_exports: Option<&Arc<CheckedNamedMathematicalExports>>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
         return Err(PublicationError::Semantic(
@@ -685,6 +707,7 @@ fn prepare(
             waits,
             optimization,
             semantic_facts,
+            named_mathematical_exports,
             lowered_instructions,
         },
         module,
@@ -1513,6 +1536,7 @@ mod tests {
                 seals: EvidenceSealList::default(),
                 optimization: None,
                 semantic_facts: None,
+                named_mathematical_exports: None,
                 published: None,
                 tables_validated: false,
                 guarantees_withheld: false,

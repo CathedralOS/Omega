@@ -1766,6 +1766,23 @@ pub(in super::super) fn compile_product_for_extent_target(
     // Stage 05a: extract bodies, release frontend body arenas/tables before
     // canonical `TerminalModule` + `CheckTables` elaboration, then drop the
     // remaining declaration tables BEFORE Stage 05b storage elaboration runs.
+    let selected_mathematical_exports: Box<
+        [terminal_check_tables::mathematics::MathematicalExportSelection],
+    > = prepared_product
+        .policy
+        .declarations
+        .mathematical_exports
+        .iter()
+        .map(
+            |export| terminal_check_tables::mathematics::MathematicalExportSelection {
+                symbol: symbols::SymbolHandle::from_parts(export.symbol_id.raw(), 1),
+                package_identity: export.package_identity,
+                module_path: export.module_path.clone(),
+                canonical_name: export.canonical_name.clone(),
+                source_content_digest: export.source_content_digest,
+            },
+        )
+        .collect();
     let lower_a_start = Instant::now();
     let lowering_request = SideTableLoweringRequest {
         sources: Some(&source.parsed.files),
@@ -1780,6 +1797,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         calling_policy_specs: &calling_policy_specs,
         prepared_provider_selections: &prepared_provider_selections,
         closed_native_specializations: &closed_native_specializations,
+        selected_mathematical_exports: &selected_mathematical_exports,
         collect_mathematics: true,
         ..Default::default()
     };
@@ -2371,6 +2389,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     drop(publication);
 
     let has_optimization = checked.program().optimization().is_some();
+    let named_mathematical_exports = checked.program().named_mathematical_exports().cloned();
     let (_, mut program_arc, _) = checked.into_source_and_program();
     // Validate and release Stage 06 `CheckTables` (~374 MiB on `tools/xtask`)
     // before dependency admission and Stage 07 sealing, and withhold any
@@ -2587,6 +2606,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         unsafe_services,
         summary,
         psi,
+        named_mathematical_exports,
         advisories,
         stats,
         settled_admissions,

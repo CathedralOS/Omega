@@ -623,6 +623,8 @@ pub struct SideTableLoweringRequest<'a> {
     pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
     pub prepared_provider_selections: &'a [PreparedProviderSelection],
     pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+    pub selected_mathematical_exports:
+        &'a [terminal_check_tables::mathematics::MathematicalExportSelection],
     pub publication: terminal_codec::TerminalPublication,
     /// Collect proof-only declarations (induction and constructor laws) into
     /// `SideTableLoweredOutput::mathematics` for Stage 06 checking.
@@ -714,6 +716,7 @@ pub fn extract_side_table_bodies(
         calling_policy_specs,
         prepared_provider_selections,
         closed_native_specializations,
+        selected_mathematical_exports,
         publication,
         collect_mathematics,
         prelude_reuse,
@@ -726,6 +729,7 @@ pub fn extract_side_table_bodies(
     let calling_policy_specs = *calling_policy_specs;
     let prepared_provider_selections = *prepared_provider_selections;
     let closed_native_specializations = *closed_native_specializations;
+    let selected_mathematical_exports = *selected_mathematical_exports;
     let publication = *publication;
     let collect_mathematics = *collect_mathematics;
     let prelude_reuse = *prelude_reuse;
@@ -789,6 +793,7 @@ pub fn extract_side_table_bodies(
             calling_policy_specs,
             prepared_provider_selections,
             closed_native_specializations,
+            selected_mathematical_exports,
         },
         collect_mathematics,
     )
@@ -809,6 +814,7 @@ pub fn finish_extracted_side_table_bodies(
         calling_policy_specs,
         prepared_provider_selections,
         closed_native_specializations,
+        selected_mathematical_exports,
         publication,
         prelude_reuse,
         ..
@@ -828,6 +834,7 @@ pub fn finish_extracted_side_table_bodies(
             calling_policy_specs,
             prepared_provider_selections,
             closed_native_specializations,
+            selected_mathematical_exports,
         },
     )
 }

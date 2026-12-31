@@ -1,5 +1,7 @@
 // Publishes judged mathematical carrier rows into the root `TerminalModule` for wire encoding.
 
+use std::sync::Arc;
+use terminal_check_tables::mathematics::CheckedNamedMathematicalExports;
 use terminal_psi::{TerminalIdentityIndex, TerminalMathematicalCarrier, TerminalModule};
 
 use crate::laws::SignatureJudgment;
@@ -147,6 +149,85 @@ pub(super) fn publish(
             .sort_unstable_by_key(|row| row.type_identity);
     }
     published
+}
+
+/// Validates and extracts the compacted shared signature and per-root
+/// assumption closures produced by Stage 06 for Build-selected named
+/// mathematical exports (`wiki/spec/terminal-psi/product.md#named-mathematical-exports`).
+/// Returns `Ok(None)` immediately with zero work when no exports were selected.
+pub(super) fn publish_named_exports(
+    judgment: &mut SignatureJudgment,
+) -> Result<Option<Arc<CheckedNamedMathematicalExports>>, &'static str> {
+    let Some(exports) = judgment.named_exports.take() else {
+        return Ok(None);
+    };
+    if exports.roots.is_empty() {
+        return Err("named mathematical exports table must contain at least one selected root");
+    }
+    for pair in exports.assumptions.windows(2) {
+        if pair[0].declaration_index >= pair[1].declaration_index {
+            return Err("named mathematical export assumptions are not strictly ordered");
+        }
+    }
+    for assumption in exports.assumptions.iter() {
+        let Some(declaration) = exports
+            .declarations
+            .get(assumption.declaration_index as usize)
+        else {
+            return Err("named mathematical export assumption index is out of range");
+        };
+        if !declaration.is_assumption() {
+            return Err("named mathematical export assumption does not name a kernel assumption");
+        }
+    }
+    for pair in exports.roots.windows(2) {
+        let left_key = (
+            pair[0].package_identity,
+            pair[0].module_path.as_ref(),
+            pair[0].canonical_name.as_ref(),
+        );
+        let right_key = (
+            pair[1].package_identity,
+            pair[1].module_path.as_ref(),
+            pair[1].canonical_name.as_ref(),
+        );
+        if left_key >= right_key {
+            return Err("named mathematical export roots are not in strict canonical order");
+        }
+    }
+    for root in exports.roots.iter() {
+        let Some(declaration) = exports.declarations.get(root.declaration_index as usize) else {
+            return Err("named mathematical export root declaration index is out of range");
+        };
+        if declaration.body.is_none()
+            || !matches!(
+                declaration.kind,
+                mathematical_kernel::DeclarationKind::Ordinary
+            )
+        {
+            return Err("named mathematical export root lacks a transparent kernel definition");
+        }
+        for pair in root.assumption_closure.windows(2) {
+            if pair[0].declaration_index >= pair[1].declaration_index {
+                return Err(
+                    "named mathematical export root assumption closure is not strictly ordered",
+                );
+            }
+        }
+        for assumption in root.assumption_closure.iter() {
+            let found = exports
+                .assumptions
+                .binary_search_by_key(&assumption.declaration_index, |row| row.declaration_index)
+                .ok()
+                .and_then(|slot| exports.assumptions.get(slot));
+            if found != Some(assumption) {
+                return Err(
+                    "named mathematical export root assumption closure disagrees with shared assumption table",
+                );
+            }
+        }
+    }
+    Ok(Some(Arc::new(exports)))
 }
 
 #[cfg(test)]

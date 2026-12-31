@@ -220,6 +220,8 @@ pub(in crate::side_table_lowering) struct SideTableRootSelections<'a> {
     pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
     pub prepared_provider_selections: &'a [PreparedProviderSelection],
     pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+    pub selected_mathematical_exports:
+        &'a [terminal_check_tables::mathematics::MathematicalExportSelection],
 }
 
 /// Frontend-borrow-free handoff between body extraction and canonical
@@ -323,6 +325,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         calling_policy_specs,
         prepared_provider_selections,
         closed_native_specializations,
+        selected_mathematical_exports,
     } = selections;
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
@@ -435,6 +438,7 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         && input.entry_specialization.is_none()
         && (!extra_root_symbols.is_empty()
             || !provider_conformance_symbols.is_empty()
+            || !selected_mathematical_exports.is_empty()
             || context.sources.is_some_and(|sources| {
                 sources.files().any(|file| {
                     file.origin == source_admission::SourceOrigin::User
@@ -630,7 +634,13 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         }
     }
     // Mathematical definitions need a judgment even with no law or runtime caller.
-    structural_laws::implications::append(&context, &mut mathematics, entry, collect_mathematics)?;
+    structural_laws::implications::append(
+        &context,
+        selected_mathematical_exports,
+        &mut mathematics,
+        entry,
+        collect_mathematics,
+    )?;
     if !context.structural_laws.is_empty() {
         structural_laws::append(&context, sources, &mut mathematics)?;
     }

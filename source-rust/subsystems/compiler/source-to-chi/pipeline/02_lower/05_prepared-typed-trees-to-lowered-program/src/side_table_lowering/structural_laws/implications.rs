@@ -8,7 +8,10 @@ use syntax_trees::item::{
     MathematicalTypeNode,
 };
 use syntax_trees::types::TypeReferenceNode;
-use terminal_check_tables::mathematics::{ArgumentBinder, ArgumentSite};
+use terminal_check_tables::mathematics::{
+    ArgumentBinder, ArgumentSite, AssumptionIdentity, MathematicalExportSelection,
+    SelectedMathematicalExport,
+};
 mod eligibility;
 mod inductives;
 pub(super) mod parameters;
@@ -93,13 +96,21 @@ pub(super) struct Binder<'syntax> {
 
 pub(in crate::side_table_lowering) fn append(
     context: &SideTableContext<'_>,
+    selected_exports: &[MathematicalExportSelection],
     signature: &mut MathematicalSignature,
     entry: MachineId,
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
-    let ordered_groups = eligibility::ordered_eligible_definition_groups(context);
+    let ordered_groups =
+        eligibility::ordered_eligible_definition_groups(context, selected_exports, entry)?;
     if ordered_groups.is_empty() {
+        if !selected_exports.is_empty() {
+            return Err(Unserved::Declaration(
+                "selected mathematical export was not elaborated into the mathematical signature",
+            )
+            .at_machine(entry));
+        }
         return Ok(());
     }
     if !collect_mathematics {
@@ -115,7 +126,9 @@ pub(in crate::side_table_lowering) fn append(
         .iter()
         .flat_map(|group| group.iter().map(|&(symbol, _)| (symbol, None)))
         .collect();
-    definitions.sort_unstable_by_key(|row| row.0);
+    definitions.sort_unstable_by_key(|row| row.0.raw());
+    let mut assumption_identities: Vec<(u32, AssumptionIdentity)> =
+        signature.assumption_identities.to_vec();
     let mut layouts = Vec::new();
     let mut levels = Vec::new();
     let mut sort_binders = Vec::new();
@@ -232,7 +245,7 @@ pub(in crate::side_table_lowering) fn append(
         let index = u32::try_from(declaration_position)
             .map_err(|_| Unserved::Type("named implication declaration index").at_machine(entry))?;
         let position = definitions
-            .binary_search_by_key(&symbol, |row| row.0)
+            .binary_search_by_key(&symbol.raw(), |row| row.0.raw())
             .map_err(|_| Unserved::Type("named implication symbol").at_machine(entry))?;
         definitions[position].1 = Some(Definition { index, layout });
         match proof {
@@ -260,8 +273,102 @@ pub(in crate::side_table_lowering) fn append(
                         declaration: SymbolHandle::from_parts(symbol.raw(), 1),
                     },
                 });
+                if let Some(sources) = context.sources {
+                    let span = definition.name.source_span();
+                    let file = sources.get(span.source_id);
+                    let logical_path =
+                        file.and_then(|source_file| source_file.logical_filename().ok());
+                    let content_digest =
+                        file.and_then(|source_file| sources.content_digest(source_file.source_id));
+                    if let (Some(source_file), Some(module_path), Some(source_content_digest)) =
+                        (file, logical_path, content_digest)
+                    {
+                        assumption_identities.push((
+                            index,
+                            AssumptionIdentity::Declared {
+                                package_identity: source_file.package_identity,
+                                module_path: module_path.into_boxed_str(),
+                                canonical_name: definition.name.as_str(syntax).into(),
+                                source_content_digest,
+                            },
+                        ));
+                    } else if !selected_exports.is_empty() {
+                        return Err(Unserved::Declaration(
+                            "mathematical assumption lost its source trust identity",
+                        )
+                        .at_machine(entry));
+                    }
+                }
             }
         }
+    }
+    if !assumption_identities.is_empty() {
+        assumption_identities.sort_unstable_by_key(|&(declaration_index, _)| declaration_index);
+        signature.assumption_identities = assumption_identities.into_boxed_slice();
+    }
+    if !selected_exports.is_empty() {
+        let mut lowered_exports = Vec::with_capacity(selected_exports.len());
+        for selection in selected_exports {
+            if selection.symbol.generation() != 1 {
+                return Err(Unserved::Declaration(
+                    "selected mathematical export carries an invalid symbol handle",
+                )
+                .at_machine(entry));
+            }
+            let position = definitions
+                .binary_search_by_key(&selection.symbol.arena_index(), |row| row.0.raw())
+                .map_err(|_| {
+                    Unserved::Declaration(
+                        "selected mathematical export was not elaborated into the mathematical signature",
+                    )
+                    .at_machine(entry)
+                })?;
+            let Some(elaborated) = definitions[position].1.as_ref() else {
+                return Err(Unserved::Declaration(
+                    "selected mathematical export was not elaborated into the mathematical signature",
+                )
+                .at_machine(entry));
+            };
+            let declaration_index = elaborated.index as usize;
+            let Some(declaration) = signature.declarations.get(declaration_index) else {
+                return Err(Unserved::Declaration(
+                    "selected mathematical export declaration slot is out of range",
+                )
+                .at_machine(entry));
+            };
+            if declaration.body.is_none()
+                || !matches!(
+                    declaration.kind,
+                    mathematical_kernel::DeclarationKind::Ordinary
+                )
+            {
+                return Err(Unserved::Declaration(
+                    "selected mathematical export must elaborate to a transparent definition",
+                )
+                .at_machine(entry));
+            }
+            let matches_entry = signature.entries.get(declaration_index).is_some_and(|row| {
+                matches!(
+                    row.kind,
+                    SignatureEntryKind::Function { machine, .. } if machine == selection.symbol
+                )
+            });
+            if !matches_entry {
+                return Err(Unserved::Declaration(
+                    "selected mathematical export entry does not match its resolved declaration",
+                )
+                .at_machine(entry));
+            }
+            lowered_exports.push(SelectedMathematicalExport {
+                symbol: selection.symbol,
+                declaration_index,
+                package_identity: selection.package_identity,
+                module_path: selection.module_path.clone(),
+                canonical_name: selection.canonical_name.clone(),
+                source_content_digest: selection.source_content_digest,
+            });
+        }
+        signature.selected_exports = lowered_exports.into_boxed_slice();
     }
     Ok(())
 }
@@ -288,7 +395,7 @@ impl<'syntax> Reader<'_, 'syntax> {
     pub(super) fn lookup_definition(&self, symbol: SymbolId) -> Option<usize> {
         let position = self
             .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
+            .binary_search_by_key(&symbol.raw(), |row| row.0.raw())
             .ok()?;
         self.definitions[position].1.as_ref().map(|_| position)
     }
@@ -606,7 +713,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         if self
             .definitions
-            .binary_search_by_key(&symbol, |row| row.0)
+            .binary_search_by_key(&symbol.raw(), |row| row.0.raw())
             .is_ok()
         {
             return self.instantiate(binders, symbol, arguments);
@@ -696,7 +803,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 }
                 if self
                     .definitions
-                    .binary_search_by_key(&symbol, |row| row.0)
+                    .binary_search_by_key(&symbol.raw(), |row| row.0.raw())
                     .is_ok()
                 {
                     return self.instantiate_type_references(binders, symbol, arg_handles);
