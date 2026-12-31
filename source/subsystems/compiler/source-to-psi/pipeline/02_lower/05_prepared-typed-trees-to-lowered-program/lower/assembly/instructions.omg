@@ -69,13 +69,19 @@ machine branch_label(
 }
 
 machine arithmetic_source(
+    left: |plan|::Row,
     source: |plan|::Row,
     target: u8
 ) -> bool8 {
+    let wide: bool8 = (left in |plan|::Row::Register) && left.view >= 128;
+    let expected: u32 = match wide {
+        true -> |types|::TYPE_U64,
+        false -> |types|::TYPE_U32
+    };
     let admitted: bool8 = match source {
-        |plan|::Row::Register { .. } -> true,
+        |plan|::Row::Register { view } -> (view >= 128) == wide,
         |plan|::Row::Integer { value, carrier } ->
-            (carrier == |types|::TYPE_U32 || carrier == |types|::TYPE_UNTYPED_INT) && |catalog|::word_immediate(target, value),
+            (carrier == expected || carrier == |types|::TYPE_UNTYPED_INT) && |catalog|::fits_immediate(target, wide, value),
         _ -> false
     };
     admitted
@@ -160,7 +166,8 @@ machine operation(
         three && count != 3 -> |plan|::Row::Invalid,
         !(|plan|::read(@program.types.assembly, first) in |plan|::Row::Register) || !(|plan|::read(@program.types.assembly, left) in |plan|::Row::Register) ->
             |plan|::Row::Invalid,
-        !arithmetic_source(|plan|::read(@program.types.assembly, right), target) -> |plan|::Row::Invalid,
+        !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, first), target) || !arithmetic_source(|plan|::read(@program.types.assembly, left), |plan|::read(@program.types.assembly, right), target) ->
+            |plan|::Row::Invalid,
         form.operation == |catalog|::ASM_WORD_ADD && form.writes_destination ->
             |plan|::Row::Calculate {
                 kind: |plan|::Arithmetic::Add,

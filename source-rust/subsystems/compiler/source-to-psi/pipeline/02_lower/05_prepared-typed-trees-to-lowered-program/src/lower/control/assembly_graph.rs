@@ -895,7 +895,7 @@ impl Lowering<'_> {
                                     if initialized_count == 1 {
                                         single = Some((slot, view));
                                     }
-                                    if preferred.is_none() && matches!(view.name(), "eax" | "w0") {
+                                    if preferred.is_none() && view.is_ordinary_scalar_result() {
                                         preferred = Some((slot, view));
                                     }
                                 }

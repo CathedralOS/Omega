@@ -296,16 +296,34 @@ public machine predicate(
     }
 }
 
+// Convert a physical register value for a read through its other view.
+// A projected low half no longer has the full value's origin or ranking.
+public machine register_value(
+    value: Value,
+    carrier: u32
+) -> Value {
+    transition {
+        value.carrier == carrier -> value,
+        value.carrier == |types|::TYPE_U32 && carrier == |types|::TYPE_U64 -> interval(carrier, value.minimum, value.maximum),
+        value.carrier == |types|::TYPE_U64 && carrier == |types|::TYPE_U32 && (value.minimum >> 32u64) == (value.maximum >> 32u64) ->
+            interval(carrier, value.minimum & WORD, value.maximum & WORD),
+        value.carrier == |types|::TYPE_U64 && carrier == |types|::TYPE_U32 -> interval(carrier, 0, WORD),
+        _ -> Value { .. }
+    }
+}
+
 public machine calculate(
     kind: |plan|::Arithmetic,
     left: Value,
     right: Value,
     identical: bool8
 ) -> Value {
+    let carrier: u32 = left.carrier;
+    let limit: u64 = |known|::all_bits_u64(width(carrier));
     let no_borrow: bool8 = left.minimum >= right.maximum;
     let fixed: bool8 = left.minimum == left.maximum && right.minimum == right.maximum;
     let result: Value = match {
-        left.carrier != |types|::TYPE_U32 || right.carrier != |types|::TYPE_U32 || left.minimum > left.maximum || right.minimum > right.maximum || left.minimum > WORD || right.minimum > WORD || left.maximum > WORD || right.maximum > WORD ->
+        (carrier != |types|::TYPE_U32 && carrier != |types|::TYPE_U64) || right.carrier != carrier || left.minimum > left.maximum || right.minimum > right.maximum || left.minimum > limit || right.minimum > limit || left.maximum > limit || right.maximum > limit ->
             Value { .. },
         right.maximum == 0 && ((kind in |plan|::Arithmetic::Add) || (kind in |plan|::Arithmetic::Subtract)) -> left,
         kind in |plan|::Arithmetic::Test ->
@@ -315,14 +333,15 @@ public machine calculate(
             },
         kind in |plan|::Arithmetic::Add ->
             match {
-                fixed -> exact(|types|::TYPE_U32, (left.minimum + right.minimum) & WORD),
-                left.maximum + right.maximum <= WORD -> interval(|types|::TYPE_U32, left.minimum + right.minimum, left.maximum + right.maximum),
-                _ -> interval(|types|::TYPE_U32, 0, WORD)
+                fixed -> exact(carrier, (left.minimum +% right.minimum) & limit),
+                right.maximum <= limit && left.maximum <= limit -| right.maximum ->
+                    interval(carrier, left.minimum +% right.minimum, left.maximum +% right.maximum),
+                _ -> interval(carrier, 0, limit)
             },
-        identical -> exact(|types|::TYPE_U32, 0),
-        no_borrow -> interval(|types|::TYPE_U32, left.minimum -| right.maximum, left.maximum -| right.minimum),
-        fixed -> exact(|types|::TYPE_U32, ((left.minimum + 4294967296u64) -| right.minimum) & WORD),
-        _ -> interval(|types|::TYPE_U32, 0, WORD)
+        identical -> exact(carrier, 0),
+        no_borrow -> interval(carrier, left.minimum -| right.maximum, left.maximum -| right.minimum),
+        fixed -> exact(carrier, (left.minimum -% right.minimum) & limit),
+        _ -> interval(carrier, 0, limit)
     };
     mutable output: Value = result;
     output.order = match {
@@ -350,7 +369,7 @@ public machine flags(
     };
     let zero_known: bool8 = output.minimum > 0 || output.maximum == 0;
     let result: Value = match {
-        output.carrier != |types|::TYPE_U32 -> Value { .. },
+        output.carrier != |types|::TYPE_U32 && output.carrier != |types|::TYPE_U64 -> Value { .. },
         identical && ((kind in |plan|::Arithmetic::Compare) || (kind in |plan|::Arithmetic::Subtract)) ->
             with_bits(unknown, |catalog|::X86_FLAGS_ARITHMETIC_MASK, ZERO_FLAG | 4u64),
         left.minimum == left.maximum && right.minimum == right.maximum && output.minimum == output.maximum -> {
@@ -372,13 +391,21 @@ public machine flags(
             let folded: u64 = (after ^ (after >> 4u64)) & 15u64;
             let parity: u64 = ((0x9669u64 >> folded) & 1u64) << 2u64;
             let auxiliary: u64 = (before ^ operand ^ after) & 16u64;
-            let sign: u64 = (after & 0x80000000u64) >> 24u64;
+            let top: u64 = match output.carrier == |types|::TYPE_U64 {
+                true -> 63u64,
+                false -> 31u64
+            };
+            let sign: u64 = ((after >> top) & 1u64) << 7u64;
             let carried: u64 = match carry {
                 true -> 1u64,
                 false -> 0u64
             };
-            let bits: u64 = carried | parity | auxiliary | zero | sign | ((overflow & 0x80000000u64) >> 20u64);
-            with_bits(unknown, |catalog|::X86_FLAGS_ARITHMETIC_MASK, bits)
+            let bits: u64 = carried | parity | auxiliary | zero | sign | (((overflow >> top) & 1u64) << 11u64);
+            let mask: u64 = match kind in |plan|::Arithmetic::Test {
+                true -> |catalog|::X86_FLAGS_ARITHMETIC_MASK & ~16u64,
+                false -> |catalog|::X86_FLAGS_ARITHMETIC_MASK
+            };
+            with_bits(unknown, mask, bits & mask)
         },
         _ -> {
             let mask: u64 = match zero_known {

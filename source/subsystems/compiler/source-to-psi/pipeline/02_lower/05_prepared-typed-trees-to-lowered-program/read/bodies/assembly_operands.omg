@@ -639,7 +639,7 @@ public machine register_binding_slot(
     ident: |identifiers|::Identifier,
     generation: u32
 ) -> |scratch_regs|::ScratchRegisterResult {
-    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { slot: 0u64, found: false, target: 0u8 };
+    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { .. };
     let outcome: |scratch_regs|::ScratchRegisterResult = match ident.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && ident.source_gen == generation {
         false -> not_found,
         true -> {
@@ -665,7 +665,7 @@ public machine bare_scratch_slot_at(
     handle: |relocation|::PageHandle,
     generation: u32
 ) -> |scratch_regs|::ScratchRegisterResult {
-    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { slot: 0u64, found: false, target: 0u8 };
+    let not_found: |scratch_regs|::ScratchRegisterResult = |scratch_regs|::ScratchRegisterResult { .. };
     let expression_index: u64 = handle.arena_index as u64;
     let outcome: |scratch_regs|::ScratchRegisterResult = match handle.generation != generation || expression_index == 0u64 || expression_index > tables.expressions.count
             || expression_index > tables.expressions.nodes.length {

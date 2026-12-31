@@ -646,8 +646,11 @@ public machine test_native_arch_and_scratch_registers()
     walk_scratch(0u64);
 
     let sr_ok: bool8 = !|scratch_registers|::scratch_register("zf").found && !|scratch_registers|::scratch_register("w00").found && !|scratch_registers|::scratch_register("w29").found
-        && |scratch_registers|::is_unmodeled_x86_scratch_view("rax") && |scratch_registers|::is_unmodeled_x86_scratch_view("rflags") && !|scratch_registers|::is_unmodeled_x86_scratch_view("eax")
-        && |scratch_registers|::is_unmodeled_aarch64_scratch_view("x0") && |scratch_registers|::is_unmodeled_aarch64_scratch_view("x30") && |scratch_registers|::is_unmodeled_aarch64_scratch_view("wsp")
+        && |scratch_registers|::scratch_register("rax").wide && |scratch_registers|::scratch_register("rax").slot == |scratch_registers|::scratch_register("eax").slot
+        && |scratch_registers|::scratch_register("r15").wide && !|scratch_registers|::scratch_register("r15d").wide && |scratch_registers|::is_unmodeled_x86_scratch_view("ax")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("rflags") && !|scratch_registers|::is_unmodeled_x86_scratch_view("eax") && |scratch_registers|::scratch_register("x0").wide
+        && |scratch_registers|::scratch_register("x0").slot == |scratch_registers|::scratch_register("w0").slot && !|scratch_registers|::scratch_register("x00").found
+        && !|scratch_registers|::scratch_register("x29").found && |scratch_registers|::is_unmodeled_aarch64_scratch_view("x30") && |scratch_registers|::is_unmodeled_aarch64_scratch_view("wsp")
         && |scratch_registers|::is_unmodeled_aarch64_scratch_view("w29") && !|scratch_registers|::is_unmodeled_aarch64_scratch_view("x32") && !|scratch_registers|::is_unmodeled_aarch64_scratch_view("w0");
 
     require_true(arch_ok && rv_ok && sr_ok);
@@ -1006,10 +1009,10 @@ public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
         && |core_vocabulary|::unsafe_atom_set_len(s_all) == 4u64 && s_all.bits == 0x0fu8;
 
     // 3. O(1) length/first-byte unmodeled x86 scratch-view checks across 2..6 byte buckets.
-    let views_ok: bool8 = |scratch_registers|::is_unmodeled_x86_scratch_view("ax") && |scratch_registers|::is_unmodeled_x86_scratch_view("r9")
-        && |scratch_registers|::is_unmodeled_x86_scratch_view("cf") && |scratch_registers|::is_unmodeled_x86_scratch_view("rax") && |scratch_registers|::is_unmodeled_x86_scratch_view("rbp")
+    let views_ok: bool8 = |scratch_registers|::is_unmodeled_x86_scratch_view("ax") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r9")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("cf") && !|scratch_registers|::is_unmodeled_x86_scratch_view("rax") && |scratch_registers|::is_unmodeled_x86_scratch_view("rbp")
         && |scratch_registers|::is_unmodeled_x86_scratch_view("esp") && |scratch_registers|::is_unmodeled_x86_scratch_view("sil") && |scratch_registers|::is_unmodeled_x86_scratch_view("dil")
-        && |scratch_registers|::is_unmodeled_x86_scratch_view("bpl") && |scratch_registers|::is_unmodeled_x86_scratch_view("r15") && |scratch_registers|::is_unmodeled_x86_scratch_view("r8w")
+        && |scratch_registers|::is_unmodeled_x86_scratch_view("bpl") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r15") && |scratch_registers|::is_unmodeled_x86_scratch_view("r8w")
         && |scratch_registers|::is_unmodeled_x86_scratch_view("r9b") && |scratch_registers|::is_unmodeled_x86_scratch_view("r10w") && |scratch_registers|::is_unmodeled_x86_scratch_view("r15b")
         && |scratch_registers|::is_unmodeled_x86_scratch_view("flags") && |scratch_registers|::is_unmodeled_x86_scratch_view("rflags") && |scratch_registers|::is_unmodeled_x86_scratch_view("eflags")
         && !|scratch_registers|::is_unmodeled_x86_scratch_view("eax") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r8d") && !|scratch_registers|::is_unmodeled_x86_scratch_view("r16")

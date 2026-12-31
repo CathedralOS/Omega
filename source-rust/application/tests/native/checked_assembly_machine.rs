@@ -643,6 +643,64 @@ public asm machine acknowledge() reaches |assembly|::PortIo {
 }
 
 #[test]
+fn register_aliases_share_one_value_across_widths_and_saved_psi() {
+    for (target, wide, narrow, increment) in [
+        ("windows_x86_64", "rax", "eax", "add eax, 1"),
+        ("linux_arm64", "x0", "w0", "adds w0, w0, 1"),
+    ] {
+        let source = format!(
+            r#"
+asm machine increment(seed: u64) -> u64 {{
+    mov {wide}, seed;
+    {increment};
+    ret;
+}}
+machine main() crashes? Trap {{
+    let entry: address = address_of::<increment>();
+    let first: u64 = increment(4294967300u64);
+    let second: u64 = increment(8589934591u64);
+    transition entry != 0 && first == 5 && second == 0 {{ true -> ok(), false -> bad() }}
+    machine ok() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+        );
+        let directory = stage_source(&source);
+        project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "main.omg"]);
+        let _artifact = emit_and_decode_psi(directory.path(), target, "main.omg", "alias.psi");
+        project::assert_omega_succeeds(directory.path(), &["run", "--target", target, "alias.psi"]);
+        project::assert_omega_succeeds(
+            directory.path(),
+            &["build", "--target", target, "main.omg"],
+        );
+        for (invalid, reason) in [
+            (
+                source.replace(&format!("mov {wide}, seed;"), ""),
+                "register before",
+            ),
+            (
+                source.replace(increment, &format!("mov {narrow}, {wide}")),
+                "matching register widths",
+            ),
+            (
+                source.replace(
+                    "-> u64 {",
+                    &format!("-> u64 registers {wide} = seed, {narrow} = 0u32 {{"),
+                ),
+                "more than once",
+            ),
+        ] {
+            let (output, _) = observations::run(
+                &stage_source(&invalid),
+                &["--check", "--target", target],
+                &["main.omg"],
+            );
+            project::assert_output_refused(&output, &[reason], target);
+        }
+    }
+}
+
+#[test]
 fn semantic_arithmetic_cannot_promise_an_exact_encoding() {
     let source = r#"
 asm machine increment(seed: u32) -> u32 {

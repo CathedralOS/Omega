@@ -2586,6 +2586,19 @@ machine is_unmodeled_memory_access_mnemonic(
     }
 }
 
+public machine fits_immediate(
+    target: u8,
+    wide: bool8,
+    value: u64
+) -> bool8
+    reaches none
+{
+    transition wide && target == |scratch_registers|::ASM_TARGET_X86_64 {
+        true -> value <= 2147483647u64 || value >= 18446744071562067968u64,
+        false -> word_immediate(target, value)
+    }
+}
+
 public machine word_immediate(
     target: u8,
     value: u64

@@ -12,6 +12,7 @@ use lower/authored_assembly_lower.omg as hardware;
 machine word(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     operation: u8,
     left: u32,
     right: u32
@@ -22,17 +23,18 @@ machine word(
         true -> 1u64,
         false -> 0u64
     };
-    |ir|::append_inst(program, block, operation, |types|::TYPE_U32, left, right, policy)
+    |ir|::append_inst(program, block, operation, carrier, left, right, policy)
 }
 
 machine constant(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     value: u64
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U32, 0, 0, value)
+    |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, carrier, 0, 0, value)
 }
 
 machine write(
@@ -64,6 +66,7 @@ public machine clear(
 machine borrow_out(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     left: u32,
     right: u32,
     result: u32,
@@ -71,18 +74,19 @@ machine borrow_out(
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    let inverse_left: u32 = word(program, block, |ir|::OP_BIT_NOT, left, 0);
-    let generated: u32 = word(program, block, |ir|::OP_BIT_AND, inverse_left, right);
-    let equal: u32 = word(program, block, |ir|::OP_BIT_NOT, operands, 0);
-    let propagated: u32 = word(program, block, |ir|::OP_BIT_AND, equal, result);
-    word(program, block, |ir|::OP_BIT_OR, generated, propagated)
+    let inverse_left: u32 = word(program, block, carrier, |ir|::OP_BIT_NOT, left, 0);
+    let generated: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, inverse_left, right);
+    let equal: u32 = word(program, block, carrier, |ir|::OP_BIT_NOT, operands, 0);
+    let propagated: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, equal, result);
+    word(program, block, carrier, |ir|::OP_BIT_OR, generated, propagated)
 }
 
-// Carry out of bit 31 for addition, borrow out of bit 31 for subtraction.
+// Carry out of the sign bit for addition, borrow out of the sign bit for subtraction.
 // Every operation uses the original SSA inputs, even for an in-place update.
 machine carry(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     kind: |plan|::Arithmetic,
     left: u32,
     right: u32,
@@ -91,45 +95,51 @@ machine carry(
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    let thirty_one: u32 = constant(program, block, 31);
+    let top_index: u64 = match carrier == |types|::TYPE_U64 {
+        true -> 63u64,
+        false -> 31u64
+    };
+    let shift: u32 = constant(program, block, carrier, top_index);
     let top: u32 = match kind {
         |plan|::Arithmetic::Add -> {
-            let generated: u32 = word(program, block, |ir|::OP_BIT_AND, left, right);
-            let inverse: u32 = word(program, block, |ir|::OP_BIT_NOT, result, 0);
-            let propagated: u32 = word(program, block, |ir|::OP_BIT_AND, operands, inverse);
-            word(program, block, |ir|::OP_BIT_OR, generated, propagated)
+            let generated: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, left, right);
+            let inverse: u32 = word(program, block, carrier, |ir|::OP_BIT_NOT, result, 0);
+            let propagated: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, operands, inverse);
+            word(program, block, carrier, |ir|::OP_BIT_OR, generated, propagated)
         },
-        |plan|::Arithmetic::Test -> constant(program, block, 0),
-        |plan|::Arithmetic::Subtract -> borrow_out(program, block, left, right, result, operands),
-        |plan|::Arithmetic::Compare -> borrow_out(program, block, left, right, result, operands)
+        |plan|::Arithmetic::Test -> constant(program, block, carrier, 0),
+        |plan|::Arithmetic::Subtract -> borrow_out(program, block, carrier, left, right, result, operands),
+        |plan|::Arithmetic::Compare -> borrow_out(program, block, carrier, left, right, result, operands)
     };
-    word(program, block, |ir|::OP_SHR, top, thirty_one)
+    word(program, block, carrier, |ir|::OP_SHR, top, shift)
 }
 
 // Fold the low byte and select even parity from the sixteen nibbles.
 machine parity(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     value: u32
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    let four: u32 = constant(program, block, 4);
-    let upper: u32 = word(program, block, |ir|::OP_SHR, value, four);
-    let folded: u32 = word(program, block, |ir|::OP_BIT_XOR, value, upper);
-    let mask: u32 = constant(program, block, 15);
-    let nibble: u32 = word(program, block, |ir|::OP_BIT_AND, folded, mask);
-    let table: u32 = constant(program, block, 0x9669);
-    let shifted: u32 = word(program, block, |ir|::OP_SHR, table, nibble);
-    let one: u32 = constant(program, block, 1);
-    let bit: u32 = word(program, block, |ir|::OP_BIT_AND, shifted, one);
-    let two: u32 = constant(program, block, 2);
-    word(program, block, |ir|::OP_SHL, bit, two)
+    let four: u32 = constant(program, block, carrier, 4);
+    let upper: u32 = word(program, block, carrier, |ir|::OP_SHR, value, four);
+    let folded: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, value, upper);
+    let mask: u32 = constant(program, block, carrier, 15);
+    let nibble: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, folded, mask);
+    let table: u32 = constant(program, block, carrier, 0x9669);
+    let shifted: u32 = word(program, block, carrier, |ir|::OP_SHR, table, nibble);
+    let one: u32 = constant(program, block, carrier, 1);
+    let bit: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, shifted, one);
+    let two: u32 = constant(program, block, carrier, 2);
+    word(program, block, carrier, |ir|::OP_SHL, bit, two)
 }
 
 machine image(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     kind: |plan|::Arithmetic,
     left: u32,
     right: u32,
@@ -138,44 +148,81 @@ machine image(
 ) -> u32
     reaches |memory|::OsPageMemory
 {
-    let sign: u32 = constant(program, block, 0x80000000);
-    let operands: u32 = word(program, block, |ir|::OP_BIT_XOR, left, right);
-    let carry_bit: u32 = carry(program, block, kind, left, right, result, operands);
-    let parity_bit: u32 = parity(program, block, result);
-    let raw: u32 = word(program, block, |ir|::OP_BIT_XOR, operands, result);
-    let sixteen: u32 = constant(program, block, 16);
-    let auxiliary: u32 = word(program, block, |ir|::OP_BIT_AND, raw, sixteen);
-    let negated: u32 = word(program, block, |ir|::OP_SUB, zero, result);
-    let nonzero: u32 = word(program, block, |ir|::OP_BIT_OR, result, negated);
-    let inverted: u32 = word(program, block, |ir|::OP_BIT_XOR, nonzero, sign);
-    let high: u32 = word(program, block, |ir|::OP_BIT_AND, inverted, sign);
-    let zero_shift: u32 = constant(program, block, 25);
-    let zero_bit: u32 = word(program, block, |ir|::OP_SHR, high, zero_shift);
-    let masked: u32 = word(program, block, |ir|::OP_BIT_AND, result, sign);
-    let sign_shift: u32 = constant(program, block, 24);
-    let sign_bit: u32 = word(program, block, |ir|::OP_SHR, masked, sign_shift);
-    let changed: u32 = word(program, block, |ir|::OP_BIT_XOR, left, result);
+    let wide: bool8 = carrier == |types|::TYPE_U64;
+    let sign: u32 = constant(
+        program,
+        block,
+        carrier,
+        match wide {
+            true -> 0x8000000000000000u64,
+            false -> 0x80000000u64
+        }
+    );
+    let operands: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, left, right);
+    let carry_bit: u32 = carry(program, block, carrier, kind, left, right, result, operands);
+    let parity_bit: u32 = parity(program, block, carrier, result);
+    let raw: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, operands, result);
+    let sixteen: u32 = constant(program, block, carrier, 16);
+    let auxiliary: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, raw, sixteen);
+    let negated: u32 = word(program, block, carrier, |ir|::OP_SUB, zero, result);
+    let nonzero: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, result, negated);
+    let inverted: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, nonzero, sign);
+    let high: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, inverted, sign);
+    let zero_shift: u32 = constant(
+        program,
+        block,
+        carrier,
+        match wide {
+            true -> 57u64,
+            false -> 25u64
+        }
+    );
+    let zero_bit: u32 = word(program, block, carrier, |ir|::OP_SHR, high, zero_shift);
+    let masked: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, result, sign);
+    let sign_shift: u32 = constant(
+        program,
+        block,
+        carrier,
+        match wide {
+            true -> 56u64,
+            false -> 24u64
+        }
+    );
+    let sign_bit: u32 = word(program, block, carrier, |ir|::OP_SHR, masked, sign_shift);
+    let changed: u32 = word(program, block, carrier, |ir|::OP_BIT_XOR, left, result);
     let other: u32 = match kind {
-        |plan|::Arithmetic::Add -> word(program, block, |ir|::OP_BIT_XOR, right, result),
+        |plan|::Arithmetic::Add -> word(program, block, carrier, |ir|::OP_BIT_XOR, right, result),
         |plan|::Arithmetic::Subtract -> operands,
         |plan|::Arithmetic::Compare -> operands,
         |plan|::Arithmetic::Test -> zero
     };
-    let both: u32 = word(program, block, |ir|::OP_BIT_AND, changed, other);
-    let overflow: u32 = word(program, block, |ir|::OP_BIT_AND, both, sign);
-    let overflow_shift: u32 = constant(program, block, 20);
-    let overflow_bit: u32 = word(program, block, |ir|::OP_SHR, overflow, overflow_shift);
-    let low: u32 = word(program, block, |ir|::OP_BIT_OR, carry_bit, parity_bit);
-    let nibble: u32 = word(program, block, |ir|::OP_BIT_OR, low, auxiliary);
-    let byte: u32 = word(program, block, |ir|::OP_BIT_OR, nibble, zero_bit);
-    let signed: u32 = word(program, block, |ir|::OP_BIT_OR, byte, sign_bit);
-    let flags: u32 = word(program, block, |ir|::OP_BIT_OR, signed, overflow_bit);
-    |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, flags, 0, 0)
+    let both: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, changed, other);
+    let overflow: u32 = word(program, block, carrier, |ir|::OP_BIT_AND, both, sign);
+    let overflow_shift: u32 = constant(
+        program,
+        block,
+        carrier,
+        match wide {
+            true -> 52u64,
+            false -> 20u64
+        }
+    );
+    let overflow_bit: u32 = word(program, block, carrier, |ir|::OP_SHR, overflow, overflow_shift);
+    let low: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, carry_bit, parity_bit);
+    let nibble: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, low, auxiliary);
+    let byte: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, nibble, zero_bit);
+    let signed: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, byte, sign_bit);
+    let flags: u32 = word(program, block, carrier, |ir|::OP_BIT_OR, signed, overflow_bit);
+    transition wide {
+        true -> flags,
+        false -> |ir|::append_inst(program, block, |ir|::OP_CAST, |types|::TYPE_U64, flags, 0, 0)
+    }
 }
 
 public machine produce(
     program: @mutable |ir|::LoweredProgram,
     block: u32,
+    carrier: u32,
     frame: @mutable |hardware|::AsmRegisterState,
     kind: |plan|::Arithmetic,
     left: u32,
@@ -184,15 +231,16 @@ public machine produce(
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let zero: u32 = constant(program, block, 0);
+    let zero: u32 = constant(program, block, carrier, 0);
     let condition: u32 = |ir|::append_inst(program, block, |ir|::OP_EQ, |types|::TYPE_BOOL, result, zero, 0);
     let stored: u32 = |ir|::append_inst(program, block, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, frame.zf_local, condition, 0);
     frame.zf_initialized = true;
     let ok: bool8 = match {
         frame.zf_local == 0 || condition == 0 || stored == 0 -> false,
         frame.flags_image == 0 -> true,
+        kind in |plan|::Arithmetic::Test -> false,
         _ -> {
-            let status: u32 = image(program, block, kind, left, right, result, zero);
+            let status: u32 = image(program, block, carrier, kind, left, right, result, zero);
             write(program, block, frame, status, |catalog|::X86_FLAGS_ARITHMETIC_MASK)
         }
     };

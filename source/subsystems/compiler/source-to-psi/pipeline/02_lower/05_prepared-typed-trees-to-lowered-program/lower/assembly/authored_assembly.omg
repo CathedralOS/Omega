@@ -395,7 +395,7 @@ public machine prepare(
     |operands|::validate(tables, graph.blocks, handle.generation, program);
     let base: u32 = match {
         !|ir|::is_ok(program) || index == 0 || index > program.blocks.length || local_start > program.local_count -> 0u32,
-        result_type != |types|::TYPE_UNIT && result_type != |types|::TYPE_U32 -> 0u32,
+        result_type != |types|::TYPE_UNIT && result_type != |types|::TYPE_U32 && result_type != |types|::TYPE_U64 -> 0u32,
         _ -> {
             let entry: |ir|::LoweredBlock = |ir|::blocks_at(program, index - 1);
             let scope: |terms|::Scope = |terms|::Scope {

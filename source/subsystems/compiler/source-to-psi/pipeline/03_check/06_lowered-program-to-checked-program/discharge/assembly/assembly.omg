@@ -91,7 +91,8 @@ machine directory(
             match |plan|::read(@program.types.assembly, index as u32) {
                 |plan|::Row::Block { first, limit, ranking, exit } -> {
                     let rank: u64 = match |plan|::read(@program.types.assembly, ranking) {
-                        |plan|::Row::Register { view } if ranking >= first && ranking < limit && |places|::view_valid(view, scope.target) -> (view as u64) + 1,
+                        |plan|::Row::Register { view } if ranking >= first && ranking < limit && |places|::view_valid(view, scope.target) ->
+                            |registers|::parent(view) +| 1,
                         _ -> 0u64
                     };
                     match (first as u64) == expected && first <= limit && limit <= scope.limit && (ranking == 0 || rank != 0) && !(exit in |plan|::Exit::Missing) {
@@ -164,13 +165,13 @@ machine transfer(
             },
         |plan|::Exit::ReturnRegister { view,.. } -> {
             let result: u64 = result_slot(scope.machine);
-            let slot: u64 = view as u64;
+            let slot: u64 = |registers|::parent(view);
             match {
-                !|places|::view_valid(view, scope.target) || slot >= state.length || result >= state.length || scope.machine.return_type != |types|::TYPE_U32 ->
+                !|places|::view_valid(view, scope.target) || slot >= state.length || result >= state.length || scope.machine.return_type != |places|::view_carrier(view) ->
                     |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
-                state[slot].carrier != scope.machine.return_type -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
+                state[slot].carrier == 0 -> |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL,
                 _ -> {
-                    state[result] = state[slot];
+                    state[result] = |scalar|::register_value(state[slot], scope.machine.return_type);
                     match |flow|::collect(entries, state, nodes.length *| state.length, queue) {
                         true -> |verdict|::CHECK_REFUSAL_NONE,
                         false -> |verdict|::CHECK_REFUSAL_INVALID_SSA_USE

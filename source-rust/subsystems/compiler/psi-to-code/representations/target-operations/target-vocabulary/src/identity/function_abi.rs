@@ -9,7 +9,7 @@ use crate::ScalarAbiValue;
 pub fn encode_function_abi(bytes: &mut Vec<u8>, abi: &LegalizedFunctionAbi) {
     crate::codec_bytes::push_encoded(bytes, abi.machine.get().to_le_bytes());
     encode_option(bytes, abi.assembly_return, |bytes, view| {
-        bytes.push(view.slot())
+        bytes.push(view.tag())
     });
     encode_option(bytes, abi.assembly_hardware_entry, |bytes, entry| {
         bytes.push(entry.wire_tag())
@@ -18,7 +18,7 @@ pub fn encode_function_abi(bytes: &mut Vec<u8>, abi: &LegalizedFunctionAbi) {
     encode_len(bytes, abi.assembly_register_versions.len());
     for version in abi.assembly_register_versions.iter() {
         bytes.extend_from_slice(&version.edge.get().to_le_bytes());
-        bytes.push(version.view.slot());
+        bytes.push(version.view.tag());
         bytes.extend_from_slice(&version.operation.get().to_le_bytes());
         bytes.extend_from_slice(&version.value.get().to_le_bytes());
         let operation_operands::values::AssemblyRegisterMaterialization::IntegerImmediate(literal) =

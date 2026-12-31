@@ -17,12 +17,12 @@ use terminal_semantics::MachineScalarIndex;
 struct RegisterView;
 impl Field<terminal_psi::AsmRegisterView> for RegisterView {
     fn write(writer: &mut Writer, view: &terminal_psi::AsmRegisterView) -> Result<(), CodecError> {
-        writer.u8(view.slot());
+        writer.u8(view.tag());
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<terminal_psi::AsmRegisterView, CodecError> {
         let slot = reader.u8()?;
-        terminal_psi::AsmRegisterView::from_scratch_slot(usize::from(slot))
+        terminal_psi::AsmRegisterView::from_tag(slot)
             .ok_or(CodecError::InvalidTag("AsmRegisterView", slot))
     }
 }
@@ -118,7 +118,7 @@ pub(crate) fn validate(
             if registers.is_empty() {
                 return Ok(());
             }
-            // The catalog currently models one non-overlapping 32-bit view per GPR.
+            // Aliases share one edge value per physical GPR.
             let mut seen = [false; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT];
             for ((&view, &argument), parameter) in
                 registers.iter().zip(arguments).zip(&successor.parameters)
@@ -300,11 +300,13 @@ fn register_value(
     }
     match scalars.scalar_type_at_block_end(value, block.id) {
         Some(ty @ ScalarType::Integer(integer))
-            if !integer.is_address() && integer.bits() == Some(32) =>
+            if !integer.is_address() && integer.bits() == Some(view.bits()) =>
         {
             Ok(ty)
         }
-        _ => malformed("assembly register requires a live 32-bit integer value at the block exit"),
+        _ => malformed(
+            "assembly register requires a live matching-width integer value at the block exit",
+        ),
     }
 }
 

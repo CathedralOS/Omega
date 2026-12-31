@@ -387,12 +387,12 @@ public machine decode_optional_assembly_exit(
                             let register_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                             match register_count.status != |codec|::CODEC_OK {
                                 true -> register_count.status,
-                                false -> skip_assembly_register_views(reader, bytes, register_count.value)
+                                false -> read_register_views(reader, bytes, register_count.value, 0)
                             }
                         }
                     }
                 },
-                exit_tag.value == 2u8 -> skip_single_assembly_register_view(reader, bytes),
+                exit_tag.value == 2u8 -> read_register_views(reader, bytes, 1, 0),
                 exit_tag.value == 3u8 -> {
                     let hardware_entry: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                     match {
@@ -408,37 +408,32 @@ public machine decode_optional_assembly_exit(
     outcome
 }
 
-machine skip_assembly_register_views(
+// Both widths define the same parent. An edge cannot carry it twice.
+machine read_register_views(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
-    remaining_registers: u64
+    remaining: u64,
+    seen: u64
 ) -> u8
-    terminates by remaining_registers
+    terminates by remaining
 {
-    let outcome: u8 = match remaining_registers == 0u64 {
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let register_status: u8 = skip_single_assembly_register_view(reader, bytes);
-            match register_status != |codec|::CODEC_OK {
-                true -> register_status,
-                false -> skip_assembly_register_views(reader, bytes, remaining_registers - 1u64)
+            let view: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            let slot: u64 = (view.value & 127u8) as u64;
+            match {
+                view.status != |codec|::CODEC_OK -> view.status,
+                slot >= 51 || (slot >= 14 && slot < 22) -> |codec|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    let bit: u64 = 1u64 << slot;
+                    match (seen & bit) != 0 {
+                        true -> |codec|::CODEC_ERR_INVALID_TAG,
+                        false -> read_register_views(reader, bytes, remaining - 1, seen | bit)
+                    }
+                }
             }
         }
     };
     outcome
-}
-
-// `AsmRegisterView::from_scratch_slot` admits x86-64 slots 0..=13 (`eax`..`r15d`)
-// and AArch64 slots 22..=50 (`w0`..`w28`). Slots 14..=21 are flag/temp slots
-// and slots >= 51 are out of range.
-machine skip_single_assembly_register_view(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let slot_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        slot_result.status != |codec|::CODEC_OK -> slot_result.status,
-        slot_result.value < 14u8 || (slot_result.value >= 22u8 && slot_result.value <= 50u8) -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
 }

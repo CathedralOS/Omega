@@ -244,7 +244,7 @@ public machine load(
                 false -> |scalar|::Order::Unknown
             };
             state[offset] = value;
-            match !ranked || value.carrier == |types|::TYPE_U32 {
+            match !ranked || value.carrier == |types|::TYPE_U32 || value.carrier == |types|::TYPE_U64 {
                 true -> load(entries, state, base, rank, offset + 1),
                 false -> false
             }

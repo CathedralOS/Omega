@@ -64,7 +64,7 @@ public machine carrier(
     row: |plan|::Row
 ) -> u32 {
     let result: u32 = match row {
-        |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> |types|::TYPE_U32,
+        |plan|::Row::Register { view } if |registers|::valid_view(view) -> |hardware|::word_type(view >= 128),
         |plan|::Row::Parameter { local } -> local_type(program, local_id(block, local)),
         |plan|::Row::Dereference { local } -> {
             let reference: u32 = local_type(program, local_id(block, local));
@@ -146,7 +146,8 @@ public machine source(
             false -> |ir|::VALUE_NONE,
             true ->
                 match row {
-                    |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> load(program, block, frame.locals[view as u64]),
+                    |plan|::Row::Register { view } if |registers|::valid_view(view) ->
+                        |hardware|::register_read(program, block.id, frame, |registers|::parent(view), expected),
                     |plan|::Row::Parameter { local } -> load(program, block, local_id(block, local)),
                     |plan|::Row::Dereference { local } -> {
                         let base: u32 = load(program, block, local_id(block, local));
@@ -184,11 +185,8 @@ public machine store(
         false -> false,
         true ->
             match row {
-                |plan|::Row::Register { view } if (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT -> {
-                    let slot: u64 = view as u64;
-                    let id: u32 = frame.locals[slot];
-                    frame.initialized[slot] = true;
-                    id != 0 && |ir|::append_inst(program, block.id, |ir|::OP_STORE_LOCAL, |types|::TYPE_UNIT, id, value, 0) != 0
+                |plan|::Row::Register { view } if |registers|::valid_view(view) -> {
+                    |hardware|::register_write(program, block.id, frame, |registers|::parent(view), type_id, value)
                 },
                 |plan|::Row::Dereference { local } -> |ir|::append_inst(program, block.id, |ir|::OP_STORE_LOCAL, type_id, local_id(block, local), value, 0) != 0,
                 |plan|::Row::Parameter { local } -> {

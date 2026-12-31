@@ -6,7 +6,6 @@ use scalar.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/assembly_contracts.omg as plan;
-use {compiler_foundation}/language-core/machine/inline_assembly.omg as catalog;
 
 public trait AssemblyTests {
     machine run()
@@ -27,6 +26,7 @@ machine require_true(
 }
 
 machine expect_word(
+    carrier: u32,
     kind: |plan|::Arithmetic,
     first: u64,
     second: u64,
@@ -35,24 +35,35 @@ machine expect_word(
 )
     crashes? Trap
 {
-    let left: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, first);
-    let right: |scalar|::Value = |scalar|::exact(|types|::TYPE_U32, second);
+    let left: |scalar|::Value = |scalar|::exact(carrier, first);
+    let right: |scalar|::Value = |scalar|::exact(carrier, second);
     let output: |scalar|::Value = |scalar|::calculate(kind, left, right, false);
     let image: |scalar|::Value = |scalar|::flags(kind, left, right, output, false);
-    require_true(output.carrier == |types|::TYPE_U32 && output.minimum == result && output.maximum == result);
-    require_true(image.mask == |catalog|::X86_FLAGS_ARITHMETIC_MASK && image.bits == expected_flags);
+    require_true(output.carrier == carrier && output.minimum == result && output.maximum == result);
+    let mask: u64 = match kind in |plan|::Arithmetic::Test {
+        true -> 0x8c5u64,
+        false -> 0x8d5u64
+    };
+    require_true(image.mask == mask && image.bits == expected_flags);
 }
 
 public machine test_arithmetic_flags_and_word_wrap()
     satisfies AssemblyTests::run
     crashes? Trap
 {
-    expect_word(|plan|::Arithmetic::Add, 4294967295, 1, 0, 85);
-    expect_word(|plan|::Arithmetic::Add, 2147483647, 1, 2147483648, 2196);
-    expect_word(|plan|::Arithmetic::Subtract, 1, 1, 0, 68);
-    expect_word(|plan|::Arithmetic::Subtract, 0, 1, 4294967295, 149);
-    expect_word(|plan|::Arithmetic::Compare, 2147483648, 1, 2147483647, 2068);
-    expect_word(|plan|::Arithmetic::Test, 1, 2, 0, 68);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Add, 4294967295, 1, 0, 85);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Add, 2147483647, 1, 2147483648, 2196);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Subtract, 1, 1, 0, 68);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Subtract, 0, 1, 4294967295, 149);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Compare, 2147483648, 1, 2147483647, 2068);
+    expect_word(|types|::TYPE_U32, |plan|::Arithmetic::Test, 1, 2, 0, 68);
+    expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Add, 18446744073709551615u64, 1, 0, 85);
+    expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Add, 9223372036854775807u64, 1, 9223372036854775808u64, 2196);
+    expect_word(|types|::TYPE_U64, |plan|::Arithmetic::Subtract, 0, 1, 18446744073709551615u64, 149);
+    let original: |scalar|::Value = |scalar|::exact(|types|::TYPE_U64, 4294967301u64);
+    let low: |scalar|::Value = |scalar|::register_value(original, |types|::TYPE_U32);
+    let cleared: |scalar|::Value = |scalar|::register_value(low, |types|::TYPE_U64);
+    require_true(low.minimum == 5 && cleared.maximum == 5 && cleared.minimum == 5);
 }
 
 public machine test_unknown_guard_and_join_lose_evidence()
