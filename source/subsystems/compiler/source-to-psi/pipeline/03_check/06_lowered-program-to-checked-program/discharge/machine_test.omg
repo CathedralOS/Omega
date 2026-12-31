@@ -6,6 +6,7 @@
 use {checked_program}/checked_facts.omg as cfacts;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {lowered_program_names}/control_flow/edges.omg as lp_edges;
 use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
@@ -2233,6 +2234,310 @@ public machine test_resolve_return_place_id_block_param_twins()
             assert_coord(|mach|::resolve_return_place_id(@program, span, v_empty_blk) == 0u64);
             assert_coord(|mach|::resolve_return_place_id(@program, span, v_oob_blk) == 0u64);
             assert_coord(|mach|::resolve_return_place_id(@program, span, 0u32) == 0u64);
+
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
+
+// Positive + fail-closed negative twins for Stage 06 `loan_phase` bitwise interval
+// propagation (`eval_bitwise_interval`) and callee `ensures` result interval
+// extraction (`extract_call_result_interval`) used by domain restoration.
+public machine test_bitwise_and_call_ensures_interval_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. `eval_bitwise_interval`: positive & fail-closed negative twins.
+    let b01: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 0i128, max_val: 1i128 };
+    let b02: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 0i128, max_val: 2i128 };
+    let b11: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 1i128, max_val: 1i128 };
+    let b22: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 2i128, max_val: 2i128 };
+    let b33: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 3i128, max_val: 3i128 };
+    let b05: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 0i128, max_val: 5i128 };
+    let bneg: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: -1i128, max_val: 1i128 };
+    let binv: |sf|::ValueBoundRow = |sf|::ValueBoundRow { min_val: 2i128, max_val: 1i128 };
+
+    // `[0, 1] | [0, 1]` -> `[0, 1]` (exact restoration bound for `posix_flag_bit | posix_flag_bit`).
+    let r_or_01: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, b01, b01);
+    assert_coord(r_or_01.known && r_or_01.min_val == 0i128 && r_or_01.max_val == 1i128);
+
+    // `[0, 2] | [0, 1]` -> `[0, 3]` (must NOT claim `<= 2`, since `2 | 1 == 3`).
+    let r_or_02: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, b02, b01);
+    assert_coord(r_or_02.known && r_or_02.min_val == 0i128 && r_or_02.max_val == 3i128 && r_or_02.max_val > 2i128);
+
+    // `[1, 1] | [0, 1]` -> `[1, 1]` (lower bound is `max(1, 0) == 1`).
+    let r_or_10: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, b11, b01);
+    assert_coord(r_or_10.known && r_or_10.min_val == 1i128 && r_or_10.max_val == 1i128);
+
+    // Exact singletons & non-negative AND / XOR.
+    let r_or_exact: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, b22, b11);
+    assert_coord(r_or_exact.known && r_or_exact.min_val == 3i128 && r_or_exact.max_val == 3i128);
+    let r_and: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_AND, b05, b02);
+    assert_coord(r_and.known && r_and.min_val == 0i128 && r_and.max_val == 2i128);
+    let r_and_exact: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_AND, b33, b11);
+    assert_coord(r_and_exact.known && r_and_exact.min_val == 1i128 && r_and_exact.max_val == 1i128);
+    let r_xor: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_XOR, b02, b01);
+    assert_coord(r_xor.known && r_xor.min_val == 0i128 && r_xor.max_val == 3i128);
+    let r_xor_exact: |sf|::ScalarEvalResult = |sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_XOR, b33, b11);
+    assert_coord(r_xor_exact.known && r_xor_exact.min_val == 2i128 && r_xor_exact.max_val == 2i128);
+
+    // Fail-closed negative twins: negative bound, inverted interval, unsupported op.
+    assert_coord(!|sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, bneg, b01).known);
+    assert_coord(!|sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, b01, bneg).known);
+    assert_coord(!|sf|::eval_bitwise_interval(|lp_ir|::OP_BIT_OR, binv, b01).known);
+    assert_coord(!|sf|::eval_bitwise_interval(|lp_ir|::OP_ADD, b01, b01).known);
+
+    // 2. `extract_call_result_interval`: positive & fail-closed negative twins.
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+            |lp_ir|::init_lowered_program(@mutable program);
+
+            let i32_ity: u32 = |sa|::symbolic_arena_intern_int_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::IntTypeRow {
+                    carrier: |scalars|::INT_CARRIER_FIXED,
+                    sign: 1u8,
+                    bits: 32u16
+                }
+            );
+            let i32_sty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::ScalarTypeRow {
+                    kind: |scalars|::SCALAR_TYPE_INTEGER,
+                    int_carrier: |scalars|::INT_CARRIER_FIXED,
+                    int_sign: 1u8,
+                    float_format: 0u8,
+                    int_bits: 32u16,
+                    callable_contract_id: 0u64
+                }
+            );
+            assert_coord(i32_ity != |sa|::SYMBOLIC_NONE && i32_sty != |sa|::SYMBOLIC_NONE);
+            let res_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 2147483640u32, i32_sty);
+            let other_val: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.symbolic_catalog.contract_props, 99u32, i32_sty);
+            assert_coord(res_val != |sa|::SYMBOLIC_NONE && other_val != |sa|::SYMBOLIC_NONE);
+            let lit_neg1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 1u64, true);
+            let lit_0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 0u64, false);
+            let lit_1: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 1u64, false);
+            let lit_2: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.symbolic_catalog.contract_props, i32_ity, 2u64, false);
+
+            // Machine 1 (spec 101): `ensures result == 0 || result == 1` -> `[0, 1]`
+            let m1: u32 = |lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 101u32,
+                    spec_id: 101u32,
+                    return_type: |lp_ty|::TYPE_I32,
+                    ..
+                }
+            );
+            let p_eq0: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_EQUAL,
+                res_val,
+                lit_0
+            );
+            let p_eq1: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_EQUAL,
+                res_val,
+                lit_1
+            );
+            let disj_01_arr: [u32; 2] = [p_eq0, p_eq1];
+            let p_disj_01: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable program.symbolic_catalog.contract_props, @disj_01_arr[..]);
+            let e1_start: u32 = 0u32;
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: m1,
+                    clause_index: 0u32,
+                    prop_id: p_disj_01,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: m1,
+                    ensures_start: e1_start,
+                    ensures_len: 1u32,
+                    ..
+                }
+            ));
+
+            // Machine 2 (spec 102): `ensures result > -1 && result < 2` -> `[0, 1]`
+            let m2: u32 = |lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 102u32,
+                    spec_id: 102u32,
+                    return_type: |lp_ty|::TYPE_I32,
+                    ..
+                }
+            );
+            let p_gt_neg1: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_LESS_THAN,
+                lit_neg1,
+                res_val
+            );
+            let p_lt_2: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_LESS_THAN,
+                res_val,
+                lit_2
+            );
+            let conj_arr: [u32; 2] = [p_gt_neg1, p_lt_2];
+            let p_conj_01: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable program.symbolic_catalog.contract_props, @conj_arr[..]);
+            let e2_start: u32 = 1u32;
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: m2,
+                    clause_index: 0u32,
+                    prop_id: p_conj_01,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: m2,
+                    ensures_start: e2_start,
+                    ensures_len: 1u32,
+                    ..
+                }
+            ));
+
+            // Machine 3 (spec 103, negative): `ensures result == 0 || other == 1` -> fail-closed `!known`
+            let m3: u32 = |lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 103u32,
+                    spec_id: 103u32,
+                    return_type: |lp_ty|::TYPE_I32,
+                    ..
+                }
+            );
+            let p_other1: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_EQUAL,
+                other_val,
+                lit_1
+            );
+            let bad_disj_arr: [u32; 2] = [p_eq0, p_other1];
+            let p_bad_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable program.symbolic_catalog.contract_props, @bad_disj_arr[..]);
+            let e3_start: u32 = 2u32;
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: m3,
+                    clause_index: 0u32,
+                    prop_id: p_bad_disj,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: m3,
+                    ensures_start: e3_start,
+                    ensures_len: 1u32,
+                    ..
+                }
+            ));
+
+            // Machine 4 (spec 104, negative): `ensures result >= 0` (missing upper bound) -> fail-closed `!known`
+            let m4: u32 = |lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 104u32,
+                    spec_id: 104u32,
+                    return_type: |lp_ty|::TYPE_I32,
+                    ..
+                }
+            );
+            let p_ge0: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_LESS_OR_EQUAL,
+                lit_0,
+                res_val
+            );
+            let e4_start: u32 = 3u32;
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: m4,
+                    clause_index: 0u32,
+                    prop_id: p_ge0,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: m4,
+                    ensures_start: e4_start,
+                    ensures_len: 1u32,
+                    ..
+                }
+            ));
+
+            // Machine 5 (spec 105, negative): `ensures (!result) == 1` (`SCALAR_KIND_BOOLEAN_NOT` must NOT unwrap!) -> fail-closed `!known`
+            let m5: u32 = |lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 105u32,
+                    spec_id: 105u32,
+                    return_type: |lp_ty|::TYPE_I32,
+                    ..
+                }
+            );
+            let not_res: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                @mutable program.symbolic_catalog.contract_props,
+                |st|::SCALAR_KIND_BOOLEAN_NOT,
+                res_val,
+                0u32,
+                0u32
+            );
+            let p_not_eq1: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                @mutable program.symbolic_catalog.contract_props,
+                |sa|::PROP_NODE_EQUAL,
+                not_res,
+                lit_1
+            );
+            let e5_start: u32 = 4u32;
+            assert_coord(|sym_tables|::symbolic_catalog_push_machine_ensures(
+                @mutable program.symbolic_catalog,
+                |sym_tables|::ContractClauseRow {
+                    machine_id: m5,
+                    clause_index: 0u32,
+                    prop_id: p_not_eq1,
+                    flags: 0u32
+                }
+            ) != 0u32);
+            assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                @mutable program.symbolic_catalog.machine_spans,
+                |sym_tables|::MachineContractSpan {
+                    machine_id: m5,
+                    ensures_start: e5_start,
+                    ensures_len: 1u32,
+                    ..
+                }
+            ));
+
+            let c1: |sf|::ScalarEvalResult = |sf|::extract_call_result_interval(@program, 101u32);
+            assert_coord(c1.known && c1.min_val == 0i128 && c1.max_val == 1i128);
+            let c2: |sf|::ScalarEvalResult = |sf|::extract_call_result_interval(@program, 102u32);
+            assert_coord(c2.known && c2.min_val == 0i128 && c2.max_val == 1i128);
+            assert_coord(!|sf|::extract_call_result_interval(@program, 103u32).known);
+            assert_coord(!|sf|::extract_call_result_interval(@program, 104u32).known);
+            assert_coord(!|sf|::extract_call_result_interval(@program, 105u32).known);
+            assert_coord(!|sf|::extract_call_result_interval(@program, 999u32).known);
 
             |lp_ir|::lowered_program_release(move program);
         }

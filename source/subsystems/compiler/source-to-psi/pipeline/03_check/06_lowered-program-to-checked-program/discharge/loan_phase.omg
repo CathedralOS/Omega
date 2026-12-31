@@ -647,7 +647,9 @@ data LoanLinkRow [copy] {
     loan_id: u32;
 }
 
-data ValueBoundRow [copy] {
+data LocalBoundSlot [copy] {
+    store_count: u32;
+    bound_valid: u8;
     min_val: i128;
     max_val: i128;
 }
@@ -1499,12 +1501,6 @@ machine is_field_read_scalar_kind(
     kind == |st|::SCALAR_KIND_STRUCTURAL_READ || kind == |st|::SCALAR_KIND_INTEGER_FIELD || kind == |st|::SCALAR_KIND_BOOLEAN_FIELD
 }
 
-data ScalarEvalResult [copy] {
-    known: bool8;
-    min_val: i128;
-    max_val: i128;
-}
-
 machine path_matches_prefix_and_read_steps(
     program: @|lp_ir|::LoweredProgram,
     root_type_id: u32,
@@ -2050,13 +2046,13 @@ machine eval_scalar_leaf(
     prefix_depth: u32,
     writes: @[FieldWriteRecord],
     zero_fallback: bool8
-) -> ScalarEvalResult
+) -> |sem_facts|::ScalarEvalResult
     reaches none
 {
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let unknown: |sem_facts|::ScalarEvalResult = |sem_facts|::ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let unwrapped: u32 = unwrap_scalar_unary(arena, scalar_id, 16u32);
     let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped);
-    let outcome: ScalarEvalResult = match !lk.found {
+    let outcome: |sem_facts|::ScalarEvalResult = match !lk.found {
         true -> unknown,
         false -> {
             let node: |sa|::ScalarTermNode = lk.node;
@@ -2067,14 +2063,14 @@ machine eval_scalar_leaf(
                         true -> 0i128 -| (mag as i128),
                         false -> mag as i128
                     };
-                    ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
+                    |sem_facts|::ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
                 },
                 node.kind == |st|::SCALAR_KIND_BOOLEAN -> {
                     let b_val: i128 = match node.flags != 0u16 || node.a != 0u32 {
                         true -> 1i128,
                         false -> 0i128
                     };
-                    ScalarEvalResult { known: true, min_val: b_val, max_val: b_val }
+                    |sem_facts|::ScalarEvalResult { known: true, min_val: b_val, max_val: b_val }
                 },
                 is_field_read_scalar_kind(node.kind) -> {
                     let cold_lk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
@@ -2094,8 +2090,8 @@ machine eval_scalar_leaf(
                                 writes.length
                             );
                             match {
-                                hit.status == 1u8 -> ScalarEvalResult { known: true, min_val: hit.min_val, max_val: hit.max_val },
-                                hit.status == 0u8 && zero_fallback -> ScalarEvalResult { known: true, min_val: 0i128, max_val: 0i128 },
+                                hit.status == 1u8 -> |sem_facts|::ScalarEvalResult { known: true, min_val: hit.min_val, max_val: hit.max_val },
+                                hit.status == 0u8 && zero_fallback -> |sem_facts|::ScalarEvalResult { known: true, min_val: 0i128, max_val: 0i128 },
                                 _ -> unknown
                             }
                         }
@@ -2120,20 +2116,20 @@ machine eval_scalar_for_invariant(
     writes: @[FieldWriteRecord],
     zero_fallback: bool8,
     depth: u32
-) -> ScalarEvalResult
+) -> |sem_facts|::ScalarEvalResult
     reaches none
 {
     let _unused_depth: u32 = depth;
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let unknown: |sem_facts|::ScalarEvalResult = |sem_facts|::ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let unwrapped: u32 = unwrap_scalar_unary(arena, scalar_id, 16u32);
     let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, unwrapped);
-    let outcome: ScalarEvalResult = match !lk.found {
+    let outcome: |sem_facts|::ScalarEvalResult = match !lk.found {
         true -> unknown,
         false -> {
             let node: |sa|::ScalarTermNode = lk.node;
             match {
                 node.kind == |st|::SCALAR_KIND_EXACT_ADD || node.kind == |st|::SCALAR_KIND_WRAPPING_ADD -> {
-                    let lv: ScalarEvalResult = eval_scalar_leaf(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_scalar_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2145,7 +2141,7 @@ machine eval_scalar_for_invariant(
                         writes,
                         zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_scalar_leaf(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_scalar_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2162,9 +2158,9 @@ machine eval_scalar_for_invariant(
                     match {
                         lv.known && rv.known && lv.min_val == lv.max_val && rv.min_val == rv.max_val -> {
                             let v: i128 = lv.min_val +% rv.min_val;
-                            ScalarEvalResult { known: true, min_val: v, max_val: v }
+                            |sem_facts|::ScalarEvalResult { known: true, min_val: v, max_val: v }
                         },
-                        in_safe -> ScalarEvalResult {
+                        in_safe -> |sem_facts|::ScalarEvalResult {
                                 known: true,
                                 min_val: lv.min_val +| rv.min_val,
                                 max_val: lv.max_val +| rv.max_val
@@ -2173,7 +2169,7 @@ machine eval_scalar_for_invariant(
                     }
                 },
                 node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |st|::SCALAR_KIND_WRAPPING_SUBTRACT -> {
-                    let lv: ScalarEvalResult = eval_scalar_leaf(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_scalar_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2185,7 +2181,7 @@ machine eval_scalar_for_invariant(
                         writes,
                         zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_scalar_leaf(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_scalar_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2202,9 +2198,9 @@ machine eval_scalar_for_invariant(
                     match {
                         lv.known && rv.known && lv.min_val == lv.max_val && rv.min_val == rv.max_val -> {
                             let v: i128 = lv.min_val -% rv.min_val;
-                            ScalarEvalResult { known: true, min_val: v, max_val: v }
+                            |sem_facts|::ScalarEvalResult { known: true, min_val: v, max_val: v }
                         },
-                        in_safe -> ScalarEvalResult {
+                        in_safe -> |sem_facts|::ScalarEvalResult {
                                 known: true,
                                 min_val: lv.min_val -| rv.max_val,
                                 max_val: lv.max_val -| rv.min_val
@@ -2230,12 +2226,12 @@ machine eval_math_leaf(
     prefix_depth: u32,
     writes: @[FieldWriteRecord],
     zero_fallback: bool8
-) -> ScalarEvalResult
+) -> |sem_facts|::ScalarEvalResult
     reaches none
 {
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let unknown: |sem_facts|::ScalarEvalResult = |sem_facts|::ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
-    let outcome: ScalarEvalResult = match !lk.found {
+    let outcome: |sem_facts|::ScalarEvalResult = match !lk.found {
         true -> unknown,
         false -> {
             let node: |sa|::MathTermNode = lk.node;
@@ -2246,7 +2242,7 @@ machine eval_math_leaf(
                         true -> 0i128 -| (mag as i128),
                         false -> mag as i128
                     };
-                    ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
+                    |sem_facts|::ScalarEvalResult { known: true, min_val: signed_v, max_val: signed_v }
                 },
                 node.kind == |st|::MATH_KIND_EMBED ->
                     eval_scalar_for_invariant(
@@ -2280,18 +2276,18 @@ machine eval_math_for_invariant(
     prefix_depth: u32,
     writes: @[FieldWriteRecord],
     zero_fallback: bool8
-) -> ScalarEvalResult
+) -> |sem_facts|::ScalarEvalResult
     reaches none
 {
-    let unknown: ScalarEvalResult = ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
+    let unknown: |sem_facts|::ScalarEvalResult = |sem_facts|::ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 };
     let lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
-    let outcome: ScalarEvalResult = match !lk.found {
+    let outcome: |sem_facts|::ScalarEvalResult = match !lk.found {
         true -> unknown,
         false -> {
             let node: |sa|::MathTermNode = lk.node;
             match {
                 node.kind == |st|::MATH_KIND_ADD -> {
-                    let lv: ScalarEvalResult = eval_math_leaf(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_math_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2303,7 +2299,7 @@ machine eval_math_for_invariant(
                         writes,
                         zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_math_leaf(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_math_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2318,7 +2314,7 @@ machine eval_math_for_invariant(
                     let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
                         && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
                     match in_safe {
-                        true -> ScalarEvalResult {
+                        true -> |sem_facts|::ScalarEvalResult {
                                 known: true,
                                 min_val: lv.min_val +| rv.min_val,
                                 max_val: lv.max_val +| rv.max_val
@@ -2327,7 +2323,7 @@ machine eval_math_for_invariant(
                     }
                 },
                 node.kind == |st|::MATH_KIND_SUBTRACT -> {
-                    let lv: ScalarEvalResult = eval_math_leaf(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_math_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2339,7 +2335,7 @@ machine eval_math_for_invariant(
                         writes,
                         zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_math_leaf(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_math_leaf(
                         program,
                         root_type_id,
                         paths,
@@ -2354,7 +2350,7 @@ machine eval_math_for_invariant(
                     let in_safe: bool8 = lv.known && rv.known && lv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && lv.max_val <= INVAR_INTERVAL_SAFE_LIM
                         && rv.min_val >= (0i128 -| INVAR_INTERVAL_SAFE_LIM) && rv.max_val <= INVAR_INTERVAL_SAFE_LIM;
                     match in_safe {
-                        true -> ScalarEvalResult {
+                        true -> |sem_facts|::ScalarEvalResult {
                                 known: true,
                                 min_val: lv.min_val -| rv.max_val,
                                 max_val: lv.max_val -| rv.min_val
@@ -2371,8 +2367,8 @@ machine eval_math_for_invariant(
 
 machine eval_interval_cmp(
     cmp_kind: u8,
-    lv: ScalarEvalResult,
-    rv: ScalarEvalResult
+    lv: |sem_facts|::ScalarEvalResult,
+    rv: |sem_facts|::ScalarEvalResult
 ) -> u8
     reaches none
 {
@@ -2426,7 +2422,7 @@ machine eval_prop_leaf(
                 node.kind == |sa|::PROP_NODE_TRUTH -> EVAL_TRUE,
                 node.kind == |sa|::PROP_NODE_FALSEHOOD -> EVAL_FALSE,
                 node.kind == |sa|::PROP_NODE_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN || node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
-                    let lv: ScalarEvalResult = eval_scalar_for_invariant(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_scalar_for_invariant(
                         program,
                         root_type_id,
                         paths,
@@ -2439,7 +2435,7 @@ machine eval_prop_leaf(
                         zero_fallback,
                         16u32
                     );
-                    let rv: ScalarEvalResult = eval_scalar_for_invariant(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_scalar_for_invariant(
                         program,
                         root_type_id,
                         paths,
@@ -2460,7 +2456,7 @@ machine eval_prop_leaf(
                     eval_interval_cmp(ck, lv, rv)
                 },
                 node.kind == |sa|::PROP_NODE_MATH_EQUAL || node.kind == |sa|::PROP_NODE_MATH_LESS_THAN || node.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> {
-                    let lv: ScalarEvalResult = eval_math_for_invariant(
+                    let lv: |sem_facts|::ScalarEvalResult = eval_math_for_invariant(
                         program,
                         root_type_id,
                         paths,
@@ -2472,7 +2468,7 @@ machine eval_prop_leaf(
                         writes,
                         zero_fallback
                     );
-                    let rv: ScalarEvalResult = eval_math_for_invariant(
+                    let rv: |sem_facts|::ScalarEvalResult = eval_math_for_invariant(
                         program,
                         root_type_id,
                         paths,
@@ -2492,7 +2488,7 @@ machine eval_prop_leaf(
                     eval_interval_cmp(ck, lv, rv)
                 },
                 node.kind == |sa|::PROP_NODE_ATOM -> {
-                    let sv: ScalarEvalResult = eval_scalar_for_invariant(
+                    let sv: |sem_facts|::ScalarEvalResult = eval_scalar_for_invariant(
                         program,
                         root_type_id,
                         paths,
@@ -3080,7 +3076,7 @@ data MachineLoanBuffers [linear] {
     val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>;
     val_is_read: |dynamic_buffer|::DynamicBuffer<u8>;
     val_const_valid: |dynamic_buffer|::DynamicBuffer<u8>;
-    val_const_val: |dynamic_buffer|::DynamicBuffer<ValueBoundRow>;
+    val_const_val: |dynamic_buffer|::DynamicBuffer<|sem_facts|::ValueBoundRow>;
     val_origin_kind: |dynamic_buffer|::DynamicBuffer<u8>;
     val_origin_local: |dynamic_buffer|::DynamicBuffer<u32>;
     loans: |dynamic_buffer|::DynamicBuffer<ActiveLoanEntry>;
@@ -3122,7 +3118,7 @@ machine release_machine_loan_buffers(
     |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
     |dynamic_buffer|::release::<u32>(move val_origin_local);
     |dynamic_buffer|::release::<u8>(move val_origin_kind);
-    |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+    |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
     |dynamic_buffer|::release::<u8>(move val_const_valid);
     |dynamic_buffer|::release::<u8>(move val_is_read);
     |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3231,8 +3227,8 @@ machine allocate_machine_loan_buffers(
                                 MachineLoanBuffersOutcome::Failed
                             },
                             |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as val_const_valid } ->
-                                match |dynamic_buffer|::allocate_zeroed::<ValueBoundRow>(span_alloc) {
-                                    |dynamic_buffer|::CreateOutcome::<ValueBoundRow>::Failed -> {
+                                match |dynamic_buffer|::allocate_zeroed::<|sem_facts|::ValueBoundRow>(span_alloc) {
+                                    |dynamic_buffer|::CreateOutcome::<|sem_facts|::ValueBoundRow>::Failed -> {
                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3243,7 +3239,7 @@ machine allocate_machine_loan_buffers(
                                         |dynamic_buffer|::release::<u8>(move reachable);
                                         MachineLoanBuffersOutcome::Failed
                                     },
-                                    |dynamic_buffer|::CreateOutcome::<ValueBoundRow>::Ok { buffer as val_const_val } ->
+                                    |dynamic_buffer|::CreateOutcome::<|sem_facts|::ValueBoundRow>::Ok { buffer as val_const_val } ->
                                         allocate_tail_two(
                                             span_alloc,
                                             move reachable,
@@ -3273,13 +3269,13 @@ machine allocate_machine_loan_buffers(
         val_via_ref: |dynamic_buffer|::DynamicBuffer<u8>,
         val_is_read: |dynamic_buffer|::DynamicBuffer<u8>,
         val_const_valid: |dynamic_buffer|::DynamicBuffer<u8>,
-        val_const_val: |dynamic_buffer|::DynamicBuffer<ValueBoundRow>
+        val_const_val: |dynamic_buffer|::DynamicBuffer<|sem_facts|::ValueBoundRow>
     ) -> MachineLoanBuffersOutcome
         reaches |virtual_memory|::OsPageMemory
     {
         let out: MachineLoanBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(span_alloc) {
             |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
-                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                 |dynamic_buffer|::release::<u8>(move val_is_read);
                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3294,7 +3290,7 @@ machine allocate_machine_loan_buffers(
                 match |dynamic_buffer|::allocate_zeroed::<u32>(span_alloc) {
                     |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                        |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                         |dynamic_buffer|::release::<u8>(move val_is_read);
                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3310,7 +3306,7 @@ machine allocate_machine_loan_buffers(
                             |dynamic_buffer|::CreateOutcome::<ActiveLoanEntry>::Failed -> {
                                 |dynamic_buffer|::release::<u32>(move val_origin_local);
                                 |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                                |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                                 |dynamic_buffer|::release::<u8>(move val_is_read);
                                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3327,7 +3323,7 @@ machine allocate_machine_loan_buffers(
                                         |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                         |dynamic_buffer|::release::<u32>(move val_origin_local);
                                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                                        |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3345,7 +3341,7 @@ machine allocate_machine_loan_buffers(
                                                 |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                                 |dynamic_buffer|::release::<u32>(move val_origin_local);
                                                 |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                                |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                                                |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                                                 |dynamic_buffer|::release::<u8>(move val_const_valid);
                                                 |dynamic_buffer|::release::<u8>(move val_is_read);
                                                 |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3364,7 +3360,7 @@ machine allocate_machine_loan_buffers(
                                                         |dynamic_buffer|::release::<ActiveLoanEntry>(move loans);
                                                         |dynamic_buffer|::release::<u32>(move val_origin_local);
                                                         |dynamic_buffer|::release::<u8>(move val_origin_kind);
-                                                        |dynamic_buffer|::release::<ValueBoundRow>(move val_const_val);
+                                                        |dynamic_buffer|::release::<|sem_facts|::ValueBoundRow>(move val_const_val);
                                                         |dynamic_buffer|::release::<u8>(move val_const_valid);
                                                         |dynamic_buffer|::release::<u8>(move val_is_read);
                                                         |dynamic_buffer|::release::<u8>(move val_via_ref);
@@ -3830,11 +3826,54 @@ machine build_provenance_and_loans(
     let terminal_result: bool8 = match b_start <= blocks.length && b_count <= blocks.length - b_start && l_start <= program.locals.length && l_count <= program.locals.length - l_start {
         false -> false,
         true -> {
-            let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
-            let pass1: bool8 = walk_blocks(program, locals, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, buffers, true, 0u64);
-            match !pass1 {
-                true -> false,
-                false -> walk_blocks(program, locals, blocks, insts, b_start, b_count, l_start, l_count, inst_base, inst_span, buffers, false, 0u64)
+            let l_alloc: u64 = match l_count == 0u64 {
+                true -> 1u64,
+                false -> l_count
+            };
+            match |dynamic_buffer|::allocate_zeroed::<LocalBoundSlot>(l_alloc) {
+                |dynamic_buffer|::CreateOutcome::<LocalBoundSlot>::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::<LocalBoundSlot>::Ok { buffer as lb_init } -> {
+                    mutable local_bounds: |dynamic_buffer|::DynamicBuffer<LocalBoundSlot> = move lb_init;
+                    let locals: @[|lp_ir|::LoweredLocal] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredLocal>(@program.locals);
+                    let pass1: bool8 = walk_blocks(
+                        program,
+                        locals,
+                        blocks,
+                        insts,
+                        b_start,
+                        b_count,
+                        l_start,
+                        l_count,
+                        inst_base,
+                        inst_span,
+                        buffers,
+                        @mutable local_bounds,
+                        true,
+                        0u64
+                    );
+                    let res: bool8 = match !pass1 {
+                        true -> false,
+                        false ->
+                            walk_blocks(
+                                program,
+                                locals,
+                                blocks,
+                                insts,
+                                b_start,
+                                b_count,
+                                l_start,
+                                l_count,
+                                inst_base,
+                                inst_span,
+                                buffers,
+                                @mutable local_bounds,
+                                false,
+                                0u64
+                            )
+                    };
+                    |dynamic_buffer|::release::<LocalBoundSlot>(move local_bounds);
+                    res
+                }
             }
         }
     };
@@ -3941,6 +3980,7 @@ machine build_provenance_and_loans(
         inst_base: u64,
         inst_span: u64,
         buffers: @mutable MachineLoanBuffers,
+        local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
         emit_loans: bool8,
         pos: u64
     ) -> bool8
@@ -3967,12 +4007,12 @@ machine build_provenance_and_loans(
                         match {
                             op == |lp_ir|::OP_CONST_UINT -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
+                                let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
                                         let v: i128 = inst.imm_u64 as i128;
                                         cv[idx] = 1u8;
-                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
+                                        cval[idx] = |sem_facts|::ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -3980,7 +4020,7 @@ machine build_provenance_and_loans(
                             },
                             op == |lp_ir|::OP_CONST_INT -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
+                                let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
                                         let v: i128 = match inst.imm_u64 >= 9223372036854775808u64 {
@@ -3988,7 +4028,7 @@ machine build_provenance_and_loans(
                                             false -> inst.imm_u64 as i128
                                         };
                                         cv[idx] = 1u8;
-                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
+                                        cval[idx] = |sem_facts|::ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -3996,7 +4036,7 @@ machine build_provenance_and_loans(
                             },
                             op == |lp_ir|::OP_CONST_BOOL -> {
                                 let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
+                                let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
                                 match idx < cv.length && idx < cval.length {
                                     true -> {
                                         let v: i128 = match inst.imm_u64 != 0u64 {
@@ -4004,7 +4044,7 @@ machine build_provenance_and_loans(
                                             false -> 0i128
                                         };
                                         cv[idx] = 1u8;
-                                        cval[idx] = ValueBoundRow { min_val: v, max_val: v };
+                                        cval[idx] = |sem_facts|::ValueBoundRow { min_val: v, max_val: v };
                                     },
                                     false -> {}
                                 };
@@ -4055,16 +4095,39 @@ machine build_provenance_and_loans(
                                                 match |lp_ir|::local_entry_range_at(program, l_start + lslot) {
                                                     |lp_ir|::EntryRange::Bounded { minimum, maximum } -> {
                                                         let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
-                                                        let cval: @mutable [ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<ValueBoundRow>(@mutable buffers.val_const_val);
+                                                        let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
                                                         match idx < cv.length && idx < cval.length {
                                                             true -> {
                                                                 cv[idx] = 1u8;
-                                                                cval[idx] = ValueBoundRow { min_val: minimum, max_val: maximum };
+                                                                cval[idx] = |sem_facts|::ValueBoundRow { min_val: minimum, max_val: maximum };
                                                             },
                                                             false -> {}
                                                         };
                                                     },
-                                                    |lp_ir|::EntryRange::Unrestricted -> {}
+                                                    |lp_ir|::EntryRange::Unrestricted ->
+                                                        match !emit_loans && !loc.is_param {
+                                                            true -> {
+                                                                let lb_ro: @[LocalBoundSlot] = |dynamic_buffer|::as_slice::<LocalBoundSlot>(@$local_bounds);
+                                                                match lslot < lb_ro.length && lb_ro[lslot].store_count == 1u32 && lb_ro[lslot].bound_valid != 0u8 {
+                                                                    true -> {
+                                                                        let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
+                                                                        let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
+                                                                        match idx < cv.length && idx < cval.length {
+                                                                            true -> {
+                                                                                cv[idx] = 1u8;
+                                                                                cval[idx] = |sem_facts|::ValueBoundRow {
+                                                                                    min_val: lb_ro[lslot].min_val,
+                                                                                    max_val: lb_ro[lslot].max_val
+                                                                                };
+                                                                            },
+                                                                            false -> {}
+                                                                        };
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        }
                                                 },
                                             false -> {}
                                         };
@@ -4118,6 +4181,32 @@ machine build_provenance_and_loans(
                                         match is_deref_store {
                                             true -> true,
                                             false -> {
+                                                match emit_loans && !loc.is_mutable && !loc.is_param {
+                                                    true -> {
+                                                        let lb_mut: @mutable [LocalBoundSlot] = |dynamic_buffer|::as_mut_slice::<LocalBoundSlot>(local_bounds);
+                                                        let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
+                                                        let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
+                                                        match lslot < lb_mut.length {
+                                                            true -> {
+                                                                let prev_count: u32 = lb_mut[lslot].store_count;
+                                                                lb_mut[lslot].store_count = prev_count +| 1u32;
+                                                                match prev_count == 0u32 && rhs_idx < cv_ro.length && rhs_idx < cval_ro.length
+                                                                        && cv_ro[rhs_idx] != 0u8 {
+                                                                    true -> {
+                                                                        lb_mut[lslot].bound_valid = 1u8;
+                                                                        lb_mut[lslot].min_val = cval_ro[rhs_idx].min_val;
+                                                                        lb_mut[lslot].max_val = cval_ro[rhs_idx].max_val;
+                                                                    },
+                                                                    false -> {
+                                                                        lb_mut[lslot].bound_valid = 0u8;
+                                                                    }
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
                                                 let vlinks_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links);
                                                 copy_links_for_owner(
                                                     vlinks_ro,
@@ -4376,6 +4465,32 @@ machine build_provenance_and_loans(
                             },
                             op == |lp_ir|::OP_STRUCT_INIT || op == |lp_ir|::OP_CASE_INIT || op == |lp_ir|::OP_ARRAY_INIT ->
                                 link_aggregate_args(program, inst.arg_a as u64, inst.arg_b as u64, 0u64, idx, inst_base, inst_span, buffers),
+                            op == |lp_ir|::OP_BIT_OR || op == |lp_ir|::OP_BIT_AND || op == |lp_ir|::OP_BIT_XOR -> {
+                                let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                let b_idx: u64 = map_inst_to_idx(inst.arg_b, inst_base, inst_span);
+                                let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
+                                let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
+                                let bw: |sem_facts|::ScalarEvalResult = match a_idx < cv_ro.length && b_idx < cv_ro.length && a_idx < cval_ro.length
+                                        && b_idx < cval_ro.length && cv_ro[a_idx] != 0u8 && cv_ro[b_idx] != 0u8 {
+                                    true -> |sem_facts|::eval_bitwise_interval(op, cval_ro[a_idx], cval_ro[b_idx]),
+                                    false -> |sem_facts|::ScalarEvalResult { known: false, min_val: 0i128, max_val: 0i128 }
+                                };
+                                match bw.known {
+                                    true -> {
+                                        let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
+                                        let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
+                                        match idx < cv.length && idx < cval.length {
+                                            true -> {
+                                                cv[idx] = 1u8;
+                                                cval[idx] = |sem_facts|::ValueBoundRow { min_val: bw.min_val, max_val: bw.max_val };
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                true
+                            },
                             op == |lp_ir|::OP_CALL -> {
                                 let ret_has_ref: bool8 = res_access != ACCESS_NONE || type_contains_reference_depth(program, inst.type_id, 8u32);
                                 let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
@@ -4384,6 +4499,21 @@ machine build_provenance_and_loans(
                                     true -> {
                                         acc_mut[idx] = res_access;
                                         vr_mut[idx] = 1u8;
+                                    },
+                                    false -> {}
+                                };
+                                let call_bound: |sem_facts|::ScalarEvalResult = |sem_facts|::extract_call_result_interval(program, inst.arg_a);
+                                match call_bound.known {
+                                    true -> {
+                                        let cv: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_const_valid);
+                                        let cval: @mutable [|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_mut_slice::<|sem_facts|::ValueBoundRow>(@mutable buffers.val_const_val);
+                                        match idx < cv.length && idx < cval.length {
+                                            true -> {
+                                                cv[idx] = 1u8;
+                                                cval[idx] = |sem_facts|::ValueBoundRow { min_val: call_bound.min_val, max_val: call_bound.max_val };
+                                            },
+                                            false -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -4420,6 +4550,7 @@ machine build_provenance_and_loans(
                             inst_base,
                             inst_span,
                             buffers,
+                            local_bounds,
                             emit_loans,
                             pos + 1u64
                         )
@@ -4441,6 +4572,7 @@ machine build_provenance_and_loans(
         inst_base: u64,
         inst_span: u64,
         buffers: @mutable MachineLoanBuffers,
+        local_bounds: @mutable |dynamic_buffer|::DynamicBuffer<LocalBoundSlot>,
         emit_loans: bool8,
         cursor: u64
     ) -> bool8
@@ -4476,6 +4608,7 @@ machine build_provenance_and_loans(
                                     inst_base,
                                     inst_span,
                                     buffers,
+                                    local_bounds,
                                     emit_loans,
                                     0u64
                                 )
@@ -4497,6 +4630,7 @@ machine build_provenance_and_loans(
                             inst_base,
                             inst_span,
                             buffers,
+                            local_bounds,
                             emit_loans,
                             cursor + 1u64
                         )
@@ -6922,7 +7056,7 @@ machine verify_ownership_and_restoration(
                                 let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
                                 let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
                                 let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
-                                let cval_ro: @[ValueBoundRow] = |dynamic_buffer|::as_slice::<ValueBoundRow>(@buffers.val_const_val);
+                                let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
                                 let root_l: u32 = match recv_idx < rl_ro.length {
                                     true -> rl_ro[recv_idx],
                                     false -> 0u32
@@ -6936,9 +7070,9 @@ machine verify_ownership_and_restoration(
                                     true -> cv_ro[rhs_idx],
                                     false -> 0u8
                                 };
-                                let c_bound: ValueBoundRow = match rhs_idx < cval_ro.length {
+                                let c_bound: |sem_facts|::ValueBoundRow = match rhs_idx < cval_ro.length {
                                     true -> cval_ro[rhs_idx],
-                                    false -> ValueBoundRow { min_val: 0i128, max_val: 0i128 }
+                                    false -> |sem_facts|::ValueBoundRow { min_val: 0i128, max_val: 0i128 }
                                 };
                                 match root_l > 0u32 && ((root_l - 1u32) as u64) < l_count {
                                     false -> phase_ok(),
