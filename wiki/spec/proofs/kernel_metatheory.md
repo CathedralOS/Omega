@@ -316,10 +316,13 @@ Every proof evidence rule family translates cleanly:
   closed values keep opaque exact-value interning). Outward discreteness,
   inward discreteness, open `left < right ⊢ left + 1 <= right`, `IntegerMultiplyOrder`, and
   `IntegerPowerOfTwoOrder` derive directly from checked theorems in the
-  inductive integer theory without rule-instance axioms. The four float rules
+  inductive integer theory without rule-instance axioms. All four float rules
   (`IeeeFloatOrderChain`, `FloatMeaningNormalization`,
-  `FloatIntegerConversion`, `IntegerFloatExact`) still map to rule-instance
-  decisions where the core has no IEEE model to derive them from.
+  `FloatIntegerConversion`, and `IntegerFloatExact`) likewise derive directly in
+  the mathematical core without rule-instance decisions, using checked
+  `IeeeOrderLaws` theorems, proof-producing congruence closure over IEEE
+  meanings, exactness projection / nonzero-finite identity transport, and
+  explicit `(s, e)` significand-exponent witnesses respectively.
 - **Exact subtraction and correlated add/sub bounds.** Exact scalar subtraction
   translates compositionally over `Int`, including overflowing and nested terms.
   Subtraction order uses fixed subtraction-by-zero and right-antitonicity laws

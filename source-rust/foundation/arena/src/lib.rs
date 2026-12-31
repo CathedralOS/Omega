@@ -20,7 +20,7 @@
 //! - `RetainedArena` lets continuations append rows in private pages while
 //!   sharing published pages under stable absolute slot numbers.
 //! - `RootedArena` shares immutable record batches across forks and projected
-//!   rosters, exposed through `RootRows` and `RetainedRows`.
+//!   rosters, exposed through `RootRows`.
 //! - `HandleSet`, `HandleKeyMap`, `IdTable`, `IdSet`, and
 //!   `NormalizedIdentitySet` provide compact sets and maps over handles and
 //!   dense numeric IDs.
@@ -66,11 +66,9 @@ mod index_map;
 #[path = "paged/paged.rs"]
 mod paged;
 mod retained;
-mod retained_rows;
 #[path = "rooted/rooted.rs"]
 mod rooted;
 pub use retained::{RetainedArena, RetainedArenaSplitHeader};
-pub use retained_rows::{RetainedRows, RetainedRowsIter};
 pub use rooted::{RootRows, RootRowsIter, RootedArena};
 
 pub use arena::{

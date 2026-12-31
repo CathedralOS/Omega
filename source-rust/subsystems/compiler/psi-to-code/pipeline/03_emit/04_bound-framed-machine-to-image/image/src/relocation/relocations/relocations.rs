@@ -4,9 +4,8 @@
 // We resolve each relocation's symbol address against `FinalImageLayout`,
 // verify architecture and section compatibility, compute relative deltas in
 // `i128` so `u64` differences exceeding `2^63` cannot wrap into valid signed
-// range, and patch the exact bitfield in place. Both `relocation_envelope` and
-// `sliding_window` reuse `relocation_field_geometry` and the AArch64 patchers
-// defined here.
+// range, and patch the exact bitfield in place. `relocation_envelope` reuses
+// `relocation_field_geometry` defined here.
 
 use crate::{
     FinalImage, FinalImageLayout, FinalImageSection, final_image_imports_symbol,

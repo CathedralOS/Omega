@@ -16,9 +16,8 @@
 //     laws bridging each integer primitive to its policy.
 //   - `integer_bounds` & `scalar_predicates`: stack-based exact interval and
 //     Boolean/integer predicate evaluators used during contract checking.
-//   - `float_semantics`, `float_facts`, `float_projection`: host-independent
-//     IEEE-754 meanings, 1-byte dataflow facts, and `Float::meaning32/64`
-//     projection contract identities.
+//   - `float_semantics`, `float_projection`: host-independent IEEE-754 meanings
+//     and `Float::meaning32/64` projection contract identities.
 //   - `intrinsics`: Psi-retained `NumericIntrinsic` signatures, canonical wire
 //     encodings, and Core integer operator selection.
 
@@ -31,7 +30,6 @@
 
 pub(crate) use ::wire::digest_encoder;
 
-pub mod float_facts;
 pub mod float_semantics;
 pub mod integer_carrier;
 #[path = "intrinsics/intrinsics.rs"]

@@ -155,7 +155,7 @@ Whole primitive stores reuse that exact-width store with `WriteOnlyPrimitiveStor
 
 Projected primitive stores also target established owned aggregate homes, keeping the producing operation and structural result rather than fabricating an ABI parameter; Linear and qualified homes stay excluded.
 
-Scalar field stores can also target owned structural block parameters using the block's `StructuralBlockParameter` slot published at block entry for reads and stores, rejecting lender homes, other blocks' arrivals, loans, and shared declarations. Primitive leaf stores into block arrivals are not yet supported.
+Scalar field stores and whole/projected primitive stores can also target non-entry block arrival parameters—using the block's published `StructuralBlockParameter` slot for owned structural block parameters and the arrival pointer for mutable or write-only borrowed block parameters—while rejecting lender homes, other blocks' arrivals, address joins, and shared declarations.
 
 Primitive locals use activation slots keyed by operation and place. Each establishment forms the frame address and runs one exact-width initializing store (re-run on loop re-entry, never hoisted to function entry); later stores and borrowed Unit/scalar calls share that pointer.
 
