@@ -11458,7 +11458,31 @@ machine build_machine_with_scratch(
                 );
                 emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
             },
-            op == |lowered_program|::OP_CONST_BYTES || op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS ->
+            op == |lowered_program|::OP_CONST_BYTES -> {
+                let bytes_place: u32 = |lp_bind|::place_table_intern_root(
+                    @mutable program.wave_tables.places,
+                    ((program.locals.length +| (inst_id as u64)) & 4294967295u64) as u32
+                );
+                let mapped_bytes: bool8 = bytes_place != 0u32 && write_u32_map(@mutable scratch.inst_place_ids, inst_id, bytes_place);
+                let u64_ity_cb: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let empty_segs_cb: [|sa|::PathSegmentRow; 0] = [];
+                let ext_cb: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    @mutable program.wave_tables.body_props,
+                    |st|::SCALAR_KIND_VIEW_EXTENT,
+                    0u8,
+                    0u8,
+                    bytes_place as u64,
+                    u64_ity_cb,
+                    @empty_segs_cb[..]
+                );
+                let len_lit_cb: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity_cb, inst.arg_b as u64, false);
+                let eq_cb: u32 = match ext_cb != |sa|::SYMBOLIC_NONE && len_lit_cb != |sa|::SYMBOLIC_NONE {
+                    true -> |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_EQUAL, ext_cb, len_lit_cb),
+                    false -> |sa|::SYMBOLIC_NONE
+                };
+                mapped_bytes && eq_cb != |sa|::SYMBOLIC_NONE && emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq_cb)
+            },
+            op == |lowered_program|::OP_SIZE_OF || op == |lowered_program|::OP_ALIGN_OF || op == |lowered_program|::OP_MACHINE_VALUE || op == |lowered_program|::OP_STORAGE_ALIGNMENT || op == |lowered_program|::OP_STORAGE_ADDRESS ->
                 true,
 
             // --- Locals & Parameters ---
