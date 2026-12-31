@@ -6,6 +6,7 @@ use {interpreter_host_filesystem}/guest_descriptors.omg;
 use {omega_interpreter}/engine/filesystem_io.omg as io;
 use {omega_interpreter}/memory/storage.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -76,7 +77,7 @@ machine realpath(
             let count: u64 = length + prefix;
             mutable guest: [u8; 4096];
             guest[0] = 47;
-            match count < guest.length && |dynamic_buffer|::copy_bytes_range(path, @mutable guest[..], 0, prefix, length) {
+            match count < guest.length && |slice_operations|::copy_bytes_range(path, @mutable guest[..], 0, prefix, length) {
                 false -> (-36),
                 true -> {
                     guest[count] = 0;
@@ -88,7 +89,13 @@ machine realpath(
                             match @mutable state.out_buf.inner {
                                 |storage|::OptionalBufferInner::Empty -> (-12),
                                 |storage|::OptionalBufferInner::Live { buffer } ->
-                                    match |dynamic_buffer|::copy_bytes_range(@guest[..], |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer), 0, 0, count + 1) {
+                                    match |slice_operations|::copy_bytes_range(
+                                            @guest[..],
+                                            |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer),
+                                            0,
+                                            0,
+                                            count + 1
+                                        ) {
                                         true -> (count + 1) as i64,
                                         false -> (-12)
                                     }

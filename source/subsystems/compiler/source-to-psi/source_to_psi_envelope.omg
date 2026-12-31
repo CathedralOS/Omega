@@ -588,6 +588,34 @@ public const LAYOUT_OK: u8 = |record_plans|::OK;
 public const LAYOUT_INVALID: u8 = |record_plans|::INVALID;
 public const LAYOUT_FULL: u8 = |record_plans|::FULL;
 
+data RetainPlansStep [copy] {
+    outcome: RecordLayoutOutcome;
+    counts: |record_layouts|::PlansCounts;
+}
+
+machine ensure_record_plan_room(
+    plans: @mutable |prepared_syntax_side_table|::RecordPlans,
+    field_add: u64,
+    retired_add: u64,
+    placement_add: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory
+{
+    let no_overflow: bool8 = plans.count < 0xffff_ffff_ffff_ffffu64 && field_add <= 0xffff_ffff_ffff_ffffu64 - plans.field_count && retired_add <= 0xffff_ffff_ffff_ffffu64 - plans.retired_count
+        && placement_add <= 0xffff_ffff_ffff_ffffu64 - plans.placement_count;
+    transition no_overflow {
+        false -> false,
+        true ->
+            |prepared_syntax_side_table|::record_plans_ensure_capacity(
+                plans,
+                plans.count + 1u64,
+                plans.field_count + field_add,
+                plans.retired_count + retired_add,
+                plans.placement_count + placement_add
+            )
+    }
+}
+
 // Keep the target, declaration order and field widths bound to the
 // policy input. A rejected return must leave earlier targets intact.
 public machine prepare_record_result(
@@ -611,28 +639,56 @@ public machine prepare_record_result(
         count > schema.fields.length || count > schema.positions.length || count > schema.declarations.length || retired > schema.retired.length ->
             |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
         active > returned.entries.length || active > placements.length -> |record_plans|::Outcome { status: LAYOUT_INVALID, .. },
+        !ensure_record_plan_room(@mutable prepared.record_plans, count, retired, active) ->
+            |record_plans|::Outcome {
+                status: LAYOUT_FULL,
+                error: |layout_validation|::VAL_ERR_CAPACITY,
+                ..
+            },
         _ -> {
             decode_placements(returned, active, @mutable placements[..], 0);
-            |record_plans|::validate_and_retain(
-                @mutable prepared.record_plans,
-                application,
-                schema.target,
-                |layout_validation|::ReturnedRecordHeader {
-                    size: returned.size_fixed,
-                    align: returned.align,
-                    entry_count: returned.entry_count
-                },
-                returned.size_is_dynamic,
-                @placements[..],
-                @schema.fields[..count],
-                @schema.positions[..count],
-                @schema.declarations[..count],
-                @schema.retired[..retired],
-                spans
-            )
+            let step: RetainPlansStep = retain_bound(@mutable prepared.record_plans, application, schema, returned, count, retired, @placements[..], spans);
+            |prepared_syntax_side_table|::record_plans_commit_counts(@mutable prepared.record_plans, step.counts);
+            step.outcome
         }
     };
     outcome
+
+    machine retain_bound(
+        plans: @mutable |prepared_syntax_side_table|::RecordPlans,
+        application: |record_layouts|::Application,
+        schema: @ScalarRecordSchema,
+        returned: @ReturnedRecordLayout,
+        count: u64,
+        retired: u64,
+        placements: @[|layout_validation|::ReturnedRecordEntry],
+        spans: @mutable [LayoutBitSpan]
+    ) -> RetainPlansStep
+        requires count <= schema.fields.length && count <= schema.positions.length && count <= schema.declarations.length && retired <= schema.retired.length
+    {
+        mutable plans_view: |record_layouts|::PlansMutView = |prepared_syntax_side_table|::record_plans_bind_mut(plans);
+        let res: RecordLayoutOutcome = |record_plans|::validate_and_retain(
+            @mutable plans_view,
+            application,
+            schema.target,
+            |layout_validation|::ReturnedRecordHeader {
+                size: returned.size_fixed,
+                align: returned.align,
+                entry_count: returned.entry_count
+            },
+            returned.size_is_dynamic,
+            placements,
+            @schema.fields[..count],
+            @schema.positions[..count],
+            @schema.declarations[..count],
+            @schema.retired[..retired],
+            spans
+        );
+        RetainPlansStep {
+            outcome: res,
+            counts: |record_layouts|::view_counts(@plans_view)
+        }
+    }
 }
 
 public const FIXED_TAGGED_ERR_NONE: u8 = |fixed_tagged|::FIXED_TAGGED_ERR_NONE;
@@ -1874,43 +1930,104 @@ public machine prepare_record_result_dynamic(
                 },
             |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as owned_overlays } -> {
                 mutable overlays_buf: |dynamic_buffer|::DynamicBuffer<u64> = move owned_overlays;
-                decode_placements(returned, active, |dynamic_buffer|::as_mut_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf), 0u64);
-                let inner: RecordLayoutOutcome = |record_plans|::validate_and_retain_with_scratch(
-                    @mutable prepared.record_plans,
-                    application,
-                    schema.target,
-                    |layout_validation|::ReturnedRecordHeader {
-                        size: returned.size_fixed,
-                        align: returned.align,
-                        entry_count: returned.entry_count
-                    },
-                    returned.size_is_dynamic,
-                    entry_cap,
-                    |dynamic_buffer|::as_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf),
-                    @schema.fields[..count],
-                    @schema.positions[..count],
-                    @schema.declarations[..count],
-                    @schema.retired[..retired],
-                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::RecordSchemaField>(fields_buf),
-                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::KeyIndex>(index_buf),
-                    |dynamic_buffer|::as_mut_slice::<bool8>(grouped_buf),
-                    |dynamic_buffer|::as_mut_slice::<u64>(groups_buf),
-                    |dynamic_buffer|::as_mut_slice::<|layout_validation|::FieldEntryRow>(placements_buf),
-                    |dynamic_buffer|::as_mut_slice::<LayoutBitSpan>(spans_buf),
-                    |dynamic_buffer|::as_mut_slice::<u64>(offsets_buf),
-                    |dynamic_buffer|::as_mut_slice::<u64>(keys_buf),
-                    |dynamic_buffer|::as_mut_slice::<u64>(@mutable overlays_buf)
-                );
+                let outcome_inner: LayoutRecordOutcome = match ensure_record_plan_room(@mutable prepared.record_plans, count, retired, active) {
+                    false -> LayoutRecordOutcome {
+                            status: LAYOUT_FULL,
+                            error: |layout_validation|::VAL_ERR_CAPACITY,
+                            ..
+                        },
+                    true -> {
+                        decode_placements(returned, active, |dynamic_buffer|::as_mut_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf), 0u64);
+                        let step: RetainPlansStep = retain_dynamic_bound(
+                            @mutable prepared.record_plans,
+                            application,
+                            schema,
+                            returned,
+                            count,
+                            retired,
+                            entry_cap,
+                            entries_buf,
+                            fields_buf,
+                            index_buf,
+                            grouped_buf,
+                            groups_buf,
+                            placements_buf,
+                            spans_buf,
+                            offsets_buf,
+                            keys_buf,
+                            @mutable overlays_buf
+                        );
+                        |prepared_syntax_side_table|::record_plans_commit_counts(@mutable prepared.record_plans, step.counts);
+                        LayoutRecordOutcome {
+                            status: step.outcome.status,
+                            error: step.outcome.error,
+                            first_key: step.outcome.first_key,
+                            second_key: step.outcome.second_key
+                        }
+                    }
+                };
                 |dynamic_buffer|::release::<u64>(move overlays_buf);
-                LayoutRecordOutcome {
-                    status: inner.status,
-                    error: inner.error,
-                    first_key: inner.first_key,
-                    second_key: inner.second_key
-                }
+                outcome_inner
             }
         };
         outcome
+
+        machine retain_dynamic_bound(
+            plans: @mutable |prepared_syntax_side_table|::RecordPlans,
+            application: |record_layouts|::Application,
+            schema: @ScalarRecordSchema,
+            returned: @ReturnedRecordLayout,
+            count: u64,
+            retired: u64,
+            entry_cap: u64,
+            entries_buf: @|dynamic_buffer|::DynamicBuffer<|layout_validation|::ReturnedRecordEntry>,
+            fields_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::RecordSchemaField>,
+            index_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::KeyIndex>,
+            grouped_buf: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+            groups_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+            placements_buf: @mutable |dynamic_buffer|::DynamicBuffer<|layout_validation|::FieldEntryRow>,
+            spans_buf: @mutable |dynamic_buffer|::DynamicBuffer<LayoutBitSpan>,
+            offsets_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+            keys_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+            overlays_buf: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+        ) -> RetainPlansStep
+            requires count <= schema.fields.length
+                && count <= schema.positions.length
+                && count <= schema.declarations.length
+                && retired <= schema.retired.length
+        {
+            mutable plans_view: |record_layouts|::PlansMutView = |prepared_syntax_side_table|::record_plans_bind_mut(plans);
+            let inner: RecordLayoutOutcome = |record_plans|::validate_and_retain_with_scratch(
+                @mutable plans_view,
+                application,
+                schema.target,
+                |layout_validation|::ReturnedRecordHeader {
+                    size: returned.size_fixed,
+                    align: returned.align,
+                    entry_count: returned.entry_count
+                },
+                returned.size_is_dynamic,
+                entry_cap,
+                |dynamic_buffer|::as_slice::<|layout_validation|::ReturnedRecordEntry>(entries_buf),
+                @schema.fields[..count],
+                @schema.positions[..count],
+                @schema.declarations[..count],
+                @schema.retired[..retired],
+                |dynamic_buffer|::as_mut_slice::<|layout_validation|::RecordSchemaField>(fields_buf),
+                |dynamic_buffer|::as_mut_slice::<|layout_validation|::KeyIndex>(index_buf),
+                |dynamic_buffer|::as_mut_slice::<bool8>(grouped_buf),
+                |dynamic_buffer|::as_mut_slice::<u64>(groups_buf),
+                |dynamic_buffer|::as_mut_slice::<|layout_validation|::FieldEntryRow>(placements_buf),
+                |dynamic_buffer|::as_mut_slice::<LayoutBitSpan>(spans_buf),
+                |dynamic_buffer|::as_mut_slice::<u64>(offsets_buf),
+                |dynamic_buffer|::as_mut_slice::<u64>(keys_buf),
+                |dynamic_buffer|::as_mut_slice::<u64>(overlays_buf)
+            );
+            RetainPlansStep {
+                outcome: inner,
+                counts: |record_layouts|::view_counts(@plans_view)
+            }
+        }
     }
 }
 

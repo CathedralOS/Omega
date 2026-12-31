@@ -17,6 +17,7 @@ use {build_entry}/activation/layout_policy.omg;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/option.omg as core_option;
 use {omega_interpreter}/engine.omg as interp_engine;
@@ -87,7 +88,7 @@ machine layout_error(
 }
 
 machine has_plan_for_record(
-    plans: @|record_layouts|::Plans,
+    plans: @|record_layouts|::PlansView,
     record_type: u32,
     index: u64
 ) -> bool8
@@ -103,7 +104,7 @@ machine has_plan_for_record(
 }
 
 machine has_plan_for_record_and_target(
-    plans: @|record_layouts|::Plans,
+    plans: @|record_layouts|::PlansView,
     record_type: u32,
     target_name: u32,
     index: u64
@@ -117,6 +118,35 @@ machine has_plan_for_record_and_target(
         plans.entries[index].application.record_type == record_type && plans.entries[index].target.name == target_name -> true,
         _ -> has_plan_for_record_and_target(plans, record_type, target_name, index + 1u64)
     }
+}
+
+machine has_plan_for_record_storage(
+    plans: @|prepared_table|::RecordPlans,
+    record_type: u32
+) -> bool8 {
+    let plans_view: |record_layouts|::PlansView = |prepared_table|::record_plans_view(plans);
+    has_plan_for_record(@plans_view, record_type, 0u64)
+}
+
+machine has_plan_for_record_and_target_storage(
+    plans: @|prepared_table|::RecordPlans,
+    record_type: u32,
+    target_name: u32
+) -> bool8 {
+    let plans_view: |record_layouts|::PlansView = |prepared_table|::record_plans_view(plans);
+    has_plan_for_record_and_target(@plans_view, record_type, target_name, 0u64)
+}
+
+machine has_pending_layout_policies_storage(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    plans: @|prepared_table|::RecordPlans,
+    target_name: u32,
+    type_index: u64,
+    remaining: u64
+) -> bool8 {
+    let plans_view: |record_layouts|::PlansView = |prepared_table|::record_plans_view(plans);
+    has_pending_layout_policies(resolved, typed, @plans_view, target_name, type_index, remaining)
 }
 
 // Register monomorphic specializations for every user `LayoutStorage<T, Policy>`
@@ -153,9 +183,10 @@ public machine plan_layout_policy_specs(
                 let selection: |typed_table|::RecordLayoutSelection = |typed_table|::select_record_layout(resolved, @typed.pool, type_id);
                 let plan_sym: u32 = selection.plan_symbol;
                 let plan_sym_u64: u64 = plan_sym as u64;
+                let has_existing_plan: bool8 = has_plan_for_record_storage(@prepared.record_plans, type_id);
                 let step_status: u8 = match {
                     plan_sym == |symbols|::SYMBOL_NONE -> LAYOUT_CHECK_OK,
-                    has_plan_for_record(@prepared.record_plans, type_id, 0u64) -> LAYOUT_CHECK_OK,
+                    has_existing_plan -> LAYOUT_CHECK_OK,
                     plan_sym_u64 == 0u64 || plan_sym_u64 >(resolved.symbol_count as u64) || plan_sym_u64 > resolved.symbol_decl_index.length ->
                         LAYOUT_CHECK_ERR_INVALID_PLAN,
                     _ -> {
@@ -180,7 +211,7 @@ public machine plan_layout_policy_specs(
 machine has_pending_layout_policies(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
-    plans: @|record_layouts|::Plans,
+    plans: @|record_layouts|::PlansView,
     target_name: u32,
     type_index: u64,
     remaining: u64
@@ -347,7 +378,15 @@ public machine verify_bound_layout_policies(
                 false -> |symbols|::lookup_name_id(@workspace.resolved.names, target_name_bytes)
             };
             let type_count: u64 = workspace.typed.pool.count as u64;
-            match has_pending_layout_policies(@workspace.resolved, @workspace.typed, @workspace.prepared.record_plans, existing_target_name, 1u64, type_count) {
+            let pending_any: bool8 = has_pending_layout_policies_storage(
+                @workspace.resolved,
+                @workspace.typed,
+                @workspace.prepared.record_plans,
+                existing_target_name,
+                1u64,
+                type_count
+            );
+            match pending_any {
                 false -> layout_ok(),
                 true -> {
                     let facts: |targets|::TargetLayoutFacts = |targets|::profile_layout_target_facts(target);
@@ -573,11 +612,13 @@ public machine verify_bound_layout_policies(
                 );
                 let final_res: LayoutPolicyCheckOutcome = match loop_res.status == LAYOUT_CHECK_OK && retained_any {
                     false -> loop_res,
-                    true ->
-                        match |record_layouts|::copy_active(@workspace.prepared.record_plans, @mutable workspace.lowered.record_plans) {
+                    true -> {
+                        let source_plans: |record_layouts|::PlansView = |prepared_table|::record_plans_view(@workspace.prepared.record_plans);
+                        match |lowered_ir|::record_plans_copy_from(@mutable workspace.lowered.record_plans, @source_plans) {
                             true -> loop_res,
                             false -> cap_err
                         }
+                    }
                 };
                 |dynamic_buffer|::release::<u8>(move decl_buf);
                 final_res
@@ -634,9 +675,10 @@ public machine verify_bound_layout_policies(
             false -> {
                 let type_id: u32 = type_index as u32;
                 let selection: |typed_table|::RecordLayoutSelection = |typed_table|::select_record_layout(@workspace.resolved, @workspace.typed.pool, type_id);
+                let has_target_plan: bool8 = has_plan_for_record_and_target_storage(@workspace.prepared.record_plans, type_id, layout_target.name);
                 let step: LayoutPolicyCheckOutcome = match {
                     selection.plan_symbol == |symbols|::SYMBOL_NONE -> layout_ok(),
-                    has_plan_for_record_and_target(@workspace.prepared.record_plans, type_id, layout_target.name, 0u64) -> layout_ok(),
+                    has_target_plan -> layout_ok(),
                     _ ->
                         verify_single_layout(
                             workspace,

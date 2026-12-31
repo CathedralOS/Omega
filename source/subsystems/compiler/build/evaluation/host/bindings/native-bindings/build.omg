@@ -5,6 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_host_native_bindings" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/record-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/source-text" }));
     _ = builder.tests.group::<|test|::NativeBindingsTests::run>();
 }

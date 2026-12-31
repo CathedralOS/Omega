@@ -4,6 +4,7 @@
 // (`kernel32.dll` / `ntdll.dll`) private filesystem execution with strict
 // UTF-16LE decoding, path confinement, Darwin stat/dirent/errno parity, and
 // Win32 error-code mapping.
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {interpreter_host_filesystem}/private_filesystem.omg;
@@ -1099,7 +1100,7 @@ machine write_slice_to_place(
             |storage|::OptionalBufferInner::Empty -> src.length == 0u64,
             |storage|::OptionalBufferInner::Live { buffer } -> {
                 let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer);
-                src.length <= dst.length && |dynamic_buffer|::copy_bytes_range(src, dst, 0u64, 0u64, src.length)
+                src.length <= dst.length && |slice_operations|::copy_bytes_range(src, dst, 0u64, 0u64, src.length)
             }
         };
         outcome
@@ -1141,7 +1142,7 @@ machine read_place_to_buf(
         false -> 18446744073709551615u64,
         true -> {
             let src: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, len);
-            match len <= src.length && |dynamic_buffer|::copy_bytes_range(src, out_buf, 0u64, 0u64, len) {
+            match len <= src.length && |slice_operations|::copy_bytes_range(src, out_buf, 0u64, 0u64, len) {
                 true -> len,
                 false -> 18446744073709551615u64
             }

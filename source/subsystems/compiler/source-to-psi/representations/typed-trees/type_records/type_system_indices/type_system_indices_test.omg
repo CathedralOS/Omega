@@ -602,7 +602,7 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 55u32) == b3);
     require_true(|side|::find_boundary_application(@typed, 1u32, 999u32, 0u32) == 0u32);
 
-    // 3. Direct boundary mutation triggers transparent linear fallback; rebuild restores O(1).
+    // 3. Direct boundary mutation makes the index stale -> fails closed until rebuild restores O(1).
     require_true(|side|::ensure_boundary_application_len(@mutable typed, 4u64));
     |side|::boundary_applications_set(
         @mutable typed,
@@ -618,7 +618,7 @@ public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
     );
     typed.boundary_count = 4u64;
     require_true(typed.boundary_indexed_count != typed.boundary_count);
-    require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 4u32);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 0u32);
     |side|::rebuild_boundary_index(@mutable typed);
     require_true(typed.boundary_indexed_count == 4u64);
     require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 4u32);
@@ -655,12 +655,12 @@ public machine test_field_application_o1_index_epoch_and_fallback()
     require_true(|side|::applied_field_type(@typed, recv_a, 11u32) == |side|::TYPE_U64);
     require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_NONE);
 
-    // Direct mutation triggers transparent linear fallback; rebuild restores O(1).
+    // Direct mutation makes the index stale -> fails closed until rebuild restores O(1).
     require_true(|side|::ensure_field_application_len(@mutable typed, 4u64));
     |side|::field_applications_set(@mutable typed, 3u64, |side|::FieldApplication { receiver: recv_b, symbol: 11u32, type_id: |side|::TYPE_I64 });
     typed.field_application_count = 4u64;
     require_true(typed.field_application_indexed_count != typed.field_application_count);
-    require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_I64);
+    require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_NONE);
     |side|::rebuild_field_application_index(@mutable typed);
     require_true(typed.field_application_indexed_count == 4u64);
     require_true(|side|::applied_field_type(@typed, recv_b, 11u32) == |side|::TYPE_I64);
@@ -1018,6 +1018,7 @@ public machine test_array_alias_closes_only_under_its_supplier_binder()
     |symbols|::symbol_kind_set(@mutable resolved, 1, |symbols|::KIND_TYPE_ALIAS);
     |symbols|::symbol_parent_set(@mutable resolved, 3, 3);
     |symbols|::symbol_decl_index_set(@mutable resolved, 3, 0);
+    |symbols|::sync_symbol_index(@mutable resolved);
     mutable row_w_850: |relocation|::PageHandleSpan = |symbols|::type_parameters_get(@resolved, 2);
     row_w_850.start.arena_index = 1;
     |symbols|::type_parameters_set(@mutable resolved, 2, row_w_850);
@@ -1651,6 +1652,7 @@ public machine test_substitute_array_forwards_const_generic_value_parameter_twin
             count: 2
         }
     );
+    |symbols|::sync_symbol_index(@mutable resolved);
 
     let sysctl_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 3u32 });
     let sysctl_ref: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_REFERENCE, sysctl_arr, |side|::REF_ACCESS_MUTABLE, 0u32);

@@ -8,6 +8,7 @@ use lowered_program_ir.omg as lowered_program;
 use lowered_program.omg as lpe;
 use lowered_types.omg;
 use publication_facts.omg as pub_facts;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -331,13 +332,13 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 25u32) == 3u32);
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 99u32) == |lowered_program|::MACHINE_NONE);
 
-    // 4. Direct mutation triggers transparent linear fallback; rebuild restores O(1) freshness.
+    // 4. Direct mutation makes the index stale -> fails closed until rebuild restores O(1).
     require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredMachine>(@mutable bufs.program.machines, 5u64));
     let m_slice: @mutable [|lowered_program|::LoweredMachine] = |lowered_program|::machines_mut_slice(@mutable bufs.program);
     m_slice[4u64] = |lowered_program|::LoweredMachine { sym_id: 5u32, spec_id: 105u32, .. };
     bufs.program.machine_count = 5u32;
     require_true(bufs.program.machine_spec_indexed_count != bufs.program.machine_count);
-    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == |lowered_program|::MACHINE_NONE);
     require_true(|lowered_program|::rebuild_machine_spec_index(@mutable bufs.program));
     require_true(bufs.program.machine_spec_indexed_count == 5u32);
     require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
@@ -1693,5 +1694,126 @@ public machine test_dynamic_ir_growth_past_legacy_caps(
                 fill_cpu_guards(program, next, limit)
             }
         };
+    }
+}
+
+public machine test_record_plans_grow_past_legacy_fixed_caps(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let plan_total: u64 = 600u64;
+    let field_total: u64 = 2100u64;
+    let retired_total: u64 = 2100u64;
+    let placement_total: u64 = 4200u64;
+    require_true(|lowered_program|::record_plans_ensure_capacity(@mutable bufs.program.record_plans, plan_total, field_total, retired_total, placement_total));
+    seed_large_plans(@mutable bufs.program.record_plans, plan_total, field_total, retired_total, placement_total);
+    bufs.program.record_plans.count = plan_total;
+    bufs.program.record_plans.field_count = field_total;
+    bufs.program.record_plans.retired_count = retired_total;
+    bufs.program.record_plans.placement_count = placement_total;
+
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as copy_prog_owned } -> {
+            mutable copy_prog: |lowered_program|::LoweredProgram = move copy_prog_owned;
+            copy_plans_over(@bufs.program.record_plans, @mutable copy_prog.record_plans);
+            verify_large_plans(@copy_prog.record_plans, plan_total, field_total, retired_total, placement_total);
+            |lowered_program|::record_plans_reset(@mutable copy_prog.record_plans);
+            require_true(copy_prog.record_plans.count == 0u64 && copy_prog.record_plans.field_count == 0u64 && copy_prog.record_plans.retired_count == 0u64
+                && copy_prog.record_plans.placement_count == 0u64);
+            |lowered_program|::lowered_program_release(move copy_prog);
+        }
+    };
+
+    machine seed_large_plans(
+        plans: @mutable |lowered_program|::RecordPlans,
+        plan_total: u64,
+        field_total: u64,
+        retired_total: u64,
+        placement_total: u64
+    )
+        crashes? Trap
+    {
+        mutable src: |record_layouts|::PlansMutView = |lowered_program|::record_plans_bind_mut(plans);
+        require_true(src.entries.length > 599u64 && src.fields.length > 2099u64 && src.declaration_order.length > 2099u64 && src.retired.length > 2099u64
+            && src.placements.length > 4199u64);
+        src.entries[599u64] = |record_layouts|::Plan {
+            application: |record_layouts|::Application {
+                record_type: 777u32,
+                schema_type: 776u32,
+                record_name: 1u32,
+                policy_name: 2u32,
+                plan_name: 3u32
+            },
+            target: |record_layouts|::Target {
+                name: 4u32,
+                pointer_size: 8u64,
+                pointer_alignment: 8u64,
+                case_tag_size: 4u64,
+                case_tag_alignment: 4u64,
+                little_endian: true
+            },
+            byte_size: 64u64,
+            byte_alignment: 8u64,
+            first_field: 2099u64,
+            field_count: 1u64,
+            first_retired: 2099u64,
+            retired_count: 1u64
+        };
+        src.fields[2099u64] = |record_layouts|::Field {
+            declaration_position: 0u32,
+            key: 99u64,
+            has_identity: true,
+            identity: 123u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            kind: 0u8,
+            layout_source: 1u8,
+            first_placement: 4199u64,
+            placement_count: 1u64
+        };
+        src.declaration_order[2099u64] = 0u64;
+        src.retired[2099u64] = 888u64;
+        src.placements[4199u64] = |record_layouts|::Placement::Direct { byte_offset: 32u64 };
+    }
+
+    machine copy_plans_over(
+        source: @|lowered_program|::RecordPlans,
+        destination: @mutable |lowered_program|::RecordPlans
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let src_view: |record_layouts|::PlansView = |lowered_program|::record_plans_view(source);
+        require_true(|lowered_program|::record_plans_copy_from(destination, @src_view));
+    }
+
+    machine verify_large_plans(
+        plans: @|lowered_program|::RecordPlans,
+        plan_total: u64,
+        field_total: u64,
+        retired_total: u64,
+        placement_total: u64
+    )
+        crashes? Trap
+    {
+        let dst_view: |record_layouts|::PlansView = |lowered_program|::record_plans_view(plans);
+        require_true(dst_view.count == plan_total && dst_view.field_count == field_total && dst_view.retired_count == retired_total && dst_view.placement_count == placement_total);
+        require_true(dst_view.entries.length > 599u64 && dst_view.fields.length > 2099u64 && dst_view.retired.length > 2099u64 && dst_view.placements.length > 4199u64);
+        require_true(dst_view.entries[599u64].application.record_type == 777u32 && dst_view.entries[599u64].byte_size == 64u64);
+        require_true(dst_view.fields[2099u64].key == 99u64 && dst_view.retired[2099u64] == 888u64);
+        let placement: |record_layouts|::Placement = dst_view.placements[4199u64];
+        require_true(
+            match placement {
+                |record_layouts|::Placement::Direct { byte_offset } -> byte_offset == 32u64,
+                _ -> false
+            }
+        );
     }
 }

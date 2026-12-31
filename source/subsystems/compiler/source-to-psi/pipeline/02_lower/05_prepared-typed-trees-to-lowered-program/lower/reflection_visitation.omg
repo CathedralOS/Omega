@@ -11,6 +11,7 @@
 // preserves Stage 07's strict `OP_FIELD_READ` immediately preceding `OP_BORROW`
 // adjacency invariant for scalar and structural field borrows.
 
+use {omega}/language/core/collections/slice.omg as slice_operations;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
@@ -506,7 +507,7 @@ machine buf_push_bytes(
                         false -> false,
                         true -> {
                             let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buf);
-                            _ = |dynamic_buffer|::copy_bytes_range(bytes, dst, 0u64, old_len, bytes.length);
+                            _ = |slice_operations|::copy_bytes_range(bytes, dst, 0u64, old_len, bytes.length);
                             true
                         }
                     }

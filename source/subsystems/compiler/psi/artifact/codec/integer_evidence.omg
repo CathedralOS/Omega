@@ -16,6 +16,10 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 
+// Internal sentinel returned by `compact_math_kind` / `compact_scalar_arith_kind`
+// for unsupported op tags (distinct from wire `SCALAR_TABLE_FALLBACK`).
+const INVALID_COMPACT_KIND: u8 = 255u8;
+
 public data OperandFact [copy] {
     is_const: bool8;
     has_bounds: bool8;
@@ -328,7 +332,7 @@ machine compact_math_kind(
         4u8 -> |terms|::MATH_SUB,
         5u8 -> |terms|::MATH_MUL,
         6u8 -> |terms|::MATH_SHL,
-        _ -> 255u8
+        _ -> INVALID_COMPACT_KIND
     }
 }
 
@@ -339,7 +343,7 @@ machine compact_scalar_arith_kind(
         3u8 -> |terms|::SCALAR_EXACT_ADD,
         4u8 -> |terms|::SCALAR_EXACT_SUB,
         5u8 -> |terms|::SCALAR_EXACT_MUL,
-        _ -> 255u8
+        _ -> INVALID_COMPACT_KIND
     }
 }
 
@@ -678,7 +682,7 @@ machine push_math_comparison(
             let l_h: u32 = push_math_operand(arena, left_type, left_id, arithmetic_spec.left, closed);
             let r_h: u32 = push_math_operand(arena, arithmetic_spec.right_type, right_id, arithmetic_spec.right, closed);
             let kind: u8 = compact_math_kind(arithmetic_spec.op);
-            match kind == 255u8 {
+            match kind == INVALID_COMPACT_KIND {
                 true -> |terms|::INVALID_HANDLE,
                 false -> |terms|::make_math_binary(arena, kind, l_h, r_h)
             }
@@ -1256,7 +1260,7 @@ machine push_target_arith_scalar(
     let l_h: u32 = push_scalar_term(arena, scalar_type, left_id, 0i128);
     let r_h: u32 = push_scalar_term(arena, scalar_type, right_id, 0i128);
     let kind: u8 = compact_scalar_arith_kind(op_tag);
-    transition kind == 255u8 {
+    transition kind == INVALID_COMPACT_KIND {
         true -> |terms|::INVALID_HANDLE,
         false -> |terms|::make_scalar_binary_typed(arena, kind, int_type, l_h, r_h)
     }

@@ -1,8 +1,6 @@
-// Limits, error codes, shared allocation layout math, and RFC 3629 UTF-8
-// validation for bounded compiler record serialization.
+// Limits, error codes, and shared allocation layout math for bounded
+// compiler record serialization.
 // Mirrors `source-rust/foundation/record-storage/record_storage.rs`.
-
-use {omega_source_text}/source_text.omg;
 
 public const REC_OK: u8 = 0;
 public const REC_ERR_BYTE_LIMIT: u8 = 1;
@@ -117,13 +115,4 @@ public machine shared_allocation_bytes(
         };
         outcome
     }
-}
-
-// Strict RFC 3629 UTF-8 validation over a byte slice.
-public machine is_valid_utf8(
-    bytes: @[u8],
-    start: u64,
-    end: u64
-) -> bool8 {
-    |source_text|::is_valid_utf8_range(bytes, start, end)
 }
