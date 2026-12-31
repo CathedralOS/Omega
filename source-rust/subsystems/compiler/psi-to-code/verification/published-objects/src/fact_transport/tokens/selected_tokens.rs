@@ -469,10 +469,13 @@ pub(super) fn collect_selected_exact_tokens(
                 if let Some((operator, obligation, accepted_fact, is_immediate, immediate)) =
                     extract_selected_exact_instruction(instruction.kind)
                 {
-                    let owner_machine = instruction
-                        .provenance
-                        .inlined_machine()
-                        .unwrap_or(source_machine);
+                    // Abstract inlining already lowered inlined operations into
+                    // `source_machine`'s Stage 04 slab, so legalized exact
+                    // tokens, `ValueId`s, operand definitions, backed facts,
+                    // and integer constants are all keyed by `source_machine`.
+                    // Stage 00 provenance attribution separately reads
+                    // `inlined_obligations()` in `provenance.rs`.
+                    let owner_machine = source_machine;
                     let Some(&accepted_fact) = function.payloads.exact_facts.get(accepted_fact)
                     else {
                         report.exact_tokens_in += 1;
