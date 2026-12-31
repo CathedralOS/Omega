@@ -127,6 +127,8 @@ public data ClauseScope [linear] {
     predicate_summaries: |dynamic_buffer|::DynamicBuffer<|lowered_program|::PredicateSummary>;
     inline_helpers: |dynamic_buffer|::DynamicBuffer<InlineHelperRow>;
     domain_predicates: |dynamic_buffer|::DynamicBuffer<|sym_tables|::DomainPredicateRow>;
+    math_predicate_defs: |dynamic_buffer|::DynamicBuffer<|sym_tables|::MathPredicateDefRow>;
+    math_predicate_param_vals: |dynamic_buffer|::DynamicBuffer<u32>;
     owner_kind: u8;
     owner_symbol: u32;
     spec_id: u32;
@@ -452,28 +454,53 @@ public machine clause_scope_create(
                                             ClauseScopeCreateOutcome::Failed
                                         },
                                         |dynamic_buffer|::CreateOutcome::Ok { buffer as domain_predicates } ->
-                                            ClauseScopeCreateOutcome::Ok {
-                                                scope: ClauseScope {
-                                                    bindings: move bindings,
-                                                    substitutions: move substitutions,
-                                                    predicate_summaries: move predicate_summaries,
-                                                    inline_helpers: move inline_helpers,
-                                                    domain_predicates: move domain_predicates,
-                                                    owner_kind: CLAUSE_OWNER_MACHINE_REQUIRES,
-                                                    owner_symbol: 0u32,
-                                                    spec_id: 0u32,
-                                                    result_symbol: 0u32,
-                                                    result_place_id: PLACE_ID_RESULT_BASE,
-                                                    result_type_id: |typed_side|::TYPE_NONE,
-                                                    self_symbol: 0u32,
-                                                    self_place_id: PLACE_ID_SELF_BASE,
-                                                    self_type_id: |typed_side|::TYPE_NONE,
-                                                    generation: 0u32,
-                                                    inline_depth: 0u8,
-                                                    in_old_version: false,
-                                                    allow_result: false,
-                                                    allow_old: false
-                                                }
+                                            match |dynamic_buffer|::allocate::<|sym_tables|::MathPredicateDefRow>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<|sym_tables|::DomainPredicateRow>(move domain_predicates);
+                                                    |dynamic_buffer|::release::<InlineHelperRow>(move inline_helpers);
+                                                    |dynamic_buffer|::release::<|lowered_program|::PredicateSummary>(move predicate_summaries);
+                                                    substitution_frames_release(move substitutions);
+                                                    |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
+                                                    ClauseScopeCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_defs } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<|sym_tables|::MathPredicateDefRow>(move math_predicate_defs);
+                                                            |dynamic_buffer|::release::<|sym_tables|::DomainPredicateRow>(move domain_predicates);
+                                                            |dynamic_buffer|::release::<InlineHelperRow>(move inline_helpers);
+                                                            |dynamic_buffer|::release::<|lowered_program|::PredicateSummary>(move predicate_summaries);
+                                                            substitution_frames_release(move substitutions);
+                                                            |dynamic_buffer|::release::<ClauseBindingRow>(move bindings);
+                                                            ClauseScopeCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_param_vals } ->
+                                                            ClauseScopeCreateOutcome::Ok {
+                                                                scope: ClauseScope {
+                                                                    bindings: move bindings,
+                                                                    substitutions: move substitutions,
+                                                                    predicate_summaries: move predicate_summaries,
+                                                                    inline_helpers: move inline_helpers,
+                                                                    domain_predicates: move domain_predicates,
+                                                                    math_predicate_defs: move math_predicate_defs,
+                                                                    math_predicate_param_vals: move math_predicate_param_vals,
+                                                                    owner_kind: CLAUSE_OWNER_MACHINE_REQUIRES,
+                                                                    owner_symbol: 0u32,
+                                                                    spec_id: 0u32,
+                                                                    result_symbol: 0u32,
+                                                                    result_place_id: PLACE_ID_RESULT_BASE,
+                                                                    result_type_id: |typed_side|::TYPE_NONE,
+                                                                    self_symbol: 0u32,
+                                                                    self_place_id: PLACE_ID_SELF_BASE,
+                                                                    self_type_id: |typed_side|::TYPE_NONE,
+                                                                    generation: 0u32,
+                                                                    inline_depth: 0u8,
+                                                                    in_old_version: false,
+                                                                    allow_result: false,
+                                                                    allow_old: false
+                                                                }
+                                                            }
+                                                    }
                                             }
                                     }
                             }
@@ -494,6 +521,8 @@ public machine clause_scope_release(
         predicate_summaries,
         inline_helpers,
         domain_predicates,
+        math_predicate_defs,
+        math_predicate_param_vals,
         owner_kind as _,
         owner_symbol as _,
         spec_id as _,
@@ -509,6 +538,8 @@ public machine clause_scope_release(
         allow_result as _,
         allow_old as _
     } = move scope;
+    |dynamic_buffer|::release::<u32>(move math_predicate_param_vals);
+    |dynamic_buffer|::release::<|sym_tables|::MathPredicateDefRow>(move math_predicate_defs);
     |dynamic_buffer|::release::<|sym_tables|::DomainPredicateRow>(move domain_predicates);
     |dynamic_buffer|::release::<InlineHelperRow>(move inline_helpers);
     |dynamic_buffer|::release::<|lowered_program|::PredicateSummary>(move predicate_summaries);
@@ -529,6 +560,8 @@ public machine clause_scope_reset(
     |dynamic_buffer|::clear::<|lowered_program|::PredicateSummary>(@mutable scope.predicate_summaries);
     |dynamic_buffer|::clear::<InlineHelperRow>(@mutable scope.inline_helpers);
     |dynamic_buffer|::clear::<|sym_tables|::DomainPredicateRow>(@mutable scope.domain_predicates);
+    |dynamic_buffer|::clear::<|sym_tables|::MathPredicateDefRow>(@mutable scope.math_predicate_defs);
+    |dynamic_buffer|::clear::<u32>(@mutable scope.math_predicate_param_vals);
     scope.inline_depth = 0u8;
     scope.owner_kind = owner_kind;
     scope.owner_symbol = owner_symbol;
@@ -572,6 +605,61 @@ public machine clause_scope_load_domain_predicates(
                 }
         };
         r
+    }
+}
+
+public data MathPredicateDefLookup [copy] {
+    found: bool8;
+    row: |sym_tables|::MathPredicateDefRow;
+}
+
+public machine clause_scope_load_math_predicate_defs(
+    scope: @mutable ClauseScope,
+    defs: @[|sym_tables|::MathPredicateDefRow],
+    param_vals: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |dynamic_buffer|::clear::<|sym_tables|::MathPredicateDefRow>(@mutable scope.math_predicate_defs);
+    |dynamic_buffer|::clear::<u32>(@mutable scope.math_predicate_param_vals);
+    |dynamic_buffer|::extend_from_slice_in_place::<|sym_tables|::MathPredicateDefRow>(@mutable scope.math_predicate_defs, defs) && |dynamic_buffer|::extend_from_slice_in_place::<u32>(
+        @mutable scope.math_predicate_param_vals,
+        param_vals
+    )
+}
+
+public machine clause_scope_lookup_math_predicate_def(
+    scope: @ClauseScope,
+    symbol_id: u32
+) -> MathPredicateDefLookup
+    reaches none
+{
+    let rows: @[|sym_tables|::MathPredicateDefRow] = |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@scope.math_predicate_defs);
+    scan(rows, symbol_id, rows.length)
+
+    machine scan(
+        rows: @[|sym_tables|::MathPredicateDefRow],
+        target: u32,
+        remaining: u64
+    ) -> MathPredicateDefLookup
+        requires remaining <= rows.length
+        reaches none
+        terminates by remaining
+    {
+        transition {
+            target == 0u32 || remaining == 0u64 ->
+                MathPredicateDefLookup {
+                    found: false,
+                    row: |sym_tables|::MathPredicateDefRow {
+                        symbol_id: 0u32,
+                        param_start: 0u32,
+                        param_count: 0u32,
+                        prop_id: 0u32
+                    }
+                },
+            rows[remaining - 1u64].symbol_id == target -> MathPredicateDefLookup { found: true, row: rows[remaining - 1u64] },
+            _ -> scan(rows, target, remaining - 1u64)
+        }
     }
 }
 
