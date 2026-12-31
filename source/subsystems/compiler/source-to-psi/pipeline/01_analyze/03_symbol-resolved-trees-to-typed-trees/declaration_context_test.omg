@@ -2915,3 +2915,298 @@ public machine test_wc_s2p3b_b6_evidence_projection_int_twins()
 {
     |wc_s2p3b|::test_b6_evidence_projection_int_twins();
 }
+
+public machine test_polymorphic_math_carrier_arrow_and_strict_proposition_binders()
+    satisfies MathIdentityDefTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Part A: `fold<u: Level, I: Type<u>>(seed: I, step: I -> I -> I, xs: Items<I>): I = seed`
+    // Verifies TypeWitness carrier preservation (`sym_types[I] == TY_KIND_GENERIC_PARAM(I)`),
+    // higher-order arrow parameter lowering (`step: TY_KIND_MACHINE([I, I], I)`),
+    // applied generic data parameter (`xs: Items<I>`), and negative mismatch (`= xs`).
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = create_resolved_raw();
+    |symbols|::init_side_table(@mutable resolved);
+    |symbols|::begin_page(@mutable resolved, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+    _ = |symbols|::ensure_symbol_len(@mutable resolved, 256u64);
+
+    let core_level: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0u32);
+    let core_type: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1u32);
+    let core_strict: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2u32);
+    let _core_squash: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Squash", 3u32);
+    let _core_identity: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Identity", 4u32);
+    let _core_box: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Box", 5u32);
+    resolved.first_fixed_core = core_level;
+
+    let items_data: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Items", 0u32);
+    let items_param_t: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, items_data, "T", 0u32);
+    let fold_owner: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "fold", 6u32);
+    let level_u: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, fold_owner, "u", 1u32);
+    let carrier_i: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, fold_owner, "I", 2u32);
+    let seed_param: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, fold_owner, "seed", 0u32);
+    let step_param: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, fold_owner, "step", 1u32);
+    let xs_param: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, fold_owner, "xs", 2u32);
+
+    // Part B symbols: `retain_static<level: Level, Claim: Strict<level>, Alt: Strict<level>>(cert: Claim, other: Alt): Claim`
+    let retain_owner: u32 = declare(@mutable resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "retain_static", 7u32);
+    let retain_level: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, retain_owner, "level", 3u32);
+    let claim_prop: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, retain_owner, "Claim", 4u32);
+    let alt_prop: u32 = declare(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, retain_owner, "Alt", 5u32);
+    let cert_param: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, retain_owner, "cert", 0u32);
+    let other_param: u32 = declare(@mutable resolved, |symbols|::KIND_PARAMETER, retain_owner, "other", 1u32);
+
+    check(core_level != 0u32 && core_type != 0u32 && core_strict != 0u32 && items_data != 0u32 && items_param_t != 0u32 && fold_owner != 0u32
+        && level_u != 0u32 && carrier_i != 0u32 && seed_param != 0u32 && step_param != 0u32 && xs_param != 0u32 && retain_owner != 0u32 && retain_level != 0u32
+        && claim_prop != 0u32 && alt_prop != 0u32 && cert_param != 0u32 && other_param != 0u32);
+
+    |symbols|::parameter_role_set(@mutable resolved, (items_param_t -| 1u32) as u64, |symbols|::PARAMETER_TYPE);
+    |symbols|::parameter_role_set(@mutable resolved, (level_u -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+    |symbols|::parameter_role_set(@mutable resolved, (carrier_i -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+    |symbols|::parameter_role_set(@mutable resolved, (retain_level -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+    |symbols|::parameter_role_set(@mutable resolved, (claim_prop -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+    |symbols|::parameter_role_set(@mutable resolved, (alt_prop -| 1u32) as u64, |symbols|::PARAMETER_VALUE);
+    |symbols|::type_parameters_set(@mutable resolved, (items_data -| 1u32) as u64, |relocation|::PageHandleSpan { start: handle(1u32), count: 1u32 });
+    |symbols|::data_lifetime_count_set(@mutable resolved, (items_data -| 1u32) as u64, 0u32);
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    tables.text.sources[0].generation = 1u32;
+
+    // Generic type parameters page:
+    //   slot 0: T (Items)
+    //   slot 1: u: Level (fold)
+    //   slot 2: I: Type<u> (fold)
+    //   slot 3: level: Level (retain_static)
+    //   slot 4: Claim: Strict<level> (retain_static)
+    //   slot 5: Alt: Strict<level> (retain_static)
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        0u64,
+        |syntax_declarations|::TypeParameter { kind: |syntax_declarations|::TypeParameterKind::Type, .. }
+    );
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        1u64,
+        |syntax_declarations|::TypeParameter {
+            kind: |syntax_declarations|::TypeParameterKind::Value { type_reference: handle(1u32) },
+            ..
+        }
+    );
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        2u64,
+        |syntax_declarations|::TypeParameter {
+            kind: |syntax_declarations|::TypeParameterKind::Value { type_reference: handle(3u32) },
+            ..
+        }
+    );
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        3u64,
+        |syntax_declarations|::TypeParameter {
+            kind: |syntax_declarations|::TypeParameterKind::Value { type_reference: handle(1u32) },
+            ..
+        }
+    );
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        4u64,
+        |syntax_declarations|::TypeParameter {
+            kind: |syntax_declarations|::TypeParameterKind::Value { type_reference: handle(7u32) },
+            ..
+        }
+    );
+    |syntax_declarations|::gen_types_set(
+        @mutable tables.generics,
+        5u64,
+        |syntax_declarations|::TypeParameter {
+            kind: |syntax_declarations|::TypeParameterKind::Value { type_reference: handle(7u32) },
+            ..
+        }
+    );
+    tables.generics.type_count = 6u32;
+
+    // Type references (1-based handles -> 0-based slots):
+    //   handle 1 (slot 0): Named Level
+    //   handle 2 (slot 1): Named u
+    //   handle 3 (slot 2): Generic Type<u> (arg slot 0 = handle 2)
+    //   handle 4 (slot 3): Named I
+    //   handle 5 (slot 4): Generic Items<I> (arg slot 1 = handle 4)
+    //   handle 6 (slot 5): Named retain_level
+    //   handle 7 (slot 6): Generic Strict<level> (arg slot 2 = handle 6)
+    //   handle 8 (slot 7): Named Claim
+    //   handle 9 (slot 8): Named Alt
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 0u64, |type_refs|::TypeReferenceNode::Named { .. });
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 1u64, |type_refs|::TypeReferenceNode::Named { .. });
+    |type_refs|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |type_refs|::TypeReferenceNode::Generic {
+            arguments: |relocation|::PageHandleSpan { start: handle(1u32), count: 1u32 },
+            ..
+        }
+    );
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 3u64, |type_refs|::TypeReferenceNode::Named { .. });
+    |type_refs|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |type_refs|::TypeReferenceNode::Generic {
+            arguments: |relocation|::PageHandleSpan { start: handle(2u32), count: 1u32 },
+            ..
+        }
+    );
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 5u64, |type_refs|::TypeReferenceNode::Named { .. });
+    |type_refs|::tref_nodes_set(
+        @mutable tables.type_references,
+        6u64,
+        |type_refs|::TypeReferenceNode::Generic {
+            arguments: |relocation|::PageHandleSpan { start: handle(3u32), count: 1u32 },
+            ..
+        }
+    );
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 7u64, |type_refs|::TypeReferenceNode::Named { .. });
+    |type_refs|::tref_nodes_set(@mutable tables.type_references, 8u64, |type_refs|::TypeReferenceNode::Named { .. });
+    tables.type_references.count = 9u64;
+
+    |type_refs|::tref_arguments_set(@mutable tables.type_references, 0u64, handle(2u32));
+    |type_refs|::tref_arguments_set(@mutable tables.type_references, 1u64, handle(4u32));
+    |type_refs|::tref_arguments_set(@mutable tables.type_references, 2u64, handle(6u32));
+    tables.type_references.argument_count = 3u64;
+
+    |symbols|::type_syms_set(@mutable resolved, 0u64, core_level);
+    |symbols|::type_syms_set(@mutable resolved, 1u64, level_u);
+    |symbols|::type_syms_set(@mutable resolved, 2u64, core_type);
+    |symbols|::type_syms_set(@mutable resolved, 3u64, carrier_i);
+    |symbols|::type_syms_set(@mutable resolved, 4u64, items_data);
+    |symbols|::type_syms_set(@mutable resolved, 5u64, retain_level);
+    |symbols|::type_syms_set(@mutable resolved, 6u64, core_strict);
+    |symbols|::type_syms_set(@mutable resolved, 7u64, claim_prop);
+    |symbols|::type_syms_set(@mutable resolved, 8u64, alt_prop);
+
+    // Math types (1-based handles -> 0-based slots):
+    //   handle 1 (slot 0): Ordinary(I)
+    //   handle 2 (slot 1): Arrow(I -> I)
+    //   handle 3 (slot 2): Arrow(I -> (I -> I))
+    //   handle 4 (slot 3): Ordinary(Items<I>)
+    //   handle 5 (slot 4): Ordinary(Claim)
+    //   handle 6 (slot 5): Ordinary(Alt)
+    |math|::math_types_set(@mutable tables.mathematics, 0u64, |math|::TypeNode::Ordinary { reference: handle(4u32) });
+    |math|::math_types_set(@mutable tables.mathematics, 1u64, |math|::TypeNode::Arrow { domain: handle(1u32), codomain: handle(1u32),.. });
+    |math|::math_types_set(@mutable tables.mathematics, 2u64, |math|::TypeNode::Arrow { domain: handle(1u32), codomain: handle(2u32),.. });
+    |math|::math_types_set(@mutable tables.mathematics, 3u64, |math|::TypeNode::Ordinary { reference: handle(5u32) });
+    |math|::math_types_set(@mutable tables.mathematics, 4u64, |math|::TypeNode::Ordinary { reference: handle(8u32) });
+    |math|::math_types_set(@mutable tables.mathematics, 5u64, |math|::TypeNode::Ordinary { reference: handle(9u32) });
+    tables.mathematics.used.types = 6u32;
+
+    // Math parameters:
+    //   fold: slots 0..3 -> seed: I, step: I -> I -> I, xs: Items<I>
+    //   retain_static: slots 3..5 -> cert: Claim, other: Alt
+    |math|::math_parameters_set(@mutable tables.mathematics, 0u64, |math|::Parameter { annotation: handle(1u32),.. });
+    |math|::math_parameters_set(@mutable tables.mathematics, 1u64, |math|::Parameter { annotation: handle(3u32),.. });
+    |math|::math_parameters_set(@mutable tables.mathematics, 2u64, |math|::Parameter { annotation: handle(4u32),.. });
+    |math|::math_parameters_set(@mutable tables.mathematics, 3u64, |math|::Parameter { annotation: handle(5u32),.. });
+    |math|::math_parameters_set(@mutable tables.mathematics, 4u64, |math|::Parameter { annotation: handle(6u32),.. });
+    tables.mathematics.used.parameters = 5u32;
+
+    // Expressions:
+    //   handle 1 (slot 0): Name(seed)
+    //   handle 2 (slot 1): Name(xs)
+    //   handle 3 (slot 2): Name(cert)
+    //   handle 4 (slot 3): Name(other)
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 0u64, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 1u64, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 2u64, |expressions|::ExpressionNode::Name { .. });
+    |expressions|::expr_nodes_set(@mutable tables.expressions, 3u64, |expressions|::ExpressionNode::Name { .. });
+    tables.expressions.count = 4u64;
+    |symbols|::expr_syms_set(@mutable resolved, 0u64, seed_param);
+    |symbols|::expr_syms_set(@mutable resolved, 1u64, xs_param);
+    |symbols|::expr_syms_set(@mutable resolved, 2u64, cert_param);
+    |symbols|::expr_syms_set(@mutable resolved, 3u64, other_param);
+
+    let fold_good: |math|::Definition = |math|::Definition {
+        type_parameters: |relocation|::PageHandleSpan { start: handle(2u32), count: 2u32 },
+        parameters: |relocation|::PageHandleSpan { start: handle(1u32), count: 3u32 },
+        result: handle(1u32),
+        body: |math|::Body::Definition { term: handle(1u32) },
+        ..
+    };
+    let fold_bad: |math|::Definition = |math|::Definition {
+        type_parameters: |relocation|::PageHandleSpan { start: handle(2u32), count: 2u32 },
+        parameters: |relocation|::PageHandleSpan { start: handle(1u32), count: 3u32 },
+        result: handle(1u32),
+        body: |math|::Body::Definition { term: handle(2u32) },
+        ..
+    };
+    let retain_good: |math|::Definition = |math|::Definition {
+        type_parameters: |relocation|::PageHandleSpan { start: handle(4u32), count: 3u32 },
+        parameters: |relocation|::PageHandleSpan { start: handle(4u32), count: 2u32 },
+        result: handle(5u32),
+        body: |math|::Body::Definition { term: handle(3u32) },
+        ..
+    };
+    let retain_bad: |math|::Definition = |math|::Definition {
+        type_parameters: |relocation|::PageHandleSpan { start: handle(4u32), count: 3u32 },
+        parameters: |relocation|::PageHandleSpan { start: handle(4u32), count: 2u32 },
+        result: handle(5u32),
+        body: |math|::Body::Definition { term: handle(4u32) },
+        ..
+    };
+
+    mutable typed: |types|::TypedSyntaxSideTable = create_typed_raw();
+    // Positive 1: polymorphic `fold` with TypeWitness carrier `I`, higher-order arrow `step`, and `Items<I>`.
+    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+    let items_t_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, items_param_t, 0u32, 0u32);
+    let items_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, items_data, 0u32, 0u32);
+    |declarations|::set_sym_type(@mutable typed, items_param_t, items_t_type);
+    |declarations|::set_sym_type(@mutable typed, items_data, items_type);
+    |declarations|::type_mathematical_definition(@tables, @resolved, fold_good, fold_owner, @mutable typed);
+    let carrier_type: u32 = |declarations|::get_sym_type(@typed, carrier_i);
+    let seed_type: u32 = |declarations|::get_sym_type(@typed, seed_param);
+    let step_type: u32 = |declarations|::get_sym_type(@typed, step_param);
+    let xs_type: u32 = |declarations|::get_sym_type(@typed, xs_param);
+    check(|types|::is_ok(@typed));
+    check(|types|::type_kind(@typed.pool, carrier_type) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, carrier_type) == carrier_i);
+    check(seed_type == carrier_type);
+    check(|types|::type_kind(@typed.pool, step_type) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, step_type) == 2u32 && |types|::type_data_c(
+        @typed.pool,
+        step_type
+    ) == carrier_type);
+    check(|types|::type_kind(@typed.pool, xs_type) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, xs_type) == items_data);
+    check(|declarations|::get_sym_type(@typed, fold_owner) == carrier_type);
+
+    // Negative 1: returning `xs: Items<I>` where `I` is expected fails with TYPE_REFUSAL_TYPE_MISMATCH.
+    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+    let items_t_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, items_param_t, 0u32, 0u32);
+    let items_n1: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, items_data, 0u32, 0u32);
+    |declarations|::set_sym_type(@mutable typed, items_param_t, items_t_n1);
+    |declarations|::set_sym_type(@mutable typed, items_data, items_n1);
+    |declarations|::type_mathematical_definition(@tables, @resolved, fold_bad, fold_owner, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Positive 2: generic `Strict<level>` proposition binders `Claim` and `Alt` retain distinct rigid identities.
+    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+    |declarations|::type_mathematical_definition(@tables, @resolved, retain_good, retain_owner, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(|declarations|::get_sym_type(@typed, cert_param) != |declarations|::get_sym_type(@typed, other_param));
+    check(|declarations|::get_sym_type(@typed, retain_owner) == |declarations|::get_sym_type(@typed, cert_param));
+
+    // Negative 2: returning `other: Alt` where `Claim` is promised fails with TYPE_REFUSAL_TYPE_MISMATCH.
+    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |types|::begin_page(@mutable typed, 256u64, |symbols|::syntax_extent(64u64, 64u64, 64u64, 64u64));
+    _ = |types|::ensure_symbol_len(@mutable typed, 256u64);
+    _ = |types|::ensure_type_args(@mutable typed.pool, 64u64);
+    |declarations|::type_mathematical_definition(@tables, @resolved, retain_bad, retain_owner, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    |types|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
+    |symbols|::resolved_syntax_side_table_release(move resolved);
+}

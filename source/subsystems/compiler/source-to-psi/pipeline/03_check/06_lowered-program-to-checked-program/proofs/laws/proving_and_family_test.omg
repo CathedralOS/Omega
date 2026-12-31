@@ -2,6 +2,7 @@
 // lifting, indexed-data family induction, integer goals, mutual induction,
 // and signature law judgment orchestration.
 
+use argument_diagnostic.omg;
 use judgment.omg;
 use arena.omg;
 use family.omg;
@@ -1396,7 +1397,9 @@ public machine test_judge_signature_laws_orchestration()
         declaration_count: 2u64,
         default_conversion_steps: 4096u64,
         refused_declaration_index: 1u64,
-        signature_check_ok: false
+        signature_check_ok: false,
+        has_refused_site: false,
+        refused_site_span: |judgment|::NO_SPAN
     };
     let signature_fail: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
         signature_input,
@@ -1452,4 +1455,160 @@ public machine test_standalone_pointwise_under_strict_goal_gate()
     assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, true, true, @test_arena.workspace.nodes[..], length, squash_handle));
     assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, false, @test_arena.workspace.nodes[..], length, squash_handle));
     assert_true(!|proving|::can_check_standalone_pointwise_under_strict_goal(false, 1u64, false, true, @test_arena.workspace.nodes[..], length, length));
+}
+
+public machine test_argument_mismatch_site_resolution_and_refusal_span()
+    satisfies ProvingAndFamilyTests::run
+    crashes? Trap
+{
+    // Shared interned application term `app_handle = 12` appears in the same
+    // declaration under two distinct binder domain chains:
+    //   scope 1: [domain 100, domain 200] -> span 519, arg position 2 (shadowed name 77)
+    //   scope 3: [domain 100, domain 300] -> span 842, arg position 2 (name 88)
+    let binders: [|argument_diagnostic|::ArgumentBinderSpec; 4] = [
+        |argument_diagnostic|::ArgumentBinderSpec {
+            domain_term: 100u64,
+            has_parent: false,
+            parent_slot: |argument_diagnostic|::NO_BINDER_SLOT,
+            has_name: true,
+            name_id: 11u64
+        },
+        |argument_diagnostic|::ArgumentBinderSpec {
+            domain_term: 200u64,
+            has_parent: true,
+            parent_slot: 0u64,
+            has_name: true,
+            name_id: 77u64
+        },
+        |argument_diagnostic|::ArgumentBinderSpec {
+            domain_term: 100u64,
+            has_parent: false,
+            parent_slot: |argument_diagnostic|::NO_BINDER_SLOT,
+            has_name: false,
+            name_id: |argument_diagnostic|::NO_NAME_ID
+        },
+        |argument_diagnostic|::ArgumentBinderSpec {
+            domain_term: 300u64,
+            has_parent: true,
+            parent_slot: 2u64,
+            has_name: true,
+            name_id: 88u64
+        }
+    ];
+    let sites: [|argument_diagnostic|::ArgumentSiteSpec; 2] = [
+        |argument_diagnostic|::ArgumentSiteSpec {
+            declaration_index: 5u64,
+            application_term: 12u64,
+            has_scope: true,
+            scope_slot: 1u64,
+            argument_position: 2u64,
+            span: 519u64
+        },
+        |argument_diagnostic|::ArgumentSiteSpec {
+            declaration_index: 5u64,
+            application_term: 12u64,
+            has_scope: true,
+            scope_slot: 3u64,
+            argument_position: 2u64,
+            span: 842u64
+        }
+    ];
+    let first_bindings: [u64; 2] = [100u64, 200u64];
+    let second_bindings: [u64; 2] = [100u64, 300u64];
+    let short_bindings: [u64; 1] = [100u64];
+
+    // Positive: exact binder domains disambiguate the shared interned application.
+    let first_match: |argument_diagnostic|::ArgumentSiteResolution = |argument_diagnostic|::resolve_argument_mismatch_site(
+        5u64,
+        12u64,
+        @first_bindings[..],
+        @binders[..],
+        @sites[..]
+    );
+    assert_true(first_match.found && first_match.argument_position == 2u64 && first_match.span == 519u64 && first_match.scope_slot == 1u64);
+
+    let second_match: |argument_diagnostic|::ArgumentSiteResolution = |argument_diagnostic|::resolve_argument_mismatch_site(
+        5u64,
+        12u64,
+        @second_bindings[..],
+        @binders[..],
+        @sites[..]
+    );
+    assert_true(second_match.found && second_match.argument_position == 2u64 && second_match.span == 842u64 && second_match.scope_slot == 3u64);
+
+    // Positive: binder name lookup resolves innermost, outer, and anonymous binders.
+    let inner_name: |argument_diagnostic|::BinderNameResult = |argument_diagnostic|::lookup_binder_name(@binders[..], true, 1u64, 0u64);
+    let outer_name: |argument_diagnostic|::BinderNameResult = |argument_diagnostic|::lookup_binder_name(@binders[..], true, 1u64, 1u64);
+    let anon_name: |argument_diagnostic|::BinderNameResult = |argument_diagnostic|::lookup_binder_name(@binders[..], true, 3u64, 1u64);
+    let oob_name: |argument_diagnostic|::BinderNameResult = |argument_diagnostic|::lookup_binder_name(@binders[..], true, 1u64, 2u64);
+    assert_true(inner_name.found && !inner_name.anonymous && inner_name.name_id == 77u64);
+    assert_true(outer_name.found && !outer_name.anonymous && outer_name.name_id == 11u64);
+    assert_true(anon_name.found && anon_name.anonymous && anon_name.name_id == |argument_diagnostic|::NO_NAME_ID);
+    assert_true(!oob_name.found);
+
+    // Negative twins: wrong declaration, wrong binder depth, or missing site fails closed.
+    assert_true(!|argument_diagnostic|::resolve_argument_mismatch_site(6u64, 12u64, @first_bindings[..], @binders[..], @sites[..]).found);
+    assert_true(!|argument_diagnostic|::resolve_argument_mismatch_site(5u64, 12u64, @short_bindings[..], @binders[..], @sites[..]).found);
+    assert_true(!|argument_diagnostic|::resolve_argument_mismatch_site(5u64, 99u64, @first_bindings[..], @binders[..], @sites[..]).found);
+
+    // Positive: callee head peels multi-argument spine (`((move x) y)` -> `move`).
+    mutable test_arena: TestArena;
+    test_arena.length = 0u64;
+    let callee_const: u64 = push_constant(@mutable test_arena, 7u64);
+    let arg_one: u64 = push_variable(@mutable test_arena, 1u64);
+    let arg_two: u64 = push_variable(@mutable test_arena, 0u64);
+    let app_one: u64 = push_apply(@mutable test_arena, callee_const, arg_one);
+    let app_two: u64 = push_apply(@mutable test_arena, app_one, arg_two);
+    let arena_length: u64 = test_arena.length;
+    assert_true(arena_length <= test_arena.workspace.nodes.length);
+    let callee_res: |argument_diagnostic|::CalleeHeadResult = |argument_diagnostic|::resolve_callee_head(@test_arena.workspace.nodes[..], arena_length, app_two);
+    assert_true(callee_res.found && callee_res.head_term == callee_const && callee_res.peeled_arguments == 2u64);
+    assert_true(!|argument_diagnostic|::resolve_callee_head(@test_arena.workspace.nodes[..], arena_length, arena_length).found);
+
+    // Positive & negative twins for signature refusal site propagation in `judge_signature_laws`.
+    let entries: [|judgment|::SignatureEntrySpec; 1] = [|judgment|::SignatureEntrySpec { entry_kind: |judgment|::ENTRY_OTHER, type_identity_id: 0u64 }];
+    let declarations: [|judgment|::DeclarationSpec; 1] = [|judgment|::DeclarationSpec { decl_kind: |judgment|::DECL_OTHER,.. }];
+    let empty_laws: [|judgment|::LawOutcomeInput; 0] = [];
+    let empty_sites: [|judgment|::LawCaseSite; 0] = [];
+    mutable carriers: [|judgment|::DataCarrierPrefix; 1];
+    mutable theorems: [u64; 1];
+    mutable unproved: [|judgment|::UnprovedLawRecord; 1];
+
+    let refused_with_site: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
+        |proving|::SignatureCheckInput {
+            declaration_count: 1u64,
+            default_conversion_steps: 4096u64,
+            refused_declaration_index: 0u64,
+            signature_check_ok: false,
+            has_refused_site: second_match.found,
+            refused_site_span: second_match.span
+        },
+        @entries[..],
+        @declarations[..],
+        @empty_laws[..],
+        @empty_sites[..],
+        @mutable carriers[..],
+        @mutable theorems[..],
+        @mutable unproved[..]
+    );
+    assert_true(!refused_with_site.ok && refused_with_site.signature_refused && unproved[0u64].has_site && unproved[0u64].site_span == 842u64);
+
+    let refused_no_site: |proving|::JudgeSignatureResult = |proving|::judge_signature_laws(
+        |proving|::SignatureCheckInput {
+            declaration_count: 1u64,
+            default_conversion_steps: 4096u64,
+            refused_declaration_index: 0u64,
+            signature_check_ok: false,
+            has_refused_site: false,
+            refused_site_span: 999u64
+        },
+        @entries[..],
+        @declarations[..],
+        @empty_laws[..],
+        @empty_sites[..],
+        @mutable carriers[..],
+        @mutable theorems[..],
+        @mutable unproved[..]
+    );
+    assert_true(!refused_no_site.ok && refused_no_site.signature_refused && !unproved[0u64].has_site && unproved[0u64].site_span == |judgment|::NO_SPAN);
 }

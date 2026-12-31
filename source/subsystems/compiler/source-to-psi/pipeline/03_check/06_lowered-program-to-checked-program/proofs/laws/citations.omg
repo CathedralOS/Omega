@@ -588,8 +588,12 @@ machine run_waiting_round_step(
                     },
                 true -> {
                     let cit: CitationSpec = citations[cit_index];
-                    let status: u8 = match cit.premise_start <= premises.length && cit.premise_len <= premises.length - cit.premise_start {
-                        true -> check_citation_premises_step(premises, cit.premise_start, cit.premise_start + cit.premise_len, cit.premise_start, evidence_mask),
+                    let premise_start: u64 = cit.premise_start;
+                    let premise_len: u64 = cit.premise_len;
+                    let premise_end: u64 = premise_start +| premise_len;
+                    let status: u8 = match premise_start <= premises.length && premise_len <= premises.length - premise_start && premise_end <= premises.length
+                            && premise_start <= premise_end {
+                        true -> check_citation_premises_step(premises, premise_start, premise_end, premise_start, evidence_mask),
                         false -> PROVE_KERNEL_ERR
                     };
                     match status == PROVE_KERNEL_ERR {

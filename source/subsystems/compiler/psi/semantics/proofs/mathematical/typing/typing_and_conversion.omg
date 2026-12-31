@@ -89,6 +89,11 @@ public data JudgmentResult [copy] {
     next_term_len: u32;
     next_level_len: u32;
     budget: |terms_mod|::Budget;
+    failed_application: u32;
+    failed_expected: u32;
+    failed_actual: u32;
+    failed_context_depth: u32;
+    has_argument_mismatch: bool8;
 }
 
 public data SortCheckResult [copy] {
@@ -142,6 +147,7 @@ data StepOutcome [copy] {
     case Next(next: Pending);
     case Complete(value: ValueState);
     case Failed(status: u8);
+    case ArgumentMismatch(application: u32, expected: u32, actual: u32);
 }
 
 data DriverStep [copy] {
@@ -171,6 +177,28 @@ machine step_error(
 {
     DriverStep {
         outcome: StepOutcome::Failed { status: status },
+        next_term_len: term_len,
+        next_level_len: level_len,
+        next_ctx_len: ctx_len,
+        next_top: frame_top,
+        budget: budget
+    }
+}
+
+machine step_argument_mismatch(
+    application: u32,
+    expected: u32,
+    actual: u32,
+    term_len: u32,
+    level_len: u32,
+    ctx_len: u64,
+    frame_top: u64,
+    budget: |terms_mod|::Budget
+) -> DriverStep
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
+{
+    DriverStep {
+        outcome: StepOutcome::ArgumentMismatch { application: application, expected: expected, actual: actual },
         next_term_len: term_len,
         next_level_len: level_len,
         next_ctx_len: ctx_len,
@@ -257,7 +285,8 @@ machine error_judgment(
         converted: false,
         next_term_len: term_len,
         next_level_len: level_len,
-        budget: budget
+        budget: budget,
+        ..
     }
 }
 
@@ -476,7 +505,8 @@ public machine infer_leaf_type(
                                         converted: false,
                                         next_term_len: shifted_type.next_len,
                                         next_level_len: level_len,
-                                        budget: budget
+                                        budget: budget,
+                                        ..
                                     },
                                 false -> error_judgment(map_kernel_error(shifted_type.status), shifted_type.next_len, level_len, budget)
                             }
@@ -518,7 +548,8 @@ public machine infer_leaf_type(
                                                         converted: false,
                                                         next_term_len: pushed_sort.next_len,
                                                         next_level_len: succ_level.next_len,
-                                                        budget: budget
+                                                        budget: budget,
+                                                        ..
                                                     },
                                                 false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, succ_level.next_len, budget)
                                             }
@@ -549,7 +580,8 @@ public machine infer_leaf_type(
                                         converted: false,
                                         next_term_len: pushed_sort.next_len,
                                         next_level_len: level_zero.next_len,
-                                        budget: budget
+                                        budget: budget,
+                                        ..
                                     },
                                 false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
                             }
@@ -579,7 +611,8 @@ public machine infer_leaf_type(
                                 converted: false,
                                 next_term_len: pushed_two.next_len,
                                 next_level_len: level_len,
-                                budget: budget
+                                budget: budget,
+                                ..
                             },
                         false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
                     }
@@ -607,7 +640,8 @@ public machine infer_leaf_type(
                                 converted: false,
                                 next_term_len: pushed_two.next_len,
                                 next_level_len: level_len,
-                                budget: budget
+                                budget: budget,
+                                ..
                             },
                         false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
                     }
@@ -633,7 +667,8 @@ public machine infer_leaf_type(
                                         converted: false,
                                         next_term_len: pushed_sort.next_len,
                                         next_level_len: level_zero.next_len,
-                                        budget: budget
+                                        budget: budget,
+                                        ..
                                     },
                                 false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
                             }
@@ -680,7 +715,8 @@ public machine infer_leaf_type(
                                                         converted: false,
                                                         next_term_len: instance.next_len,
                                                         next_level_len: next,
-                                                        budget: budget
+                                                        budget: budget,
+                                                        ..
                                                     },
                                                 false -> error_judgment(map_kernel_error(instance.status), term_len, level_len, budget)
                                             }
@@ -1855,7 +1891,7 @@ machine step_op_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame { kind: FRAME_APPLY_FN, a: node.c0, b: node.c1, .. },
+                                JudgmentFrame { kind: FRAME_APPLY_FN, a: node.c0, b: node.c1, c: term, .. },
                                 Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
@@ -2739,7 +2775,13 @@ machine resume_inferred_once(
                             push_frame_and_next(
                                 frames,
                                 frame_top,
-                                JudgmentFrame { kind: FRAME_APPLY_ARG, a: frame.b, b: codomain_type, .. },
+                                JudgmentFrame {
+                                    kind: FRAME_APPLY_ARG,
+                                    a: frame.b,
+                                    b: codomain_type,
+                                    c: frame.c,
+                                    ..
+                                },
                                 Operation::CheckFormed { term: frame.b, expected: domain_type },
                                 whnf_result.next_len,
                                 level_len,
@@ -3473,7 +3515,11 @@ machine resume_conv_once(
         20u8 ->
             match value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
-                false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget)
+                false ->
+                    match frame_top > 0u64 && frames[frame_top - 1u64].kind == FRAME_APPLY_ARG {
+                        true -> step_argument_mismatch(frames[frame_top - 1u64].c, frame.a, frame.b, term_len, level_len, ctx_len, frame_top, budget),
+                        false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget)
+                    }
             },
         21u8 -> {
             let prev_ctx_len: u64 = match (frame.a as u64) <= context.length {
@@ -4118,6 +4164,20 @@ public machine drive_judgment(
                 };
                 match step.outcome {
                     StepOutcome::Failed { status } -> error_judgment(status, step.next_term_len, step.next_level_len, step.budget),
+                    StepOutcome::ArgumentMismatch { application, expected, actual } ->
+                        JudgmentResult {
+                            status: TYPE_ERR_ARG_MISMATCH,
+                            term: 0u32,
+                            converted: false,
+                            next_term_len: step.next_term_len,
+                            next_level_len: step.next_level_len,
+                            budget: step.budget,
+                            failed_application: application,
+                            failed_expected: expected,
+                            failed_actual: actual,
+                            failed_context_depth: step.next_ctx_len as u32,
+                            has_argument_mismatch: true
+                        },
                     StepOutcome::Complete { value } ->
                         JudgmentResult {
                             status: TYPE_OK,
@@ -4125,7 +4185,8 @@ public machine drive_judgment(
                             converted: value.flag,
                             next_term_len: step.next_term_len,
                             next_level_len: step.next_level_len,
-                            budget: step.budget
+                            budget: step.budget,
+                            ..
                         },
                     StepOutcome::Next { next } -> {
                         let fuel: u32 = step.budget.remaining_steps;

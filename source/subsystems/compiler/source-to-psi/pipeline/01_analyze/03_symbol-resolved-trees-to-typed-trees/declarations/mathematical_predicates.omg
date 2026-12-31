@@ -163,64 +163,84 @@ public machine level_sort(
     outcome
 }
 
-// `|proof|::Type<level>` for level zero or a level binder of `owner`. The
-// sort keeps the binder so a call can tell which levels its arguments fix.
-public machine type_sort_at_level(
+// `|proof|::Type<level>` or `|proof|::Strict<level>` on a type reference handle,
+// for level zero or a level binder of `owner`.
+public machine type_sort_at_level_reference(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    handle: |relocation|::PageHandle,
+    reference: |relocation|::PageHandle,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    let zero: u32 = type_zero_sort(tables, resolved, handle, typed);
-    let row: u64 = slot_of(handle.arena_index);
+    sort_at_level_reference(tables, resolved, owner, reference, |builtin|::CORE_TYPE, typed)
+}
+
+public machine strict_sort_at_level_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    reference: |relocation|::PageHandle,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    sort_at_level_reference(tables, resolved, owner, reference, |builtin|::CORE_STRICT, typed)
+}
+
+machine sort_at_level_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    reference: |relocation|::PageHandle,
+    core_id: u8,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let slot: u64 = slot_of(reference.arena_index);
+    let zero: u32 = sort_zero_reference(tables, resolved, slot, core_id, typed);
+    let outcome: u32 = match zero != |side|::TYPE_NONE {
+        true -> zero,
+        false -> sort_at_binder_reference(tables, resolved, owner, slot, core_id, typed)
+    };
+    outcome
+}
+
+machine sort_at_binder_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    slot: u64,
+    core_id: u8,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let target: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(core_id);
+    let universe: u32 = match target.found && target.ordinal <= 4294967295u64 {
+        true -> resolved.first_fixed_core +| (target.ordinal as u32),
+        false -> 0u32
+    };
     let outcome: u32 = match {
-        zero != |side|::TYPE_NONE -> zero,
-        row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> |side|::TYPE_NONE,
+        !target.found || universe == 0u32 || resolved.first_fixed_core == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
+            |side|::TYPE_NONE,
+        |symbols|::type_syms_get(resolved, slot) != universe -> |side|::TYPE_NONE,
         _ ->
-            match |math|::math_types_get(@tables.mathematics, row) {
-                |math|::TypeNode::Ordinary { reference } -> sort_at_binder(tables, resolved, owner, slot_of(reference.arena_index), typed),
-                |math|::TypeNode::Arrow { .. } -> |side|::TYPE_NONE,
-                |math|::TypeNode::Application { .. } -> |side|::TYPE_NONE
+            match |types|::tref_nodes_get(@tables.type_references, slot) {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                    let first: u64 = slot_of(arguments.start.arena_index);
+                    let level: u32 = match lifetime_arguments.count == 0 && arguments.count == 1 && first < tables.type_references.arguments.length
+                            && first < tables.type_references.argument_count {
+                        true -> level_symbol(tables, resolved, slot_of(|types|::tref_arguments_get(@tables.type_references, first).arena_index)),
+                        false -> |symbols|::SYMBOL_NONE
+                    };
+                    match is_level_binder(resolved, typed, owner, level) {
+                        false -> |side|::TYPE_NONE,
+                        true -> {
+                            let sort: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, universe, level, 0);
+                            |side|::type_ref_types_set(typed, slot, sort);
+                            sort
+                        }
+                    }
+                },
+                _ -> |side|::TYPE_NONE
             }
     };
     outcome
-
-    machine sort_at_binder(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        owner: u32,
-        slot: u64,
-        typed: @mutable |side|::TypedSyntaxSideTable
-    ) -> u32 {
-        let universe: u32 = resolved.first_fixed_core +| (|builtin|::CORE_TYPE as u32);
-        let outcome: u32 = match {
-            resolved.first_fixed_core == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
-                |side|::TYPE_NONE,
-            |symbols|::type_syms_get(resolved, slot) != universe -> |side|::TYPE_NONE,
-            _ ->
-                match |types|::tref_nodes_get(@tables.type_references, slot) {
-                    |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
-                        let first: u64 = slot_of(arguments.start.arena_index);
-                        let level: u32 = match lifetime_arguments.count == 0 && arguments.count == 1 && first < tables.type_references.arguments.length
-                                && first < tables.type_references.argument_count {
-                            true -> level_symbol(tables, resolved, slot_of(|types|::tref_arguments_get(@tables.type_references, first).arena_index)),
-                            false -> |symbols|::SYMBOL_NONE
-                        };
-                        match is_level_binder(resolved, typed, owner, level) {
-                            false -> |side|::TYPE_NONE,
-                            true -> {
-                                let sort: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, universe, level, 0);
-                                |side|::type_ref_types_set(typed, slot, sort);
-                                sort
-                            }
-                        }
-                    },
-                    _ -> |side|::TYPE_NONE
-                }
-        };
-        outcome
-    }
 
     // A generic argument parses as a type name or as a constant expression.
     machine level_symbol(
@@ -246,6 +266,48 @@ public machine type_sort_at_level(
         };
         outcome
     }
+}
+
+// `|proof|::Type<level>` for level zero or a level binder of `owner`. The
+// sort keeps the binder so a call can tell which levels its arguments fix.
+public machine type_sort_at_level(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    handle: |relocation|::PageHandle,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let row: u64 = slot_of(handle.arena_index);
+    let outcome: u32 = match {
+        row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> |side|::TYPE_NONE,
+        _ ->
+            match |math|::math_types_get(@tables.mathematics, row) {
+                |math|::TypeNode::Ordinary { reference } -> sort_at_level_reference(tables, resolved, owner, reference, |builtin|::CORE_TYPE, typed),
+                |math|::TypeNode::Arrow { .. } -> |side|::TYPE_NONE,
+                |math|::TypeNode::Application { .. } -> |side|::TYPE_NONE
+            }
+    };
+    outcome
+}
+
+public machine strict_sort_at_level(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    handle: |relocation|::PageHandle,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let row: u64 = slot_of(handle.arena_index);
+    let outcome: u32 = match {
+        row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> |side|::TYPE_NONE,
+        _ ->
+            match |math|::math_types_get(@tables.mathematics, row) {
+                |math|::TypeNode::Ordinary { reference } -> sort_at_level_reference(tables, resolved, owner, reference, |builtin|::CORE_STRICT, typed),
+                |math|::TypeNode::Arrow { .. } -> |side|::TYPE_NONE,
+                |math|::TypeNode::Application { .. } -> |side|::TYPE_NONE
+            }
+    };
+    outcome
 }
 
 // The instance of a sort once its level binder is known to be zero.
@@ -291,56 +353,56 @@ machine sort_zero(
         row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> 0,
         _ ->
             match |math|::math_types_get(@tables.mathematics, row) {
-                |math|::TypeNode::Ordinary { reference } -> sort_reference(tables, resolved, slot_of(reference.arena_index), core_id, typed),
+                |math|::TypeNode::Ordinary { reference } -> sort_zero_reference(tables, resolved, slot_of(reference.arena_index), core_id, typed),
                 _ -> 0
             }
     };
     outcome
+}
 
-    machine sort_reference(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        slot: u64,
-        core_id: u8,
-        typed: @mutable |side|::TypedSyntaxSideTable
-    ) -> u32 {
-        let target: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(core_id);
-        let outcome: u32 = match {
-            slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
-                0,
-            resolved.first_fixed_core != 0 && |symbols|::type_syms_get(resolved, slot) != 0 && (!target.found || |symbols|::type_syms_get(resolved, slot) > resolved.symbol_count || (|symbols|::type_syms_get(resolved, slot) as u64) != (resolved.first_fixed_core as u64) +| target.ordinal) ->
-                0,
-            _ ->
-                match |types|::tref_nodes_get(@tables.type_references, slot) {
-                    |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
-                        let first: u64 = slot_of(arguments.start.arena_index);
-                        match {
-                            lifetime_arguments.count != 0 || arguments.count != 1 || first >= tables.type_references.arguments.length || first >= tables.type_references.argument_count ->
-                                0,
-                            !level_zero(tables, slot_of(|types|::tref_arguments_get(@tables.type_references, first).arena_index)) -> 0,
-                            _ -> {
-                                let sort_symbol: u32 = match {
-                                    |symbols|::type_syms_get(resolved, slot) != 0 -> |symbols|::type_syms_get(resolved, slot),
-                                    resolved.first_fixed_core != 0 && target.found -> {
-                                        let sym64: u64 = (resolved.first_fixed_core as u64) +| target.ordinal;
-                                        match sym64 <= 4294967295u64 {
-                                            true -> sym64 as u32,
-                                            false -> 0u32
-                                        }
-                                    },
-                                    _ -> 0u32
-                                };
-                                let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, sort_symbol, 0, 0);
-                                |side|::type_ref_types_set(typed, slot, result);
-                                result
-                            }
+machine sort_zero_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    slot: u64,
+    core_id: u8,
+    typed: @mutable |side|::TypedSyntaxSideTable
+) -> u32 {
+    let target: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(core_id);
+    let outcome: u32 = match {
+        slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
+            0,
+        resolved.first_fixed_core != 0 && |symbols|::type_syms_get(resolved, slot) != 0 && (!target.found || |symbols|::type_syms_get(resolved, slot) > resolved.symbol_count || (|symbols|::type_syms_get(resolved, slot) as u64) != (resolved.first_fixed_core as u64) +| target.ordinal) ->
+            0,
+        _ ->
+            match |types|::tref_nodes_get(@tables.type_references, slot) {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+                    let first: u64 = slot_of(arguments.start.arena_index);
+                    match {
+                        lifetime_arguments.count != 0 || arguments.count != 1 || first >= tables.type_references.arguments.length || first >= tables.type_references.argument_count ->
+                            0,
+                        !level_zero(tables, slot_of(|types|::tref_arguments_get(@tables.type_references, first).arena_index)) -> 0,
+                        _ -> {
+                            let sort_symbol: u32 = match {
+                                |symbols|::type_syms_get(resolved, slot) != 0 -> |symbols|::type_syms_get(resolved, slot),
+                                resolved.first_fixed_core != 0 && target.found -> {
+                                    let sym64: u64 = (resolved.first_fixed_core as u64) +| target.ordinal;
+                                    match sym64 <= 4294967295u64 {
+                                        true -> sym64 as u32,
+                                        false -> 0u32
+                                    }
+                                },
+                                _ -> 0u32
+                            };
+                            let result: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MATHEMATICAL_SORT, sort_symbol, 0, 0);
+                            |side|::type_ref_types_set(typed, slot, result);
+                            result
                         }
-                    },
-                    _ -> 0
-                }
-        };
-        outcome
-    }
+                    }
+                },
+                _ -> 0
+            }
+    };
+    outcome
 
     machine level_zero(
         tables: @|trees|::SyntaxTreeTables,

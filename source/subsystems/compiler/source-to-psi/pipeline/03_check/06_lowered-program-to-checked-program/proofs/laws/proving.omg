@@ -139,6 +139,8 @@ public data SignatureCheckInput [copy] {
     default_conversion_steps: u64;
     refused_declaration_index: u64;
     signature_check_ok: bool8;
+    has_refused_site: bool8;
+    refused_site_span: u64;
 }
 
 public data JudgeSignatureResult [copy] {
@@ -2719,8 +2721,11 @@ public machine judge_signature_laws(
                 true -> {
                     unproved_out[0u64] = |judg|::UnprovedLawRecord {
                         statement_row: |judg|::NO_THEOREM,
-                        has_site: false,
-                        site_span: |judg|::NO_SPAN,
+                        has_site: signature_check.has_refused_site,
+                        site_span: match signature_check.has_refused_site {
+                            true -> signature_check.refused_site_span,
+                            false -> |judg|::NO_SPAN
+                        },
                         cause: |judg|::CAUSE_KERNEL_REFUSED,
                         refusal_kind: |judg|::REFUSAL_UNPROVED_LAW,
                         is_descent_refusal: false
