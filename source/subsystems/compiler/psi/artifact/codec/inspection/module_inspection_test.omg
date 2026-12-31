@@ -2172,6 +2172,164 @@ public machine test_selected_providers_binds_core_memory_builtins_and_rejects_in
         @bufs.slices.machines[..],
         @mutable bodies[..]
     ));
+    bufs.slices.boundary_machines[0u64].fixed_reach_count = 0u64;
+
+    // Positive Stage-07 erased twins: erased CORE_RESIDENT and CORE_EACH (including borrow ops 14, 15, 23, 24).
+    counts.boundary_machine_count = 8u64;
+    bufs.slices.boundary_machines[0u64] = make_core_memory_row(
+        201u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE,
+            ..
+        },
+        2u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[1u64] = make_core_memory_row(
+        202u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_BORROW_SHARED,
+            ..
+        },
+        1u64,
+        0u64,
+        |tags|::CALL_RESULT_STRUCTURAL
+    );
+    bufs.slices.boundary_machines[2u64] = make_core_memory_row(
+        203u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE,
+            ..
+        },
+        2u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[3u64] = make_core_memory_row(
+        204u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_RESIDENT,
+            operation: |scalar|::CORE_RESIDENT_OP_RELOCATE,
+            ..
+        },
+        3u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[4u64] = make_core_memory_row(
+        205u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_BORROW_ONE,
+            ..
+        },
+        0u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[5u64] = make_core_memory_row(
+        206u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_BORROW_ONE_MUT,
+            ..
+        },
+        0u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[6u64] = make_core_memory_row(
+        207u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_SPARSE_BORROW_ONE,
+            ..
+        },
+        0u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    bufs.slices.boundary_machines[7u64] = make_core_memory_row(
+        208u64,
+        |execution|::Execution {
+            tag: |execution|::CORE_EACH,
+            operation: |scalar|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+            ..
+        },
+        0u64,
+        0u64,
+        |tags|::CALL_RESULT_UNIT
+    );
+    |fixture|::require_ok(|selected_providers|::install(
+        @bufs.semantic[..],
+        "x86_64-unknown-linux-gnu",
+        @bufs.identities[..],
+        @counts,
+        bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[0u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_INITIALIZE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[1u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_BORROW_SHARED }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[2u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[3u64].external,
+        |scalar|::ExternalCall::CoreResident { operation: |scalar|::CORE_RESIDENT_OP_RELOCATE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(bodies[4u64].external, |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_BORROW_ONE }));
+    |fixture|::require_ok(|scalar|::same_external(bodies[5u64].external, |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_BORROW_ONE_MUT }));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[6u64].external,
+        |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_SPARSE_BORROW_ONE }
+    ));
+    |fixture|::require_ok(|scalar|::same_external(
+        bodies[7u64].external,
+        |scalar|::ExternalCall::CoreEach { operation: |scalar|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT }
+    ));
+
+    // Negative twin 8: erased CORE_EACH borrow with non-zero scalar parameter fails closed.
+    bufs.slices.boundary_machines[4u64].scalar_parameter_count = 1u64;
+    bufs.slices.boundary_machines[4u64].parameter_count = 1u64;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "x86_64-unknown-linux-gnu",
+        @bufs.identities[..],
+        @counts,
+        bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
+    bufs.slices.boundary_machines[4u64].scalar_parameter_count = 0u64;
+    bufs.slices.boundary_machines[4u64].parameter_count = 0u64;
+
+    // Negative twin 9: erased CORE_RESIDENT relocate with wrong scalar count (2 instead of 3) fails closed.
+    bufs.slices.boundary_machines[3u64].scalar_parameter_count = 2u64;
+    bufs.slices.boundary_machines[3u64].parameter_count = 2u64;
+    |fixture|::require_ok(!|selected_providers|::install(
+        @bufs.semantic[..],
+        "x86_64-unknown-linux-gnu",
+        @bufs.identities[..],
+        @counts,
+        bufs.tables,
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.machines[..],
+        @mutable bodies[..]
+    ));
 
     machine make_core_memory_row(
         boundary_id: u64,

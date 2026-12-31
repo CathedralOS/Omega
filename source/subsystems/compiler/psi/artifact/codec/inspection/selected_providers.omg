@@ -520,34 +520,41 @@ machine core_resident_contract(
     row: |calling|::BoundaryMachineRow
 ) -> bool8 {
     let operation: u8 = row.execution.operation;
+    let result_tag: u8 = row.result_tag;
+    let scalar_count: u64 = row.scalar_parameter_count;
+    let structural_count: u64 = row.structural_parameter_count;
     let common_ok: bool8 = core_memory_common_contract(row) && row.execution.tag == |execution|::CORE_RESIDENT && row.execution.id == 0u64 && row.execution.secondary_id == 0u64
         && operation <= |scalar|::CORE_RESIDENT_OP_MAX;
-    let expected_result_tag: u8 = match operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE {
-        true -> |tags|::CALL_RESULT_UNIT,
-        false -> |tags|::CALL_RESULT_STRUCTURAL
-    };
-    let arity_ok: bool8 = match {
+    let signature_ok: bool8 = match {
         operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE || operation == |scalar|::CORE_RESIDENT_OP_INITIALIZE_PINNED ->
-            (row.scalar_parameter_count == 4u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64)) || (row.scalar_parameter_count == 3u64
-                && (row.structural_parameter_count == 2u64 || row.structural_parameter_count == 3u64)),
+            (result_tag == |tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 4u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 3u64 && (structural_count == 2u64 || structural_count == 3u64)))) || (result_tag == |tags|::CALL_RESULT_UNIT
+                && ((scalar_count == 2u64 && structural_count == 0u64) || (scalar_count == 1u64 && structural_count == 1u64))),
         operation == |scalar|::CORE_RESIDENT_OP_MOVE_OUT || operation == |scalar|::CORE_RESIDENT_OP_DESTROY_TAKE ->
-            row.scalar_parameter_count == 3u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+            result_tag == |tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 3u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 1u64 && structural_count == 0u64)),
         operation == |scalar|::CORE_RESIDENT_OP_BORROW_SHARED || operation == |scalar|::CORE_RESIDENT_OP_BORROW_MUT || operation == |scalar|::CORE_RESIDENT_OP_BORROW_PINNED_MUT ->
-            row.scalar_parameter_count == 2u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+            result_tag == |tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 2u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 1u64 && structural_count == 0u64)),
         operation == |scalar|::CORE_RESIDENT_OP_PINNED_AS_REF || operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_OPEN ->
-            row.scalar_parameter_count == 0u64 && row.structural_parameter_count == 1u64,
-        operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE -> row.scalar_parameter_count == 2u64 && row.structural_parameter_count == 1u64,
+            result_tag == |tags|::CALL_RESULT_STRUCTURAL && scalar_count == 0u64 && structural_count == 1u64,
+        operation == |scalar|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
+            result_tag == |tags|::CALL_RESULT_UNIT && ((scalar_count == 2u64 && structural_count == 1u64) || (scalar_count == 0u64 && structural_count == 0u64)),
         operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE || operation == |scalar|::CORE_RESIDENT_OP_BORROW_SLICE_MUT ->
-            row.scalar_parameter_count == 5u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+            result_tag == |tags|::CALL_RESULT_STRUCTURAL && ((scalar_count == 5u64 && (structural_count == 1u64 || structural_count == 2u64))
+                || (scalar_count == 2u64 && structural_count == 0u64)),
         operation == |scalar|::CORE_RESIDENT_OP_ADOPT_ZEROED || operation == |scalar|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
-            (row.scalar_parameter_count == 4u64 || row.scalar_parameter_count == 0u64) && row.structural_parameter_count == 1u64,
+            (result_tag == |tags|::CALL_RESULT_STRUCTURAL && (scalar_count == 4u64 || scalar_count == 0u64) && structural_count == 1u64) || (result_tag == |tags|::CALL_RESULT_UNIT
+                && scalar_count == 0u64 && structural_count == 0u64),
         operation == |scalar|::CORE_RESIDENT_OP_ZERO_INITIALIZE ->
-            row.scalar_parameter_count == 6u64 && (row.structural_parameter_count == 1u64 || row.structural_parameter_count == 2u64),
+            (result_tag == |tags|::CALL_RESULT_STRUCTURAL && scalar_count == 6u64 && (structural_count == 1u64 || structural_count == 2u64)) || (result_tag == |tags|::CALL_RESULT_UNIT
+                && scalar_count == 2u64 && structural_count == 0u64),
         operation == |scalar|::CORE_RESIDENT_OP_RELOCATE ->
-            row.scalar_parameter_count == 8u64 && (row.structural_parameter_count == 2u64 || row.structural_parameter_count == 4u64),
+            (result_tag == |tags|::CALL_RESULT_STRUCTURAL && scalar_count == 8u64 && (structural_count == 2u64 || structural_count == 4u64)) || (result_tag == |tags|::CALL_RESULT_UNIT
+                && scalar_count == 3u64 && structural_count == 0u64),
         _ -> false
     };
-    common_ok && row.result_tag == expected_result_tag && arity_ok
+    common_ok && signature_ok
 }
 
 machine core_resident_pinned_field_mut_contract(
@@ -562,21 +569,26 @@ machine core_each_contract(
     row: |calling|::BoundaryMachineRow
 ) -> bool8 {
     let operation: u8 = row.execution.operation;
+    let result_tag: u8 = row.result_tag;
+    let scalar_count: u64 = row.scalar_parameter_count;
+    let structural_count: u64 = row.structural_parameter_count;
     let common_ok: bool8 = core_memory_common_contract(row) && row.execution.tag == |execution|::CORE_EACH && row.execution.id == 0u64 && row.execution.secondary_id == 0u64
         && operation <= |scalar|::CORE_EACH_OP_MAX;
     let is_retire: bool8 = operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_RETIRE_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_RETIRE_EMPTY;
-    let expected_result_tag: u8 = match is_retire {
+    let expected_rust_result: u8 = match is_retire {
         true -> |tags|::CALL_RESULT_UNIT,
         false -> |tags|::CALL_RESULT_STRUCTURAL
     };
-    let structural_ok: bool8 = match {
+    let rust_structural_ok: bool8 = match {
         operation == |scalar|::CORE_EACH_OP_EMPTY_QUANTITY || operation == |scalar|::CORE_EACH_OP_EMPTY || operation == |scalar|::CORE_EACH_OP_SPARSE_EMPTY ->
-            row.structural_parameter_count == 0u64,
+            structural_count == 0u64,
         operation == |scalar|::CORE_EACH_OP_MERGE_QUANTITY || operation == |scalar|::CORE_EACH_OP_MERGE || operation == |scalar|::CORE_EACH_OP_SPARSE_MERGE ->
-            row.structural_parameter_count == 2u64,
-        _ -> row.structural_parameter_count == 1u64
+            structural_count == 2u64,
+        _ -> structural_count == 1u64
     };
-    common_ok && row.result_tag == expected_result_tag && structural_ok
+    let rust_form: bool8 = result_tag == expected_rust_result && rust_structural_ok;
+    let erased_form: bool8 = result_tag == |tags|::CALL_RESULT_UNIT && scalar_count == 0u64 && structural_count == 0u64;
+    common_ok && (rust_form || erased_form)
 }
 
 machine bind_external_boundaries(
