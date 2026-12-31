@@ -25,6 +25,7 @@ use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
 use activation/calling_policy_test.omg as calling_policies;
 use activation/returned_layout_test.omg as layouts;
+use activation/const_eval_test.omg as const_eval_tests;
 use host/dependencies/path_requests_test.omg as paths;
 use host/dependencies/staged_children_test.omg as staged;
 use host/dependencies/child_commitment_test.omg as committed;
@@ -205,6 +206,7 @@ machine build(
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|calling_policies|::CallingPolicyExecutionTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|layouts|::ReturnedLayoutTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|const_eval_tests|::ConstEvalTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|committed|::ChildCommitmentTests::run, |committed|::with_scratch>();

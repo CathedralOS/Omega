@@ -66,6 +66,9 @@ use {build_entry}/product/declarations/provider_declarations.omg as declarations
 use project_build/planning/provider_declarations.omg as provider_decls;
 use project_build/planning/calling_policy_check.omg as calling_policies;
 use project_build/planning/layout_policy_check.omg as layout_policies;
+use {build_entry}/activation/const_eval.omg as const_eval_sponsor;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as const_eval_catalog;
+use {syntax_trees_text}/expressions/values.omg as const_eval_exprs;
 use {build_entry}/product/product_imports.omg as product_paths;
 use project_build/planning/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
@@ -7848,7 +7851,16 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
                 true -> {
                     let layout_outcome: |layout_policies|::LayoutPolicyCheckOutcome = |layout_policies|::verify_bound_layout_policies(product_checked, target);
                     match layout_outcome.status == |layout_policies|::LAYOUT_CHECK_OK {
-                        true -> sync_checked,
+                        true -> {
+                            let const_eval_status: u8 = verify_and_settle_deferred_consts(product_checked, target);
+                            match const_eval_status == |const_eval_sponsor|::CONST_EVAL_OK {
+                                true -> sync_checked,
+                                false -> {
+                                    |stderr|::ErrorConsole::write_line(const_eval_refusal_message(const_eval_status));
+                                    |bound|::Preparation::Reported
+                                }
+                            }
+                        },
                         false -> {
                             mutable layout_diag: [u8; 512];
                             let layout_diag_len: u64 = |layout_policies|::format_layout_policy_check_error(
@@ -14926,4 +14938,420 @@ machine select_child_or_authenticated_git(
         }
     };
     outcome
+}
+
+machine const_eval_refusal_message(
+    status: u8
+) -> @[u8] {
+    transition {
+        status == |const_eval_sponsor|::CONST_EVAL_CRASH_ROUTE_REFUSED -> "compile-time constant evaluation refused: target machine declares a crash route",
+        status == |const_eval_sponsor|::CONST_EVAL_IMPURE_EFFECT_REFUSED ->
+            "compile-time constant evaluation refused: target machine requires impure or blocking effects",
+        status == |const_eval_sponsor|::CONST_EVAL_PARAMETER_REFUSED -> "compile-time constant evaluation refused: target machine requires runtime parameters",
+        status == |const_eval_sponsor|::CONST_EVAL_BUDGET_EXHAUSTED -> "compile-time constant evaluation refused: pure Psi work budget exhausted",
+        status == |const_eval_sponsor|::CONST_EVAL_TRAPPED -> "compile-time constant evaluation refused: target machine trapped during evaluation",
+        status == |const_eval_sponsor|::CONST_EVAL_FINGERPRINT_MISMATCH -> "compile-time constant evaluation refused: published artifact fingerprint mismatch",
+        _ -> "compile-time constant evaluation failed"
+    }
+}
+
+machine deferred_const_direct_callee_name_id(
+    workspace: @|frontend|::Stage06Workspace,
+    symbol_index: u64
+) -> u32 {
+    let outcome: u32 = match symbol_index >= workspace.prepared.sym_const.length {
+        true -> 0u32,
+        false -> {
+            let entry: |prep|::ConstValue = |prep|::sym_const_get(@workspace.prepared, symbol_index);
+            match entry.kind != |prep|::CONST_DEFERRED_CALL || entry.source_expression == 0u32 || (entry.source_expression as u64) > workspace.parsed.roots.tables.expressions.nodes.length {
+                true -> 0u32,
+                false -> {
+                    let expr_node: |const_eval_exprs|::ExpressionNode = |const_eval_exprs|::expr_nodes_get(
+                        @workspace.parsed.roots.tables.expressions,
+                        (entry.source_expression - 1u32) as u64
+                    );
+                    match expr_node {
+                        |const_eval_exprs|::ExpressionNode::Call { slot } -> {
+                            let call: |const_eval_exprs|::TableCallExpression = |const_eval_exprs|::call_at(@workspace.parsed.roots.tables.expressions, slot);
+                            match call.arguments.count != 0u32 || call.callee.arena_index == 0u32 || (call.callee.arena_index as u64) > workspace.resolved.expr_syms.length {
+                                true -> 0u32,
+                                false -> {
+                                    let callee_sym: u32 = |symbols|::expr_syms_get(@workspace.resolved, (call.callee.arena_index - 1u32) as u64);
+                                    match callee_sym == 0u32 || (callee_sym as u64) > workspace.resolved.symbol_name.length {
+                                        true -> 0u32,
+                                        false -> |symbols|::symbol_name_get(@workspace.resolved, (callee_sym - 1u32) as u64)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine has_direct_deferred_const_calls(
+    workspace: @|frontend|::Stage06Workspace,
+    symbol_index: u64,
+    symbol_limit: u64
+) -> bool8
+    requires symbol_index <= symbol_limit
+    terminates by symbol_limit - symbol_index
+{
+    let found: bool8 = match symbol_index == symbol_limit || symbol_index >= workspace.prepared.sym_const.length {
+        true -> false,
+        false -> {
+            let name_id: u32 = deferred_const_direct_callee_name_id(workspace, symbol_index);
+            match name_id != 0u32 && |frontend|::has_free_machine(workspace, |symbols|::name_path(@workspace.resolved.names, name_id)) {
+                true -> true,
+                false -> has_direct_deferred_const_calls(workspace, symbol_index + 1u64, symbol_limit)
+            }
+        }
+    };
+    found
+}
+
+machine u64_twos_complement_to_i64(
+    bits: u64
+) -> i64 {
+    let signed_value: i64 = match {
+        bits <= 9223372036854775807u64 -> bits as i64,
+        bits == 9223372036854775808u64 -> -9223372036854775807i64 - 1i64,
+        _ -> -(((18446744073709551615u64 - bits) + 1u64) as i64)
+    };
+    signed_value
+}
+
+machine install_const_eval_value(
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    symbol_index: u64,
+    value: |const_eval_sponsor|::ConstEvalValue
+) {
+    match symbol_index < prepared.sym_const.length && symbol_index < prepared.const_eval_state.length {
+        false -> {},
+        true -> {
+            let updated: bool8 = match {
+                value.kind == |const_eval_sponsor|::CONST_VALUE_UINT -> {
+                    |prep|::sym_const_set(prepared, symbol_index, |prep|::ConstValue { kind: |prep|::CONST_UINT, u64_val: value.lo,.. });
+                    true
+                },
+                value.kind == |const_eval_sponsor|::CONST_VALUE_INT -> {
+                    |prep|::sym_const_set(
+                        prepared,
+                        symbol_index,
+                        |prep|::ConstValue {
+                            kind: |prep|::CONST_INT,
+                            i64_val: u64_twos_complement_to_i64(value.lo),
+                            ..
+                        }
+                    );
+                    true
+                },
+                value.kind == |const_eval_sponsor|::CONST_VALUE_BOOL -> {
+                    |prep|::sym_const_set(prepared, symbol_index, |prep|::ConstValue { kind: |prep|::CONST_BOOL, bool_val: value.lo != 0u64,.. });
+                    true
+                },
+                value.kind == |const_eval_sponsor|::CONST_VALUE_FLOAT32 || value.kind == |const_eval_sponsor|::CONST_VALUE_FLOAT64 -> {
+                    |prep|::sym_const_set(prepared, symbol_index, |prep|::ConstValue { kind: |prep|::CONST_FLOAT, u64_val: value.lo,.. });
+                    true
+                },
+                _ -> false
+            };
+            match updated {
+                true -> {
+                    |prep|::const_eval_state_set(prepared, symbol_index, |prep|::CONST_STATE_EVALUATED);
+                    prepared.sym_dirty = prepared.sym_dirty | |prep|::SYM_DIRTY_CONST | |prep|::SYM_DIRTY_CONST_EVAL_STATE;
+                },
+                false -> {}
+            };
+        }
+    };
+}
+
+// Post-Stage 06 pure-Psi compile-time constant evaluation sponsor hook.
+// Projects without direct deferred constant calls return `CONST_EVAL_OK`
+// immediately in O(symbols) with zero allocations.
+machine verify_and_settle_deferred_consts(
+    workspace: @mutable |frontend|::Stage06Workspace,
+    target: u8
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let symbol_limit: u64 = workspace.resolved.symbol_count as u64;
+    let outcome: u8 = match !has_direct_deferred_const_calls(workspace, 0u64, symbol_limit) {
+        true -> |const_eval_sponsor|::CONST_EVAL_OK,
+        false -> run_with_pub_ws(workspace, target, symbol_limit)
+    };
+    outcome
+
+    machine run_with_pub_ws(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_limit: u64
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let res: u8 = match |frontend|::application_publication_workspace_create() {
+            |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+            |frontend|::ApplicationPublicationWorkspaceCreateOutcome::Ok { workspace as owned_pub } -> {
+                mutable pub_ws: |frontend|::ApplicationPublicationWorkspace = move owned_pub;
+                let status: u8 = run_with_vm(workspace, target, symbol_limit, @mutable pub_ws);
+                |frontend|::application_publication_workspace_release(move pub_ws);
+                status
+            }
+        };
+        res
+    }
+
+    machine run_with_vm(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_limit: u64,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let res: u8 = match |storage|::create_interpreter_state() {
+            |storage|::CreateStateOutcome::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+            |storage|::CreateStateOutcome::Ok { vm as owned_vm } -> {
+                mutable vm: |storage|::InterpreterState = move owned_vm;
+                let status: u8 = run_with_catalog(workspace, target, symbol_limit, pub_ws, @mutable vm);
+                |storage|::release_interpreter_state(move vm);
+                status
+            }
+        };
+        res
+    }
+
+    machine run_with_catalog(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_limit: u64,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
+        vm: @mutable |storage|::InterpreterState
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let res: u8 = match |storage|::create_catalog_buffers() {
+            |storage|::CatalogBuffersOutcome::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+            |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+                mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                let status: u8 = run_with_tables(workspace, target, symbol_limit, pub_ws, @mutable catalog_bufs, vm);
+                |storage|::release_catalog_buffers(move catalog_bufs);
+                status
+            }
+        };
+        res
+    }
+
+    machine run_with_tables(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_limit: u64,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
+        catalog_bufs: @mutable |storage|::CatalogBuffers,
+        vm: @mutable |storage|::InterpreterState
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let res: u8 = match |vm_pages|::allocate_zeroed::<|const_eval_catalog|::ModuleCatalogTables>(1u64) {
+            |vm_pages|::ZeroedAllocation::<|const_eval_catalog|::ModuleCatalogTables>::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+            |vm_pages|::ZeroedAllocation::<|const_eval_catalog|::ModuleCatalogTables>::Ready { storage as owned_tables } -> {
+                mutable tables_buf: |vm_pages|::PageBuffer<|const_eval_catalog|::ModuleCatalogTables> = move owned_tables;
+                let status: u8 = run_with_scratch(workspace, target, symbol_limit, pub_ws, @mutable tables_buf, catalog_bufs, vm);
+                |vm_pages|::release_plain::<|const_eval_catalog|::ModuleCatalogTables>(move tables_buf);
+                status
+            }
+        };
+        res
+    }
+
+    machine run_with_scratch(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_limit: u64,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
+        tables_buf: @mutable |vm_pages|::PageBuffer<|const_eval_catalog|::ModuleCatalogTables>,
+        catalog_bufs: @mutable |storage|::CatalogBuffers,
+        vm: @mutable |storage|::InterpreterState
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let id_est: u64 = (symbol_limit *| 4u64) +| 1024u64;
+        let id_cap: u64 = match id_est > |semantic|::DEFAULT_IDENTITY_SLOTS {
+            true -> id_est,
+            false -> |semantic|::DEFAULT_IDENTITY_SLOTS
+        };
+        let res: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(65536u64) {
+            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_art } -> {
+                mutable art_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_art;
+                let step1: u8 = match |dynamic_buffer|::allocate_zeroed::<|semantic|::IdentitySlot>(id_cap) {
+                    |dynamic_buffer|::CreateOutcome::<|semantic|::IdentitySlot>::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+                    |dynamic_buffer|::CreateOutcome::<|semantic|::IdentitySlot>::Ok { buffer as owned_ids } -> {
+                        mutable id_buf: |dynamic_buffer|::DynamicBuffer<|semantic|::IdentitySlot> = move owned_ids;
+                        let step2: u8 = match |dynamic_buffer|::allocate_zeroed::<u8>(131072u64) {
+                            |dynamic_buffer|::CreateOutcome::<u8>::Failed -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+                            |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as owned_decl } -> {
+                                mutable decl_buf: |dynamic_buffer|::DynamicBuffer<u8> = move owned_decl;
+                                let status: u8 = settle_symbols_loop(
+                                    workspace,
+                                    target,
+                                    0u64,
+                                    symbol_limit,
+                                    pub_ws,
+                                    @mutable art_buf,
+                                    tables_buf,
+                                    @mutable id_buf,
+                                    @mutable decl_buf,
+                                    catalog_bufs,
+                                    vm
+                                );
+                                |dynamic_buffer|::release::<u8>(move decl_buf);
+                                status
+                            }
+                        };
+                        |dynamic_buffer|::release::<|semantic|::IdentitySlot>(move id_buf);
+                        step2
+                    }
+                };
+                |dynamic_buffer|::release::<u8>(move art_buf);
+                step1
+            }
+        };
+        res
+    }
+
+    machine publish_const_growing(
+        callee_name: @[u8],
+        target: u8,
+        workspace: @|frontend|::Stage06Workspace,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
+        art_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        remaining_doublings: u64
+    ) -> |frontend|::ApplicationPublication
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining_doublings
+        crashes? Trap
+    {
+        let pub_res: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+            callee_name,
+            target,
+            workspace,
+            pub_ws,
+            |dynamic_buffer|::as_mut_slice::<u8>(art_buf)
+        );
+        let next_cap: u64 = art_buf.length *| 2u64;
+        let outcome: |frontend|::ApplicationPublication = match !pub_res.ok && remaining_doublings > 0u64 && next_cap > art_buf.length {
+            false -> pub_res,
+            true ->
+                match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(art_buf, next_cap) {
+                    false -> pub_res,
+                    true -> publish_const_growing(callee_name, target, workspace, pub_ws, art_buf, remaining_doublings - 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine settle_symbols_loop(
+        workspace: @mutable |frontend|::Stage06Workspace,
+        target: u8,
+        symbol_index: u64,
+        symbol_limit: u64,
+        pub_ws: @mutable |frontend|::ApplicationPublicationWorkspace,
+        art_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        tables_buf: @mutable |vm_pages|::PageBuffer<|const_eval_catalog|::ModuleCatalogTables>,
+        id_buf: @mutable |dynamic_buffer|::DynamicBuffer<|semantic|::IdentitySlot>,
+        decl_buf: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        catalog_bufs: @mutable |storage|::CatalogBuffers,
+        vm: @mutable |storage|::InterpreterState
+    ) -> u8
+        requires symbol_index <= symbol_limit
+        reaches |virtual_memory|::OsPageMemory
+        terminates?
+        crashes? Trap
+    {
+        let status: u8 = match symbol_index == symbol_limit {
+            true -> |const_eval_sponsor|::CONST_EVAL_OK,
+            false -> {
+                let name_id: u32 = deferred_const_direct_callee_name_id(workspace, symbol_index);
+                let step_status: u8 = match name_id == 0u32 {
+                    true -> |const_eval_sponsor|::CONST_EVAL_OK,
+                    false -> {
+                        let callee_name: @[u8] = |symbols|::name_path(@workspace.resolved.names, name_id);
+                        match !|frontend|::has_free_machine(workspace, callee_name) {
+                            true -> |const_eval_sponsor|::CONST_EVAL_OK,
+                            false -> {
+                                let pub_res: |frontend|::ApplicationPublication = publish_const_growing(callee_name, target, workspace, pub_ws, art_buf, 8u64);
+                                match !pub_res.ok || pub_res.written == 0u64 || pub_res.written > art_buf.length {
+                                    true -> |const_eval_sponsor|::CONST_EVAL_INVALID_ARTIFACT,
+                                    false -> {
+                                        let tables_slice: @mutable [|const_eval_catalog|::ModuleCatalogTables] = |vm_pages|::as_mut_slice::<|const_eval_catalog|::ModuleCatalogTables>(tables_buf);
+                                        match tables_slice.length == 0u64 {
+                                            true -> |const_eval_sponsor|::CONST_EVAL_EXECUTION_REFUSED,
+                                            false -> {
+                                                let art_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(art_buf);
+                                                mutable eval_out: |const_eval_sponsor|::ConstEvalOutcome;
+                                                let eval_status: u8 = |const_eval_sponsor|::execute_pure_const_with_default_budget(
+                                                    @art_slice[..pub_res.written],
+                                                    @pub_res.fingerprint,
+                                                    pub_res.entry_machine_id,
+                                                    |dynamic_buffer|::as_mut_slice::<|semantic|::IdentitySlot>(id_buf),
+                                                    |dynamic_buffer|::as_mut_slice::<u8>(decl_buf),
+                                                    @mutable tables_slice[0u64],
+                                                    catalog_bufs,
+                                                    vm,
+                                                    @mutable eval_out
+                                                );
+                                                match eval_status == |const_eval_sponsor|::CONST_EVAL_OK {
+                                                    true -> {
+                                                        install_const_eval_value(@mutable workspace.prepared, symbol_index, eval_out.value);
+                                                        |const_eval_sponsor|::CONST_EVAL_OK
+                                                    },
+                                                    false -> eval_status
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match step_status != |const_eval_sponsor|::CONST_EVAL_OK {
+                    true -> step_status,
+                    false ->
+                        settle_symbols_loop(
+                            workspace,
+                            target,
+                            symbol_index + 1u64,
+                            symbol_limit,
+                            pub_ws,
+                            art_buf,
+                            tables_buf,
+                            id_buf,
+                            decl_buf,
+                            catalog_bufs,
+                            vm
+                        )
+                }
+            }
+        };
+        status
+    }
 }

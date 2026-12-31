@@ -1,0 +1,1002 @@
+// Unified side-table compile-time demand scheduling, value encoding, and
+// round-by-round settlement over frozen Stage 02-04 additive side-tables.
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/side_table.rs`.
+// Pure (`reaches none`): callers own growable `DynamicBuffer` scratch and pass
+// exact slices covering the active request and edge domains.
+
+use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use refusals.omg;
+
+public data ScheduleSliceSpan = |demand_order_pkg|::SliceSpan;
+public data ScheduleSymbolKey = |demand_order_pkg|::SymbolKey;
+public data ScheduleHolderEntry = |demand_order_pkg|::HolderEntry;
+
+public const REQUEST_KIND_NONE: u8 = 0u8;
+public const REQUEST_KIND_INITIALIZER: u8 = 1u8;
+public const REQUEST_KIND_CONSTANT: u8 = 2u8;
+public const REQUEST_KIND_FIXED_LAYOUT: u8 = 3u8;
+public const REQUEST_KIND_DOMAIN_ACCESS_PLAN: u8 = 4u8;
+
+public const VALUE_KIND_NONE: u8 = 0u8;
+public const VALUE_KIND_UINT: u8 = 1u8;
+public const VALUE_KIND_INT: u8 = 2u8;
+public const VALUE_KIND_BOOL: u8 = 3u8;
+public const VALUE_KIND_CASE: u8 = 4u8;
+public const VALUE_KIND_FLOAT: u8 = 5u8;
+public const VALUE_KIND_INT128: u8 = 6u8;
+public const VALUE_KIND_AGGREGATE: u8 = 7u8;
+
+// One compile-time execution demand keyed by its holder symbol and optional
+// monomorphic specialization, with prerequisites in a flat caller slice.
+public data SideTableExecutionRequest [copy] {
+    kind: u8;
+    holder_symbol: u32;
+    declaration_index: u32;
+    expression_id: u32;
+    source_module: u32;
+    entry_specialization: u32;
+    prereq_start: u64;
+    prereq_count: u64;
+}
+
+// Materialized compile-time scalar or structured constant ready to be
+// installed into `PreparedSyntaxSideTable::sym_const`.
+public data SideTableMaterializedValue [copy] {
+    kind: u8;
+    case_symbol: u32;
+    u64_val: u64;
+    i64_val: i64;
+    bool_val: bool8;
+    source_expression: u32;
+    source_module: u32;
+    record_owner: u32;
+}
+
+public data DemandRoundRecord [copy] {
+    round_index: u64;
+    item_start: u64;
+    item_count: u64;
+}
+
+public data SideTableScheduleOutcome [copy] {
+    refusal: |refusals|::CtiRefusal;
+    round_count: u64;
+    ordered_count: u64;
+    cycle_first_symbol: u32;
+    cycle_second_symbol: u32;
+}
+
+public data SideTableSettlementOutcome [copy] {
+    refusal: |refusals|::CtiRefusal;
+    round_count: u64;
+    settled_count: u64;
+    evaluated_const_count: u64;
+    evaluated_layout_count: u64;
+    evaluated_access_plan_count: u64;
+    cycle_first_symbol: u32;
+    cycle_second_symbol: u32;
+}
+
+public machine request_is_valid(
+    request: SideTableExecutionRequest
+) -> bool8
+    reaches none
+{
+    let valid_kind: bool8 = request.kind == REQUEST_KIND_INITIALIZER || request.kind == REQUEST_KIND_CONSTANT || request.kind == REQUEST_KIND_FIXED_LAYOUT
+        || request.kind == REQUEST_KIND_DOMAIN_ACCESS_PLAN;
+    valid_kind && request.holder_symbol != 0u32
+}
+
+public machine symbol_id_to_order_key(
+    symbol_id: u32
+) -> |demand_order_pkg|::SymbolKey
+    reaches none
+{
+    |demand_order_pkg|::SymbolKey { arena_index: symbol_id, generation: 0u32 }
+}
+
+// Convert a materialized compile-time value to the Stage 04 `ConstValue`
+// encoding. Returns `CONST_NONE` (fail-closed) for unrecognized kinds.
+public machine materialized_value_to_prepared_const(
+    value: SideTableMaterializedValue
+) -> |prepared_table|::ConstValue
+    reaches none
+{
+    transition {
+        value.kind == VALUE_KIND_UINT -> |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_UINT,
+                u64_val: value.u64_val,
+                ..
+            },
+        value.kind == VALUE_KIND_INT -> |prepared_table|::ConstValue { kind: |prepared_table|::CONST_INT, i64_val: value.i64_val, .. },
+        value.kind == VALUE_KIND_BOOL -> |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_BOOL,
+                bool_val: value.bool_val,
+                ..
+            },
+        value.kind == VALUE_KIND_CASE -> |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_CASE,
+                case_symbol: value.case_symbol,
+                ..
+            },
+        value.kind == VALUE_KIND_FLOAT -> |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_FLOAT,
+                u64_val: value.u64_val,
+                ..
+            },
+        value.kind == VALUE_KIND_INT128 ->
+            |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_INTEGER128,
+                u64_val: value.u64_val,
+                i64_val: value.i64_val,
+                ..
+            },
+        value.kind == VALUE_KIND_AGGREGATE ->
+            |prepared_table|::ConstValue {
+                kind: |prepared_table|::CONST_AGGREGATE,
+                u64_val: value.u64_val,
+                source_expression: value.source_expression,
+                source_module: value.source_module,
+                record_owner: value.record_owner,
+                ..
+            },
+        _ -> |prepared_table|::ConstValue { kind: |prepared_table|::CONST_NONE, .. }
+    }
+}
+
+// Install a materialized constant directly into an already-sized
+// `PreparedSyntaxSideTable` slot and mark its evaluation state `Evaluated`.
+// Fails closed if the value has no encoding or the symbol slot is out of range.
+public machine install_settled_constant_into_prepared(
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    symbol_id: u32,
+    value: SideTableMaterializedValue
+) -> bool8
+    reaches none
+{
+    let encoded: |prepared_table|::ConstValue = materialized_value_to_prepared_const(value);
+    let outcome: bool8 = match symbol_id == 0u32 || encoded.kind == |prepared_table|::CONST_NONE {
+        true -> false,
+        false -> {
+            let symbol_slot: u64 = (symbol_id - 1u32) as u64;
+            match symbol_slot < prepared.sym_const.length && symbol_slot < prepared.const_eval_state.length {
+                false -> false,
+                true -> {
+                    |prepared_table|::sym_const_set(prepared, symbol_slot, encoded);
+                    |prepared_table|::const_eval_state_set(prepared, symbol_slot, |prepared_table|::CONST_STATE_EVALUATED);
+                    prepared.sym_dirty = prepared.sym_dirty | |prepared_table|::SYM_DIRTY_CONST | |prepared_table|::SYM_DIRTY_CONST_EVAL_STATE;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Install a settled expression constant (e.g. a evaluated type-argument array
+// extent call) into `PreparedSyntaxSideTable::expr_const`.
+public machine install_settled_expression_const_into_prepared(
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    expression_id: u32,
+    value: SideTableMaterializedValue
+) -> bool8
+    reaches none
+{
+    let encoded: |prepared_table|::ConstValue = materialized_value_to_prepared_const(value);
+    let outcome: bool8 = match expression_id == 0u32 || encoded.kind == |prepared_table|::CONST_NONE {
+        true -> false,
+        false -> {
+            let expression_slot: u64 = (expression_id - 1u32) as u64;
+            match expression_slot < prepared.expr_const.length {
+                false -> false,
+                true -> {
+                    |prepared_table|::expr_const_set(prepared, expression_slot, encoded);
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine settle_round_items_loop(
+    header: @mutable |demand_order_pkg|::DemandOrderHeader,
+    reader_starts: @[u32],
+    readers: @[u32],
+    waiting_for: @mutable [u32],
+    settled: @mutable [bool8],
+    ready: @mutable [u32],
+    items: @[u32],
+    item_index: u64,
+    item_count: u64
+) -> bool8
+    requires item_index <= item_count && item_count <= items.length
+    terminates by item_count - item_index
+    reaches none
+{
+    let outcome: bool8 = match item_index < item_count {
+        false -> true,
+        true -> {
+            let settled_ok: bool8 = |demand_order_pkg|::demand_order_settle(
+                header,
+                reader_starts,
+                readers,
+                waiting_for,
+                settled,
+                ready,
+                items[item_index] as u64
+            );
+            match settled_ok {
+                false -> false,
+                true -> settle_round_items_loop(header, reader_starts, readers, waiting_for, settled, ready, items, item_index + 1u64, item_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine copy_round_items_loop(
+    source_items: @[u32],
+    destination_items: @mutable [u32],
+    destination_offset: u64,
+    item_index: u64,
+    item_count: u64
+)
+    requires item_index <= item_count && item_count <= source_items.length
+    requires destination_offset <= destination_items.length && item_count <= destination_items.length - destination_offset
+    terminates by item_count - item_index
+    reaches none
+{
+    match item_index < item_count {
+        false -> {},
+        true -> {
+            destination_items[destination_offset + item_index] = source_items[item_index];
+            copy_round_items_loop(source_items, destination_items, destination_offset, item_index + 1u64, item_count)
+        }
+    };
+}
+
+// Single canonical round driver over `demand_order` (reused by both the
+// side-table scheduler and the delegating orchestration entrypoints).
+public machine run_demand_order_rounds(
+    header: @mutable |demand_order_pkg|::DemandOrderHeader,
+    need_starts: @[u32],
+    needs: @[u32],
+    reader_starts: @[u32],
+    readers: @[u32],
+    waiting_for: @mutable [u32],
+    settled: @mutable [bool8],
+    ready: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32],
+    max_rounds: u64
+) -> |refusals|::CtiRefusal
+    reaches none
+{
+    run_rounds_step(header, need_starts, needs, reader_starts, readers, waiting_for, settled, ready, step_scratch, walk_scratch, round_items, 0u64, max_rounds)
+
+    machine run_rounds_step(
+        order_header: @mutable |demand_order_pkg|::DemandOrderHeader,
+        need_starts_slice: @[u32],
+        needs_slice: @[u32],
+        reader_starts_slice: @[u32],
+        readers_slice: @[u32],
+        waiting_slice: @mutable [u32],
+        settled_slice: @mutable [bool8],
+        ready_slice: @mutable [u32],
+        steps: @mutable [u64],
+        walk: @mutable [u32],
+        round_buf: @mutable [u32],
+        round_count: u64,
+        limit_rounds: u64
+    ) -> |refusals|::CtiRefusal
+        requires round_count <= limit_rounds
+        terminates by limit_rounds - round_count
+        reaches none
+    {
+        let next_round: |demand_order_pkg|::Round = |demand_order_pkg|::demand_order_next_round(
+            order_header,
+            need_starts_slice,
+            needs_slice,
+            @settled_slice[..],
+            ready_slice,
+            steps,
+            walk,
+            round_buf
+        );
+        let outcome: |refusals|::CtiRefusal = match next_round {
+            |demand_order_pkg|::Round::Finished -> |refusals|::refusal_ok(),
+            |demand_order_pkg|::Round::InsufficientStorage -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 0u8, round_count),
+            |demand_order_pkg|::Round::Cycle { count } ->
+                match count <= 1u64 {
+                    true -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CYCLE_SELF, 0u8, count),
+                    false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CYCLE_MULTI, 0u8, count)
+                },
+            |demand_order_pkg|::Round::Evaluate { count } ->
+                match {
+                    round_count >= limit_rounds -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, round_count),
+                    count > round_buf.length -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 0u8, count),
+                    _ -> {
+                        let settled_ok: bool8 = settle_round_items_loop(
+                            order_header,
+                            reader_starts_slice,
+                            readers_slice,
+                            waiting_slice,
+                            settled_slice,
+                            ready_slice,
+                            @round_buf[..],
+                            0u64,
+                            count
+                        );
+                        match settled_ok {
+                            false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, count),
+                            true ->
+                                run_rounds_step(
+                                    order_header,
+                                    need_starts_slice,
+                                    needs_slice,
+                                    reader_starts_slice,
+                                    readers_slice,
+                                    waiting_slice,
+                                    settled_slice,
+                                    ready_slice,
+                                    steps,
+                                    walk,
+                                    round_buf,
+                                    round_count + 1u64,
+                                    limit_rounds
+                                )
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine project_requests_to_demand_order_loop(
+    requests: @[SideTableExecutionRequest],
+    prerequisite_symbols: @[u32],
+    request_index: u64,
+    request_count: u64,
+    holder_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    holder_keys: @mutable [|demand_order_pkg|::SymbolKey],
+    read_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    read_keys: @mutable [|demand_order_pkg|::SymbolKey],
+    waits_for_itself: @mutable [bool8],
+    read_cursor: u64
+) -> bool8
+    requires request_index <= request_count && request_count <= requests.length
+    requires request_count <= holder_spans.length && request_count <= holder_keys.length
+    requires request_count <= read_spans.length && request_count <= waits_for_itself.length
+    requires read_cursor <= read_keys.length
+    terminates by request_count - request_index
+    reaches none
+{
+    let outcome: bool8 = match request_index < request_count {
+        false -> true,
+        true -> {
+            let request: SideTableExecutionRequest = requests[request_index];
+            match !request_is_valid(request) || request.prereq_start > prerequisite_symbols.length || request.prereq_count > prerequisite_symbols.length - request.prereq_start
+                    || request.prereq_count > read_keys.length - read_cursor {
+                true -> false,
+                false -> {
+                    holder_spans[request_index] = |demand_order_pkg|::SliceSpan { start: request_index, len: 1u64 };
+                    holder_keys[request_index] = symbol_id_to_order_key(request.holder_symbol);
+                    read_spans[request_index] = |demand_order_pkg|::SliceSpan { start: read_cursor, len: request.prereq_count };
+                    let self_wait: bool8 = copy_prereq_keys_loop(
+                        prerequisite_symbols,
+                        request.prereq_start,
+                        request.prereq_count,
+                        request.holder_symbol,
+                        read_keys,
+                        read_cursor,
+                        0u64,
+                        false
+                    );
+                    waits_for_itself[request_index] = self_wait;
+                    project_requests_to_demand_order_loop(
+                        requests,
+                        prerequisite_symbols,
+                        request_index + 1u64,
+                        request_count,
+                        holder_spans,
+                        holder_keys,
+                        read_spans,
+                        read_keys,
+                        waits_for_itself,
+                        read_cursor + request.prereq_count
+                    )
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_prereq_keys_loop(
+        prereqs: @[u32],
+        start_offset: u64,
+        count: u64,
+        holder_symbol: u32,
+        out_keys: @mutable [|demand_order_pkg|::SymbolKey],
+        out_offset: u64,
+        item_index: u64,
+        saw_self: bool8
+    ) -> bool8
+        requires item_index <= count
+        requires start_offset <= prereqs.length && count <= prereqs.length - start_offset
+        requires out_offset <= out_keys.length && count <= out_keys.length - out_offset
+        terminates by count - item_index
+        reaches none
+    {
+        let result_self: bool8 = match item_index < count {
+            false -> saw_self,
+            true -> {
+                let prereq_sym: u32 = prereqs[start_offset + item_index];
+                out_keys[out_offset + item_index] = symbol_id_to_order_key(prereq_sym);
+                copy_prereq_keys_loop(
+                    prereqs,
+                    start_offset,
+                    count,
+                    holder_symbol,
+                    out_keys,
+                    out_offset,
+                    item_index + 1u64,
+                    saw_self || prereq_sym == holder_symbol
+                )
+            }
+        };
+        result_self
+    }
+}
+
+// Compute the topological execution schedule for `requests` using `demand_order`,
+// emitting ordered request indices into `ordered_requests` and per-round spans
+// into `round_records`. Fails closed on cycles, round limits, or tight scratch.
+public machine build_demand_schedule_from_requests(
+    requests: @[SideTableExecutionRequest],
+    prerequisite_symbols: @[u32],
+    max_rounds: u64,
+    holder_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    holder_keys: @mutable [|demand_order_pkg|::SymbolKey],
+    read_spans: @mutable [|demand_order_pkg|::SliceSpan],
+    read_keys: @mutable [|demand_order_pkg|::SymbolKey],
+    waits_for_itself: @mutable [bool8],
+    waiting_for: @mutable [u32],
+    need_starts: @mutable [u32],
+    needs: @mutable [u32],
+    reader_starts: @mutable [u32],
+    readers: @mutable [u32],
+    settled: @mutable [bool8],
+    ready: @mutable [u32],
+    held_scratch: @mutable [|demand_order_pkg|::HolderEntry],
+    reader_counts_scratch: @mutable [u32],
+    next_cursor_scratch: @mutable [u32],
+    step_scratch: @mutable [u64],
+    walk_scratch: @mutable [u32],
+    round_items: @mutable [u32],
+    ordered_requests: @mutable [u32],
+    round_records: @mutable [DemandRoundRecord]
+) -> SideTableScheduleOutcome
+    reaches none
+{
+    let request_count: u64 = requests.length;
+    let outcome: SideTableScheduleOutcome = match request_count == 0u64 {
+        true ->
+            SideTableScheduleOutcome {
+                refusal: |refusals|::refusal_ok(),
+                round_count: 0u64,
+                ordered_count: 0u64,
+                cycle_first_symbol: 0u32,
+                cycle_second_symbol: 0u32
+            },
+        false ->
+            match request_count > holder_spans.length || request_count > holder_keys.length || request_count > read_spans.length || request_count > waits_for_itself.length
+                    || request_count > ordered_requests.length {
+                true ->
+                    SideTableScheduleOutcome {
+                        refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 0u8, request_count),
+                        round_count: 0u64,
+                        ordered_count: 0u64,
+                        cycle_first_symbol: 0u32,
+                        cycle_second_symbol: 0u32
+                    },
+                false -> {
+                    let projected: bool8 = project_requests_to_demand_order_loop(
+                        requests,
+                        prerequisite_symbols,
+                        0u64,
+                        request_count,
+                        holder_spans,
+                        holder_keys,
+                        read_spans,
+                        read_keys,
+                        waits_for_itself,
+                        0u64
+                    );
+                    match projected {
+                        false ->
+                            SideTableScheduleOutcome {
+                                refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 0u8, request_count),
+                                round_count: 0u64,
+                                ordered_count: 0u64,
+                                cycle_first_symbol: 0u32,
+                                cycle_second_symbol: 0u32
+                            },
+                        true -> {
+                            mutable header: |demand_order_pkg|::DemandOrderHeader = zero_value::<|demand_order_pkg|::DemandOrderHeader>();
+                            let built: bool8 = |demand_order_pkg|::demand_order_build(
+                                @holder_spans[..request_count],
+                                @holder_keys[..request_count],
+                                @read_spans[..request_count],
+                                @read_keys[..],
+                                @waits_for_itself[..request_count],
+                                @mutable header,
+                                waiting_for,
+                                need_starts,
+                                needs,
+                                reader_starts,
+                                readers,
+                                settled,
+                                ready,
+                                held_scratch,
+                                reader_counts_scratch,
+                                next_cursor_scratch
+                            );
+                            match built {
+                                false ->
+                                    SideTableScheduleOutcome {
+                                        refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, request_count),
+                                        round_count: 0u64,
+                                        ordered_count: 0u64,
+                                        cycle_first_symbol: 0u32,
+                                        cycle_second_symbol: 0u32
+                                    },
+                                true ->
+                                    collect_rounds_step(
+                                        requests,
+                                        @mutable header,
+                                        @need_starts[..],
+                                        @needs[..],
+                                        @reader_starts[..],
+                                        @readers[..],
+                                        waiting_for,
+                                        settled,
+                                        ready,
+                                        step_scratch,
+                                        walk_scratch,
+                                        round_items,
+                                        ordered_requests,
+                                        round_records,
+                                        0u64,
+                                        0u64,
+                                        max_rounds
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine cycle_symbol_at(
+        reqs: @[SideTableExecutionRequest],
+        items: @[u32],
+        position: u64
+    ) -> u32
+        reaches none
+    {
+        let sym: u32 = match position < items.length {
+            false -> 0u32,
+            true -> {
+                let req_index: u64 = items[position] as u64;
+                match req_index < reqs.length {
+                    true -> reqs[req_index].holder_symbol,
+                    false -> 0u32
+                }
+            }
+        };
+        sym
+    }
+
+    machine collect_rounds_step(
+        reqs: @[SideTableExecutionRequest],
+        order_header: @mutable |demand_order_pkg|::DemandOrderHeader,
+        need_starts_slice: @[u32],
+        needs_slice: @[u32],
+        reader_starts_slice: @[u32],
+        readers_slice: @[u32],
+        waiting_slice: @mutable [u32],
+        settled_slice: @mutable [bool8],
+        ready_slice: @mutable [u32],
+        steps: @mutable [u64],
+        walk: @mutable [u32],
+        round_buf: @mutable [u32],
+        ordered_buf: @mutable [u32],
+        records_buf: @mutable [DemandRoundRecord],
+        round_count: u64,
+        ordered_count: u64,
+        limit_rounds: u64
+    ) -> SideTableScheduleOutcome
+        requires round_count <= limit_rounds && ordered_count <= ordered_buf.length
+        terminates by limit_rounds - round_count
+        reaches none
+    {
+        let next_round: |demand_order_pkg|::Round = |demand_order_pkg|::demand_order_next_round(
+            order_header,
+            need_starts_slice,
+            needs_slice,
+            @settled_slice[..],
+            ready_slice,
+            steps,
+            walk,
+            round_buf
+        );
+        let step_outcome: SideTableScheduleOutcome = match next_round {
+            |demand_order_pkg|::Round::Finished ->
+                SideTableScheduleOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    round_count: round_count,
+                    ordered_count: ordered_count,
+                    cycle_first_symbol: 0u32,
+                    cycle_second_symbol: 0u32
+                },
+            |demand_order_pkg|::Round::InsufficientStorage ->
+                SideTableScheduleOutcome {
+                    refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 1u8, round_count),
+                    round_count: round_count,
+                    ordered_count: ordered_count,
+                    cycle_first_symbol: 0u32,
+                    cycle_second_symbol: 0u32
+                },
+            |demand_order_pkg|::Round::Cycle { count } ->
+                SideTableScheduleOutcome {
+                    refusal: match count <= 1u64 {
+                        true -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CYCLE_SELF, 0u8, count),
+                        false -> |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CYCLE_MULTI, 0u8, count)
+                    },
+                    round_count: round_count,
+                    ordered_count: ordered_count,
+                    cycle_first_symbol: cycle_symbol_at(reqs, @round_buf[..], 0u64),
+                    cycle_second_symbol: cycle_symbol_at(reqs, @round_buf[..], 1u64)
+                },
+            |demand_order_pkg|::Round::Evaluate { count } ->
+                match {
+                    round_count >= limit_rounds ->
+                        SideTableScheduleOutcome {
+                            refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, round_count),
+                            round_count: round_count,
+                            ordered_count: ordered_count,
+                            cycle_first_symbol: 0u32,
+                            cycle_second_symbol: 0u32
+                        },
+                    round_count >= records_buf.length || count > round_buf.length || count > ordered_buf.length - ordered_count ->
+                        SideTableScheduleOutcome {
+                            refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 2u8, count),
+                            round_count: round_count,
+                            ordered_count: ordered_count,
+                            cycle_first_symbol: 0u32,
+                            cycle_second_symbol: 0u32
+                        },
+                    _ -> {
+                        copy_round_items_loop(@round_buf[..], ordered_buf, ordered_count, 0u64, count);
+                        records_buf[round_count] = DemandRoundRecord {
+                            round_index: round_count,
+                            item_start: ordered_count,
+                            item_count: count
+                        };
+                        let settled_ok: bool8 = settle_round_items_loop(
+                            order_header,
+                            reader_starts_slice,
+                            readers_slice,
+                            waiting_slice,
+                            settled_slice,
+                            ready_slice,
+                            @round_buf[..],
+                            0u64,
+                            count
+                        );
+                        match settled_ok {
+                            false ->
+                                SideTableScheduleOutcome {
+                                    refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 2u8, count),
+                                    round_count: round_count,
+                                    ordered_count: ordered_count,
+                                    cycle_first_symbol: 0u32,
+                                    cycle_second_symbol: 0u32
+                                },
+                            true ->
+                                collect_rounds_step(
+                                    reqs,
+                                    order_header,
+                                    need_starts_slice,
+                                    needs_slice,
+                                    reader_starts_slice,
+                                    readers_slice,
+                                    waiting_slice,
+                                    settled_slice,
+                                    ready_slice,
+                                    steps,
+                                    walk,
+                                    round_buf,
+                                    ordered_buf,
+                                    records_buf,
+                                    round_count + 1u64,
+                                    ordered_count + count,
+                                    limit_rounds
+                                )
+                        }
+                    }
+                }
+        };
+        step_outcome
+    }
+}
+
+// Install materialized values for each round of a scheduled side-table demand
+// batch in dependency order so every request in a round observes the same
+// snapshot and constants publish together between rounds.
+public machine settle_scheduled_rounds_into_prepared(
+    prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+    requests: @[SideTableExecutionRequest],
+    evaluated_values: @[SideTableMaterializedValue],
+    ordered_requests: @[u32],
+    round_records: @[DemandRoundRecord],
+    round_count: u64
+) -> SideTableSettlementOutcome
+    requires round_count <= round_records.length
+    reaches none
+{
+    let outcome: SideTableSettlementOutcome = match !|prepared_table|::is_ok(prepared) {
+        true ->
+            SideTableSettlementOutcome {
+                refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 3u8, prepared.refusal.kind as u64),
+                round_count: 0u64,
+                settled_count: 0u64,
+                evaluated_const_count: 0u64,
+                evaluated_layout_count: 0u64,
+                evaluated_access_plan_count: 0u64,
+                cycle_first_symbol: 0u32,
+                cycle_second_symbol: 0u32
+            },
+        false -> settle_rounds_loop(prepared, requests, evaluated_values, ordered_requests, round_records, 0u64, round_count, 0u64, 0u64, 0u64, 0u64)
+    };
+    outcome
+
+    machine settle_round_items(
+        target_prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        reqs: @[SideTableExecutionRequest],
+        values: @[SideTableMaterializedValue],
+        ordered: @[u32],
+        item_start: u64,
+        item_offset: u64,
+        item_count: u64,
+        const_count: u64,
+        layout_count: u64,
+        access_count: u64
+    ) -> SideTableSettlementOutcome
+        requires item_offset <= item_count
+        requires item_start <= ordered.length && item_count <= ordered.length - item_start
+        terminates by item_count - item_offset
+        reaches none
+    {
+        let step: SideTableSettlementOutcome = match item_offset < item_count {
+            false ->
+                SideTableSettlementOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    round_count: 0u64,
+                    settled_count: item_count,
+                    evaluated_const_count: const_count,
+                    evaluated_layout_count: layout_count,
+                    evaluated_access_plan_count: access_count,
+                    cycle_first_symbol: 0u32,
+                    cycle_second_symbol: 0u32
+                },
+            true -> {
+                let req_index: u64 = ordered[item_start + item_offset] as u64;
+                match req_index >= reqs.length {
+                    true ->
+                        SideTableSettlementOutcome {
+                            refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 3u8, req_index),
+                            round_count: 0u64,
+                            settled_count: item_offset,
+                            evaluated_const_count: const_count,
+                            evaluated_layout_count: layout_count,
+                            evaluated_access_plan_count: access_count,
+                            cycle_first_symbol: 0u32,
+                            cycle_second_symbol: 0u32
+                        },
+                    false -> {
+                        let req: SideTableExecutionRequest = reqs[req_index];
+                        match {
+                            req.kind == REQUEST_KIND_INITIALIZER ->
+                                match req_index < values.length && install_settled_constant_into_prepared(target_prepared, req.holder_symbol, values[req_index]) {
+                                    false ->
+                                        SideTableSettlementOutcome {
+                                            refusal: |refusals|::refusal_with_detail(
+                                                |refusals|::CTI_ERR_CONST_INIT_MISSING_ENTRY,
+                                                0u8,
+                                                req.holder_symbol as u64
+                                            ),
+                                            round_count: 0u64,
+                                            settled_count: item_offset,
+                                            evaluated_const_count: const_count,
+                                            evaluated_layout_count: layout_count,
+                                            evaluated_access_plan_count: access_count,
+                                            cycle_first_symbol: 0u32,
+                                            cycle_second_symbol: 0u32
+                                        },
+                                    true ->
+                                        settle_round_items(
+                                            target_prepared,
+                                            reqs,
+                                            values,
+                                            ordered,
+                                            item_start,
+                                            item_offset + 1u64,
+                                            item_count,
+                                            const_count +| 1u64,
+                                            layout_count,
+                                            access_count
+                                        )
+                                },
+                            req.kind == REQUEST_KIND_CONSTANT ->
+                                match req_index < values.length && install_settled_constant_into_prepared(target_prepared, req.holder_symbol, values[req_index]) {
+                                    false ->
+                                        SideTableSettlementOutcome {
+                                            refusal: |refusals|::refusal_with_detail(
+                                                |refusals|::CTI_ERR_CONST_INIT_MISSING_ENTRY,
+                                                1u8,
+                                                req.holder_symbol as u64
+                                            ),
+                                            round_count: 0u64,
+                                            settled_count: item_offset,
+                                            evaluated_const_count: const_count,
+                                            evaluated_layout_count: layout_count,
+                                            evaluated_access_plan_count: access_count,
+                                            cycle_first_symbol: 0u32,
+                                            cycle_second_symbol: 0u32
+                                        },
+                                    true ->
+                                        settle_round_items(
+                                            target_prepared,
+                                            reqs,
+                                            values,
+                                            ordered,
+                                            item_start,
+                                            item_offset + 1u64,
+                                            item_count,
+                                            const_count +| 1u64,
+                                            layout_count,
+                                            access_count
+                                        )
+                                },
+                            req.kind == REQUEST_KIND_FIXED_LAYOUT ->
+                                settle_round_items(
+                                    target_prepared,
+                                    reqs,
+                                    values,
+                                    ordered,
+                                    item_start,
+                                    item_offset + 1u64,
+                                    item_count,
+                                    const_count,
+                                    layout_count +| 1u64,
+                                    access_count
+                                ),
+                            req.kind == REQUEST_KIND_DOMAIN_ACCESS_PLAN ->
+                                settle_round_items(
+                                    target_prepared,
+                                    reqs,
+                                    values,
+                                    ordered,
+                                    item_start,
+                                    item_offset + 1u64,
+                                    item_count,
+                                    const_count,
+                                    layout_count,
+                                    access_count +| 1u64
+                                ),
+                            _ ->
+                                SideTableSettlementOutcome {
+                                    refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_ORDER_BUILD, 4u8, req.kind as u64),
+                                    round_count: 0u64,
+                                    settled_count: item_offset,
+                                    evaluated_const_count: const_count,
+                                    evaluated_layout_count: layout_count,
+                                    evaluated_access_plan_count: access_count,
+                                    cycle_first_symbol: 0u32,
+                                    cycle_second_symbol: 0u32
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        step
+    }
+
+    machine settle_rounds_loop(
+        target_prepared: @mutable |prepared_table|::PreparedSyntaxSideTable,
+        reqs: @[SideTableExecutionRequest],
+        values: @[SideTableMaterializedValue],
+        ordered: @[u32],
+        records: @[DemandRoundRecord],
+        round_index: u64,
+        total_rounds: u64,
+        total_settled: u64,
+        const_count: u64,
+        layout_count: u64,
+        access_count: u64
+    ) -> SideTableSettlementOutcome
+        requires round_index <= total_rounds && total_rounds <= records.length
+        terminates by total_rounds - round_index
+        reaches none
+    {
+        let result: SideTableSettlementOutcome = match round_index < total_rounds {
+            false ->
+                SideTableSettlementOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    round_count: total_rounds,
+                    settled_count: total_settled,
+                    evaluated_const_count: const_count,
+                    evaluated_layout_count: layout_count,
+                    evaluated_access_plan_count: access_count,
+                    cycle_first_symbol: 0u32,
+                    cycle_second_symbol: 0u32
+                },
+            true -> {
+                let record: DemandRoundRecord = records[round_index];
+                match record.item_start > ordered.length || record.item_count > ordered.length - record.item_start {
+                    true ->
+                        SideTableSettlementOutcome {
+                            refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 4u8, round_index),
+                            round_count: round_index,
+                            settled_count: total_settled,
+                            evaluated_const_count: const_count,
+                            evaluated_layout_count: layout_count,
+                            evaluated_access_plan_count: access_count,
+                            cycle_first_symbol: 0u32,
+                            cycle_second_symbol: 0u32
+                        },
+                    false -> {
+                        let round_res: SideTableSettlementOutcome = settle_round_items(
+                            target_prepared,
+                            reqs,
+                            values,
+                            ordered,
+                            record.item_start,
+                            0u64,
+                            record.item_count,
+                            const_count,
+                            layout_count,
+                            access_count
+                        );
+                        match |refusals|::refusal_is_ok(round_res.refusal) {
+                            false -> round_res,
+                            true ->
+                                settle_rounds_loop(
+                                    target_prepared,
+                                    reqs,
+                                    values,
+                                    ordered,
+                                    records,
+                                    round_index + 1u64,
+                                    total_rounds,
+                                    total_settled +| round_res.settled_count,
+                                    round_res.evaluated_const_count,
+                                    round_res.evaluated_layout_count,
+                                    round_res.evaluated_access_plan_count
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        result
+    }
+}

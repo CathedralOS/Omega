@@ -366,20 +366,19 @@ public machine local_dependency(
                         ) && |byte_buffer|::bytes_equal(provider_area, "pipeline") && rel_stage >= 0i64 && dep_stage == rel_stage) || (|byte_buffer|::bytes_equal(
                             relative_area,
                             "driver"
-                        ) && (|support|::pipe_contains("|driver|pipeline|representations|", provider_area) || (half_index == 1u64 && (|byte_buffer|::bytes_equal(
+                        ) && (|support|::pipe_contains("|driver|pipeline|representations|compile_time_invocations|", provider_area) || (half_index == 1u64
+                            && (|byte_buffer|::bytes_equal(provider, "verification/native-pcc-verifier") || |byte_buffer|::bytes_equal(
                             provider,
-                            "verification/native-pcc-verifier"
-                        ) || |byte_buffer|::bytes_equal(provider, "verification/native-pcc-verifier/witness"))))) || ((|byte_buffer|::bytes_equal(
+                            "verification/native-pcc-verifier/witness"
+                        ))))) || ((|byte_buffer|::bytes_equal(relative_area, "pipeline") || |byte_buffer|::bytes_equal(relative_area, "representations"))
+                            && |byte_buffer|::bytes_equal(provider_area, "representations")) || (|byte_buffer|::bytes_equal(
                             relative_area,
-                            "pipeline"
-                        ) || |byte_buffer|::bytes_equal(relative_area, "representations")) && |byte_buffer|::bytes_equal(provider_area, "representations"))
-                            || (|byte_buffer|::bytes_equal(relative_area, "compile_time_invocations") && |byte_buffer|::bytes_equal(
-                            provider_area,
                             "compile_time_invocations"
-                        )) || (|byte_buffer|::bytes_equal(relative_area, "targets") && |byte_buffer|::bytes_equal(provider_area, "targets") && ((|byte_buffer|::bytes_starts_with(
-                            relative,
-                            "targets/wasm/"
-                        ) && |byte_buffer|::bytes_starts_with(provider, "targets/wasm/")) || (|byte_buffer|::bytes_starts_with(
+                        ) && |support|::pipe_contains("|compile_time_invocations|representations|", provider_area)) || (|byte_buffer|::bytes_equal(
+                            relative_area,
+                            "targets"
+                        ) && |byte_buffer|::bytes_equal(provider_area, "targets") && ((|byte_buffer|::bytes_starts_with(relative, "targets/wasm/")
+                            && |byte_buffer|::bytes_starts_with(provider, "targets/wasm/")) || (|byte_buffer|::bytes_starts_with(
                             relative,
                             "targets/target_abi_driver/"
                         ) && !|byte_buffer|::bytes_starts_with(provider, "targets/wasm/"))))
@@ -943,7 +942,7 @@ machine aligned_bucket_allowlist_text(
         "build_execution, declarations, package, source, trees",
         "codecs, contract_forms, foundation_validation, semantic_module, verification",
         "access, closed-predicates, default-integer-layouts, descriptors, execution, invocations, proofs, references, scalars, storage, storage-bounds, structural, supply, verifiers, work",
-        "calls, candidates_and_scopes, constants, demand_order, demanded_values, demands_and_frontier, domain_access_plans, fixed_layouts, orchestration",
+        "calls, candidates_and_scopes, constants, demand_order, demanded_values, demands_and_frontier, domain_access_plans, fixed_layouts, orchestration, side_table",
         "compile_product, parse_source_batch, rewrite_analysis, source_batch",
         "declarations, lookup_and_source_queries, source_inputs, symbol-table",
         "definitions, expressions, selection, storage, type_records",

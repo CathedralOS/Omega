@@ -1,0 +1,1042 @@
+// Side-table constant demand discovery, domain-issuance validation, fixed-array
+// extent resolution, and carrier validation over frozen Stage 02-04 tables.
+//
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs`.
+// Pure (`reaches none`): callers supply growable `DynamicBuffer` scratch slices.
+
+use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared_table;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as syntax_types;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
+use refusals.omg;
+use side_table/side_table.omg as side_table_core;
+
+public const REFUSAL_DETAIL_RESTRICTED_ISSUANCE: u8 = |const_val_pkg|::CONST_VAL_ERR_RESTRICTED_ISSUANCE;
+
+// Policy issuance tags stored in `prepared.const_eval_state` for domain/policy
+// symbols (mirrors `04_typed-trees-to-prepared-typed-trees/conformance_policy_checks.omg`).
+public const POLICY_ISSUANCE_UNKNOWN: u8 = 0u8;
+public const POLICY_ISSUANCE_UNRESTRICTED: u8 = 10u8;
+public const POLICY_ISSUANCE_RESTRICTED: u8 = 11u8;
+
+public const DEMAND_KIND_CONST_DECL: u8 = 1u8;
+public const DEMAND_KIND_TYPE_ARG_CALL: u8 = 2u8;
+
+// Descriptor for one constant declaration supplied from a parsed syntax page.
+public data ConstPageDeclInput [copy] {
+    symbol_id: u32;
+    type_reference: |spans|::PageHandle;
+    initializer: |spans|::PageHandle;
+    source_module: u32;
+    declaration_index: u32;
+}
+
+// Discovered compile-time constant demand (either a `const` declaration or a
+// compile-time call inside a fixed-array / generic const type argument).
+public data SideTableConstantDemand [copy] {
+    kind: u8;
+    symbol_id: u32;
+    expression_id: u32;
+    callee_symbol: u32;
+    type_ref_id: u32;
+    entry_specialization: u32;
+    source_module: u32;
+    declaration_index: u32;
+    is_deferred_call: bool8;
+    is_boundary_provider: bool8;
+}
+
+public data ConstantDiscoveryOutcome [copy] {
+    refusal: |refusals|::CtiRefusal;
+    demand_count: u64;
+    deferred_call_count: u64;
+    prerequisite_count: u64;
+    offending_symbol: u32;
+}
+
+public data ConstantValidationOutcome [copy] {
+    refusal: |refusals|::CtiRefusal;
+    checked_count: u64;
+    deferred_count: u64;
+    boundary_provider_count: u64;
+    offending_symbol: u32;
+}
+
+public data ArrayExtentResolution [copy] {
+    resolved: bool8;
+    length: u64;
+}
+
+// Unrestricted constant carriers forbid borrowed references and slices
+// (mirrors `constants/side_table.rs::type_is_unrestricted_const_carrier`).
+public machine type_is_unrestricted_const_carrier(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool8
+    reaches none
+{
+    let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
+    type_id != |typed_table|::TYPE_NONE && kind != 0u8 && kind != |typed_table|::TY_KIND_REFERENCE && kind != |typed_table|::TY_KIND_SLICE
+}
+
+// Resolve a fixed-size array type's concrete element count directly from
+// `TypedSyntaxSideTable::pool` and `PreparedSyntaxSideTable`.
+public machine resolve_array_extent_from_side_tables(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    array_type: u32
+) -> ArrayExtentResolution
+    reaches none
+{
+    let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, array_type);
+    let outcome: ArrayExtentResolution = match extent {
+        |typed_table|::FixedArrayLength::Literal { value } -> ArrayExtentResolution { resolved: true, length: value },
+        |typed_table|::FixedArrayLength::ConstParameter { symbol } -> {
+            let value: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(prepared, symbol);
+            match {
+                value.kind == |prepared_table|::CONST_UINT -> ArrayExtentResolution { resolved: true, length: value.u64_val },
+                value.kind == |prepared_table|::CONST_INT && value.i64_val >= 0i64 -> ArrayExtentResolution { resolved: true, length: value.i64_val as u64 },
+                _ -> ArrayExtentResolution { resolved: false, length: 0u64 }
+            }
+        },
+        |typed_table|::FixedArrayLength::Expression { type_reference,.. } -> {
+            let expr_id: u32 = type_reference.arena_index;
+            let value: |prepared_table|::ConstValue = match expr_id > 0u32 && (expr_id as u64) <= prepared.expr_const.length {
+                true -> |prepared_table|::get_expr_const(prepared, expr_id),
+                false -> |prepared_table|::ConstValue { kind: |prepared_table|::CONST_NONE, .. }
+            };
+            match {
+                value.kind == |prepared_table|::CONST_UINT -> ArrayExtentResolution { resolved: true, length: value.u64_val },
+                value.kind == |prepared_table|::CONST_INT && value.i64_val >= 0i64 -> ArrayExtentResolution { resolved: true, length: value.i64_val as u64 },
+                _ -> ArrayExtentResolution { resolved: false, length: 0u64 }
+            }
+        },
+        |typed_table|::FixedArrayLength::Missing -> ArrayExtentResolution { resolved: false, length: 0u64 }
+    };
+    outcome
+}
+
+machine is_boundary_trait_symbol(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol_id: u32
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match symbol_id == 0u32 || (symbol_id as u64) >(resolved.symbol_count as u64) {
+        true -> false,
+        false -> {
+            let slot: u64 = (symbol_id - 1u32) as u64;
+            match slot < resolved.symbol_is_boundary_trait.length {
+                true -> |resolved_table|::symbol_is_boundary_trait_get(resolved, slot),
+                false -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine const_decl_is_boundary_provider(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    type_reference: |spans|::PageHandle
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match type_reference.arena_index == 0u32 {
+        true -> false,
+        false -> {
+            let slot: u64 = (type_reference.arena_index - 1u32) as u64;
+            match slot < resolved.type_syms.length {
+                false -> false,
+                true -> is_boundary_trait_symbol(resolved, |resolved_table|::type_syms_get(resolved, slot))
+            }
+        }
+    };
+    outcome
+}
+
+// Validate that no constant's declared type carries a restricted-issuance
+// domain (`constants/side_table.rs::validate_constant_domain_issuance`).
+// Uses `{compiler_compile_time_constants_validation}/constants_validation.omg`
+// and an explicit caller-owned `type_ref_stack` (zero call-stack recursion).
+public machine validate_constant_domain_issuance_from_side_tables(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    const_decls: @[ConstPageDeclInput],
+    type_ref_stack: @mutable [u32]
+) -> ConstantValidationOutcome
+    reaches none
+{
+    check_decls_loop(tables, resolved, prepared, const_decls, type_ref_stack, 0u64, const_decls.length)
+
+    machine check_constraint_span(
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_table|::PreparedSyntaxSideTable,
+        constraint_base: u64,
+        constraint_index: u64,
+        constraint_count: u64
+    ) -> bool8
+        requires constraint_index <= constraint_count
+        terminates by constraint_count - constraint_index
+        reaches none
+    {
+        let ok: bool8 = match constraint_index < constraint_count {
+            false -> true,
+            true -> {
+                let domain_sym: u32 = |resolved_table|::constraint_symbol(res_table, constraint_base +| constraint_index);
+                let policy_ok: bool8 = match domain_sym == 0u32 {
+                    true -> true,
+                    false -> {
+                        let domain_state: u8 = |prepared_table|::get_const_eval_state(prep_table, domain_sym);
+                        let row: |const_val_pkg|::ConstantDomainPolicyRow = |const_val_pkg|::ConstantDomainPolicyRow {
+                            is_carrier_or_element: true,
+                            has_domain: true,
+                            issuance_policy: match domain_state == POLICY_ISSUANCE_RESTRICTED {
+                                true -> |const_val_pkg|::ISSUANCE_ONLY,
+                                false -> |const_val_pkg|::ISSUANCE_UNRESTRICTED
+                            }
+                        };
+                        let rows: [|const_val_pkg|::ConstantDomainPolicyRow; 1] = [row];
+                        |const_val_pkg|::validate_constant_domain_issuance(@rows[..], 1u64) == |const_val_pkg|::CONST_VAL_OK
+                    }
+                };
+                match policy_ok {
+                    false -> false,
+                    true -> check_constraint_span(res_table, prep_table, constraint_base, constraint_index + 1u64, constraint_count)
+                }
+            }
+        };
+        ok
+    }
+
+    machine push_ref(
+        stack: @mutable [u32],
+        depth: u64,
+        handle: |spans|::PageHandle
+    ) -> u64
+        requires depth <= stack.length
+        ensures result <= stack.length
+        reaches none
+    {
+        let next_depth: u64 = match handle.arena_index != 0u32 && depth < stack.length {
+            true -> {
+                stack[depth] = handle.arena_index;
+                depth + 1u64
+            },
+            false -> depth
+        };
+        next_depth
+    }
+
+    machine push_type_arg_span(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        arg_start: u64,
+        arg_offset: u64,
+        arg_count: u64,
+        stack: @mutable [u32],
+        depth: u64
+    ) -> u64
+        requires arg_offset <= arg_count && depth <= stack.length
+        ensures result <= stack.length
+        terminates by arg_count - arg_offset
+        reaches none
+    {
+        let next_depth: u64 = match arg_offset < arg_count {
+            false -> depth,
+            true -> {
+                let slot: u64 = arg_start +| arg_offset;
+                let pushed: u64 = match slot < syntax_tables.type_references.arguments.length {
+                    true -> push_ref(stack, depth, |syntax_types|::tref_arguments_get(@syntax_tables.type_references, slot)),
+                    false -> depth
+                };
+                push_type_arg_span(syntax_tables, arg_start, arg_offset + 1u64, arg_count, stack, pushed)
+            }
+        };
+        next_depth
+    }
+
+    machine check_type_ref_worklist(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_table|::PreparedSyntaxSideTable,
+        stack: @mutable [u32],
+        depth: u64,
+        remaining_steps: u64
+    ) -> bool8
+        requires depth <= stack.length
+        terminates by remaining_steps
+        reaches none
+    {
+        let ok: bool8 = match remaining_steps == 0u64 || depth == 0u64 {
+            true -> true,
+            false -> {
+                let pop_depth: u64 = depth - 1u64;
+                let ref_index: u32 = stack[pop_depth];
+                match ref_index == 0u32 || (ref_index as u64) > syntax_tables.type_references.nodes.length {
+                    true -> check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                    false -> {
+                        let node: |syntax_types|::TypeReferenceNode = |syntax_types|::tref_nodes_get(@syntax_tables.type_references, (ref_index - 1u32) as u64);
+                        match node {
+                            |syntax_types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
+                                let span_ok: bool8 = match constraints.start.arena_index == 0u32 || constraints.count == 0u32 {
+                                    true -> true,
+                                    false ->
+                                        check_constraint_span(
+                                            res_table,
+                                            prep_table,
+                                            (constraints.start.arena_index - 1u32) as u64,
+                                            0u64,
+                                            constraints.count as u64
+                                        )
+                                };
+                                match span_ok {
+                                    false -> false,
+                                    true -> {
+                                        let next_depth: u64 = push_ref(stack, pop_depth, base_type);
+                                        check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, next_depth, remaining_steps - 1u64)
+                                    }
+                                }
+                            },
+                            |syntax_types|::TypeReferenceNode::FixedArray { element_type,.. } -> {
+                                let next_depth: u64 = push_ref(stack, pop_depth, element_type);
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, next_depth, remaining_steps - 1u64)
+                            },
+                            |syntax_types|::TypeReferenceNode::Slice { element_type } -> {
+                                let next_depth: u64 = push_ref(stack, pop_depth, element_type);
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, next_depth, remaining_steps - 1u64)
+                            },
+                            |syntax_types|::TypeReferenceNode::Reference { referee,.. } -> {
+                                let next_depth: u64 = push_ref(stack, pop_depth, referee);
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, next_depth, remaining_steps - 1u64)
+                            },
+                            |syntax_types|::TypeReferenceNode::Generic { arguments,.. } -> {
+                                let next_depth: u64 = match arguments.start.arena_index == 0u32 || arguments.count == 0u32 {
+                                    true -> pop_depth,
+                                    false ->
+                                        push_type_arg_span(
+                                            syntax_tables,
+                                            (arguments.start.arena_index - 1u32) as u64,
+                                            0u64,
+                                            arguments.count as u64,
+                                            stack,
+                                            pop_depth
+                                        )
+                                };
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, next_depth, remaining_steps - 1u64)
+                            },
+                            |syntax_types|::TypeReferenceNode::StaticSelection { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::ConstructorCarrier { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::Callable { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::ConstExpression { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::Named { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::SomeOpening { .. } ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64),
+                            |syntax_types|::TypeReferenceNode::Unit ->
+                                check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, pop_depth, remaining_steps - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        ok
+    }
+
+    machine check_decls_loop(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_table|::PreparedSyntaxSideTable,
+        decls: @[ConstPageDeclInput],
+        stack: @mutable [u32],
+        decl_index: u64,
+        decl_count: u64
+    ) -> ConstantValidationOutcome
+        requires decl_index <= decl_count && decl_count <= decls.length
+        terminates by decl_count - decl_index
+        reaches none
+    {
+        let outcome: ConstantValidationOutcome = match decl_index < decl_count {
+            false ->
+                ConstantValidationOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    checked_count: decl_count,
+                    deferred_count: 0u64,
+                    boundary_provider_count: 0u64,
+                    offending_symbol: 0u32
+                },
+            true -> {
+                let decl: ConstPageDeclInput = decls[decl_index];
+                let step_budget: u64 = syntax_tables.type_references.nodes.length +| syntax_tables.type_references.arguments.length +| 1u64;
+                let init_depth: u64 = push_ref(stack, 0u64, decl.type_reference);
+                match check_type_ref_worklist(syntax_tables, res_table, prep_table, stack, init_depth, step_budget) {
+                    false ->
+                        ConstantValidationOutcome {
+                            refusal: |refusals|::refusal_with_detail(
+                                |refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED,
+                                |const_val_pkg|::CONST_VAL_ERR_RESTRICTED_ISSUANCE,
+                                decl.symbol_id as u64
+                            ),
+                            checked_count: decl_index,
+                            deferred_count: 0u64,
+                            boundary_provider_count: 0u64,
+                            offending_symbol: decl.symbol_id
+                        },
+                    true -> check_decls_loop(syntax_tables, res_table, prep_table, decls, stack, decl_index + 1u64, decl_count)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Validate every non-boundary constant's carrier unrestrictedness and prepared
+// evaluation status directly from frozen Stage 02-04 side-tables.
+// Mirrors `constants/side_table.rs::validate_constants`.
+public machine validate_constants_from_side_tables(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    const_decls: @[ConstPageDeclInput],
+    type_ref_stack: @mutable [u32],
+    require_evaluated: bool8
+) -> ConstantValidationOutcome
+    reaches none
+{
+    let issuance_outcome: ConstantValidationOutcome = validate_constant_domain_issuance_from_side_tables(
+        tables,
+        resolved,
+        prepared,
+        const_decls,
+        type_ref_stack
+    );
+    let outcome: ConstantValidationOutcome = match |refusals|::refusal_is_ok(issuance_outcome.refusal) {
+        false -> issuance_outcome,
+        true -> validate_decls_loop(tables, resolved, typed, prepared, const_decls, require_evaluated, 0u64, const_decls.length, 0u64, 0u64)
+    };
+    outcome
+
+    machine is_requirement_binding_initializer(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        initializer: |spans|::PageHandle
+    ) -> bool8
+        reaches none
+    {
+        let matched: bool8 = match initializer.arena_index == 0u32 || (initializer.arena_index as u64) > syntax_tables.expressions.nodes.length {
+            true -> false,
+            false ->
+                match |exprs|::expr_nodes_get(@syntax_tables.expressions, (initializer.arena_index - 1u32) as u64) {
+                    |exprs|::ExpressionNode::RequirementBinding { .. } -> true,
+                    _ -> false
+                }
+        };
+        matched
+    }
+
+    machine validate_decls_loop(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        typ_table: @|typed_table|::TypedSyntaxSideTable,
+        prep_table: @|prepared_table|::PreparedSyntaxSideTable,
+        decls: @[ConstPageDeclInput],
+        must_be_evaluated: bool8,
+        decl_index: u64,
+        decl_count: u64,
+        deferred_count: u64,
+        boundary_count: u64
+    ) -> ConstantValidationOutcome
+        requires decl_index <= decl_count && decl_count <= decls.length
+        terminates by decl_count - decl_index
+        reaches none
+    {
+        let step: ConstantValidationOutcome = match decl_index < decl_count {
+            false ->
+                ConstantValidationOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    checked_count: decl_count,
+                    deferred_count: deferred_count,
+                    boundary_provider_count: boundary_count,
+                    offending_symbol: 0u32
+                },
+            true -> {
+                let decl: ConstPageDeclInput = decls[decl_index];
+                match decl.symbol_id == 0u32 {
+                    true ->
+                        validate_decls_loop(
+                            syntax_tables,
+                            res_table,
+                            typ_table,
+                            prep_table,
+                            decls,
+                            must_be_evaluated,
+                            decl_index + 1u64,
+                            decl_count,
+                            deferred_count,
+                            boundary_count
+                        ),
+                    false ->
+                        match const_decl_is_boundary_provider(res_table, decl.type_reference) {
+                            true ->
+                                validate_decls_loop(
+                                    syntax_tables,
+                                    res_table,
+                                    typ_table,
+                                    prep_table,
+                                    decls,
+                                    must_be_evaluated,
+                                    decl_index + 1u64,
+                                    decl_count,
+                                    deferred_count,
+                                    boundary_count +| 1u64
+                                ),
+                            false -> {
+                                let sym_slot: u64 = (decl.symbol_id - 1u32) as u64;
+                                let declared_type: u32 = match sym_slot < typ_table.sym_types.length {
+                                    true -> |typed_table|::sym_types_get(typ_table, sym_slot),
+                                    false -> |typed_table|::TYPE_NONE
+                                };
+                                let carrier_ok: bool8 = declared_type == |typed_table|::TYPE_NONE || type_is_unrestricted_const_carrier(
+                                    typ_table,
+                                    declared_type
+                                );
+                                match carrier_ok {
+                                    false ->
+                                        ConstantValidationOutcome {
+                                            refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 0u8, decl.symbol_id as u64),
+                                            checked_count: decl_index,
+                                            deferred_count: deferred_count,
+                                            boundary_provider_count: boundary_count,
+                                            offending_symbol: decl.symbol_id
+                                        },
+                                    true -> {
+                                        let value: |prepared_table|::ConstValue = |prepared_table|::get_sym_const(prep_table, decl.symbol_id);
+                                        let next_deferred: u64 = match value.kind == |prepared_table|::CONST_DEFERRED_CALL {
+                                            true -> deferred_count +| 1u64,
+                                            false -> deferred_count
+                                        };
+                                        let missing_value: bool8 = must_be_evaluated && value.kind == |prepared_table|::CONST_NONE && !is_requirement_binding_initializer(
+                                            syntax_tables,
+                                            decl.initializer
+                                        );
+                                        match missing_value {
+                                            true ->
+                                                ConstantValidationOutcome {
+                                                    refusal: |refusals|::refusal_with_detail(
+                                                        |refusals|::CTI_ERR_FRONTIER_UNEVALUATED_CONST,
+                                                        0u8,
+                                                        decl.symbol_id as u64
+                                                    ),
+                                                    checked_count: decl_index,
+                                                    deferred_count: next_deferred,
+                                                    boundary_provider_count: boundary_count,
+                                                    offending_symbol: decl.symbol_id
+                                                },
+                                            false ->
+                                                validate_decls_loop(
+                                                    syntax_tables,
+                                                    res_table,
+                                                    typ_table,
+                                                    prep_table,
+                                                    decls,
+                                                    must_be_evaluated,
+                                                    decl_index + 1u64,
+                                                    decl_count,
+                                                    next_deferred,
+                                                    boundary_count
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        };
+        step
+    }
+}
+
+// Discover pending constant demands and their direct constant prerequisite edges
+// directly from frozen `SyntaxTreeTables`, `ResolvedSyntaxSideTable`, and
+// `PreparedSyntaxSideTable`, emitting `SideTableExecutionRequest` rows ready for
+// `side_table::build_demand_schedule_from_requests`. Uses an explicit caller-owned
+// `expr_stack` worklist (zero call-stack recursion).
+public machine discover_constant_demands_from_side_tables(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    prepared: @|prepared_table|::PreparedSyntaxSideTable,
+    const_decls: @[ConstPageDeclInput],
+    expr_stack: @mutable [u32],
+    out_demands: @mutable [SideTableConstantDemand],
+    out_requests: @mutable [|side_table_core|::SideTableExecutionRequest],
+    out_prerequisites: @mutable [u32]
+) -> ConstantDiscoveryOutcome
+    reaches none
+{
+    discover_loop(tables, resolved, prepared, const_decls, expr_stack, 0u64, const_decls.length, 0u64, 0u64, 0u64, out_demands, out_requests, out_prerequisites)
+
+    machine is_known_const_symbol(
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol_id: u32
+    ) -> bool8
+        reaches none
+    {
+        let matched: bool8 = match symbol_id == 0u32 || (symbol_id as u64) >(res_table.symbol_count as u64) {
+            true -> false,
+            false -> {
+                let slot: u64 = (symbol_id - 1u32) as u64;
+                match slot < res_table.symbol_kind.length {
+                    true -> |resolved_table|::symbol_kind_get(res_table, slot) == |resolved_table|::KIND_CONSTANT,
+                    false -> false
+                }
+            }
+        };
+        matched
+    }
+
+    machine push_unique_prereq(
+        prereqs: @mutable [u32],
+        start: u64,
+        count: u64,
+        candidate: u32
+    ) -> u64
+        requires start <= prereqs.length && count <= prereqs.length - start
+        ensures start <= prereqs.length && result <= prereqs.length - start
+        reaches none
+    {
+        let already: bool8 = contains_u32(@prereqs[..], start, 0u64, count, candidate);
+        let outcome: u64 = match already {
+            true -> count,
+            false ->
+                match start + count < prereqs.length {
+                    true -> {
+                        prereqs[start + count] = candidate;
+                        count + 1u64
+                    },
+                    false -> count
+                }
+        };
+        outcome
+
+        machine contains_u32(
+            items: @[u32],
+            base: u64,
+            offset: u64,
+            length: u64,
+            target: u32
+        ) -> bool8
+            requires offset <= length && base <= items.length && length <= items.length - base
+            terminates by length - offset
+            reaches none
+        {
+            let found: bool8 = match offset < length {
+                false -> false,
+                true ->
+                    match items[base + offset] == target {
+                        true -> true,
+                        false -> contains_u32(items, base, offset + 1u64, length, target)
+                    }
+            };
+            found
+        }
+    }
+
+    machine push_expr(
+        stack: @mutable [u32],
+        depth: u64,
+        handle: |spans|::PageHandle
+    ) -> u64
+        requires depth <= stack.length
+        ensures result <= stack.length
+        reaches none
+    {
+        let next_depth: u64 = match handle.arena_index != 0u32 && depth < stack.length {
+            true -> {
+                stack[depth] = handle.arena_index;
+                depth + 1u64
+            },
+            false -> depth
+        };
+        next_depth
+    }
+
+    machine push_expr_span(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        span_start: u64,
+        span_offset: u64,
+        span_count: u64,
+        stack: @mutable [u32],
+        depth: u64
+    ) -> u64
+        requires span_offset <= span_count && depth <= stack.length
+        ensures result <= stack.length
+        terminates by span_count - span_offset
+        reaches none
+    {
+        let next_depth: u64 = match span_offset < span_count {
+            false -> depth,
+            true -> {
+                let handle_slot: u64 = span_start +| span_offset;
+                let pushed: u64 = match handle_slot < syntax_tables.expressions.expression_handles.length {
+                    true -> push_expr(stack, depth, |exprs|::expr_expression_handles_get(@syntax_tables.expressions, handle_slot)),
+                    false -> depth
+                };
+                push_expr_span(syntax_tables, span_start, span_offset + 1u64, span_count, stack, pushed)
+            }
+        };
+        next_depth
+    }
+
+    // Explicit worklist walk (100% tail-recursive) to extract direct constant
+    // prerequisites referenced inside an initializer expression.
+    machine collect_expr_const_prereqs_worklist(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        stack: @mutable [u32],
+        depth: u64,
+        prereq_start: u64,
+        prereq_count: u64,
+        prereqs: @mutable [u32],
+        remaining_steps: u64
+    ) -> u64
+        requires depth <= stack.length
+        requires prereq_start <= prereqs.length && prereq_count <= prereqs.length - prereq_start
+        ensures prereq_start <= prereqs.length && result <= prereqs.length - prereq_start
+        terminates by remaining_steps
+        reaches none
+    {
+        let next_count: u64 = match remaining_steps == 0u64 || depth == 0u64 {
+            true -> prereq_count,
+            false -> {
+                let pop_depth: u64 = depth - 1u64;
+                let expr_index: u32 = stack[pop_depth];
+                match expr_index == 0u32 || (expr_index as u64) > syntax_tables.expressions.nodes.length {
+                    true ->
+                        collect_expr_const_prereqs_worklist(
+                            syntax_tables,
+                            res_table,
+                            stack,
+                            pop_depth,
+                            prereq_start,
+                            prereq_count,
+                            prereqs,
+                            remaining_steps - 1u64
+                        ),
+                    false -> {
+                        let slot: u64 = (expr_index - 1u32) as u64;
+                        let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@syntax_tables.expressions, slot);
+                        match node {
+                            |exprs|::ExpressionNode::Name { .. } -> {
+                                let referenced_sym: u32 = match slot < res_table.expr_syms.length {
+                                    true -> |resolved_table|::expr_syms_get(res_table, slot),
+                                    false -> 0u32
+                                };
+                                let updated_count: u64 = match is_known_const_symbol(res_table, referenced_sym) {
+                                    true -> push_unique_prereq(prereqs, prereq_start, prereq_count, referenced_sym),
+                                    false -> prereq_count
+                                };
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    pop_depth,
+                                    prereq_start,
+                                    updated_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::Unary { expression } -> {
+                                let next_depth: u64 = push_expr(stack, pop_depth, expression.operand);
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    next_depth,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::Binary { expression } -> {
+                                let after_right: u64 = push_expr(stack, pop_depth, expression.right);
+                                let after_left: u64 = push_expr(stack, after_right, expression.left);
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    after_left,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::Call { slot as call_slot_id } -> {
+                                let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@syntax_tables.expressions, call_slot_id);
+                                let after_callee: u64 = push_expr(stack, pop_depth, call_expr.callee);
+                                let after_args: u64 = match call_expr.arguments.start.arena_index == 0u32 || call_expr.arguments.count == 0u32 {
+                                    true -> after_callee,
+                                    false ->
+                                        push_expr_span(
+                                            syntax_tables,
+                                            (call_expr.arguments.start.arena_index - 1u32) as u64,
+                                            0u64,
+                                            call_expr.arguments.count as u64,
+                                            stack,
+                                            after_callee
+                                        )
+                                };
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    after_args,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::Cast { slot as cast_slot_id } -> {
+                                let cast_idx: u64 = cast_slot_id as u64;
+                                let next_depth: u64 = match cast_idx < syntax_tables.expressions.cast_expressions.length {
+                                    true -> push_expr(stack, pop_depth, |exprs|::expr_cast_expressions_get(@syntax_tables.expressions, cast_idx).value),
+                                    false -> pop_depth
+                                };
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    next_depth,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::Indexed { expression } -> {
+                                let after_index: u64 = push_expr(stack, pop_depth, expression.index);
+                                let after_base: u64 = push_expr(stack, after_index, expression.collection);
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    after_base,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                                let after_elems: u64 = match elements.start.arena_index == 0u32 || elements.count == 0u32 {
+                                    true -> pop_depth,
+                                    false ->
+                                        push_expr_span(syntax_tables, (elements.start.arena_index - 1u32) as u64, 0u64, elements.count as u64, stack, pop_depth)
+                                };
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    after_elems,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                            },
+                            _ ->
+                                collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    pop_depth,
+                                    prereq_start,
+                                    prereq_count,
+                                    prereqs,
+                                    remaining_steps - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        next_count
+    }
+
+    machine resolve_call_target_symbol(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        expr_handle: |spans|::PageHandle
+    ) -> u32
+        reaches none
+    {
+        let target: u32 = match expr_handle.arena_index == 0u32 || (expr_handle.arena_index as u64) > syntax_tables.expressions.nodes.length {
+            true -> 0u32,
+            false -> {
+                let slot: u64 = (expr_handle.arena_index - 1u32) as u64;
+                let direct: u32 = match slot < res_table.expr_syms.length {
+                    true -> |resolved_table|::expr_syms_get(res_table, slot),
+                    false -> 0u32
+                };
+                match direct != 0u32 {
+                    true -> direct,
+                    false ->
+                        match |exprs|::expr_nodes_get(@syntax_tables.expressions, slot) {
+                            |exprs|::ExpressionNode::Call { slot as call_slot_id } -> {
+                                let call_expr: |exprs|::TableCallExpression = |exprs|::call_at(@syntax_tables.expressions, call_slot_id);
+                                match call_expr.callee.arena_index > 0u32 && (call_expr.callee.arena_index as u64) <= res_table.expr_syms.length {
+                                    true -> |resolved_table|::expr_syms_get(res_table, (call_expr.callee.arena_index - 1u32) as u64),
+                                    false -> 0u32
+                                }
+                            },
+                            _ -> 0u32
+                        }
+                }
+            }
+        };
+        target
+    }
+
+    machine discover_loop(
+        syntax_tables: @|trees|::SyntaxTreeTables,
+        res_table: @|resolved_table|::ResolvedSyntaxSideTable,
+        prep_table: @|prepared_table|::PreparedSyntaxSideTable,
+        decls: @[ConstPageDeclInput],
+        stack: @mutable [u32],
+        decl_index: u64,
+        decl_count: u64,
+        demand_count: u64,
+        deferred_count: u64,
+        prereq_cursor: u64,
+        demands_out: @mutable [SideTableConstantDemand],
+        requests_out: @mutable [|side_table_core|::SideTableExecutionRequest],
+        prereqs_out: @mutable [u32]
+    ) -> ConstantDiscoveryOutcome
+        requires decl_index <= decl_count && decl_count <= decls.length
+        requires demand_count <= demands_out.length && demand_count <= requests_out.length
+        requires prereq_cursor <= prereqs_out.length
+        terminates by decl_count - decl_index
+        reaches none
+    {
+        let step: ConstantDiscoveryOutcome = match decl_index < decl_count {
+            false ->
+                ConstantDiscoveryOutcome {
+                    refusal: |refusals|::refusal_ok(),
+                    demand_count: demand_count,
+                    deferred_call_count: deferred_count,
+                    prerequisite_count: prereq_cursor,
+                    offending_symbol: 0u32
+                },
+            true -> {
+                let decl: ConstPageDeclInput = decls[decl_index];
+                let is_boundary: bool8 = const_decl_is_boundary_provider(res_table, decl.type_reference);
+                let existing: |prepared_table|::ConstValue = match decl.symbol_id != 0u32 {
+                    true -> |prepared_table|::get_sym_const(prep_table, decl.symbol_id),
+                    false -> |prepared_table|::ConstValue { kind: |prepared_table|::CONST_NONE, .. }
+                };
+                let is_deferred: bool8 = existing.kind == |prepared_table|::CONST_DEFERRED_CALL;
+                let needs_demand: bool8 = decl.symbol_id != 0u32 && !is_boundary && (existing.kind == |prepared_table|::CONST_NONE || is_deferred);
+                match needs_demand {
+                    false ->
+                        discover_loop(
+                            syntax_tables,
+                            res_table,
+                            prep_table,
+                            decls,
+                            stack,
+                            decl_index + 1u64,
+                            decl_count,
+                            demand_count,
+                            deferred_count,
+                            prereq_cursor,
+                            demands_out,
+                            requests_out,
+                            prereqs_out
+                        ),
+                    true ->
+                        match demand_count >= demands_out.length || demand_count >= requests_out.length {
+                            true ->
+                                ConstantDiscoveryOutcome {
+                                    refusal: |refusals|::refusal_with_detail(|refusals|::CTI_ERR_DEMAND_CAPACITY, 0u8, decl.symbol_id as u64),
+                                    demand_count: demand_count,
+                                    deferred_call_count: deferred_count,
+                                    prerequisite_count: prereq_cursor,
+                                    offending_symbol: decl.symbol_id
+                                },
+                            false -> {
+                                let expr_step_budget: u64 = syntax_tables.expressions.nodes.length +| syntax_tables.expressions.expression_handles.length +| 1u64;
+                                let init_depth: u64 = push_expr(stack, 0u64, decl.initializer);
+                                let prereq_len: u64 = collect_expr_const_prereqs_worklist(
+                                    syntax_tables,
+                                    res_table,
+                                    stack,
+                                    init_depth,
+                                    prereq_cursor,
+                                    0u64,
+                                    prereqs_out,
+                                    expr_step_budget
+                                );
+                                let callee_sym: u32 = resolve_call_target_symbol(syntax_tables, res_table, decl.initializer);
+                                let entry_spec: u32 = match callee_sym != 0u32 {
+                                    true -> |prepared_table|::find_monomorphic_spec(@prep_table.specs, callee_sym),
+                                    false -> |prepared_table|::SPEC_NONE
+                                };
+                                demands_out[demand_count] = SideTableConstantDemand {
+                                    kind: DEMAND_KIND_CONST_DECL,
+                                    symbol_id: decl.symbol_id,
+                                    expression_id: decl.initializer.arena_index,
+                                    callee_symbol: callee_sym,
+                                    type_ref_id: decl.type_reference.arena_index,
+                                    entry_specialization: entry_spec,
+                                    source_module: decl.source_module,
+                                    declaration_index: decl.declaration_index,
+                                    is_deferred_call: is_deferred,
+                                    is_boundary_provider: false
+                                };
+                                requests_out[demand_count] = |side_table_core|::SideTableExecutionRequest {
+                                    kind: |side_table_core|::REQUEST_KIND_INITIALIZER,
+                                    holder_symbol: decl.symbol_id,
+                                    declaration_index: decl.declaration_index,
+                                    expression_id: decl.initializer.arena_index,
+                                    source_module: decl.source_module,
+                                    entry_specialization: entry_spec,
+                                    prereq_start: prereq_cursor,
+                                    prereq_count: prereq_len
+                                };
+                                discover_loop(
+                                    syntax_tables,
+                                    res_table,
+                                    prep_table,
+                                    decls,
+                                    stack,
+                                    decl_index + 1u64,
+                                    decl_count,
+                                    demand_count + 1u64,
+                                    match is_deferred {
+                                        true -> deferred_count +| 1u64,
+                                        false -> deferred_count
+                                    },
+                                    prereq_cursor + prereq_len,
+                                    demands_out,
+                                    requests_out,
+                                    prereqs_out
+                                )
+                            }
+                        }
+                }
+            }
+        };
+        step
+    }
+}
