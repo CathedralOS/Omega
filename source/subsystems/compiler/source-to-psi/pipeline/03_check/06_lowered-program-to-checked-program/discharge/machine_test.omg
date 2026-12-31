@@ -3984,3 +3984,155 @@ machine test_sync_termination_positive_and_negative_twins()
         meta[0u64].progress.may_diverge = may_div;
     }
 }
+
+// Positive + fail-closed negative twins for `callee_result_loan_param_mask`
+// (XTASK-W3-LOAN-CONFLICT: `tools/xtask/doctor.omg` returning `DoctorCheck` with
+// `'static` byte-slice fields must not retain input borrow loans, while returning
+// an input borrow or calling an unknown/cross-wave callee must still fail closed).
+public machine test_callee_result_loan_param_mask_twins()
+    satisfies SymbolicMachineCoordinatorTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lp_ir|::lowered_program_create() {
+        |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+            mutable program: |lp_ir|::LoweredProgram = move prog_init;
+            |lp_ir|::init_lowered_program(@mutable program);
+
+            // Machine 1 (spec 801): unbound callee taking 1 param `a`, returning `OP_STRUCT_INIT` of `'static` OP_CONST_BYTES -> mask == 0.
+            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredLocal>(
+                @mutable program.locals,
+                |lp_ir|::LoweredLocal { type_id: 2u32, is_param: true, .. }
+            ));
+            let b1: u32 = |lp_ir|::append_block(@mutable program);
+            let lit1: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CONST_BYTES, 2u32, 0u32, 0u32, 0u64);
+            let arg_start1: u32 = program.arg_count;
+            assert_coord(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, lit1));
+            program.arg_count = program.arg_count +| 1u32;
+            let st1: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_STRUCT_INIT, 2u32, arg_start1, 1u32, 0u64);
+            assert_coord(|lp_ir|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lp_ir|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: st1,
+                    ..
+                }
+            ));
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 801u32,
+                    spec_id: 801u32,
+                    param_start: 0u32,
+                    param_count: 1u32,
+                    return_type: 2u32,
+                    entry_block: b1,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+
+            // Machine 2 (spec 802): unbound callee taking 1 param `a`, returning `OP_STRUCT_INIT` of `OP_LOAD_LOCAL(a)` -> mask == 1 (fail-closed negative twin!).
+            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredLocal>(
+                @mutable program.locals,
+                |lp_ir|::LoweredLocal { type_id: 2u32, is_param: true, .. }
+            ));
+            let b2: u32 = |lp_ir|::append_block(@mutable program);
+            let ld2: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_LOAD_LOCAL, 2u32, 2u32, 0u32, 0u64);
+            let arg_start2: u32 = program.arg_count;
+            assert_coord(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, ld2));
+            program.arg_count = program.arg_count +| 1u32;
+            let st2: u32 = |lp_ir|::append_inst(@mutable program, b2, |lp_ir|::OP_STRUCT_INIT, 2u32, arg_start2, 1u32, 0u64);
+            assert_coord(|lp_ir|::set_blocks_at(
+                @mutable program,
+                1u64,
+                |lp_ir|::LoweredBlock {
+                    inst_start: 2u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: st2,
+                    ..
+                }
+            ));
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 802u32,
+                    spec_id: 802u32,
+                    param_start: 1u32,
+                    param_count: 1u32,
+                    return_type: 2u32,
+                    entry_block: b2,
+                    block_start: 1u32,
+                    block_count: 1u32,
+                    local_start: 1u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 2u32);
+
+            // Machine 3 (spec 803): explicit result lifetime binder tying ONLY param 1 (`mask = 0b10 = 2u64`).
+            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredLocal>(
+                @mutable program.locals,
+                |lp_ir|::LoweredLocal { type_id: 2u32, is_param: true, .. }
+            ));
+            assert_coord(|dynamic_buffer|::push_in_place::<|lp_ir|::LoweredLocal>(
+                @mutable program.locals,
+                |lp_ir|::LoweredLocal { type_id: 2u32, is_param: true, .. }
+            ));
+            program.local_count = 4u32;
+            let b3: u32 = |lp_ir|::append_block(@mutable program);
+            let ld3: u32 = |lp_ir|::append_inst(@mutable program, b3, |lp_ir|::OP_LOAD_LOCAL, 2u32, 4u32, 0u32, 0u64);
+            assert_coord(|lp_ir|::set_blocks_at(
+                @mutable program,
+                2u64,
+                |lp_ir|::LoweredBlock {
+                    inst_start: 4u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lp_ir|::TERM_RETURN,
+                    term_val_a: ld3,
+                    ..
+                }
+            ));
+            assert_coord(|lp_ir|::append_machine(
+                @mutable program,
+                |lp_ir|::LoweredMachine {
+                    sym_id: 803u32,
+                    spec_id: 803u32,
+                    param_start: 2u32,
+                    param_count: 2u32,
+                    return_type: 2u32,
+                    entry_block: b3,
+                    block_start: 2u32,
+                    block_count: 1u32,
+                    local_start: 2u32,
+                    local_count: 2u32,
+                    assembly_verbatim: false
+                }
+            ) == 3u32);
+            assert_coord(|lp_ir|::set_machine_result_lifetime(@mutable program, 2u64, true, 2u64));
+
+            // Positive 1: static-only struct return retains 0 params.
+            assert_coord(|lp|::callee_result_loan_param_mask(@program, 801u32, 4u32) == 0u64);
+            // Positive 2: explicit lifetime binder returns exact param mask (bit 1 only).
+            assert_coord(|lp|::callee_result_loan_param_mask(@program, 803u32, 4u32) == 2u64);
+            // Fail-closed negative 1: unbound callee returning param 0 retains bit 0.
+            assert_coord(|lp|::callee_result_loan_param_mask(@program, 802u32, 4u32) == 1u64);
+            // Fail-closed negative 2: unknown/cross-wave callee returns ALL_LOAN_PARAM_MASK.
+            assert_coord(|lp|::callee_result_loan_param_mask(@program, 9999u32, 4u32) == 18446744073709551615u64);
+            // Fail-closed negative 3: depth == 0 on unbound callee returns ALL_LOAN_PARAM_MASK.
+            assert_coord(|lp|::callee_result_loan_param_mask(@program, 801u32, 0u32) == 18446744073709551615u64);
+
+            |lp_ir|::lowered_program_release(move program);
+        }
+    };
+}
