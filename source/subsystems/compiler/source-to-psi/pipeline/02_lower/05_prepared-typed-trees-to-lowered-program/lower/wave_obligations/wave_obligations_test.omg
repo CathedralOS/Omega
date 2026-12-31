@@ -926,3 +926,121 @@ public machine test_wave3a_builder_contracts_and_soundness()
         }
     }
 }
+
+public machine test_single_init_mut_slice_preserves_entry_place_and_reassigned_versions_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Positive: single `OP_STORE_LOCAL` initializing an immutable local later passed to
+    // a `@mutable` borrow (`local_whole_mutated == 2`) keeps its entry `PlaceId` instead
+    // of minting a disconnected `POST_WRITE` place, so join-block `merge_p` view-extent
+    // equalities stay connected to the local's length.
+    // Negative: a second `OP_STORE_LOCAL` (`local_whole_mutated == 3`) still mints a
+    // distinct `POST_WRITE` place so stale facts cannot leak past reassignment.
+    assert_true(count_post_write_places(false) == 0u64);
+    assert_true(count_post_write_places(true) >= 1u64);
+
+    machine count_post_write_places(
+        reassign_local: bool8
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let count_out: u64 = match |lowered_program|::lowered_program_create() {
+            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                assert_true(false);
+                0u64
+            },
+            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_in } -> {
+                mutable program: |lowered_program|::LoweredProgram = move prog_in;
+                let scalar_ty: u32 = |typed_side|::TYPE_U64;
+
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: scalar_ty, is_param: true, .. }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal {
+                        type_id: scalar_ty,
+                        is_mutable: reassign_local,
+                        is_param: false,
+                        ..
+                    }
+                ));
+                program.local_count = 2u32;
+
+                let inst_p: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, scalar_ty, 1u32, 0u32, 0u64);
+                let _s1: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_STORE_LOCAL, scalar_ty, 2u32, inst_p, 0u64);
+                match reassign_local {
+                    true -> {
+                        let _s2: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_STORE_LOCAL, scalar_ty, 2u32, inst_p, 0u64);
+                    },
+                    false -> {}
+                };
+                let ld: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_LOAD_LOCAL, scalar_ty, 2u32, 0u32, 0u64);
+                let _b: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    1u32,
+                    |lowered_program|::OP_BORROW,
+                    scalar_ty,
+                    ld,
+                    |lowered_types|::REF_ACCESS_MUTABLE,
+                    0u64
+                );
+                let inst_count: u32 = (program.insts.length & 4294967295u64) as u32;
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                    @mutable program.blocks,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: inst_count,
+                        terminator_kind: |lowered_program|::TERM_RETURN,
+                        ..
+                    }
+                ));
+                program.block_count = 1u32;
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredMachine>(
+                    @mutable program.machines,
+                    |lowered_program|::LoweredMachine {
+                        local_start: 0u32,
+                        local_count: 2u32,
+                        param_count: 1u32,
+                        entry_block: 1u32,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        return_type: |typed_side|::TYPE_UNIT,
+                        ..
+                    }
+                ));
+                program.machine_count = 1u32;
+
+                let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+                assert_true(res.ok && res.machines_built == 1u32);
+
+                let nodes: @[|lp_bind|::PlaceNode] = |dynamic_buffer|::as_slice::<|lp_bind|::PlaceNode>(@program.wave_tables.places.nodes);
+                let pw_count: u64 = count_pw(nodes, 0u64, 0u64);
+                |lowered_program|::lowered_program_release(move program);
+                pw_count
+            }
+        };
+        count_out
+    }
+
+    machine count_pw(
+        nodes: @[|lp_bind|::PlaceNode],
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= nodes.length
+        reaches none
+        terminates by nodes.length - cursor
+    {
+        transition {
+            cursor == nodes.length -> acc,
+            nodes[cursor].origin_kind == |lp_bind|::PLACE_ORIGIN_PROJECTION && nodes[cursor].segment.kind == |lp_bind|::SEG_CASE && (nodes[cursor].segment.value & 5188146770730811392u64) == 5188146770730811392u64 ->
+                count_pw(nodes, cursor + 1u64, acc +| 1u64),
+            _ -> count_pw(nodes, cursor + 1u64, acc)
+        }
+    }
+}
