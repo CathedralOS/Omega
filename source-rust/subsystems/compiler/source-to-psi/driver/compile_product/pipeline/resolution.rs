@@ -112,7 +112,6 @@ pub(in super::super) fn resolve_product_with_deferred_stdlib(
                         Item::Const(item) => item.declaration.name.source_span(),
                         Item::TypeAlias(item) => item.name.source_span(),
                         Item::Domain(item) => item.name.source_span(),
-                        Item::Capability(item) => item.name.source_span(),
                         Item::Measure(item) => syntax
                             .items
                             .identifier_path_members(item.name)

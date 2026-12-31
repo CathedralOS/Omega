@@ -48,10 +48,10 @@ use syntax_trees::expression::{
     StaticMachineArgument, TableCallExpression, TableDestructurePattern, UnaryOperator,
 };
 use syntax_trees::item::{
-    CapabilityContract, CapabilityContractKind, CapabilityDefinition, CapabilityMember,
-    ConformanceItem, ConformanceMember, ConstDefinition, DataDefinition, DataMember,
-    DomainDefinition, Item, ItemHandle, Machine, MeasureDefinition, ProofFact, State,
-    StateSignature, TraitDefinition, TypeAliasDefinition, TypeParameterKind,
+    CapabilityContract, CapabilityContractKind, ConformanceItem, ConformanceMember,
+    ConstDefinition, DataDefinition, DataMember, DomainDefinition, Item, ItemHandle, Machine,
+    MeasureDefinition, ProofFact, State, StateSignature, TraitDefinition, TypeAliasDefinition,
+    TypeParameterKind,
 };
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionGuardNode, TransitionTargetNode,
@@ -309,8 +309,7 @@ pub fn type_resolved_member_types(
         .iter()
         .filter_map(|&handle| match ast.items.item(handle) {
             Item::Domain(domain) => Some((domain.target_type, domain.name.source_span())),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Measure(_)
@@ -332,8 +331,7 @@ pub fn type_resolved_member_types(
                 {
                     typer.push_lifetimes(&trait_def.lifetime_parameters);
                 }
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -439,8 +437,7 @@ fn new_typer<'input>(
         match ast.items.item(handle) {
             Item::Domain(_) => all_domain_items.push(handle),
             Item::TypeAlias(_) => type_alias_items.push(handle),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Machine(_)

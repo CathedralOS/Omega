@@ -138,7 +138,6 @@ impl DeclarationUsageAdvisories {
                 Item::Domain(domain) => ("domain", &domain.name, domain.is_public),
                 Item::Conformance(_)
                 | Item::Trait(_)
-                | Item::Capability(_)
                 | Item::TypeAlias(_)
                 | Item::Measure(_)
                 | Item::Package(_)
@@ -751,7 +750,6 @@ fn root_item_source_name(
 ) -> Option<(source_text::SourceId, &str)> {
     use syntax_trees::item::Item;
     let ident = match syntax.root_item(handle) {
-        Item::Capability(item) => &item.name,
         Item::Const(item) => &item.name,
         Item::Data(item) => &item.name,
         Item::Domain(item) => &item.name,
@@ -784,7 +782,6 @@ fn root_item_start_span(
 ) -> Option<source_text::SourceSpan> {
     use syntax_trees::item::Item;
     match syntax.root_item(handle) {
-        Item::Capability(item) => Some(item.name.source_span()),
         Item::Conformance(item) => Some(earlier_span(
             item.alias.as_ref().map(|alias| alias.source_span()),
             item.trait_name.source_span(),

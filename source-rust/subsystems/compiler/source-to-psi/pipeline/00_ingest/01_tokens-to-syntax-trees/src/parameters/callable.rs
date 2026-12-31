@@ -9,7 +9,7 @@ use crate::types::references::{
 };
 use arena::{Handle, HandleSpan};
 use syntax_trees::SyntaxTrees;
-use syntax_trees::item::{StateParameterHandle, StateSignature};
+use syntax_trees::item::StateParameterHandle;
 use syntax_trees::types::TypeReferenceHandle;
 use tokens::{KeywordKind, PunctuationKind};
 
@@ -123,24 +123,6 @@ fn parse_parameter_type_reference<'tokens, 'source>(
             }
         );
     Ok((type_reference, borrowed_mutable, input))
-}
-pub(crate) fn parse_callable_signature<'tokens, 'source>(
-    syntax_trees: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, StateSignature> {
-    let (name, input) = input.take_identifier()?;
-    let (parameters, input) = parse_optional_parameters(syntax_trees, input)?;
-    let (return_type, input) = parse_optional_return_type(syntax_trees, input)?;
-
-    Ok((
-        StateSignature {
-            name,
-            parameters,
-            return_type,
-            ..blank_state_signature()
-        },
-        input,
-    ))
 }
 
 // Baseline signature before clauses narrow it: terminates by default with open

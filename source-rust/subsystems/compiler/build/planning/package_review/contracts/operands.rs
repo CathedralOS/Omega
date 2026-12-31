@@ -1238,8 +1238,7 @@ pub(super) fn comparison_field(
                 data = Some(definition);
                 break;
             }
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
+            syntax_trees::item::Item::Conformance(_)
             | syntax_trees::item::Item::Const(_)
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Measure(_)

@@ -7,7 +7,6 @@ use language_core::Multiplicity;
 use language_core::OperatorSpelling;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::CapabilityContractKind;
-use syntax_trees::item::CapabilityMember;
 use syntax_trees::item::CrashCause;
 use syntax_trees::item::Item;
 use syntax_trees::item::Machine;
@@ -15,86 +14,31 @@ use syntax_trees::statement::StatementNode;
 use syntax_trees::statement::TransitionExit;
 
 #[test]
-fn retired_capability_entry_names_the_boundary_provider_migration() {
-    let source = r#"
-        capability TestHost {
-            entry /* gap */ host_write(fd: i32, count: u64) -> i32 {
-                requires true;
-                boundary host;
+fn retired_capability_declaration_names_the_boundary_provider_migration() {
+    for source in [
+        "capability Cap {}",
+        "public capability Cap {}",
+        r#"
+            capability TestHost {
+                entry /* gap */ host_write(fd: i32, count: u64) -> i32 {
+                    requires true;
+                    boundary host;
+                }
             }
-        }
-    "#;
-    let error = crate::tests::parse_error(source);
-    let span = error.source_span.span;
-    assert_eq!(&source[span.start..span.end], "entry");
-    assert!(
-        error
-            .message
-            .contains("`capability { entry ... }` was removed")
-            && error.message.contains("`boundary trait`")
-            && error.message.contains("Build::bind_native"),
-        "got: {}",
-        error.message
-    );
-
-    let current = r#"
-        capability Current {
-            entry /* gap */ : bool8;
-            state inspect() {
-                requires true;
-            }
-        }
-    "#;
-    let syntax = crate::tests::parse_source(current);
-    let Some(Item::Capability(capability)) = syntax.root_items().next() else {
-        panic!("expected capability");
-    };
-    let [CapabilityMember::Field(field), CapabilityMember::State(_)] =
-        syntax.items.capability_members(capability.members)
-    else {
-        panic!("expected ordinary field followed by current state member");
-    };
-    assert_eq!(field.name.as_str(&syntax), "entry");
-}
-
-#[test]
-fn capability_states_keep_their_own_contracts_and_member_boundaries() {
-    for first_state in [
-        "{ requires true; ensures true }",
-        "requires true /* gap */ ensures true",
+        "#,
     ] {
-        let source = format!(
-            "capability Current {{ state read() {first_state} state write() requires true; entry: bool8; }}"
-        );
-        let syntax = crate::tests::parse_source(&source);
-        let Some(Item::Capability(capability)) = syntax.root_items().next() else {
-            panic!("expected capability");
-        };
-        let [
-            CapabilityMember::State(read),
-            CapabilityMember::State(write),
-            CapabilityMember::Field(field),
-        ] = syntax.items.capability_members(capability.members)
-        else {
-            panic!("expected two states and an entry field");
-        };
-        let [requires, ensures] = syntax.items.capability_contracts(read.contracts) else {
-            panic!("expected two contracts on read");
-        };
-        assert!(matches!(requires.kind, CapabilityContractKind::Requires));
-        assert!(matches!(ensures.kind, CapabilityContractKind::Ensures));
-        let [requires] = syntax.items.capability_contracts(write.contracts) else {
-            panic!("expected one contract on write");
-        };
-        assert!(matches!(requires.kind, CapabilityContractKind::Requires));
-        assert_eq!(field.name.as_str(&syntax), "entry");
-    }
-    for tail in ["state write()", "entry: bool8;", ""] {
-        let source = format!("capability Current {{ state read() {{ requires true; {tail}");
-        let error = crate::tests::parse_error(&source);
+        let error = crate::tests::parse_error(source);
+        let span = error.source_span.span;
+        assert_eq!(&source[span.start..span.end], "capability");
+        assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
         assert!(
-            error.message.contains("expected capability contract"),
-            "{error:?}"
+            error
+                .message
+                .contains("`capability` declarations were removed")
+                && error.message.contains("`boundary trait`")
+                && error.message.contains("Build::bind_native"),
+            "got for {source:?}: {}",
+            error.message
         );
     }
 }
@@ -166,8 +110,6 @@ fn retired_trailing_boundary_contracts_name_current_boundary_surfaces() {
     for retired in [
         "machine run() boundary host {}",
         "machine run() boundary LegacyHost {}",
-        "capability Legacy { state run() { boundary host; } }",
-        "capability Legacy { state run() { boundary LegacyHost; } }",
     ] {
         let error = crate::tests::parse_error(retired);
         assert!(
@@ -849,6 +791,20 @@ fn rejects_all_retired_invariant_declaration_forms_with_direction() {
 fn rejects_retired_provider_item_and_operator_clause() {
     let error = crate::tests::parse_error("provider omega::host::WriteBytes : HostAbiCall;");
     crate::tests::expect_error(&error, "expected one of");
+    for retired in [
+        "`abi`",
+        "`capability`",
+        "`library`",
+        "`host`",
+        "`platform`",
+        "`boundary requirement`",
+    ] {
+        assert!(
+            !error.message.contains(retired),
+            "retired keyword {retired} must not appear in expected-item list: {}",
+            error.message
+        );
+    }
 
     let error = crate::tests::parse_error(
         "boundary machine [] Slice::index(items: @[u8], index: u64) -> u8 provider Slice;",

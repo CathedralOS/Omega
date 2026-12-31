@@ -7,7 +7,7 @@ use super::*;
 
 impl<'input> SideTableTyper<'input> {
     pub(super) fn register_declaration_types(&mut self, needed: Option<&[ItemHandle]>) {
-        // First pass: register nominal data, trait, capability, domain, alias, and const
+        // First pass: register nominal data, trait, domain, alias, and const
         // symbols (plus lifetime counts and compile-time integer const values) so forward
         // references and const array extents resolve in any declaration order.
         for &item_handle in needed.unwrap_or(&self.ast.roots.items) {
@@ -77,7 +77,7 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                Item::Capability(_) | Item::Domain(_) => {
+                Item::Domain(_) => {
                     if let Some(symbol) = symbol {
                         let nominal_type = self.typed.type_pool.intern_data(symbol.raw());
                         self.bind_symbol_type(symbol, nominal_type);
@@ -200,8 +200,7 @@ impl<'input> SideTableTyper<'input> {
                         self.bind_symbol_type(conf_symbol, descriptor_type);
                     }
                 }
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -253,7 +252,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         // Second pass: lower full signatures for data fields/variants, traits,
-        // capabilities, domains, propositions, measures, constants, and machines.
+        // domains, propositions, measures, constants, and machines.
         let nominal: Vec<_> = self
             .ast
             .roots
@@ -345,7 +344,6 @@ impl<'input> SideTableTyper<'input> {
             Item::Trait(trait_def) => {
                 self.type_trait_declaration(item_handle, trait_def, prepared, symbol)
             }
-            Item::Capability(capability) => self.type_capability_declaration(capability),
             Item::Domain(domain) => self.type_domain_declaration(domain, symbol),
             Item::Measure(measure) => self.type_measure_declaration(measure, symbol, item_slot),
             Item::Conformance(_) | Item::Package(_) | Item::Use(_) => {}

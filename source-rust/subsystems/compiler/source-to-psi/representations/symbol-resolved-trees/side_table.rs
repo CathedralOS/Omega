@@ -2414,8 +2414,7 @@ impl ResolvedSyntaxProgram {
                     Item::Data(data) => &data.name,
                     Item::TypeAlias(alias) => &alias.name,
                     Item::Trait(definition) => &definition.name,
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Domain(_)
                     | Item::Measure(_)
@@ -2478,8 +2477,7 @@ impl ResolvedSyntaxProgram {
                     Item::Data(data) => &data.name,
                     Item::TypeAlias(alias) => &alias.name,
                     Item::Trait(definition) => &definition.name,
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Domain(_)
                     | Item::Measure(_)
@@ -2549,8 +2547,7 @@ impl ResolvedSyntaxProgram {
             Item::Trait(definition) => ("trait", &definition.name),
             Item::Data(data) => ("data declaration", &data.name),
             Item::TypeAlias(alias) => ("", &alias.name),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Domain(_)
             | Item::Measure(_)

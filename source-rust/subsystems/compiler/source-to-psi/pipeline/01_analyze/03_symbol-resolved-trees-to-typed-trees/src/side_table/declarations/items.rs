@@ -1,4 +1,4 @@
-// Nominal item declarations: data, trait, capability, domain, and measure typing.
+// Nominal item declarations: data, trait, domain, and measure typing.
 
 use super::*;
 
@@ -369,23 +369,6 @@ impl<'input> SideTableTyper<'input> {
         });
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
-    }
-
-    pub(super) fn type_capability_declaration(&mut self, capability: &CapabilityDefinition) {
-        for member in self.ast.items.capability_members(capability.members) {
-            match member {
-                CapabilityMember::Field(field) => {
-                    let _ =
-                        self.lower_type_reference(field.type_reference, field.name.source_span());
-                }
-                CapabilityMember::State(state) => {
-                    let _ = self.lower_state_signature_type(
-                        &state.signature,
-                        state.signature.name.source_span(),
-                    );
-                }
-            }
-        }
     }
 
     pub(super) fn type_domain_declaration(

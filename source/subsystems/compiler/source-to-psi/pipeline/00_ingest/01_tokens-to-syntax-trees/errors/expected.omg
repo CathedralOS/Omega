@@ -166,9 +166,7 @@ public data Reason [copy] {
     case RetiredModule;
     case RetiredBoundaryRequirement;
     case RetiredBoundaryOperator;
-    case RetiredCapabilityEntry;
-    case ExpectedCapabilityContract;
-    case RetiredCapabilityBoundary;
+    case RetiredCapability;
     case Declaration;
     case PublicUnsupported;
     case DuplicatePublic;
@@ -398,27 +396,11 @@ public machine packed(
     ParseError { start: start, end: end, reason: Reason::Packed, .. }
 }
 
-public machine capability_contract(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    retired_boundary: bool8
-) -> ParseError {
-    transition retired_boundary {
-        true -> here(stream, cursor, Reason::RetiredCapabilityBoundary),
-        false -> here(stream, cursor, Reason::ExpectedCapabilityContract)
-    }
-}
-
-public machine retired_capability_entry(
+public machine retired_capability(
     start: u64,
     end: u64
 ) -> ParseError {
-    ParseError {
-        start: start,
-        end: end,
-        reason: Reason::RetiredCapabilityEntry,
-        ..
-    }
+    ParseError { start: start, end: end, reason: Reason::RetiredCapability, .. }
 }
 
 public machine retired_abi(
@@ -618,7 +600,7 @@ machine expected_name(
 ) -> @[u8] {
     let outcome: @[u8] = match reason {
         Reason::Declaration ->
-            "one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`",
+            "one of `use`, `data`, `domain`, `machine`, `let`, `measure`, `package`, `public`, `trait`, `boundary let`, `boundary data`, `boundary trait`",
         Reason::StableIdentity -> "stable identity",
         Reason::Assembly { issue } ->
             match issue {
@@ -1235,18 +1217,11 @@ public machine error_message(
                 false -> 0
             }
         },
-        Reason::ExpectedCapabilityContract -> |source_text|::append_bytes(out, 0, "expected capability contract"),
-        Reason::RetiredCapabilityBoundary ->
+        Reason::RetiredCapability ->
             |source_text|::append_bytes(
                 out,
                 0,
-                "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`"
-            ),
-        Reason::RetiredCapabilityEntry ->
-            |source_text|::append_bytes(
-                out,
-                0,
-                "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`"
+                "`capability` declarations were removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`"
             ),
         Reason::MachineClause { issue } -> clause_message(source, issue, out),
         Reason::RetiredTrap ->

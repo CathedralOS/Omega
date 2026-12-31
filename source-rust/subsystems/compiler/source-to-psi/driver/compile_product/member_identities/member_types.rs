@@ -736,8 +736,7 @@ impl Encoder<'_> {
                             }
                         }
                         Ok(
-                            Item::Capability(..)
-                            | Item::Conformance(..)
+                            Item::Conformance(..)
                             | Item::Const(..)
                             | Item::Data(..)
                             | Item::Domain(..)

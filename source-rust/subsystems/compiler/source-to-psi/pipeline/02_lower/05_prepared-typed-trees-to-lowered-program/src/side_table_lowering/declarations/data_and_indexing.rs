@@ -315,7 +315,7 @@ pub(in super::super) fn index_item_tree(
                 }
             }
         }
-        Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
+        Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
     }
 }
 

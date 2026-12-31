@@ -3,7 +3,6 @@
 
 use crate::declarations::namespaces::parse_package_declaration;
 
-use crate::declarations::capabilities::parse_capability_definition;
 use crate::declarations::constants::parse_const_definition;
 use crate::declarations::data::{parse_boundary_data_definition, parse_data_family};
 use crate::declarations::domains::parse_domain_definition;
@@ -33,14 +32,13 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
     const DATA: u8 = CompactTokenKind::encode_keyword(KeywordKind::Data);
     const USE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Use);
     const LET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Let);
-    const CAPABILITY: u8 = CompactTokenKind::encode_keyword(KeywordKind::Capability);
 
     let Some(code) = input.first_compact_kind() else {
         return false;
     };
     match code.0 {
         PUBLIC => starts_following_item(syntax_trees, input.restarted_after_first()),
-        MACHINE | DATA | USE | LET | CAPABILITY => true,
+        MACHINE | DATA | USE | LET => true,
         CompactTokenKind::IDENTIFIER => match input.first_spelling_bytes() {
             Some(b"module" | b"package" | b"const" | b"measure" | b"trait") => {
                 input.restarted_after_first().at_name_like() || named_implementation_prefix(input)
@@ -155,8 +153,7 @@ pub(crate) fn parse_item<'tokens, 'source>(
                         match item {
                             Item::Data(data) => data.is_public = true,
                             Item::TypeAlias(alias) => alias.is_public = true,
-                            Item::Capability(_)
-                            | Item::Conformance(_)
+                            Item::Conformance(_)
                             | Item::Const(_)
                             | Item::Domain(_)
                             | Item::Measure(_)
@@ -177,7 +174,7 @@ pub(crate) fn parse_item<'tokens, 'source>(
                     Item::Domain(domain) => domain.is_public = true,
                     Item::Machine(machine) => machine.is_public = true,
                     Item::Trait(trait_definition) => trait_definition.is_public = true,
-                    Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
+                    Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
                         return Err(rest
                             .error_here("`public` is not yet supported on this declaration kind"));
                     }
@@ -311,9 +308,10 @@ fn parse_declared_item<'tokens, 'source>(
                 return Ok((Item::Machine(item), rest));
             }
             CAPABILITY => {
-                let input = input.after_raw_prefix(1);
-                let (item, rest) = parse_capability_definition(syntax_trees, input)?;
-                return Ok((Item::Capability(item), rest));
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "`capability` declarations were removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
+                ));
             }
             TARGET => {
                 return Err(input.error_here(
@@ -447,19 +445,13 @@ fn parse_declaration_tail<'tokens, 'source>(
         "`use`",
         "`data`",
         "`domain`",
-        "`abi`",
         "`machine`",
-        "`capability`",
         "`let`",
-        "`library`",
         "`measure`",
-        "`host`",
         "`package`",
-        "`platform`",
         "`public`",
         "`trait`",
         "`boundary let`",
-        "`boundary requirement`",
         "`boundary data`",
         "`boundary trait`",
     ]))

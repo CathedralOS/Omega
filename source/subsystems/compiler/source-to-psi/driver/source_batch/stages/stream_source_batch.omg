@@ -478,7 +478,6 @@ machine build_manifest(
                 |parser|::Root::Constant { .. } -> true,
                 |parser|::Root::Conformance { .. } -> true,
                 |parser|::Root::Trait { .. } -> true,
-                |parser|::Root::Capability { .. } -> true,
                 |parser|::Root::Package { .. } -> true,
                 |parser|::Root::Use { .. } -> true
             };

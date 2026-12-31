@@ -37,7 +37,6 @@ pub(crate) enum SideTableSymbolKind {
     BuiltinType = 8,
     TypeAlias = 9,
     Constant = 10,
-    Capability = 11,
     GenericParam = 12,
     Parameter = 13,
     Local = 14,
@@ -85,7 +84,7 @@ impl SideTableSymbolKind {
             T,         // 8: BuiltinType
             T | V,     // 9: TypeAlias
             V,         // 10: Constant
-            T,         // 11: Capability
+            0,         // 11: (unused)
             T,         // 12: GenericParam
             V,         // 13: Parameter
             V,         // 14: Local

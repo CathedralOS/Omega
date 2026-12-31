@@ -1350,8 +1350,7 @@ pub(super) fn populate_domain_uses(
             Item::TypeAlias(alias) => {
                 alias_expansions.push((raw, alias.expansion));
             }
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Measure(_)
@@ -1780,8 +1779,7 @@ pub(super) fn populate_domain_uses(
                     }
                 }
             }
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Domain(_)
             | Item::Measure(_)

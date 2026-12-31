@@ -900,7 +900,6 @@ fn record_boundary_trait_for_symbol(
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Conformance(_)
             | syntax_trees::item::Item::Const(_)
-            | syntax_trees::item::Item::Capability(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Package(_) => {}
@@ -1641,8 +1640,7 @@ fn resolve_synthesized_data(
                 continue;
             }
             syntax_trees::item::Item::Data(data) => return Some((data, type_arguments)),
-            syntax_trees::item::Item::Capability(_)
-            | syntax_trees::item::Item::Conformance(_)
+            syntax_trees::item::Item::Conformance(_)
             | syntax_trees::item::Item::Const(_)
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Measure(_)
@@ -2372,8 +2370,7 @@ pub(super) fn declared_type(
             super::declarations::unique_root_item_for_symbol(declarations, target_symbol.raw())
                 .and_then(|handle| match syntax.ast.root_item(handle) {
                     Item::Machine(machine) => Some(machine),
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)
@@ -2453,8 +2450,7 @@ pub(super) fn declared_type(
                         .signature_type(files, reference)
                         .map_err(unavailable);
                 }
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -2593,8 +2589,7 @@ pub(super) fn declared_type(
             )),
             Item::Data(data) => Some((&data.name, data.is_public)),
             Item::TypeAlias(alias) => Some((&alias.name, alias.is_public)),
-            Item::Capability(_)
-            | Item::Const(_)
+            Item::Const(_)
             | Item::Domain(_)
             | Item::Machine(_)
             | Item::Measure(_)

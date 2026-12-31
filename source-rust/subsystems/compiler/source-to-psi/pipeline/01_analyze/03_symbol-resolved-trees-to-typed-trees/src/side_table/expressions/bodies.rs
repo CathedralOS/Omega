@@ -725,8 +725,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     self.local_bindings.truncate(saved_locals);
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Data(_)
                 | Item::Package(_)
                 | Item::Use(_)

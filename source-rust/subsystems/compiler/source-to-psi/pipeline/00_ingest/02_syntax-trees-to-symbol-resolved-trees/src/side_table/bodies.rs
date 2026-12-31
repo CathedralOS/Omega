@@ -20,9 +20,9 @@ use syntax_trees::expression::{
     TableCallExpression, TableDestructurePattern, TableStructLiteral,
 };
 use syntax_trees::item::{
-    CapabilityContract, CapabilityContractKind, CapabilityMember, ConformanceMember, DataMember,
-    Item, ItemHandle, Machine, MachineParameterContract, MathematicalDefinitionBody,
-    MathematicalTypeHandle, MathematicalTypeNode, ProofFact, StateSignature, TypeParameterKind,
+    CapabilityContract, CapabilityContractKind, ConformanceMember, DataMember, Item, ItemHandle,
+    Machine, MachineParameterContract, MathematicalDefinitionBody, MathematicalTypeHandle,
+    MathematicalTypeNode, ProofFact, StateSignature, TypeParameterKind,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
@@ -590,8 +590,7 @@ pub(super) fn resolve_all_bodies_pausable(
                     }
                 }
             }
-            Item::Capability(_)
-            | Item::Const(_)
+            Item::Const(_)
             | Item::Data(_)
             | Item::Domain(_)
             | Item::Machine(_)
@@ -711,8 +710,7 @@ pub(super) fn resolve_all_bodies_pausable(
                         continue;
                     }
                 }
-                Item::Capability(_)
-                | Item::Const(_)
+                Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
                 | Item::Measure(_)
@@ -1601,43 +1599,6 @@ fn resolve_item_body_inner(
             );
             resolve_proof_facts(ast, sink, symbols, fact_scope, source_id, domain.facts);
         }
-        Item::Capability(capability) => {
-            let source_id = capability.name.source_span().source_id;
-            for member in ast.items.capability_members(capability.members) {
-                match member {
-                    CapabilityMember::Field(field) => {
-                        if field.type_reference.is_valid() {
-                            resolve_type_reference(
-                                ast,
-                                sink,
-                                symbols,
-                                item_scope,
-                                source_id,
-                                field.type_reference,
-                            );
-                        }
-                    }
-                    CapabilityMember::State(state) => {
-                        resolve_state_signature(
-                            ast,
-                            sink,
-                            symbols,
-                            item_scope,
-                            source_id,
-                            &state.signature,
-                        );
-                        resolve_contracts(
-                            ast,
-                            sink,
-                            symbols,
-                            item_scope,
-                            source_id,
-                            state.contracts,
-                        );
-                    }
-                }
-            }
-        }
         Item::Conformance(conformance) => {
             let source_id = conformance.trait_name.source_span().source_id;
             resolve_type_parameter_types(
@@ -1877,8 +1838,7 @@ fn check_interface_type(
                 ast.type_references.type_reference(alias.expansion),
                 TypeReferenceNode::Callable { .. }
             ),
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Domain(_)
             | Item::Machine(_)

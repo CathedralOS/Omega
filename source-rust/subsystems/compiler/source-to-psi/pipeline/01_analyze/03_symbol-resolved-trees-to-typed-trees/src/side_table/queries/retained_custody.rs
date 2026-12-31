@@ -1634,8 +1634,7 @@ impl<'input> SideTableTyper<'input> {
                                     current_ref = field_ref;
                                     break;
                                 }
-                                Item::Capability(_)
-                                | Item::Conformance(_)
+                                Item::Conformance(_)
                                 | Item::Const(_)
                                 | Item::Domain(_)
                                 | Item::Measure(_)

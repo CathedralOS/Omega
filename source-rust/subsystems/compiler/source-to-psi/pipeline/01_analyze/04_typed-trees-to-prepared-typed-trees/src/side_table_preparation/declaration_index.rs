@@ -416,8 +416,7 @@ impl DeclarationIndex {
                 // index_item also visits nested machines. The worklist
                 // checks generic and enclosing parameters on every record.
                 Item::Machine(machine) if machine.type_parameters.is_empty() => {}
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -477,7 +476,7 @@ impl DeclarationIndex {
                 Item::TypeAlias(_) => {
                     self.aliases.append(item_handle);
                 }
-                Item::Capability(_) | Item::Trait(_) => {
+                Item::Trait(_) => {
                     self.provider_roots.append((item_handle, symbol));
                 }
                 Item::Machine(machine) if machine.bodyless || machine.boundary => {
@@ -634,11 +633,7 @@ impl DeclarationIndex {
                         .push((alias.name.source_span().source_id.0, ordinal));
                 }
             }
-            Item::Capability(_)
-            | Item::Domain(_)
-            | Item::Measure(_)
-            | Item::Package(_)
-            | Item::Use(_) => {}
+            Item::Domain(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {}
         }
     }
 

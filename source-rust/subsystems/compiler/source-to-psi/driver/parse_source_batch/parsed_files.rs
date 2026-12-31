@@ -842,8 +842,7 @@ impl ParsedSourceSummary {
                 Item::Data(data) if data.name.as_str(syntax) == "BuildPlan" => {
                     root_items.build_data = true
                 }
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Domain(_)
@@ -961,7 +960,6 @@ impl<'source> DeclarationHeader<'source> {
             ),
             Item::Trait(_)
             | Item::Use(_)
-            | Item::Capability(_)
             | Item::Const(_)
             | Item::Domain(_)
             | Item::Measure(_)
@@ -1070,7 +1068,6 @@ impl RetainedSourceParse {
                 | Item::TypeAlias(_)
                 | Item::Trait(_)
                 | Item::Conformance(_)
-                | Item::Capability(_)
                 | Item::Const(_)
                 | Item::Domain(_)
                 | Item::Measure(_)

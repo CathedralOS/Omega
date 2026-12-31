@@ -269,7 +269,6 @@ impl<'syntax> ScopeItemIndex<'syntax> {
                 Item::Const(constant) => constant.declaration.name.source_span(),
                 Item::TypeAlias(alias) => alias.name.source_span(),
                 Item::Domain(domain) => domain.name.source_span(),
-                Item::Capability(capability) => capability.name.source_span(),
                 Item::Measure(_) | Item::Package(_) | Item::Use(_) => continue,
             };
             let Some(file) = sources.get(span.source_id) else {
@@ -312,7 +311,6 @@ impl<'syntax> ScopeItemIndex<'syntax> {
                 | Item::Trait(_)
                 | Item::TypeAlias(_)
                 | Item::Domain(_)
-                | Item::Capability(_)
                 | Item::Measure(_)
                 | Item::Package(_)
                 | Item::Use(_) => {}
@@ -400,7 +398,6 @@ pub(crate) fn item_in_scope(
             Item::Const(constant) => constant.declaration.name.source_span(),
             Item::TypeAlias(alias) => alias.name.source_span(),
             Item::Domain(domain) => domain.name.source_span(),
-            Item::Capability(capability) => capability.name.source_span(),
             Item::Measure(_) | Item::Package(_) | Item::Use(_) => return None,
         };
         let file = sources.get(span.source_id)?;

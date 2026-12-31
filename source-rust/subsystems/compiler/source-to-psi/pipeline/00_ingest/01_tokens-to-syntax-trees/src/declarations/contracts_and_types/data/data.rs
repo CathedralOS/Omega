@@ -481,8 +481,7 @@ fn parse_nested_data<'tokens, 'source>(
     let name = match &item {
         Item::Data(data) => data.name.clone(),
         Item::TypeAlias(alias) => alias.name.clone(),
-        Item::Capability(_)
-        | Item::Conformance(_)
+        Item::Conformance(_)
         | Item::Const(_)
         | Item::Domain(_)
         | Item::Measure(_)

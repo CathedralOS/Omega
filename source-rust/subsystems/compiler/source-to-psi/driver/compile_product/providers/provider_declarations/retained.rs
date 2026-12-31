@@ -38,8 +38,7 @@ pub(crate) fn index_root_occurrences(
             | Item::TypeAlias(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Domain(_)
-            | Item::Capability(_) => return None,
+            | Item::Domain(_) => return None,
         };
         Some((
             (span.source_id.0, span.span.start, span.span.end),

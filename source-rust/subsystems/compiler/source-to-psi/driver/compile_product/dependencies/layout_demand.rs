@@ -72,11 +72,9 @@ impl<'syntax> LayoutDemandIndex<'syntax> {
                     Item::Data(data) => LayoutDeclaration::Data(data),
                     Item::TypeAlias(alias) => LayoutDeclaration::Alias(alias),
                     Item::Trait(definition) => LayoutDeclaration::Trait(definition),
-                    Item::Use(_)
-                    | Item::Measure(_)
-                    | Item::Package(_)
-                    | Item::Domain(_)
-                    | Item::Capability(_) => continue,
+                    Item::Use(_) | Item::Measure(_) | Item::Package(_) | Item::Domain(_) => {
+                        continue;
+                    }
                 };
                 declarations.push((symbol.raw(), declaration));
             }

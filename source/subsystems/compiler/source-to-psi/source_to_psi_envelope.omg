@@ -5708,7 +5708,6 @@ machine access_policy_array_literal(
                     |parser|::Root::Constant { .. } -> |relocation|::PageHandle { .. },
                     |parser|::Root::Conformance { .. } -> |relocation|::PageHandle { .. },
                     |parser|::Root::Trait { .. } -> |relocation|::PageHandle { .. },
-                    |parser|::Root::Capability { .. } -> |relocation|::PageHandle { .. },
                     |parser|::Root::Package { .. } -> |relocation|::PageHandle { .. },
                     |parser|::Root::Machine { .. } -> |relocation|::PageHandle { .. },
                     |parser|::Root::Use { .. } -> |relocation|::PageHandle { .. }

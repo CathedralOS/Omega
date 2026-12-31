@@ -275,7 +275,7 @@ public machine test_contextual_domain_after_a_fact_separator()
         |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.count == 3u32),
         _ -> check(false)
     };
-    check(|source_syntax|::parse_text("domain u8::D requires self > 0; capability A {}", @mutable file) in |source_syntax|::ParseResult::Complete);
+    check(|source_syntax|::parse_text("domain u8::D requires self > 0; data A {}", @mutable file) in |source_syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.clauses.fact_count == 1u32);
     |source_syntax|::parsed_text_release(move file);
 }

@@ -377,7 +377,6 @@ impl SideTableSymbolIndex {
                 | SideTableSymbolKind::Domain
                 | SideTableSymbolKind::TypeAlias
                 | SideTableSymbolKind::Constant
-                | SideTableSymbolKind::Capability
                 | SideTableSymbolKind::GenericParam
                 | SideTableSymbolKind::Parameter
                 | SideTableSymbolKind::Local

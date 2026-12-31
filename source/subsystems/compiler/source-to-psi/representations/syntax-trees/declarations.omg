@@ -151,17 +151,6 @@ public data DataMember [copy] {
     case Variant(identity: |numbers|::OptU64, name: |identifiers|::Identifier, payload: |spans|::PageHandleSpan, retired: |spans|::PageHandleSpan);
 }
 
-public data CapabilityDefinition [copy] {
-    name: |identifiers|::Identifier;
-    span: |spans|::SyntaxSourceSpan;
-    members: |spans|::PageHandleSpan;
-}
-
-public data CapabilityMember [copy] {
-    case State(name: |identifiers|::Identifier, parameters: |spans|::PageHandleSpan, return_type: |spans|::PageHandle, contracts: |spans|::PageHandleSpan);
-    case Field(name: |identifiers|::Identifier, type_reference: |spans|::PageHandle);
-}
-
 // item::ConstSyntax. An omitted annotation can leave the type for typing.
 public data ConstSyntax [copy] {
     scope: |identifiers|::Identifier;

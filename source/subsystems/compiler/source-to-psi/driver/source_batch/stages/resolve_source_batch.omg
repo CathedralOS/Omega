@@ -532,8 +532,6 @@ machine index_roots(
                     index_vocabulary(source, origin, declaration.name, entry_id, resolved);
                     entry_id
                 },
-                |parser|::Root::Capability { declaration } ->
-                    |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, declaration_index, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_symbol: u32 = |stage02_resolve|::index_machine_declaration(
                         source,
@@ -638,7 +636,6 @@ machine index_trait_parent_edges_in_roots(
                 |parser|::Root::Constant { .. } -> {},
                 |parser|::Root::Mathematical { .. } -> {},
                 |parser|::Root::Conformance { .. } -> {},
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Machine { .. } -> {},
                 |parser|::Root::Measure { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
@@ -1090,7 +1087,6 @@ machine resolve_roots_with_stack(
                             )
                     };
                 },
-                |parser|::Root::Capability { .. } -> {},
                 |parser|::Root::Package { .. } -> {},
                 |parser|::Root::Use { .. } -> {}
             };
@@ -4587,7 +4583,7 @@ public machine page_all_bodies_deferred(
                                 |resolved_syntax_side_table|::SYMBOL_NONE,
                                 resolved.symbol_count as u64
                             ),
-                        kind == |resolved_syntax_side_table|::KIND_ROOT || kind == |resolved_syntax_side_table|::KIND_MODULE || kind == |resolved_syntax_side_table|::KIND_STATE || kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_OPERATOR || kind == |resolved_syntax_side_table|::KIND_DOMAIN || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS || kind == |resolved_syntax_side_table|::KIND_CONSTANT || kind == |resolved_syntax_side_table|::KIND_CAPABILITY || kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM || kind == |resolved_syntax_side_table|::KIND_PARAMETER || kind == |resolved_syntax_side_table|::KIND_LOCAL || kind == |resolved_syntax_side_table|::KIND_VARIANT || kind == |resolved_syntax_side_table|::KIND_FIELD || kind == |resolved_syntax_side_table|::KIND_LIFETIME_PARAM || kind == |resolved_syntax_side_table|::KIND_BLOCK_SCOPE || kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING || kind == |resolved_syntax_side_table|::KIND_SIGNATURE_SCOPE || kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION || kind == |resolved_syntax_side_table|::KIND_PROPOSITION || kind == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION || kind == |resolved_syntax_side_table|::KIND_MEASURE || kind == |resolved_syntax_side_table|::KIND_REQUIREMENT_SELECTION ->
+                        kind == |resolved_syntax_side_table|::KIND_ROOT || kind == |resolved_syntax_side_table|::KIND_MODULE || kind == |resolved_syntax_side_table|::KIND_STATE || kind == |resolved_syntax_side_table|::KIND_DATA || kind == |resolved_syntax_side_table|::KIND_OPERATOR || kind == |resolved_syntax_side_table|::KIND_DOMAIN || kind == |resolved_syntax_side_table|::KIND_BUILTIN_TYPE || kind == |resolved_syntax_side_table|::KIND_TYPE_ALIAS || kind == |resolved_syntax_side_table|::KIND_CONSTANT || kind == |resolved_syntax_side_table|::KIND_GENERIC_PARAM || kind == |resolved_syntax_side_table|::KIND_PARAMETER || kind == |resolved_syntax_side_table|::KIND_LOCAL || kind == |resolved_syntax_side_table|::KIND_VARIANT || kind == |resolved_syntax_side_table|::KIND_FIELD || kind == |resolved_syntax_side_table|::KIND_LIFETIME_PARAM || kind == |resolved_syntax_side_table|::KIND_BLOCK_SCOPE || kind == |resolved_syntax_side_table|::KIND_PATTERN_BINDING || kind == |resolved_syntax_side_table|::KIND_SIGNATURE_SCOPE || kind == |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION || kind == |resolved_syntax_side_table|::KIND_PROPOSITION || kind == |resolved_syntax_side_table|::KIND_BUILTIN_FUNCTION || kind == |resolved_syntax_side_table|::KIND_MEASURE || kind == |resolved_syntax_side_table|::KIND_REQUIREMENT_SELECTION ->
                             true,
                         _ -> false
                     };

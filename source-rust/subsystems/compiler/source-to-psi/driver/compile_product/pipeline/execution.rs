@@ -1084,8 +1084,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                                         }
                                     }
                                 }
-                                syntax_trees::item::Item::Capability(_)
-                                | syntax_trees::item::Item::Const(_)
+                                syntax_trees::item::Item::Const(_)
                                 | syntax_trees::item::Item::Data(_)
                                 | syntax_trees::item::Item::Domain(_)
                                 | syntax_trees::item::Item::Measure(_)
@@ -1119,7 +1118,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             | syntax_trees::item::Item::Machine(_)
             | syntax_trees::item::Item::TypeAlias(_)
             | syntax_trees::item::Item::Domain(_)
-            | syntax_trees::item::Item::Capability(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Package(_)
             | syntax_trees::item::Item::Use(_) => continue,

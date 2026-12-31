@@ -283,8 +283,7 @@ fn resolve_provider_operand_type(
                             };
                         Some((sym, target))
                     }
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)
@@ -351,8 +350,7 @@ fn resolve_provider_operand_type(
                     Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
                         Some((sym, Some(alias)))
                     }
-                    Item::Capability(_)
-                    | Item::Conformance(_)
+                    Item::Conformance(_)
                     | Item::Const(_)
                     | Item::Data(_)
                     | Item::Domain(_)

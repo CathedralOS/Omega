@@ -56,8 +56,7 @@ impl SelectionRootIndex {
                     .as_ref()
                     .map_or_else(|| conf.trait_name.source_span(), |a| a.source_span()),
             ),
-            Item::Capability(_)
-            | Item::Const(_)
+            Item::Const(_)
             | Item::Machine(_)
             | Item::Measure(_)
             | Item::Package(_)
@@ -2466,8 +2465,7 @@ impl crate::InterpretedProviderSelections {
                             Some(alias) => alias,
                             None => continue,
                         },
-                        Item::Capability(_)
-                        | Item::Const(_)
+                        Item::Const(_)
                         | Item::Data(_)
                         | Item::Domain(_)
                         | Item::Measure(_)

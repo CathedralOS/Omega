@@ -456,7 +456,6 @@ pub(super) fn project(
             Item::Conformance(definition) => {
                 definition.alias.as_ref().unwrap_or(&definition.trait_name)
             }
-            Item::Capability(definition) => &definition.name,
             Item::TypeAlias(definition) => &definition.name,
             Item::Measure(definition) => ast
                 .items
@@ -486,8 +485,7 @@ pub(super) fn project(
         }
         let path = match item {
             Item::Domain(domain) => declarations::domain_path(declarations, files, file, domain)?,
-            Item::Capability(_)
-            | Item::Conformance(_)
+            Item::Conformance(_)
             | Item::Const(_)
             | Item::Data(_)
             | Item::Measure(_)
@@ -701,11 +699,7 @@ pub(super) fn project(
             Item::Measure(_) => {}
             Item::Machine(machine)
                 if !machine.is_public && machine.boundary && machine.bodyless => {}
-            Item::Capability(_)
-            | Item::Package(_)
-            | Item::Use(_)
-            | Item::Machine(_)
-            | Item::Trait(_) => {
+            Item::Package(_) | Item::Use(_) | Item::Machine(_) | Item::Trait(_) => {
                 return Err(unavailable(format!("the complete declaration of {path}")));
             }
         }
@@ -2848,8 +2842,7 @@ fn mathematical_type_canonical(
             let (name, is_public) = match ast.root_item(handle) {
                 Item::Data(data) => (&data.name, data.is_public),
                 Item::TypeAlias(alias) => (&alias.name, alias.is_public),
-                Item::Capability(_)
-                | Item::Conformance(_)
+                Item::Conformance(_)
                 | Item::Const(_)
                 | Item::Domain(_)
                 | Item::Measure(_)

@@ -1,62 +1,7 @@
-// Syntax nodes for capability declarations, their fields and states, and
-// contract clauses (`requires`, `ensures`, `crashes`).
+// Syntax nodes for callable contract clauses (`requires`, `ensures`, `crashes`,
+// and static-callback operational delegation).
 
 use crate::item::*;
-
-#[derive(
-    Debug,
-    Clone,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct CapabilityDefinition {
-    pub name: Identifier,
-    pub members: HandleSpan<CapabilityMember>,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub enum CapabilityMember {
-    Field(CapabilityField),
-    State(CapabilityState),
-}
-
-impl Default for CapabilityMember {
-    fn default() -> Self {
-        Self::Field(CapabilityField::default())
-    }
-}
-
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct CapabilityField {
-    pub name: Identifier,
-    pub type_reference: crate::types::TypeReferenceHandle,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct CapabilityState {
-    pub signature: StateSignature,
-    pub contracts: HandleSpan<CapabilityContract>,
-}
 
 #[derive(
     Debug,

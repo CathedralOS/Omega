@@ -16,9 +16,13 @@ fn temp_dir_path(label: &str) -> PathBuf {
 
 #[test]
 fn keeps_contextual_names_inside_match_expressions() {
-    let input = "capability Device { state sample() { requires true; } }\nmachine lookup(state: @[u64], index: u64) -> u64 { let value: u64 = match index < state.length { true -> state[index], false -> 0 }; value }\n";
+    let input = "boundary trait Device { machine sample() requires true reaches none; }\nmachine lookup(state: @[u64], index: u64) -> u64 { let value: u64 = match index < state.length { true -> state[index], false -> 0 }; value }\n";
     let expected = "\
-capability Device { state sample() { requires true; } }
+boundary trait Device {
+    machine sample()
+        requires true
+        reaches none;
+}
 
 machine lookup(
     state: @[u64],

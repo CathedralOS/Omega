@@ -16,7 +16,7 @@ public const ITEM_WORD_USE: u32 = 6u32;
 public const ITEM_WORD_DOMAIN: u32 = 7u32;
 public const ITEM_WORD_CONST: u32 = 8u32;
 public const ITEM_WORD_MACHINE: u32 = 10u32;
-public const ITEM_WORD_CAPABILITY: u32 = 11u32;
+public const ITEM_WORD_RETIRED_CAPABILITY: u32 = 11u32;
 public const ITEM_WORD_MEASURE: u32 = 12u32;
 public const ITEM_WORD_TRAIT: u32 = 13u32;
 public const ITEM_WORD_ASM: u32 = 14u32;
@@ -49,7 +49,7 @@ public machine classify_top_level_item_word(
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_DATA -> ITEM_WORD_DATA,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_USE -> ITEM_WORD_USE,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> ITEM_WORD_MACHINE,
-        code == |tokens|::KEYWORD_BASE + |keywords|::KW_CAPABILITY -> ITEM_WORD_CAPABILITY,
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_CAPABILITY -> ITEM_WORD_RETIRED_CAPABILITY,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TARGET -> ITEM_WORD_RETIRED_TARGET,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_LIBRARY -> ITEM_WORD_RETIRED_LIBRARY,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_HOST -> ITEM_WORD_RETIRED_HOST,
