@@ -95,6 +95,21 @@ public machine test_joins_residual_project_recurrence_and_fit_twins()
             // `fit_inferred_predicate` with tight budget=1 drops the disjunction and keeps `p_common`!
             let fitted: u32 = |sj|::fit_inferred_predicate(@mutable arena, joined, 1u32);
             require_ok(fitted == p_common);
+            // Positive/negative twin for large-record join frames (>64 atoms): `DEFAULT_INFERRED_ATOM_BUDGET`
+            // (4096, matching Rust `PredicateBudget::NODE_LIMIT`) retains a 70-atom conjunction + disjunction,
+            // whereas a 64-atom budget trims the disjunction.
+            require_ok(|sj|::DEFAULT_INFERRED_ATOM_BUDGET == 4096u32);
+            let disj_pair: [u32; 2] = [p_arm_a, p_arm_b];
+            let disj_prop: u32 = |sj|::join_intern_disjunction(@mutable arena, @disj_pair[..]);
+            mutable wide_parts: [u32; 69];
+            fill_wide_atoms(@mutable arena, scalar_u64, int_u64, @mutable wide_parts, 0u64);
+            wide_parts[68u64] = disj_prop;
+            let wide_conj: u32 = |sj|::join_intern_conjunction(@mutable arena, @wide_parts[..]);
+            require_ok(|sj|::join_prop_atom_count(@arena, wide_conj) == 70u32);
+            let fitted_default: u32 = |sj|::fit_inferred_predicate(@mutable arena, wide_conj, |sj|::DEFAULT_INFERRED_ATOM_BUDGET);
+            require_ok(fitted_default == wide_conj);
+            let fitted_tight64: u32 = |sj|::fit_inferred_predicate(@mutable arena, wide_conj, 64u32);
+            require_ok(|sj|::join_prop_atom_count(@arena, fitted_tight64) == 64u32);
 
             // `try_recurrence_bounds`: within budget adds `0 <= v2`; over budget leaves `existing` intact!
             let rec_ok: u32 = |sj|::try_recurrence_bounds(@mutable arena, v2, lit0, true, p_common, 4u32);
@@ -157,6 +172,31 @@ public machine test_joins_residual_project_recurrence_and_fit_twins()
             |sa|::symbolic_arena_release(move arena);
         }
     };
+
+    machine fill_wide_atoms(
+        arena: @mutable |sa|::SymbolicPropArena,
+        scalar_u64: u32,
+        int_u64: u32,
+        out: @mutable [u32; 69],
+        cursor: u64
+    )
+        requires cursor <= 68u64
+        reaches |virtual_memory|::OsPageMemory
+        terminates by 68u64 - cursor
+    {
+        match cursor < 68u64 {
+            true -> {
+                let lhs: u32 = |sa|::symbolic_arena_intern_scalar_value(arena, (cursor + 100u64) as u32, scalar_u64);
+                let rhs: u32 = |sa|::symbolic_arena_intern_scalar_int(arena, int_u64, cursor, false);
+                out[cursor] = |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, lhs, rhs);
+            },
+            false -> {}
+        };
+        transition cursor == 68u64 {
+            true -> {},
+            false -> fill_wide_atoms(arena, scalar_u64, int_u64, out, cursor + 1u64)
+        }
+    }
 }
 
 public machine test_joins_single_loop_fixed_point_and_authored_refusal_twins()

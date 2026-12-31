@@ -39,8 +39,9 @@ public const PRED_ORIGIN_NONE: u8 = 0u8;
 public const PRED_ORIGIN_INFERRED: u8 = 1u8;
 public const PRED_ORIGIN_AUTHORED: u8 = 2u8;
 
-// Default atom budget for `fit_inferred_predicate` and `try_recurrence_bounds`.
-public const DEFAULT_INFERRED_ATOM_BUDGET: u32 = 64u32;
+// Default atom budget for `fit_inferred_predicate` and `try_recurrence_bounds`
+// (matches Rust `closed-predicates/budget.rs::NODE_LIMIT = 4096`).
+public const DEFAULT_INFERRED_ATOM_BUDGET: u32 = 4096u32;
 
 const U32_UPPER_BOUND: u32 = 4294967295u32;
 const U64_UPPER_BOUND: u64 = 18446744073709551615u64;
