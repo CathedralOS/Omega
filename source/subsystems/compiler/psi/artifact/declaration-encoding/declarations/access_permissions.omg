@@ -96,3 +96,15 @@ public machine permits_ordinary_write(
 ) -> bool8 {
     flags.status == |codec|::CODEC_OK && flags.value.write
 }
+
+public machine permits_ordinary_take(
+    flags: ReadPermissions
+) -> bool8 {
+    flags.status == |codec|::CODEC_OK && flags.value.take
+}
+
+public machine permits_ordinary_swap(
+    flags: ReadPermissions
+) -> bool8 {
+    flags.status == |codec|::CODEC_OK && flags.value.swap
+}

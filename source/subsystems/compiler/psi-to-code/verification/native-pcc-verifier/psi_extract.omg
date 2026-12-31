@@ -1759,7 +1759,11 @@ public machine extract_psi_index_from_inspected_psi_with_runtime_indices(
                                         PsiExtractOutcome::Failed { missing_proof_ledger as _ } -> PsiExtractOutcome::Failed { missing_proof_ledger: false },
                                         PsiExtractOutcome::Ok { index as raw_idx } -> {
                                             mutable idx: PsiVerificationIndex = move raw_idx;
-                                            let seals_ok: bool8 = extract_envelope_seals(psi_bytes, @env.slices, derived, program.count, @mutable idx);
+                                            let seal_machine_bound: u64 = match program.module_machine_count >= program.count {
+                                                true -> program.module_machine_count,
+                                                false -> program.count
+                                            };
+                                            let seals_ok: bool8 = extract_envelope_seals(psi_bytes, @env.slices, derived, seal_machine_bound, @mutable idx);
                                             let machines_ok: bool8 = match seals_ok {
                                                 true ->
                                                     extract_all_machines(

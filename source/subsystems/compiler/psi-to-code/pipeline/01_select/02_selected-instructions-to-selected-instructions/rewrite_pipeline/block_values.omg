@@ -54,15 +54,16 @@ machine record_access_row(
     requires bv_accesses.length <= |selected_instruction_program|::VREG_ID_END && cursor < bv_previous.length
 {
     let store: bool8 = instruction.opcode == |selected_instruction_program|::SEL_OP_STORE_MEM;
+    let observable: bool8 = instruction.memory_observable;
     let base: u64 = (instruction.source_left_vreg as u64);
-    match store {
+    match store || observable {
         true -> {
             index.barrier = cursor + 1;
         },
         false -> {}
     };
-    match base < bv_accesses.length && instruction.register_class == |selected_instruction_program|::SEL_REG_CLASS_GPR64 && (store || ((instruction.destination_vreg as u64) != base
-            && ((instruction.high_result_vreg as u64) == 0 || (instruction.high_result_vreg as u64) != base))) {
+    match !observable && base < bv_accesses.length && instruction.register_class == |selected_instruction_program|::SEL_REG_CLASS_GPR64 && (store
+            || ((instruction.destination_vreg as u64) != base && ((instruction.high_result_vreg as u64) == 0 || (instruction.high_result_vreg as u64) != base))) {
         true -> {
             bv_previous[cursor] = match store {
                 true -> 0u64,
@@ -120,7 +121,8 @@ public machine forward_load(
 {
     let load: @|selected_instruction_program|::SelectedInstructionEntry = @si_instructions[cursor];
     let base: u64 = (load.source_left_vreg as u64);
-    transition load.register_class == |selected_instruction_program|::SEL_REG_CLASS_GPR64 && base < bv_defined.length && (bv_accesses[base] as u64) <= cursor {
+    transition !load.memory_observable && load.register_class == |selected_instruction_program|::SEL_REG_CLASS_GPR64 && base < bv_defined.length
+            && (bv_accesses[base] as u64) <= cursor {
         true ->
             search(
                 index,

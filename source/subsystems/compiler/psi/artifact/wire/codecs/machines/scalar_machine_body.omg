@@ -183,8 +183,9 @@ public machine storage_observation(
 public machine reference_operation(
     kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
-        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || kind == |structural|::OP_RELEASE_REFERENCE
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |blocks|::OP_ESTABLISH_ACCESS_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+        || kind == |structural|::OP_RELEASE_REFERENCE
 }
 
 public machine local_record_operation(
@@ -388,6 +389,7 @@ public data ExternalCall [copy] {
     case CoreResident(operation: u8);
     case CoreResidentPinnedFieldMut(owner: u64, field: u64);
     case CoreEach(operation: u8);
+    case PlacedScalarAccessor(carrier: u64, schema: u64, view_field: u32, accessor_kind: u8, width_bytes: u8, observable: bool8);
 }
 
 public machine is_core_memory_external(
@@ -402,7 +404,25 @@ public machine is_core_memory_external(
         ExternalCall::AlphaReadByte -> false,
         ExternalCall::AlphaWriteByte -> false,
         ExternalCall::NumericFloat { .. } -> false,
-        ExternalCall::FloatBuiltin { .. } -> false
+        ExternalCall::FloatBuiltin { .. } -> false,
+        ExternalCall::PlacedScalarAccessor { .. } -> false
+    }
+}
+
+public machine is_placed_accessor_external(
+    external: ExternalCall
+) -> bool8 {
+    transition external {
+        ExternalCall::PlacedScalarAccessor { .. } -> true,
+        ExternalCall::None -> false,
+        ExternalCall::Import { .. } -> false,
+        ExternalCall::AlphaReadByte -> false,
+        ExternalCall::AlphaWriteByte -> false,
+        ExternalCall::NumericFloat { .. } -> false,
+        ExternalCall::FloatBuiltin { .. } -> false,
+        ExternalCall::CoreResident { .. } -> false,
+        ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
+        ExternalCall::CoreEach { .. } -> false
     }
 }
 
@@ -442,6 +462,13 @@ public machine same_external(
         ExternalCall::CoreEach { operation } ->
             match right {
                 ExternalCall::CoreEach { operation as other } -> operation == other,
+                _ -> false
+            },
+        ExternalCall::PlacedScalarAccessor { carrier, schema, view_field, accessor_kind, width_bytes, observable } ->
+            match right {
+                ExternalCall::PlacedScalarAccessor { carrier as other_carrier, schema as other_schema, view_field as other_view_field, accessor_kind as other_kind, width_bytes as other_width, observable as other_observable } ->
+                    carrier == other_carrier && schema == other_schema && view_field == other_view_field && accessor_kind == other_kind && width_bytes == other_width
+                        && observable == other_observable,
                 _ -> false
             }
     };

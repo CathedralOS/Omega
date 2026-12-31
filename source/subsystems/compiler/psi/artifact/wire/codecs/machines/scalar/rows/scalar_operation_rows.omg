@@ -47,7 +47,8 @@ machine is_core_resident_borrow_slice(
         |scalar|::ExternalCall::NumericFloat { .. } -> false,
         |scalar|::ExternalCall::FloatBuiltin { .. } -> false,
         |scalar|::ExternalCall::CoreResidentPinnedFieldMut { .. } -> false,
-        |scalar|::ExternalCall::CoreEach { .. } -> false
+        |scalar|::ExternalCall::CoreEach { .. } -> false,
+        |scalar|::ExternalCall::PlacedScalarAccessor { .. } -> false
     }
 }
 
@@ -254,9 +255,9 @@ machine storage_operation(
     kind: u8,
     call_kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
-        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || |scalar|::is_borrow_at_operation(kind)
-        || |call_operands|::returns_record(call_kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |blocks|::OP_ESTABLISH_ACCESS_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+        || |scalar|::is_borrow_at_operation(kind) || |call_operands|::returns_record(call_kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
 }
 
 public machine read_operations(
@@ -555,7 +556,8 @@ machine admit_operation_ref(
             // Forming a view or reference creates one loan. Count the
             // formation even when the native operation just copies a
             // descriptor. Copying an existing descriptor creates no loan.
-            match operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || wire_kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || wire_kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW {
+            match operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |blocks|::OP_ESTABLISH_ACCESS_REFERENCE || wire_kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+                    || wire_kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW {
                 true -> {
                     body.reference_obligation_count = body.reference_obligation_count +| 1;
                 },
@@ -1106,6 +1108,18 @@ machine read_non_leaf_operands(
         },
         operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE ->
             !|local_records|::has_open_views(locals) && |byte_views|::establish_reference(
+                bytes,
+                cursor_position,
+                operation,
+                locals,
+                produced,
+                layout,
+                entry,
+                records,
+                record_rows
+            ),
+        operation.kind == |blocks|::OP_ESTABLISH_ACCESS_REFERENCE ->
+            !|local_records|::has_open_views(locals) && |byte_views|::establish_access_reference(
                 bytes,
                 cursor_position,
                 operation,

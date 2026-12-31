@@ -608,6 +608,7 @@ machine write_operation(
     row.storage_byte_offset = source_operation.storage_byte_offset;
     row.storage_access_bytes = source_operation.storage_access_bytes;
     row.storage_direct_offset_required = source_operation.storage_direct_offset_required;
+    row.storage_observable = source_operation.storage_observable;
     row.storage_window_root_kind = window_root_kind;
 }
 
@@ -666,6 +667,7 @@ machine write_plain_operation(
     row.storage_byte_offset = source_operation.storage_byte_offset;
     row.storage_access_bytes = source_operation.storage_access_bytes;
     row.storage_direct_offset_required = source_operation.storage_direct_offset_required;
+    row.storage_observable = source_operation.storage_observable;
     row.storage_window_root_kind = 0u8;
 }
 
@@ -988,7 +990,10 @@ machine lower_operation_entry(
                         || address || is_scan_bytes || is_byte_equal || is_scalar_float) && local_ok && extend_ok && minmax_ok && bit_operation_ok
                         && scan_bytes_ok && byte_equal_ok && scalar_float_ok;
                     let result_is_integer: bool8 = |abstract_ir|::is_integer(source_operation.result_scalar_type);
-                    let arith_ok: bool8 = !is_arithmetic || (source_operation.psi_operation != 0 && result_is_integer && |integer|::arithmetic_policy_valid(
+                    let synthetic_wrapping_address_math: bool8 = source_operation.overflow_policy == |integer|::OVERFLOW_WRAPPING && source_operation.obligation == 0
+                        && (operation_kind == |abstract_ir|::ADMIT_OP_ADD || operation_kind == |abstract_ir|::ADMIT_OP_SUB || operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+                    let arith_ok: bool8 = !is_arithmetic || ((source_operation.psi_operation != 0 || synthetic_wrapping_address_math) && result_is_integer
+                        && |integer|::arithmetic_policy_valid(
                         source_operation.overflow_policy,
                         to_arithmetic_operator(operation_kind),
                         source_operation.obligation != 0

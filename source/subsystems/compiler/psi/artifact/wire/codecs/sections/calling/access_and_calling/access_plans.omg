@@ -1035,14 +1035,22 @@ machine skip_borrow_cohort_members(
     outcome
 }
 
-// A scalar loan has no independent padding or alignment grant. Accept only
-// a single whole-width field at the origin, with its exact declared right.
-public machine permits_scalar(
+public data ScalarAccessCheck [copy] {
+    permitted: bool8;
+    observable: bool8;
+    width_bytes: u8;
+}
+
+// Validates a planned scalar accessor against its single-field origin layout,
+// byte width, alignment, and declared field permissions, returning whether the
+// operation is an observable External memory access.
+public machine inspect_scalar_access(
     bytes: @[u8],
     plan: @|cat_root|::AccessViewPlanRow,
     operation: AccessOperation,
     width: u8
-) -> bool8 {
+) -> ScalarAccessCheck {
+    let rejected: ScalarAccessCheck = ScalarAccessCheck { .. };
     let cell: |cat_root|::CellPlacement = plan.placement;
     mutable offsets: |wire|::WireReader = |wire|::WireReader { offset: cell.offsets_start };
     mutable entry: |wire|::WireReader = |wire|::WireReader { offset: cell.entry_start };
@@ -1052,28 +1060,52 @@ public machine permits_scalar(
     let member: |wire|::ReadBoolResult = |wire|::read_bool(@mutable entry, bytes);
     let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable policy, bytes);
     let bits: |wire|::ReadU16Result = |wire|::read_u16(@mutable policy, bytes);
-    let outcome: bool8 = match {
-        !operation.matched || plan.layout_entry_count != 1 || plan.field_access_count != 1 || plan.field_plan_count != 1 -> false,
-        width == 0 || cell.size != width as u64 || cell.alignment != 1 -> false,
-        present.status != |codec|::CODEC_OK || (present.value && !single_zero_offset(@mutable offsets, bytes)) -> false,
-        name.status != |codec|::CODEC_OK || member.status != |codec|::CODEC_OK -> false,
-        member.value && |wire|::read_u64(@mutable entry, bytes).status != |codec|::CODEC_OK -> false,
-        !at_origin(@mutable entry, bytes) -> false,
-        kind.status != |codec|::CODEC_OK || bits.status != |codec|::CODEC_OK || bits.value != (width as u16) * 8u16 -> false,
+    let width_valid: bool8 = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+    let align_valid: bool8 = cell.alignment > 0u64 && cell.alignment <= (width as u64) && ((width as u64) % cell.alignment) == 0u64;
+    let outcome: ScalarAccessCheck = match {
+        !operation.matched || plan.layout_entry_count != 1u64 || plan.field_access_count != 1u64 || plan.field_plan_count != 1u64 -> rejected,
+        !width_valid || cell.size != (width as u64) || !align_valid -> rejected,
+        present.status != |codec|::CODEC_OK || (present.value && !single_zero_offset(@mutable offsets, bytes)) -> rejected,
+        name.status != |codec|::CODEC_OK || member.status != |codec|::CODEC_OK -> rejected,
+        member.value && |wire|::read_u64(@mutable entry, bytes).status != |codec|::CODEC_OK -> rejected,
+        !at_origin(@mutable entry, bytes) -> rejected,
+        kind.status != |codec|::CODEC_OK || bits.status != |codec|::CODEC_OK || bits.value != (width as u16) * 8u16 -> rejected,
         kind.value == |cat_root|::FIELD_ACCESS_STABLE -> {
             let flags: |permissions|::ReadPermissions = |permissions|::decode_ordinary(@mutable policy, bytes);
-            flags.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ && |permissions|::permits_ordinary_read(flags))
-                || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE && |permissions|::permits_ordinary_write(flags)))
+            let allowed: bool8 = flags.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ && |permissions|::permits_ordinary_read(flags))
+                || (operation.kind == |cat_root|::ACCESSOR_KIND_TAKE && |permissions|::permits_ordinary_take(flags)) || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE
+                && |permissions|::permits_ordinary_write(flags)) || (operation.kind == |cat_root|::ACCESSOR_KIND_SWAP && |permissions|::permits_ordinary_swap(flags)));
+            match allowed {
+                true -> ScalarAccessCheck { permitted: true, observable: false, width_bytes: width },
+                false -> rejected
+            }
         },
         kind.value == |cat_root|::FIELD_ACCESS_EXTERNAL -> {
             let read: |wire|::ReadU8Result = |wire|::read_u8(@mutable policy, bytes);
             let write: |wire|::ReadBoolResult = |wire|::read_bool(@mutable policy, bytes);
-            read.status == |codec|::CODEC_OK && write.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ && read.value == |cat_root|::EXTERNAL_READ_READ)
-                || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE && write.value))
+            let allowed: bool8 = read.status == |codec|::CODEC_OK && write.status == |codec|::CODEC_OK && ((operation.kind == |cat_root|::ACCESSOR_KIND_READ
+                && read.value == |cat_root|::EXTERNAL_READ_READ) || (operation.kind == |cat_root|::ACCESSOR_KIND_WRITE && write.value) || (operation.kind == |cat_root|::ACCESSOR_KIND_SWAP
+                && read.value == |cat_root|::EXTERNAL_READ_READ && write.value));
+            match allowed {
+                true -> ScalarAccessCheck { permitted: true, observable: true, width_bytes: width },
+                false -> rejected
+            }
         },
-        _ -> false
+        _ -> rejected
     };
     outcome
+}
+
+// A scalar loan has no independent padding or alignment grant. Accept only
+// a single whole-width field at the origin, with its exact declared right.
+public machine permits_scalar(
+    bytes: @[u8],
+    plan: @|cat_root|::AccessViewPlanRow,
+    operation: AccessOperation,
+    width: u8
+) -> bool8 {
+    let checked: ScalarAccessCheck = inspect_scalar_access(bytes, plan, operation, width);
+    checked.permitted && plan.placement.alignment == 1u64 && (operation.kind == |cat_root|::ACCESSOR_KIND_READ || operation.kind == |cat_root|::ACCESSOR_KIND_WRITE)
 }
 
 machine single_zero_offset(
