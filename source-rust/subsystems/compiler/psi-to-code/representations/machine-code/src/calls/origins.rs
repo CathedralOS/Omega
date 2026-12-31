@@ -7,7 +7,7 @@ use semantic_vocabulary::{EdgeId, MachineId, OperationId};
 pub struct PhysicalCallOrigins {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32], // Binds these call origins to one physical plan digest.
+    pub post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle, // Binds these call origins to one physical plan.
     pub functions: Vec<PhysicalFunctionCallOrigins>, // Expected unique by `machine`; duplicates cause `function()` to fail closed.
 }
 

@@ -295,7 +295,7 @@ pub(crate) fn window_referent(
     function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
-    root: &abstract_operations::StructuralWindowRoot,
+    root: &abstract_operations::StructuralScalarStoreDestination,
     path: &[StructuralPathSegment],
     required_access: StructuralAccess,
 ) -> Result<Option<super::references::ReferentProjection>, LoweringError> {
@@ -314,7 +314,7 @@ fn root_window_loan(
     function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
-    root: &abstract_operations::StructuralWindowRoot,
+    root: &abstract_operations::StructuralScalarStoreDestination,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
     required_access: StructuralAccess,
@@ -404,11 +404,14 @@ fn window_root(
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions<'_>,
-    root: &abstract_operations::StructuralWindowRoot,
+    root: &abstract_operations::StructuralScalarStoreDestination,
     required_access: StructuralAccess,
 ) -> bool {
     match root {
-        abstract_operations::StructuralWindowRoot::OwnedBlockParameter { block, parameter } => live
+        abstract_operations::StructuralScalarStoreDestination::OwnedBlockParameter {
+            block,
+            parameter,
+        } => live
             .structural_homes
             .get(&parameter.place)
             .is_some_and(|home| {
@@ -420,7 +423,7 @@ fn window_root(
                     } if *home_block == *block && *declaration == parameter
                 ) && parameter.access == StructuralAccess::Owned
             }),
-        abstract_operations::StructuralWindowRoot::Parameter(root) => {
+        abstract_operations::StructuralScalarStoreDestination::Parameter(root) => {
             required_access.admits(root.access)
                 && ((function.structural_parameters.contains(root)
                     && prepared.parameter(root.place).is_some_and(|parameter| {
@@ -433,10 +436,11 @@ fn window_root(
                         && matches!(root.access, terminal_psi::exclusive_borrow_pair_pattern!())
                         && function.block_structural_parameter(root.place) == Some(root)))
         }
-        abstract_operations::StructuralWindowRoot::OwnedResult { producer, result } => live
-            .structural_homes
-            .get(&result.place)
-            .is_some_and(|home| home.operation_result() == Some((*producer, result))),
+        abstract_operations::StructuralScalarStoreDestination::OwnedResult { producer, result } => {
+            live.structural_homes
+                .get(&result.place)
+                .is_some_and(|home| home.operation_result() == Some((*producer, result)))
+        }
     }
 }
 

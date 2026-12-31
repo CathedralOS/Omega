@@ -4,8 +4,8 @@
 use crate::post_alloc_opt::aarch64::decode::{decode_aarch64, gpr_or_zr, read_u32_le, simd_reg};
 use crate::post_alloc_opt::{ForeignSiteSet, has_instruction_boundary};
 use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence as Branch,
-    FunctionFragmentControlProvenance as Control, FunctionFragmentInstructionSpan as Row,
+    FunctionFragment, FunctionFragmentControlProvenance as Control,
+    FunctionFragmentInstructionSpan as Row, ResolvedBranchEvidence as Branch,
 };
 use selected_instructions::SelectedProgramContracts;
 

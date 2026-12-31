@@ -92,7 +92,8 @@ pub(crate) fn derive_scope(
         || object.foreign_call_plans().psi != publication.text().psi
         || object.call_origins().target != publication.text().target
         || object.foreign_call_plans().target != publication.text().target
-        || object.call_origins().physical_identity != object.foreign_call_plans().physical_identity
+        || object.call_origins().post_allocation_machine
+            != object.foreign_call_plans().post_allocation_machine
     {
         return Err("physical call plans are detached from the published program and target");
     }

@@ -2084,8 +2084,8 @@ fn streamed_returns_match_direct_encoding_and_reject_misplaced_exits() {
 #[test]
 fn streamed_text_patches_cross_chunk_calls_in_source_order() {
     use machine_code::{
-        FunctionFragmentInternalMachineFixupKind as Kind,
         FunctionFragmentInternalMachineFixupState as State,
+        SelectedFormInternalMachineFixupKind as Kind,
     };
     let plan = selected_instructions::test_support::placeholder_plan(1);
     let target = NativeTarget::linux_x64();

@@ -7,7 +7,7 @@ fn call_site_arguments_compatible(
     callee: &AbstractFunction,
     arguments: &[StructuralArgument],
     result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
-    roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    roots: &DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     types: &[StructuralTypeDeclaration],
 ) -> bool {
     let layouts = StructuralLayouts::new(types).unwrap();
@@ -30,7 +30,7 @@ fn call_site_arguments_compatible(
 fn inline_entry_call(
     caller: &mut AbstractFunction,
     callee: &AbstractFunction,
-    roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
+    roots: &mut DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     types: &[StructuralTypeDeclaration],
     allocator: &mut IdAllocator,
 ) -> Option<isize> {
@@ -163,7 +163,7 @@ fn call_site_view_descriptor_requires_exact_type_and_access_match() {
         let mut roots = DenseIdMap::new();
         roots.insert(
             test_support::place(10),
-            StructuralWindowRoot::Parameter(param),
+            StructuralScalarStoreDestination::Parameter(param),
         );
         roots
     };
@@ -311,7 +311,7 @@ fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() 
     let mut roots = DenseIdMap::new();
     roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(caller_parameter),
+        StructuralScalarStoreDestination::Parameter(caller_parameter),
     );
 
     // Negative 1: `RuntimeIndex` in caller argument path owns a caller obligation.
@@ -587,7 +587,7 @@ fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_bindi
         let mut roots = DenseIdMap::new();
         roots.insert(
             argument.place,
-            StructuralWindowRoot::OwnedResult {
+            StructuralScalarStoreDestination::OwnedResult {
                 producer: test_support::op(55),
                 result: StructuralOperationResult {
                     place: argument.place,
@@ -768,7 +768,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut roots = DenseIdMap::new();
     roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(caller_table.clone()),
+        StructuralScalarStoreDestination::Parameter(caller_table.clone()),
     );
 
     let obligation_alpha = semantic_vocabulary::ObligationId::new(11).unwrap();
@@ -976,7 +976,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut large_roots = DenseIdMap::new();
     large_roots.insert(
         test_support::place(30),
-        StructuralWindowRoot::Parameter(large_caller),
+        StructuralScalarStoreDestination::Parameter(large_caller),
     );
     let large_argument = StructuralArgument {
         place: test_support::place(30),
@@ -1077,7 +1077,10 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut direct_roots = DenseIdMap::new();
     direct_roots.insert(
         test_support::place(31),
-        StructuralWindowRoot::Parameter(test_support::parameter_at(31, large_array_type)),
+        StructuralScalarStoreDestination::Parameter(test_support::parameter_at(
+            31,
+            large_array_type,
+        )),
     );
     let direct = StructuralArgument {
         place: test_support::place(31),
@@ -1149,7 +1152,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut write_only_roots = DenseIdMap::new();
     write_only_roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(write_only_table),
+        StructuralScalarStoreDestination::Parameter(write_only_table),
     );
     assert!(!call_site_arguments_compatible(
         &callee,
@@ -1189,7 +1192,7 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
     let mut atomic_roots = DenseIdMap::new();
     atomic_roots.insert(
         test_support::place(40),
-        StructuralWindowRoot::Parameter(atomic_caller),
+        StructuralScalarStoreDestination::Parameter(atomic_caller),
     );
     let atomic_argument = StructuralArgument {
         place: test_support::place(40),
@@ -1614,11 +1617,11 @@ fn call_site_reference_establishment_requires_unprojected_matching_root_type() {
     let mut roots = DenseIdMap::new();
     roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(direct_caller),
+        StructuralScalarStoreDestination::Parameter(direct_caller),
     );
     roots.insert(
         test_support::place(11),
-        StructuralWindowRoot::Parameter(ref_caller),
+        StructuralScalarStoreDestination::Parameter(ref_caller),
     );
 
     let direct_argument = StructuralArgument {
@@ -2797,7 +2800,7 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
     let mut roots = DenseIdMap::new();
     roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(nrvo_caller.structural_parameters[0].clone()),
+        StructuralScalarStoreDestination::Parameter(nrvo_caller.structural_parameters[0].clone()),
     );
     let mut allocator = IdAllocator::from_function(&nrvo_caller);
     assert!(
@@ -2834,7 +2837,7 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
     assert!(
         matches!(
             roots.get(&test_support::place(20)),
-            Some(StructuralWindowRoot::OwnedResult { .. })
+            Some(StructuralScalarStoreDestination::OwnedResult { .. })
         ),
         "caller result root must point directly to the inlined entry producer"
     );
@@ -2846,7 +2849,7 @@ fn multi_block_structural_return_nrvo_elides_continuation_copy_and_refuses_diver
     let mut div_roots = DenseIdMap::new();
     div_roots.insert(
         test_support::place(10),
-        StructuralWindowRoot::Parameter(copy_caller.structural_parameters[0].clone()),
+        StructuralScalarStoreDestination::Parameter(copy_caller.structural_parameters[0].clone()),
     );
     let mut div_allocator = IdAllocator::from_function(&copy_caller);
     assert!(

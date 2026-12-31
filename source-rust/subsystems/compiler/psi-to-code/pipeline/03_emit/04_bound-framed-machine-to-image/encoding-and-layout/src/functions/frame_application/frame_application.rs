@@ -18,10 +18,10 @@ use crate::relative_branches::{
     self, FrameBranchOrigin, FunctionFrameBranchOrigins, RelativeBranchError, validate_branch_row,
 };
 use machine_code::{
-    EncodedControlIndex, FunctionFragment, FunctionFragmentBranchEvidence,
-    FunctionFragmentConditionalBranchEvidence, FunctionFragmentControlProvenance,
+    EncodedControlIndex, FunctionFragment, FunctionFragmentControlProvenance,
     FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan,
-    FunctionFragmentInternalMachineFixup,
+    FunctionFragmentInternalMachineFixup, ResolvedBranchEvidence,
+    ResolvedConditionalBranchEvidence,
 };
 use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionAppliedFrameProtocol, FunctionFragmentFrameApplication,

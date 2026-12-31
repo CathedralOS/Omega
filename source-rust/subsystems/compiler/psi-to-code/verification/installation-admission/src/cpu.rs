@@ -571,7 +571,7 @@ pub fn authenticated_callable_cpu_targets<'a>(
     contract: semantic_vocabulary::CallableContractId,
 ) -> Result<Option<&'a [MachineId]>, Error> {
     if body.call_target(operation)
-        != Some(target_vocabulary::NativeCallTarget::Callable { callee, contract })
+        != Some(target_vocabulary::AbstractCallTarget::Callable { callee, contract })
     {
         return Err(Error::Mismatch(
             "callable CPU footprint changed its evaluated source callee",
@@ -614,9 +614,9 @@ pub fn callable_cpu_targets<'a>(
     invocations: &'a ReachableCallableInvocations,
     machine: MachineId,
     owner: target_vocabulary::CallSiteOwner,
-    target: target_vocabulary::NativeCallTarget,
+    target: target_vocabulary::AbstractCallTarget,
 ) -> Result<Option<&'a [MachineId]>, Error> {
-    let target_vocabulary::NativeCallTarget::Callable { callee, contract } = target else {
+    let target_vocabulary::AbstractCallTarget::Callable { callee, contract } = target else {
         return Err(Error::Mismatch(
             "callable CPU footprint has another native call target",
         ));

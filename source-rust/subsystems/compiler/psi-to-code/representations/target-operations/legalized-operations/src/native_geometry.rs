@@ -9,7 +9,7 @@
 // each distinct catalog once. For selection, `FrozenNativeGeometries` records
 // the results and errors of those queries before workers start. Recursive
 // resolver scratch is local to preparation and concrete ABI queries.
-// `NativeInput` / `NativeFunction` bundle a
+// `NativeFunction` bundles a
 // legalized function with its prepared `NativeGeometry` and a lazily built
 // `PlaceId`-sorted index of structural-result producers.
 
@@ -827,7 +827,7 @@ impl<'a> NativeBody<'a> {
     }
 }
 
-pub struct NativeInput<'a> {
+pub struct NativeFunction<'a> {
     source: NativeBody<'a>,
     geometry: &'a NativeGeometry<'a>,
     structural_results: std::sync::OnceLock<KeyedMultiIndex<BlockPosition>>, // Lazily populated on first `structural_result_instructions` call.
@@ -917,15 +917,13 @@ impl<'a> NativeFunction<'a> {
     }
 }
 
-impl<'a> std::ops::Deref for NativeInput<'a> {
+impl<'a> std::ops::Deref for NativeFunction<'a> {
     type Target = NativeBody<'a>;
 
     fn deref(&self) -> &Self::Target {
         &self.source
     }
 }
-
-pub type NativeFunction<'a> = NativeInput<'a>;
 
 impl<'a> NativeFunction<'a> {
     /// Every producer for this place, including duplicates in malformed inputs.

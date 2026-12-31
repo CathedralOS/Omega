@@ -1288,7 +1288,7 @@ pub enum LegalizedScalarInstructionKind {
     },
     StoreStructuralField {
         streaming: bool,
-        destination: operation_operands::structural_stores::StructuralWindowRoot,
+        destination: operation_operands::structural_stores::StructuralScalarStoreDestination,
         path: std::sync::Arc<[terminal_psi::StructuralPathSegment]>,
         field: Option<semantic_vocabulary::StructuralFieldId>,
         value: semantic_vocabulary::PlaceId,
@@ -1846,7 +1846,7 @@ impl LegalizedScalarTerminator {
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
             source: origin.as_ref().clone(),
-            target: target_vocabulary::NativeCallTarget::Machine(*callee),
+            target: target_vocabulary::AbstractCallTarget::Machine(*callee),
             call_plan: call_plan.clone(),
             arguments: arguments
                 .iter()
@@ -2029,7 +2029,7 @@ mod operand_visitor_tests {
     use semantic_vocabulary::{CallableContractId, IntegerSign, PlaceId};
 
     fn dummy_call(
-        target: target_vocabulary::NativeCallTarget,
+        target: target_vocabulary::AbstractCallTarget,
         argument: Option<ValueId>,
     ) -> LegalizedScalarCall {
         let u64_ty =
@@ -2102,7 +2102,7 @@ mod operand_visitor_tests {
         let invoke_term = LegalizedScalarTerminator::InvokeNoNormal {
             psi_edge: EdgeId::new(1).unwrap(),
             call: std::sync::Arc::new(dummy_call(
-                target_vocabulary::NativeCallTarget::Callable {
+                target_vocabulary::AbstractCallTarget::Callable {
                     callee: callee_val,
                     contract: CallableContractId::new(1).unwrap(),
                 },
@@ -2136,7 +2136,7 @@ mod operand_visitor_tests {
                     action_ordinal: 0,
                 },
                 dummy_call(
-                    target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+                    target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
                     Some(cleanup_argument),
                 ),
             )]
@@ -2154,11 +2154,11 @@ mod operand_visitor_tests {
                 indices: std::sync::Arc::from([]),
                 calls: std::sync::Arc::new([
                     dummy_call(
-                        target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+                        target_vocabulary::AbstractCallTarget::Machine(MachineId::new(3).unwrap()),
                         Some(install_argument),
                     ),
                     dummy_call(
-                        target_vocabulary::NativeCallTarget::Machine(MachineId::new(4).unwrap()),
+                        target_vocabulary::AbstractCallTarget::Machine(MachineId::new(4).unwrap()),
                         Some(work_argument),
                     ),
                 ]),

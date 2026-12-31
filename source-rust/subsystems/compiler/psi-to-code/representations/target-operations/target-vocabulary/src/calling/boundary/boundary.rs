@@ -25,8 +25,8 @@ pub use realizations::{
     ForeignCallOperands, HostedExitProcessI32Realization, HostedWriteByteI32Realization,
     LinuxWriteLineRealization, MetadataOnlyPortRealization, NativeBindingStack,
     NearestIeeeFloatArithmeticRealization, NormalizedForeignCallBinding,
-    NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedForeignScalarArgument,
-    NormalizedSystemCallBinding, TableBindingSource,
+    NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedSystemCallBinding,
+    TableBindingSource,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1432,9 +1432,9 @@ fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
     use super::super::{LivenessScratch, compute_x86_64_live_in_out_into, x86_64_return_live_out};
     use super::make_row;
     use machine_code::{
-        FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
-        FunctionFragmentConditionalBranchEvidence, FunctionFragmentConditionalBranchPredicate,
-        FunctionFragmentControlProvenance,
+        FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
+        ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
+        ResolvedConditionalBranchPredicate,
     };
     use selected_instructions::{MachineEncodedEffects, SelectedBlockId};
     use semantic_vocabulary::MachineId;
@@ -1455,9 +1455,9 @@ fn multi_block_x86_return_liveness_folds_movslq_pair_unless_rdx_returned() {
             jl_bytes.to_vec(),
             FunctionFragmentControlProvenance::None,
         );
-        cond_row.branch = Some(Arc::new(FunctionFragmentBranchEvidence::Conditional(
-            FunctionFragmentConditionalBranchEvidence {
-                predicate: FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
+        cond_row.branch = Some(Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::I64LessThanV1,
                 source_block: SelectedBlockId(0),
                 when_taken_edge: None,
                 when_taken_block: SelectedBlockId(1),

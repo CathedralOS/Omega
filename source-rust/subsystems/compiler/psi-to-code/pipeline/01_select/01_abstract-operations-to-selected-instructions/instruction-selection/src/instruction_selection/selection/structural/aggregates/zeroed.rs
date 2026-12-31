@@ -768,7 +768,7 @@ mod tests {
                 kind: LegalizedScalarInstructionKind::StoreStructuralField {
                     streaming: false,
                     destination:
-                        operation_operands::structural_stores::StructuralWindowRoot::Parameter(
+                        operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(
                             parameter_declaration.clone(),
                         ),
                     path: Vec::new().into(),

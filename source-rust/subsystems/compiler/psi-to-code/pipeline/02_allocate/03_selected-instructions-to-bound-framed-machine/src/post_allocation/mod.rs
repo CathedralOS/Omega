@@ -75,26 +75,19 @@ use plan::{PostAllocationMachineError, ValidatedPostAllocationMachinePlan};
 /// independent verification (`FixedFrameCorrespondence`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedPostAllocationMachine {
-    identity: [u8; 32],
     machine: ValidatedPostAllocationMachinePlan, // Sealed post-allocation physical machine plan.
     optimization: PostAllocationMachineOptimizationRun, // Post-allocation optimization phase run evidence.
 }
 
 impl RetainedPostAllocationMachine {
     pub(crate) fn from_streamed_parts(
-        identity: [u8; 32],
         machine: ValidatedPostAllocationMachinePlan,
         optimization: PostAllocationMachineOptimizationRun,
     ) -> Self {
         Self {
-            identity,
             machine,
             optimization,
         }
-    }
-
-    pub const fn current_identity(&self) -> [u8; 32] {
-        self.identity
     }
 
     borrowed_accessors! {

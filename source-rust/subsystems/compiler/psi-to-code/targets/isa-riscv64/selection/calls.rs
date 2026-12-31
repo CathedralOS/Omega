@@ -13,7 +13,7 @@ use legalized_operations::{
     LegalizedScalarParameter, LegalizedValueDefinition,
 };
 use semantic_vocabulary::IeeeFloatFormat;
-use target_vocabulary::{LegalizedCallUnitParameter, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, LegalizedCallUnitParameter};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScalarLocation {
@@ -439,7 +439,7 @@ impl Selector<'_> {
         call: &LegalizedScalarCall,
         result: Option<LegalizedValueDefinition>,
     ) -> Result<(), String> {
-        let NativeCallTarget::Machine(callee) = call.target else {
+        let AbstractCallTarget::Machine(callee) = call.target else {
             return Err("linux_riscv64 requires a direct callee".into());
         };
         if call

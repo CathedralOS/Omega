@@ -101,8 +101,6 @@ impl From<StructuralParameterDeclaration> for StructuralScalarStoreDestination {
     }
 }
 
-pub type StructuralWindowRoot = StructuralScalarStoreDestination;
-
 /// Operand types fixed by this record construction's checked package witnesses.
 /// The public declaration continues to determine field order, offsets and storage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

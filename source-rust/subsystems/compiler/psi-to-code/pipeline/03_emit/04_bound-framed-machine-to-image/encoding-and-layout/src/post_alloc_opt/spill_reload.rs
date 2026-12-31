@@ -18,8 +18,8 @@ use std::num::NonZeroU8;
 #[cfg(test)]
 use machine_code::FunctionTargetFrameLayout;
 use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
-    FunctionFragmentInstructionSpan,
+    FunctionFragment, FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
+    ResolvedBranchEvidence,
 };
 use selected_instructions::{MachineAlternativeFamily, SelectedBlockId};
 use target::Architecture;
@@ -1509,10 +1509,7 @@ pub(super) fn promote_loop_invariant_reloads(
                     .iter()
                     .rev()
                     .find_map(|row| row.branch.as_deref());
-                if matches!(
-                    last_branch,
-                    Some(FunctionFragmentBranchEvidence::Conditional(_))
-                ) {
+                if matches!(last_branch, Some(ResolvedBranchEvidence::Conditional(_))) {
                     loop_ok = false;
                     break;
                 }
@@ -1688,7 +1685,7 @@ pub(super) fn promote_loop_invariant_reloads(
                             .rposition(|row| {
                                 matches!(
                                     row.branch.as_deref(),
-                                    Some(FunctionFragmentBranchEvidence::Jump(_))
+                                    Some(ResolvedBranchEvidence::Jump(_))
                                 )
                             })
                             .unwrap_or(block.instructions.len());
@@ -1947,7 +1944,7 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                    ResolvedBranchEvidence::Jump(jump) => {
                         if let Some(destination) = index_of(jump.target_block)
                             && !data[start..].contains(&destination)
                         {
@@ -1955,7 +1952,7 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
                         }
                         terminated = true;
                     }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                    ResolvedBranchEvidence::Conditional(cond) => {
                         if let Some(taken) = index_of(cond.when_taken_block)
                             && !data[start..].contains(&taken)
                         {

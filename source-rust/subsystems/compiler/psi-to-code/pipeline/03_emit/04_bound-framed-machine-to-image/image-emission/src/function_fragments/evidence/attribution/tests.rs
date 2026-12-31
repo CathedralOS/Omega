@@ -223,8 +223,8 @@ fn omitted_operation_and_return_attribution_reject() {
 #[test]
 fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
     use machine_code::{
-        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-        FunctionFragmentConditionalBranchPredicate, FunctionFragmentSuccessorProvenance,
+        FunctionFragmentSuccessorProvenance, ResolvedBranchEvidence,
+        ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate,
     };
 
     let (mut fragment, mut source) = fixture();
@@ -242,14 +242,14 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
         })
     };
     let branch = fragment.blocks[0].instructions.last_mut().unwrap();
-    let predicate = FunctionFragmentConditionalBranchPredicate::NonZeroV1;
+    let predicate = ResolvedConditionalBranchPredicate::NonZeroV1;
     branch.control = Control::ConditionalBranch {
         predicate,
         when_taken: successor(taken, 1),
         when_fallthrough: successor(fallthrough, 2),
     };
-    branch.branch = Some(std::sync::Arc::new(
-        FunctionFragmentBranchEvidence::Conditional(FunctionFragmentConditionalBranchEvidence {
+    branch.branch = Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+        ResolvedConditionalBranchEvidence {
             predicate,
             source_block: SelectedBlockId(0),
             when_taken_edge: Some(taken),
@@ -266,8 +266,8 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
                     Vec::new(),
                 ),
             ),
-        }),
-    ));
+        },
+    )));
     let mut rows = produce(&fragment, &source).unwrap();
     validate(&fragment, &source, &rows).unwrap();
     let expected = [(taken, 7, 1), (fallthrough, 8, 0)];

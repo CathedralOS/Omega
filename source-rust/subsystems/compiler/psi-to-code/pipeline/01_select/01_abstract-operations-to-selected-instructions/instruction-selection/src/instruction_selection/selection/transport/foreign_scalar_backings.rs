@@ -181,14 +181,14 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                                 *has_candidate = true;
                             }
                             match call.target {
-                                target_vocabulary::NativeCallTarget::Machine(callee) => {
+                                target_vocabulary::AbstractCallTarget::Machine(callee) => {
                                     edges.push(ExtractedCallEdge::Direct {
                                         callee_machine: callee,
                                         callee_position: lookup_position(callee),
                                         call,
                                     });
                                 }
-                                target_vocabulary::NativeCallTarget::Callable { .. } => {
+                                target_vocabulary::AbstractCallTarget::Callable { .. } => {
                                     edges.push(ExtractedCallEdge::Callable { owner, call });
                                 }
                             }
@@ -330,11 +330,11 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         worklist: &mut Vec<usize>,
     ) -> Result<(), SelectedInstructionError> {
         match call.target {
-            target_vocabulary::NativeCallTarget::Machine(callee) => {
+            target_vocabulary::AbstractCallTarget::Machine(callee) => {
                 self.incoming.push((callee, caller, call));
                 self.mark_reachable(callee, machine_positions, worklist);
             }
-            target_vocabulary::NativeCallTarget::Callable { callee, contract } => {
+            target_vocabulary::AbstractCallTarget::Callable { callee, contract } => {
                 use terminal_semantics::callable_values::{
                     CallableInvocationSite, CallableInvocationTarget,
                 };
@@ -423,7 +423,7 @@ impl<'program> BackingAnalysis<'program> {
             .geometries
             .get(declarations, inputs)
             .ok_or_else(SelectedInstructionError::custody)?;
-        let function = crate::instruction_selection::native_geometry::NativeInput::new(
+        let function = crate::instruction_selection::native_geometry::NativeFunction::new(
             self.slabs[index],
             &geometry,
         );
@@ -1006,7 +1006,7 @@ mod coordinate_bucket_tests {
         };
         use semantic_vocabulary::OperationId;
         use target_vocabulary::{
-            NativeCallTarget, TargetStructuralArgument, TargetStructuralArgumentSource,
+            AbstractCallTarget, TargetStructuralArgument, TargetStructuralArgumentSource,
         };
         use terminal_psi::{StructuralAccess, StructuralArgument};
         let call_plan = calling_conventions::evaluate_call_plan(
@@ -1025,7 +1025,7 @@ mod coordinate_bucket_tests {
                 descriptor_origins: std::sync::Arc::from([]),
                 access_bindings: std::sync::Arc::from([]),
                 source: target_vocabulary::NativeCallOrigin::Authored,
-                target: NativeCallTarget::Machine(callee),
+                target: AbstractCallTarget::Machine(callee),
                 call_plan,
                 arguments: vec![LegalizedScalarArgument::Structural {
                     semantic: StructuralArgument::whole(
@@ -1328,7 +1328,7 @@ ownership: Vec::new().into(),
             let source = &plan_ok.scalar_slabs[index];
             let (types, inputs) = source.header().native_layout_inputs();
             closed.matches(
-                &crate::instruction_selection::native_geometry::NativeInput::new(
+                &crate::instruction_selection::native_geometry::NativeFunction::new(
                     source,
                     &geometries_ok.get(types, inputs).unwrap(),
                 ),

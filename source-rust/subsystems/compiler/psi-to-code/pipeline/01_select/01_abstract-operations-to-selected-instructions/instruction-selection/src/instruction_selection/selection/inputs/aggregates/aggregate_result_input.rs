@@ -784,7 +784,7 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
     use target_lowering::test_support::{
         HOST, block_id, machine, place, structural_result, sum_type, ty,
     };
-    use target_vocabulary::{NativeCallOrigin, NativeCallTarget};
+    use target_vocabulary::{AbstractCallTarget, NativeCallOrigin};
     use terminal_psi::{StructuralMultiplicity, StructuralTypeShape, TerminalIdentityTableBuilder};
 
     let mut names = TerminalIdentityTableBuilder::default();
@@ -829,7 +829,7 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
         suspension_crossing: None,
         arguments: std::sync::Arc::from([]),
         source: NativeCallOrigin::Authored,
-        target: NativeCallTarget::Machine(machine()),
+        target: AbstractCallTarget::Machine(machine()),
         result_placement: plan.result.clone(),
         call_plan: plan,
         structural_result: Some(result),

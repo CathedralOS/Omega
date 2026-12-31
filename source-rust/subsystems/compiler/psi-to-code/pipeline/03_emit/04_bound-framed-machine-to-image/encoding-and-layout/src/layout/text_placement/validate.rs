@@ -471,13 +471,13 @@ fn check_internal_call(
     let (kind, displacement) = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            kind @ (FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
-            | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
+            kind @ (SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+            | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
         ) => {
             let expected_opcode = match kind {
-                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
-                FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => unreachable!(),
+                SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
+                SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
+                SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => unreachable!(),
             };
             if fixup.patch_function_offset != checked_add(fixup.opcode_function_offset, 1)?
                 || fixup.reference_function_offset != checked_add(fixup.opcode_function_offset, 5)?
@@ -493,7 +493,7 @@ fn check_internal_call(
         }
         (
             Architecture::Aarch64,
-            kind @ FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+            kind @ SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
         ) if call.bytes.is_empty() => {
             // No field exists to decode. Verify the actual fallthrough address
             // against the resolved callee, including the final function extent.
@@ -510,13 +510,13 @@ fn check_internal_call(
         }
         (
             Architecture::Aarch64,
-            kind @ (FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
-            | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
+            kind @ (SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+            | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
         ) => {
             let opcode_word = match kind {
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
-                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => unreachable!(),
+                SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
+                SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
+                SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => unreachable!(),
             };
             if fixup.opcode_function_offset != call.offset
                 || fixup.patch_function_offset != call.offset
@@ -666,7 +666,7 @@ pub(super) fn check_foreign_call(
     let kind = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            FunctionFragmentNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+            SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
         ) => {
             if fixup.patch_function_offset != checked_add(fixup.opcode_function_offset, 1)?
                 || fixup.reference_function_offset != checked_add(fixup.opcode_function_offset, 5)?
@@ -681,11 +681,11 @@ pub(super) fn check_foreign_call(
             {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
-            NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
+            SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
         }
         (
             Architecture::Aarch64,
-            FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
+            SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
         ) => {
             if fixup.patch_function_offset != fixup.opcode_function_offset
                 || fixup.reference_function_offset != fixup.opcode_function_offset
@@ -697,7 +697,7 @@ pub(super) fn check_foreign_call(
             if field != 0x9400_0000_u32.to_le_bytes() {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
-            NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
+            SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
         }
         _ => return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch),
     };

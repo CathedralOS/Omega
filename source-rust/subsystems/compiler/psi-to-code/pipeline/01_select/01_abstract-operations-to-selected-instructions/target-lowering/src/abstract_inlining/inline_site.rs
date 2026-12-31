@@ -7,7 +7,7 @@ pub(super) fn inline_call_site(
     caller: &mut AbstractFunction,
     site: &InlineSite,
     callee: &AbstractFunction,
-    caller_roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_roots: &mut DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     structural_types: &[StructuralTypeDeclaration],
     allocator: &mut IdAllocator,
 ) -> Option<isize> {
@@ -68,7 +68,8 @@ pub(super) fn inline_call_site(
     }
 
     let mut place_map: DenseIdMap<PlaceId, PlaceSubst> = DenseIdMap::new();
-    let mut new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot> = DenseIdMap::new();
+    let mut new_window_roots: DenseIdMap<PlaceId, StructuralScalarStoreDestination> =
+        DenseIdMap::new();
     let mut pending_materialized_copies: Vec<(
         OperationId,
         StructuralOperationResult,
@@ -114,7 +115,7 @@ pub(super) fn inline_call_site(
             place_map.insert(param.place, PlaceSubst::Fresh(copy_place));
             new_window_roots.insert(
                 copy_place,
-                StructuralWindowRoot::OwnedResult {
+                StructuralScalarStoreDestination::OwnedResult {
                     producer: copy_operation,
                     result: copy_result.clone(),
                 },
@@ -192,12 +193,12 @@ pub(super) fn inline_call_site(
             let mut remapped_parameter = parameter.clone();
             remapped_parameter.place = fresh;
             let root = if parameter.access == StructuralAccess::Owned {
-                StructuralWindowRoot::OwnedBlockParameter {
+                StructuralScalarStoreDestination::OwnedBlockParameter {
                     block: mapped_block,
                     parameter: remapped_parameter,
                 }
             } else {
-                StructuralWindowRoot::Parameter(remapped_parameter)
+                StructuralScalarStoreDestination::Parameter(remapped_parameter)
             };
             new_window_roots.insert(fresh, root);
         }
@@ -243,7 +244,7 @@ pub(super) fn inline_call_site(
                 remapped_res.place = fresh_place;
                 new_window_roots.insert(
                     fresh_place,
-                    StructuralWindowRoot::OwnedResult {
+                    StructuralScalarStoreDestination::OwnedResult {
                         producer: *op_map.get(&op_id).expect("remapped op"),
                         result: remapped_res,
                     },
@@ -514,7 +515,7 @@ pub(super) fn inline_call_site(
         }
 
         let mut scalar_subst: Option<(ValueId, ValueId)> = None;
-        let mut producer_subst: Option<(OperationId, StructuralWindowRoot)> = None;
+        let mut producer_subst: Option<(OperationId, StructuralScalarStoreDestination)> = None;
 
         match (callee_block.operations.last().unwrap(), &outcome) {
             (
@@ -545,7 +546,7 @@ pub(super) fn inline_call_site(
                 }
                 if let Some((_, callee_def_op)) = direct_return_place {
                     let new_def_op = remapper.map_op(callee_def_op);
-                    let new_root = StructuralWindowRoot::OwnedResult {
+                    let new_root = StructuralScalarStoreDestination::OwnedResult {
                         producer: new_def_op,
                         result: result.clone(),
                     };
@@ -580,7 +581,7 @@ pub(super) fn inline_call_site(
             if let Some((op_id, result)) = operation_structural_result(operation) {
                 caller_roots.insert(
                     result.place,
-                    StructuralWindowRoot::OwnedResult {
+                    StructuralScalarStoreDestination::OwnedResult {
                         producer: op_id,
                         result: result.clone(),
                     },
@@ -605,7 +606,7 @@ pub(super) fn inline_call_site(
 
     let mut continuation_parameters: Vec<AbstractParameter> = Vec::new();
     let mut continuation_structural_parameters: Vec<StructuralParameterDeclaration> = Vec::new();
-    let mut producer_subst: Option<(OperationId, StructuralWindowRoot)> = None;
+    let mut producer_subst: Option<(OperationId, StructuralScalarStoreDestination)> = None;
 
     match &outcome {
         CallOutcome::Unit => {}
@@ -620,7 +621,7 @@ pub(super) fn inline_call_site(
                 let new_def_op = remapper.map_op(callee_def_op);
                 producer_subst = Some((
                     *call_op,
-                    StructuralWindowRoot::OwnedResult {
+                    StructuralScalarStoreDestination::OwnedResult {
                         producer: new_def_op,
                         result: result.clone(),
                     },
@@ -638,7 +639,7 @@ pub(super) fn inline_call_site(
                 };
                 producer_subst = Some((
                     *call_op,
-                    StructuralWindowRoot::OwnedBlockParameter {
+                    StructuralScalarStoreDestination::OwnedBlockParameter {
                         block: continuation_block_id,
                         parameter: continuation_parameter.clone(),
                     },
@@ -655,7 +656,7 @@ pub(super) fn inline_call_site(
         if let Some((copy_op_id, copy_result)) = operation_structural_result(operation) {
             caller_roots.insert(
                 copy_result.place,
-                StructuralWindowRoot::OwnedResult {
+                StructuralScalarStoreDestination::OwnedResult {
                     producer: copy_op_id,
                     result: copy_result.clone(),
                 },
@@ -920,12 +921,12 @@ pub(super) fn inline_call_site(
     for block in &caller.blocks[prev_blocks..] {
         for param in &block.structural_parameters {
             let root = if param.access == StructuralAccess::Owned {
-                StructuralWindowRoot::OwnedBlockParameter {
+                StructuralScalarStoreDestination::OwnedBlockParameter {
                     block: block.block,
                     parameter: param.clone(),
                 }
             } else {
-                StructuralWindowRoot::Parameter(param.clone())
+                StructuralScalarStoreDestination::Parameter(param.clone())
             };
             caller_roots.insert(param.place, root);
         }
@@ -933,7 +934,7 @@ pub(super) fn inline_call_site(
             if let Some((op_id, result)) = operation_structural_result(operation) {
                 caller_roots.insert(
                     result.place,
-                    StructuralWindowRoot::OwnedResult {
+                    StructuralScalarStoreDestination::OwnedResult {
                         producer: op_id,
                         result: result.clone(),
                     },
@@ -1080,10 +1081,10 @@ fn find_direct_return_place(
 fn substitute_caller_producer(
     caller: &mut AbstractFunction,
     old_producer: OperationId,
-    new_root: &StructuralWindowRoot,
+    new_root: &StructuralScalarStoreDestination,
 ) {
-    let rewrite = |dest: &mut StructuralWindowRoot| {
-        if let StructuralWindowRoot::OwnedResult { producer, .. } = dest
+    let rewrite = |dest: &mut StructuralScalarStoreDestination| {
+        if let StructuralScalarStoreDestination::OwnedResult { producer, .. } = dest
             && *producer == old_producer
         {
             *dest = new_root.clone();

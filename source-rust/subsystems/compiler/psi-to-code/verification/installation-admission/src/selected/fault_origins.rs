@@ -86,7 +86,9 @@ pub fn capture(
         psi: selected.psi,
         entry: selected.entry,
         target: physical.target,
-        physical_identity: selected.identity,
+        post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
+            &selected.machine,
+        ),
         functions,
     })
 }

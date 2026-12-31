@@ -487,7 +487,6 @@ pub struct PreparedAllocationSession {
     native_callee_saved_set: UnitBitSet,
     private_x64_callee_saved_set: Option<UnitBitSet>,
     storage_catalog: ValidatedPreservationStorageCatalog,
-    physical_identity: [u8; 32],
     ipra_ctx: Option<IpraContext>,
     owner_register_units: Option<Vec<RegisterUnitId>>,
     owner_register_units_set: Option<UnitBitSet>,
@@ -573,19 +572,6 @@ impl PreparedAllocationSession {
         )?;
 
         let function_count = config.ordered_machines.len();
-        let phase_receipt = PostAllocationMachinePhaseReceipt::from_parts(
-            declared_form_rules.complete_selection(),
-            declared_form_rules.phase_selections(),
-        );
-        let physical_identity = PostAllocationMachineProgram::compute_identity(
-            config.psi,
-            config.work_schedule,
-            config.entry,
-            &config.contracts,
-            &config.environment,
-            &phase_receipt,
-            function_count,
-        );
 
         let ipra_ctx = (search.ipra && function_count >= 2)
             .then(|| IpraContext::with_availability(&config.environment, &availability))
@@ -699,7 +685,6 @@ impl PreparedAllocationSession {
             native_callee_saved_set,
             private_x64_callee_saved_set,
             storage_catalog,
-            physical_identity,
             ipra_ctx,
             owner_register_units,
             owner_register_units_set,
@@ -712,10 +697,6 @@ impl PreparedAllocationSession {
 
     pub const fn ipra_enabled(&self) -> bool {
         self.ipra_ctx.is_some()
-    }
-
-    pub const fn physical_identity(&self) -> [u8; 32] {
-        self.physical_identity
     }
 
     pub const fn environment(&self) -> &ValidatedTargetRegisterEnvironment {
@@ -2274,7 +2255,7 @@ impl PreparedAllocationSession {
                 self.selections.clone(),
                 self.budget_per_pass,
             ));
-            let mut header_program = PostAllocationMachineProgram {
+            let header_program = PostAllocationMachineProgram {
                 contracts: Arc::clone(&self.contracts),
                 psi: self.psi,
                 work_schedule: self.work_schedule,
@@ -2285,10 +2266,7 @@ impl PreparedAllocationSession {
                 publication,
                 phase: phase_receipt,
                 functions: header_selected_functions,
-                identity: [0; 32],
             };
-            header_program.identity = header_program.recomputed_identity();
-            debug_assert_eq!(header_program.identity, self.physical_identity);
             (
                 header_program,
                 demands,
@@ -2352,10 +2330,12 @@ impl PreparedAllocationSession {
                     self.target,
                     self.entry,
                 )?;
+                let machine_handle =
+                    PostAllocationMachinePlanHandle::of(&header_frame_program.instructions.machine);
                 let calls = Arc::new(PhysicalCallOrigins {
                     psi: self.psi,
                     target: self.target,
-                    physical_identity: header_frame_program.instructions.identity,
+                    post_allocation_machine: machine_handle.clone(),
                     functions: call_origin_functions,
                 });
                 let foreign_calls = match foreign_call_error {
@@ -2363,7 +2343,7 @@ impl PreparedAllocationSession {
                     None => crate::foreign_call_plans::finalize_foreign_calls(
                         self.psi,
                         self.target,
-                        header_frame_program.instructions.identity,
+                        machine_handle.clone(),
                         foreign_calls_vec,
                     )
                     .map(Arc::new),
@@ -2385,7 +2365,7 @@ impl PreparedAllocationSession {
                             psi: self.psi,
                             entry: self.entry,
                             target: self.target,
-                            physical_identity: header_frame_program.instructions.identity,
+                            post_allocation_machine: machine_handle,
                             functions: fault_origin_functions,
                         })
                     }
@@ -2394,7 +2374,7 @@ impl PreparedAllocationSession {
                         psi: self.psi,
                         entry: self.entry,
                         target: self.target,
-                        physical_identity: header_frame_program.instructions.identity,
+                        post_allocation_machine: machine_handle,
                         functions: Vec::new(),
                     })
                 };
@@ -2666,7 +2646,7 @@ impl PreparedAllocationSession {
             &self.environment,
         )
         .map_err(|error| RegisterAllocationError::Frame(PhysicalFrameError::FrameLayout(error)))?;
-        let mut full_program = PostAllocationMachineProgram {
+        let full_program = PostAllocationMachineProgram {
             contracts: Arc::clone(&self.contracts),
             psi: self.psi,
             work_schedule: self.work_schedule,
@@ -2680,14 +2660,9 @@ impl PreparedAllocationSession {
                 optimization_run.phase_selections(),
             ),
             functions: selected_functions,
-            identity: [0; 32],
         };
-        full_program.identity = full_program.recomputed_identity();
-        let retained_machine = RetainedPostAllocationMachine::from_streamed_parts(
-            full_program.identity,
-            validated_machine,
-            optimization_run,
-        );
+        let retained_machine =
+            RetainedPostAllocationMachine::from_streamed_parts(validated_machine, optimization_run);
 
         let storage_plan = admit_storage_plan(
             &full_program.preservation,
@@ -3635,7 +3610,6 @@ fn fused_post_alloc_fact_sweep_matches_individual_collectors() {
         native_callee_saved_set,
         private_x64_callee_saved_set,
         storage_catalog,
-        physical_identity: [0; 32],
         ipra_ctx,
         owner_register_units,
         owner_register_units_set,

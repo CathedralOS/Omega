@@ -5,7 +5,7 @@
 use provider_cohorts::{AdmittedInstalledEntryExecution, AdmittedInstalledInterruptCohort};
 use semantic_vocabulary::MachineId;
 use target_vocabulary::publication::{EmissionProgramFacts, RamSource};
-use target_vocabulary::{CallSiteOwner, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, CallSiteOwner};
 
 pub fn validate(
     source: &EmissionProgramFacts,
@@ -148,7 +148,7 @@ pub fn validate(
                     "boundary has no unique concrete RAM-preserving body call",
                 ));
             };
-            if !matches!(call.call.target, NativeCallTarget::Machine(machine)
+            if !matches!(call.call.target, AbstractCallTarget::Machine(machine)
                 if contains_machine(machines, sorted_machines.as_deref(), machine))
             {
                 return Err(fail(

@@ -23,7 +23,7 @@ fn call(values: [ValueId; 3]) -> LegalizedScalarInstruction {
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
             source: NativeCallOrigin::Authored,
-            target: NativeCallTarget::Machine(id(132)),
+            target: AbstractCallTarget::Machine(id(132)),
             call_plan: plan,
             arguments,
             result_placement: None,

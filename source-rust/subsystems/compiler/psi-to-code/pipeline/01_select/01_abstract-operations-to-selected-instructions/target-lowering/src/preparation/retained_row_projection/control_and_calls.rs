@@ -609,7 +609,7 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
         psi_operation: op(2),
         suspension_crossing: Some(crossing),
         origin: target_operations::NativeCallOrigin::Authored,
-        target: target_operations::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        target: target_operations::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
         call_plan: stored.clone(),
         result: target_operations::TargetCallResult::Unit,
         scalar_arguments: vec![argument(0), argument(1)].into(),
@@ -845,7 +845,7 @@ fn retained_call_descriptor_origins_do_not_need_old_bodies_but_audit_does() {
         psi_operation: op(1),
         suspension_crossing: None,
         origin: target_operations::NativeCallOrigin::Authored,
-        target: target_operations::NativeCallTarget::Machine(callee),
+        target: target_operations::AbstractCallTarget::Machine(callee),
         call_plan: calling_conventions::evaluate_call_plan(
             CallingPolicy::native_for_target(HOST()),
             &CallSignature {

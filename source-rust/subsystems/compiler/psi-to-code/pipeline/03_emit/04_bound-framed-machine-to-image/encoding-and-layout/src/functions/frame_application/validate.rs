@@ -610,7 +610,7 @@ fn validate_widths(
         for row in &block.instructions {
             if matches!(
                 row.branch.as_deref(),
-                Some(FunctionFragmentBranchEvidence::Conditional(_))
+                Some(ResolvedBranchEvidence::Conditional(_))
             ) {
                 has_conditional_branch = true;
                 break;
@@ -746,8 +746,7 @@ fn validate_widths(
             let mut row_cursor = 0usize;
             for block in &source.blocks {
                 for row in &block.instructions {
-                    if let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
-                        row.branch.as_deref()
+                    if let Some(ResolvedBranchEvidence::Conditional(branch)) = row.branch.as_deref()
                     {
                         let target_block_index = if blocks_strictly_sorted {
                             let direct = branch.when_taken_block.0 as usize;

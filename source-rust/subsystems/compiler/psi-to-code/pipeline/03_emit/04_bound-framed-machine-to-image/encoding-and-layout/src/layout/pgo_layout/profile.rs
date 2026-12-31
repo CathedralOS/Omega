@@ -1,8 +1,6 @@
 // Empirical PGO edge-count profile (`optimization_core::PgoProfile`) and static loop/cold branch-weight analysis for `pgo_layout`.
 
-use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance,
-};
+use machine_code::{FunctionFragment, FunctionFragmentControlProvenance, ResolvedBranchEvidence};
 pub(crate) use optimization_core::PgoProfile;
 use selected_instructions::SelectedBlockId;
 use semantic_vocabulary::MachineId;
@@ -268,12 +266,12 @@ impl FunctionBranchWeights {
                 if let Some(branch) = row.branch.as_deref() {
                     terminated = true;
                     match branch {
-                        FunctionFragmentBranchEvidence::Jump(jump) => {
+                        ResolvedBranchEvidence::Jump(jump) => {
                             if let Some(destination) = index_of(jump.target_block) {
                                 succ_targets.push(destination);
                             }
                         }
-                        FunctionFragmentBranchEvidence::Conditional(cond) => {
+                        ResolvedBranchEvidence::Conditional(cond) => {
                             if let Some(taken) = index_of(cond.when_taken_block) {
                                 succ_targets.push(taken);
                             }
@@ -487,7 +485,7 @@ fn mark_loop_side_paths(
             // An implicit fallthrough cannot be detached from the join.
             movable = matches!(
                 rows.last().and_then(|row| row.branch.as_deref()),
-                Some(FunctionFragmentBranchEvidence::Jump(_))
+                Some(ResolvedBranchEvidence::Jump(_))
             );
             block = *next as usize;
         }

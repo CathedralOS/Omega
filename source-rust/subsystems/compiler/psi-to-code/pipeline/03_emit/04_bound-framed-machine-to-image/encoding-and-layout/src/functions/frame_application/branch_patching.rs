@@ -178,8 +178,8 @@ pub(super) fn x86_64_loop_header_blocks(
                 continue;
             };
             let target = match branch {
-                FunctionFragmentBranchEvidence::Jump(jump) => jump.target_block,
-                FunctionFragmentBranchEvidence::Conditional(cond) => cond.when_taken_block,
+                ResolvedBranchEvidence::Jump(jump) => jump.target_block,
+                ResolvedBranchEvidence::Conditional(cond) => cond.when_taken_block,
             };
             let destination_index = match &block_index {
                 BlockIndex::Identity => {
@@ -208,7 +208,7 @@ pub(super) fn x86_64_loop_header_blocks(
                 continue;
             };
             if destination_index > source_index + 1
-                && matches!(branch, FunctionFragmentBranchEvidence::Conditional(_))
+                && matches!(branch, ResolvedBranchEvidence::Conditional(_))
             {
                 if guards.is_empty() {
                     guards.resize(block_count, usize::MAX);
@@ -225,10 +225,7 @@ pub(super) fn x86_64_loop_header_blocks(
         }
         if !block.instructions.last().is_some_and(|row| {
             row.bytes.is_empty()
-                && matches!(
-                    row.branch.as_deref(),
-                    Some(FunctionFragmentBranchEvidence::Jump(_))
-                )
+                && matches!(row.branch.as_deref(), Some(ResolvedBranchEvidence::Jump(_)))
         }) {
             arm = None;
         }
@@ -291,15 +288,11 @@ pub(crate) fn patch_branches(
                     continue;
                 };
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
-                        BranchTargets::Jump(jump.target_block)
-                    }
-                    FunctionFragmentBranchEvidence::Conditional(condition) => {
-                        BranchTargets::Conditional {
-                            taken: condition.when_taken_block,
-                            fallthrough: condition.when_fallthrough_block,
-                        }
-                    }
+                    ResolvedBranchEvidence::Jump(jump) => BranchTargets::Jump(jump.target_block),
+                    ResolvedBranchEvidence::Conditional(condition) => BranchTargets::Conditional {
+                        taken: condition.when_taken_block,
+                        fallthrough: condition.when_fallthrough_block,
+                    },
                 }
             };
             let lookup_offsets = if blocks_sorted {
@@ -332,7 +325,7 @@ pub(crate) fn patch_branches(
             if row.bytes.is_empty() {
                 if architecture == Architecture::Aarch64
                     && controls.is_fallthrough_guard(row.instruction)
-                    && let FunctionFragmentBranchEvidence::Conditional(condition) = branch
+                    && let ResolvedBranchEvidence::Conditional(condition) = branch
                 {
                     rewrite_branch_coordinates(
                         row.instruction,
@@ -345,7 +338,7 @@ pub(crate) fn patch_branches(
                     )?;
                     continue;
                 }
-                let FunctionFragmentBranchEvidence::Jump(jump) = branch else {
+                let ResolvedBranchEvidence::Jump(jump) = branch else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
                 let target = resolved_offsets.0;
@@ -370,7 +363,7 @@ pub(crate) fn patch_branches(
                 .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
                 .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
             let target = match branch {
-                FunctionFragmentBranchEvidence::Jump(branch) => {
+                ResolvedBranchEvidence::Jump(branch) => {
                     let target = resolved_offsets.0;
                     let reference = match architecture {
                         Architecture::X86_64 => row
@@ -394,7 +387,7 @@ pub(crate) fn patch_branches(
                     }
                     target
                 }
-                FunctionFragmentBranchEvidence::Conditional(branch) => {
+                ResolvedBranchEvidence::Conditional(branch) => {
                     rewrite_branch_coordinates(
                         row.instruction,
                         row.offset,
@@ -448,7 +441,7 @@ fn rewrite_branch_coordinates(
     instruction: SelectedInstructionId,
     row_offset: u64,
     row_byte_count: usize,
-    branch: &mut FunctionFragmentConditionalBranchEvidence,
+    branch: &mut ResolvedConditionalBranchEvidence,
     architecture: Architecture,
     taken: u64,
     fallthrough: u64,
@@ -619,8 +612,7 @@ fn out_of_reach_short_rows<'forms>(
     rows.clear();
     for (block_index, block) in function.blocks.iter().enumerate() {
         for (row_index, row) in block.instructions.iter().enumerate() {
-            let Some(FunctionFragmentBranchEvidence::Conditional(branch)) = row.branch.as_deref()
-            else {
+            let Some(ResolvedBranchEvidence::Conditional(branch)) = row.branch.as_deref() else {
                 continue;
             };
             let target = lookup_offsets.lookup(branch.when_taken_block).ok_or(
@@ -839,9 +831,8 @@ mod loop_header_set_tests {
     fn loop_header_detection_agrees_across_identity_sparse_sorted_and_unsorted_block_ids() {
         use super::x86_64_loop_header_blocks;
         use machine_code::{
-            FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
-            FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan,
-            ResolvedJumpEvidence,
+            FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
+            FunctionFragmentInstructionSpan, ResolvedBranchEvidence, ResolvedJumpEvidence,
         };
         use selected_instructions::{
             MachineAlternativeFamily, MachineAlternativeKey, SelectedBlockId,
@@ -861,7 +852,7 @@ mod loop_header_set_tests {
                 bytes: (vec![0xe9, 0, 0, 0, 0]).into(),
                 provenance: SelectedInstructionProvenance::default(),
                 control: FunctionFragmentControlProvenance::None,
-                branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+                branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
                     ResolvedJumpEvidence {
                         source_block: SelectedBlockId(ids[3]),
                         target_edge: None,

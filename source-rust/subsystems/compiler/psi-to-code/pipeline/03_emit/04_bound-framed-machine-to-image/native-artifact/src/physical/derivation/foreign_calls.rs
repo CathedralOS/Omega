@@ -686,10 +686,10 @@ pub(super) fn derive_normalized_foreign_child(
             )?;
             let field_byte_width = usize::from(field.field_byte_width);
             let field_kind = match field.kind {
-                machine_code::NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => {
+                machine_code::SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => {
                     RelocationKind::X86_64Relative32
                 }
-                machine_code::NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => {
+                machine_code::SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1 => {
                     RelocationKind::Aarch64Branch26
                 }
             };

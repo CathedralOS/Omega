@@ -189,7 +189,6 @@ impl<Origin> FixedTransferPlan<Origin> {
 /// third outcome (`2`) when `step_split` refuses undersized execution backing.
 pub struct FixedCall<Origin> {
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32],
     pub frame: std::sync::Arc<machine_code::TargetFrameLayoutPlan>,
     pub binding: target_vocabulary::NormalizedForeignCallBinding,
     pub before: post_allocation_machine::adapters::AdapterInstructions,

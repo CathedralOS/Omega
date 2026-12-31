@@ -17,8 +17,8 @@
 use super::{Error, host};
 use crate::order::strictly_increasing;
 use machine_code::{
-    FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentControlProvenance as Control,
-    PsiProvenance, SemanticCodeAttribution,
+    FunctionFragment, FunctionFragmentControlProvenance as Control, PsiProvenance,
+    ResolvedBranchEvidence, SemanticCodeAttribution,
 };
 use selected_instructions::SelectedSuccessorRole;
 
@@ -167,7 +167,7 @@ pub(super) fn produce_current(
                 let Some(branch) = instruction.branch.as_deref() else {
                     return Err(Error::Mismatch("conditional has no decoded branch"));
                 };
-                let FunctionFragmentBranchEvidence::Conditional(branch) = branch else {
+                let ResolvedBranchEvidence::Conditional(branch) = branch else {
                     return Err(Error::Mismatch("conditional has jump evidence"));
                 };
                 if when_fallthrough.role == SelectedSuccessorRole::Semantic {
@@ -537,7 +537,7 @@ pub(super) fn validate_current(
             } = &instruction.control
                 && when_fallthrough.role == SelectedSuccessorRole::Semantic
                 && when_fallthrough.psi_edge == Some(edge)
-                && let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
+                && let Some(ResolvedBranchEvidence::Conditional(branch)) =
                     instruction.branch.as_deref()
                 && present(
                     PsiProvenance::Edge(edge),
@@ -655,8 +655,7 @@ impl<'inputs> PhysicalSpans<'inputs> {
             if instruction.bytes.is_empty() {
                 zero_length_anchors.push((instruction.offset, spans.len()));
             }
-            if let Some(FunctionFragmentBranchEvidence::Conditional(branch)) =
-                instruction.branch.as_deref()
+            if let Some(ResolvedBranchEvidence::Conditional(branch)) = instruction.branch.as_deref()
             {
                 zero_length_anchors.push((branch.when_fallthrough_offset, spans.len()));
             }
@@ -757,7 +756,7 @@ fn supports(
                         && length == 0
                         && matches!(
                             instruction.branch.as_deref(),
-                            Some(FunctionFragmentBranchEvidence::Conditional(branch)) if u64::try_from(offset).ok() == Some(branch.when_fallthrough_offset)
+                            Some(ResolvedBranchEvidence::Conditional(branch)) if u64::try_from(offset).ok() == Some(branch.when_fallthrough_offset)
                         ))
             }
             Control::None => ordinary && instruction.provenance.edges_slice().contains(&edge),

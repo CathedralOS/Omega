@@ -212,7 +212,11 @@ pub fn measure_streamed_installed_handler(
         || execution.entry().placement_index != placement_index
         || execution.entry().entry().machine() != program.entry
         || execution.entry().entry().inbound() != &bridge.request().inbound
-        || facts.physical.calls.physical_identity != program.identity
+        || !facts
+            .physical
+            .calls
+            .post_allocation_machine
+            .names(&program.machine)
         || facts.physical.stack.psi != program.psi
         || facts.physical.stack.target != program.machine.target
         || bridge.request().target != program.machine.target
@@ -292,9 +296,7 @@ pub fn measure_streamed_installed_handler(
         .map_err(InstalledHandlerError::Memory)?;
         cpu.require_without_floating_state()
             .map_err(InstalledHandlerError::Cpu)?;
-        Some(InstalledBodyFaultPremises {
-            physical_program_identity: program.identity,
-        })
+        Some(InstalledBodyFaultPremises)
     };
 
     let requirement = InstalledInterruptStackRequirement {

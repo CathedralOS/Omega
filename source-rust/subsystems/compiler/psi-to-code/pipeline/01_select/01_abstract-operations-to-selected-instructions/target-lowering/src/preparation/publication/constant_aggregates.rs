@@ -169,7 +169,7 @@ pub(super) fn analyze_shared_borrow_escapes<
                     directly_escapes = true;
                 }
                 Operation::CallStructural { callee, .. } => match callee {
-                    target_vocabulary::NativeCallTarget::Machine(target) => {
+                    target_vocabulary::AbstractCallTarget::Machine(target) => {
                         forward.push(*target);
                         if let Some(&callee_index) = machine_to_index.get(target) {
                             reverse.push(callee_index);

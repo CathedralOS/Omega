@@ -81,12 +81,12 @@ pub(super) fn function_abi<'a>(
 pub(super) fn call_target_matches(
     source: &PlanningSource<'_>,
     expected: operation_operands::calls::AbstractCallTarget,
-    actual: target_vocabulary::NativeCallTarget,
+    actual: target_vocabulary::AbstractCallTarget,
 ) -> bool {
     match (expected, actual) {
         (
             operation_operands::calls::AbstractCallTarget::Machine(expected),
-            target_vocabulary::NativeCallTarget::Machine(actual),
+            target_vocabulary::AbstractCallTarget::Machine(actual),
         ) => expected == source.contracts.original_machine(actual),
         _ => false,
     }

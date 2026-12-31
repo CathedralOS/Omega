@@ -1,9 +1,9 @@
 // We recheck emitted native `ObjectArtifact`s (root body, private bodies, and
 // independently compiled components) against the original stage outputs
 // retained for an explicit post-compilation audit. Each audit binds the
-// artifact's `FragmentReplay` readback to `RetainedPhysicalInputs` by physical
-// identity and `Arc::ptr_eq` on the encoded machine program, then runs one of
-// three independent checks:
+// artifact's `FragmentReplay` readback to `RetainedPhysicalInputs` by shared
+// physical plan (`Arc::ptr_eq` / structural equality) and encoded machine
+// program, then runs one of three independent checks:
 // - target-operation correspondence (`verify_retained_target_operations`):
 //   re-validates lowering context, execution plan, borrowed storage layouts,
 //   access-reference backing geometry, and published function ABIs;
@@ -54,7 +54,10 @@ impl RetainedPhysicalInputs {
     /// Check that the retained encodings and physical roots describe this layout.
     pub fn belongs_to(&self, layout: &machine_code::OptimizedMachineLayout) -> bool {
         let program = &layout.program;
-        self.machine.current_identity() == program.context.identity
+        self.machine.optimization().complete_selection()
+            == program.context.phase.complete_selection()
+            && self.machine.optimization().phase_selections()
+                == program.context.phase.phase_selections()
             && self.allocation.publication() == &program.context.publication
             && program
                 .context
@@ -81,7 +84,9 @@ impl RetainedPhysicalInputs {
             .fragment_replay()
             .and_then(FragmentReplay::original_encoding)
             .ok_or_else(missing_originals)?;
-        if original.physical.identity != self.machine.current_identity()
+        let retained_plan = self.machine.machine().shared_plan();
+        if (!std::sync::Arc::ptr_eq(&original.physical.machine, &retained_plan)
+            && original.physical.machine != retained_plan)
             || !std::sync::Arc::ptr_eq(&self.encoding.encoding, &original.encoding)
         {
             return Err(pub_err("physical audit originals belong to another object"));

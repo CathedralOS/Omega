@@ -75,7 +75,7 @@ use semantic_vocabulary::{
     BlockId, ClosedIntegerType, ClosedScalarType, IntegerSign, IntegerType, IntegerValue,
     MachineDescriptorId, PlaceId, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
-use target_vocabulary::{BoundaryExecutionBinding, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, BoundaryExecutionBinding};
 use terminal_psi::{
     AtomicAccessEvent, AtomicReadModifyWrite, ByteSequenceCarrier, ByteSequencePredicate,
     CrashCause, ElementViewRegion, RecordFieldInitializer, RecordFieldValue, StorageLocationQuery,

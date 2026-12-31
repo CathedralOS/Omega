@@ -2,8 +2,6 @@
 
 use super::*;
 
-pub type FunctionFragmentInternalMachineFixupKind = SelectedFormInternalMachineFixupKind;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionFragmentInternalMachineFixupState {
     UnresolvedZeroFieldV1,
@@ -11,7 +9,7 @@ pub enum FunctionFragmentInternalMachineFixupState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FunctionFragmentInternalMachineFixup {
-    pub kind: FunctionFragmentInternalMachineFixupKind,
+    pub kind: SelectedFormInternalMachineFixupKind,
     pub state: FunctionFragmentInternalMachineFixupState,
     pub callee: MachineId,
     pub opcode_function_offset: u64, // Function-relative byte offsets; shifted to section coordinates during placement.
@@ -20,9 +18,6 @@ pub struct FunctionFragmentInternalMachineFixup {
     pub patch_byte_width: u8,
     pub addend: i64,
 }
-
-pub type FunctionFragmentNormalizedForeignCallFixupKind =
-    SelectedFormNormalizedForeignCallFixupKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionFragmentNormalizedForeignCallFixupState {
@@ -51,7 +46,7 @@ pub struct FunctionFragmentCallbackMaterialization {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionFragmentNormalizedForeignCallFixup {
-    pub kind: FunctionFragmentNormalizedForeignCallFixupKind,
+    pub kind: SelectedFormNormalizedForeignCallFixupKind,
     pub state: FunctionFragmentNormalizedForeignCallFixupState,
     pub boundary: BoundaryMachineId,
     pub ordinal: u32,

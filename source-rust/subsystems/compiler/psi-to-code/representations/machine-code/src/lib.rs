@@ -91,15 +91,12 @@ pub use encoding::{
     image_addresses, import_code, program_context,
 };
 pub use fragments::{
-    FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
-    FunctionFragmentCallbackMaterialization, FunctionFragmentCallbackMaterializationEncoding,
-    FunctionFragmentConditionalBranchEvidence, FunctionFragmentConditionalBranchPredicate,
-    FunctionFragmentControlProvenance, FunctionFragmentEmissionPlan,
-    FunctionFragmentInstructionSpan, FunctionFragmentInternalMachineFixup,
-    FunctionFragmentInternalMachineFixupKind, FunctionFragmentInternalMachineFixupState,
-    FunctionFragmentNormalizedForeignCallFixup, FunctionFragmentNormalizedForeignCallFixupKind,
-    FunctionFragmentNormalizedForeignCallFixupState, FunctionFragmentSuccessorProvenance, fixups,
-    origins as fragment_origins, placed_body,
+    FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentCallbackMaterialization,
+    FunctionFragmentCallbackMaterializationEncoding, FunctionFragmentControlProvenance,
+    FunctionFragmentEmissionPlan, FunctionFragmentInstructionSpan,
+    FunctionFragmentInternalMachineFixup, FunctionFragmentInternalMachineFixupState,
+    FunctionFragmentNormalizedForeignCallFixup, FunctionFragmentNormalizedForeignCallFixupState,
+    FunctionFragmentSuccessorProvenance, fixups, origins as fragment_origins, placed_body,
 };
 pub use functions::{
     WholeFunctionCrashEvidence, WholeFunctionEntryAssumption, WholeFunctionExitContract,
@@ -111,12 +108,11 @@ pub use functions::{
 };
 pub use layout::relaxation_policy::SelectedLayoutRules;
 pub use layout::text_section::{
-    InternalMachineCallResolutionState, NormalizedForeignCallResolutionKind,
-    NormalizedForeignCallResolutionState, PlacedBlockSpan, PlacedCallbackAddressEncoding,
-    PlacedCallbackAddressMaterialization, PlacedFunctionFragment, PlacedInstructionSpan,
-    PlacedInternalMachineCallResolution, PlacedNormalizedForeignCallResolution,
-    RelocationFreeTextSectionPlacement, TextSectionPlacementPolicy,
-    TextSectionRelocationRequirements,
+    InternalMachineCallResolutionState, NormalizedForeignCallResolutionState, PlacedBlockSpan,
+    PlacedCallbackAddressEncoding, PlacedCallbackAddressMaterialization, PlacedFunctionFragment,
+    PlacedInstructionSpan, PlacedInternalMachineCallResolution,
+    PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
+    TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
 pub use layout::{
     EncodedMachineProgram, FramedMachineProgram, OptimizedMachineLayout, ResolvedBranchEvidence,

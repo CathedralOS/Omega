@@ -11,7 +11,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::InvocationSite;
 use target::Architecture;
-use target_vocabulary::{CallSiteOwner, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, CallSiteOwner};
 use terminal_semantics::callable_values::{CallableInvocationSite, CallableInvocationTarget};
 
 /// Compact per-function stack demand record captured during Stage 06 streaming.
@@ -131,9 +131,10 @@ impl StreamedStackAcc {
             return;
         };
         match (&call.call.target, selected_target) {
-            (NativeCallTarget::Machine(target_machine), SelectedCallTarget::Machine(selected))
-                if *target_machine == selected =>
-            {
+            (
+                AbstractCallTarget::Machine(target_machine),
+                SelectedCallTarget::Machine(selected),
+            ) if *target_machine == selected => {
                 let edge_index = self.direct_calls.len() as u32;
                 self.direct_calls.push(PhysicalStackCall {
                     target: *target_machine,
@@ -143,7 +144,7 @@ impl StreamedStackAcc {
                 self.call_order.push((false, edge_index));
             }
             (
-                NativeCallTarget::Callable { callee, contract },
+                AbstractCallTarget::Callable { callee, contract },
                 SelectedCallTarget::Callable { contract: selected },
             ) if *contract == selected => {
                 let site_index = self.callable_calls.len() as u32;
@@ -335,9 +336,10 @@ pub(crate) fn capture_streamed_function(
         }
         .ok_or("physical call has no retained call contract")?;
         match (&call.call.target, selected_target) {
-            (NativeCallTarget::Machine(target_machine), SelectedCallTarget::Machine(selected))
-                if *target_machine == selected =>
-            {
+            (
+                AbstractCallTarget::Machine(target_machine),
+                SelectedCallTarget::Machine(selected),
+            ) if *target_machine == selected => {
                 let edge_index = direct_calls.len() as u32;
                 direct_calls.push(PhysicalStackCall {
                     target: *target_machine,
@@ -347,7 +349,7 @@ pub(crate) fn capture_streamed_function(
                 call_order.push((false, edge_index));
             }
             (
-                NativeCallTarget::Callable { callee, contract },
+                AbstractCallTarget::Callable { callee, contract },
                 SelectedCallTarget::Callable { contract: selected },
             ) if *contract == selected => {
                 let site_index = callable_calls.len() as u32;
@@ -652,14 +654,15 @@ pub fn plan_physical_stack_program_for_entry(
             let single_target;
             let targets: &[semantic_vocabulary::MachineId] =
                 match (&call.call.target, selected_target) {
-                    (NativeCallTarget::Machine(target), SelectedCallTarget::Machine(selected))
-                        if *target == selected =>
-                    {
+                    (
+                        AbstractCallTarget::Machine(target),
+                        SelectedCallTarget::Machine(selected),
+                    ) if *target == selected => {
                         single_target = [*target];
                         &single_target
                     }
                     (
-                        NativeCallTarget::Callable { callee, contract },
+                        AbstractCallTarget::Callable { callee, contract },
                         SelectedCallTarget::Callable { contract: selected },
                     ) if *contract == selected => {
                         let site = call_site(call.owner)?;

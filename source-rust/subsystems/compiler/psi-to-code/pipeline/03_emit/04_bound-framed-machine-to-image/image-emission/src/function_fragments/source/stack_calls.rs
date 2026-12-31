@@ -5,7 +5,7 @@
 use super::{Error, FunctionRosters, MachineId};
 use crate::object_input::ObjectEmissionInput;
 use selected_instructions::SelectedCallTarget;
-use target_vocabulary::{CallSiteOwner, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, CallSiteOwner};
 
 #[derive(Clone, Copy)]
 pub(in crate::function_fragments) struct CallStackEdge {
@@ -82,7 +82,7 @@ pub(in crate::function_fragments) fn stack_calls_indexed(
         .call_origins(machine)
         .ok_or(Error::Mismatch("stack caller has no selected function"))?;
     for call in &selected.calls {
-        if let NativeCallTarget::Callable { callee, contract } = call.call.target {
+        if let AbstractCallTarget::Callable { callee, contract } = call.call.target {
             use terminal_semantics::callable_values::CallableInvocationTarget;
             let site = crate::callable_calls::call_site(call.owner).map_err(|detail| {
                 Error::CallableInvocation {

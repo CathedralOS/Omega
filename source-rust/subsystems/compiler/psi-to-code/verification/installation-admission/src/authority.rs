@@ -6,21 +6,26 @@ use bound_installations::BoundInstalledEntry;
 use frame_admission::frame_layout::ValidatedTargetFrameLayout;
 use installation_conditions::{InstalledInterruptStackRequirement, InstalledPhysicalStackRoot};
 use machine_code::TargetFrameLayoutPlan;
-use post_allocation_machine::PostAllocationMachineProgram;
+use post_allocation_machine::{PostAllocationMachinePlanHandle, PostAllocationMachineProgram};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundInstallationAuthority {
     resources: Arc<PlannedInstallationResources>,
-    physical_program: [u8; 32], // Verified `PostAllocationMachineProgram::identity`.
+    post_allocation_machine: PostAllocationMachinePlanHandle, // Verified physical machine plan handle.
     frame_layout: Arc<TargetFrameLayoutPlan>, // Shared frame plan tying this receipt to the register-allocated machine.
 }
 
 impl BoundInstallationAuthority {
-    /// Whether this authority was issued for `program` and the frame plan
-    /// `frame`. A shared plan compares by pointer, a copy field by field.
-    pub fn matches_frame(&self, program: [u8; 32], frame: &Arc<TargetFrameLayoutPlan>) -> bool {
-        self.physical_program == program && self.frame_layout == *frame
+    /// Whether this authority was issued for `machine` and the frame plan
+    /// `frame`. Shared plans compare by pointer first, then field by field.
+    pub fn matches_frame(
+        &self,
+        machine: &PostAllocationMachinePlanHandle,
+        frame: &Arc<TargetFrameLayoutPlan>,
+    ) -> bool {
+        self.post_allocation_machine == *machine
+            && (Arc::ptr_eq(&self.frame_layout, frame) || self.frame_layout == *frame)
     }
 
     /// Compare the uncomposed measurements from the retained private bodies
@@ -43,7 +48,9 @@ impl BoundInstallationAuthority {
             || root.is_some_and(|root| root.adapter != entry.machine)
             || plan.target != entry.target
             || !plan.post_allocation_machine.names(&physical.machine)
-            || physical.identity != physical.recomputed_identity()
+            || physical.psi != physical.machine.selected.psi
+            || physical.work_schedule != physical.machine.selected.work_schedule
+            || physical.entry != physical.machine.selected.entry
         {
             return Err(
                 "installation resources differ from the final physical program, target or entry",
@@ -137,7 +144,7 @@ impl BoundInstallationAuthority {
         }
         Ok(Self {
             resources,
-            physical_program: physical.identity,
+            post_allocation_machine: PostAllocationMachinePlanHandle::of(&physical.machine),
             frame_layout: frame.shared_plan(),
         })
     }

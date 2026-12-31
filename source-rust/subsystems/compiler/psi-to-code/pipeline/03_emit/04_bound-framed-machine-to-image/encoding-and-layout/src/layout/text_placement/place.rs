@@ -418,13 +418,13 @@ pub(crate) fn resolve(
     let (kind, displacement, patch_bytes) = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            kind @ (FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
-            | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
+            kind @ (SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
+            | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1),
         ) => {
             let expected_opcode = match kind {
-                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
-                FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => unreachable!(),
+                SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => 0xe8,
+                SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => 0xe9,
+                SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => unreachable!(),
             };
             if instruction_bytes != [expected_opcode, 0, 0, 0, 0]
                 || fixup.patch_function_offset != instruction_offset + 1
@@ -443,7 +443,7 @@ pub(crate) fn resolve(
         }
         (
             Architecture::Aarch64,
-            kind @ FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+            kind @ SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
         ) if instruction_bytes.is_empty() => {
             if instruction_offset == 0
                 || usize_to_u64(function_bytes.len())? != instruction_offset
@@ -458,13 +458,13 @@ pub(crate) fn resolve(
         }
         (
             Architecture::Aarch64,
-            kind @ (FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
-            | FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
+            kind @ (SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+            | SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1),
         ) => {
             let opcode_word = match kind {
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
-                FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
-                FunctionFragmentInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | FunctionFragmentInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => unreachable!(),
+                SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1 => 0x9400_0000_u32,
+                SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1 => 0x1400_0000_u32,
+                SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 | SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1 => unreachable!(),
             };
             if instruction_bytes != opcode_word.to_le_bytes()
                 || fixup.patch_function_offset != instruction_offset
@@ -634,7 +634,7 @@ pub(crate) fn resolve_foreign(
     let kind = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
-            FunctionFragmentNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
+            SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1,
         ) => {
             for callback in &fixup.callbacks {
                 let machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 { .. } =
@@ -655,11 +655,11 @@ pub(crate) fn resolve_foreign(
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            NormalizedForeignCallResolutionKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
+            SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1
         }
         (
             Architecture::Aarch64,
-            FunctionFragmentNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
+            SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1,
         ) => {
             for callback in &fixup.callbacks {
                 let machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress { .. } =
@@ -684,7 +684,7 @@ pub(crate) fn resolve_foreign(
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            NormalizedForeignCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
+            SelectedFormNormalizedForeignCallFixupKind::Aarch64BranchLinkImmediate26FromInstructionToNormalizedForeignImportV1
         }
         _ => return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch),
     };

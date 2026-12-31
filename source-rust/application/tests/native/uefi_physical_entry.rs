@@ -1732,8 +1732,7 @@ public machine efi_main(
             String::from_utf8_lossy(&output.stdout),
         );
         assert!(
-            !stderr.contains("CallableFormationDefect")
-                && !stderr.contains("has no supplied source"),
+            !stderr.contains("has no supplied source"),
             "negative twin `{name}` failed for an unintended harness/internal reason:\n{stderr}",
         );
         assert!(

@@ -2291,7 +2291,7 @@ fn transfer_instruction(
         .intersect(carrier)
         .unwrap_or(carrier),
         LegalizedScalarInstructionKind::Call(call) => match call.target {
-            target_vocabulary::NativeCallTarget::Machine(callee) => all_proved_ranges
+            target_vocabulary::AbstractCallTarget::Machine(callee) => all_proved_ranges
                 .and_then(|all| all.machine(callee))
                 .and_then(|ranges| ranges.return_range)
                 .and_then(|range| range.intersect(carrier))

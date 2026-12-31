@@ -286,7 +286,10 @@ fn stored_argument_placement<'call>(
     shape: ValueShape,
 ) -> Option<&'call calling_conventions::ValuePlacement> {
     if call.call_plan.uses_direct_only_inputs()
-        && !matches!(call.target, target_vocabulary::NativeCallTarget::Machine(_))
+        && !matches!(
+            call.target,
+            target_vocabulary::AbstractCallTarget::Machine(_)
+        )
     {
         return None;
     }

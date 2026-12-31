@@ -10,10 +10,10 @@ use crate::relative_branches::validate_branch_row;
 use machine_code::{
     BranchDisplacementField, EncodedBranchAlternative, EncodedControlAlternatives,
     EncodedControlIndex, FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBlockSpan,
-    FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
-    FunctionFragmentConditionalBranchPredicate, FunctionFragmentControlProvenance,
-    FunctionFragmentInstructionSpan, ResolvedJumpEvidence, SelectedFormDecodedFootprint,
-    SelectedFormEncodingRow, SelectedFormEncodingState, SelectedFormMachineDisposition,
+    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, ResolvedBranchEvidence,
+    ResolvedConditionalBranchEvidence, ResolvedConditionalBranchPredicate, ResolvedJumpEvidence,
+    SelectedFormDecodedFootprint, SelectedFormEncodingRow, SelectedFormEncodingState,
+    SelectedFormMachineDisposition,
 };
 use selected_instructions::{
     MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedEffects, SelectedBlockId,
@@ -318,7 +318,7 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
         },
         offset: 0,
         bytes: machine_code::InstructionBytes::empty(), // elided fallthrough to B1
-        branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b0,
                 target_edge: Some(edge(1)),
@@ -343,23 +343,21 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
         },
         offset: 0,
         bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
-        branch: Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
-                    source_block: b1,
-                    when_taken_edge: Some(edge(2)),
-                    when_taken_block: b3,
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: Some(edge(3)),
-                    when_fallthrough_block: b2,
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ),
-        )),
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::BranchIfZeroI64V1,
+                source_block: b1,
+                when_taken_edge: Some(edge(2)),
+                when_taken_block: b3,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(3)),
+                when_fallthrough_block: b2,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            },
+        ))),
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
@@ -375,7 +373,7 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
         },
         offset: 0,
         bytes: (0x1400_0000_u32.to_le_bytes().to_vec()).into(),
-        branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b3,
                 target_edge: Some(edge(4)),
@@ -437,12 +435,12 @@ fn static_priors_sink_cold_trap_block_to_tail_and_pack_hot_loop_contiguously() {
         .branch
         .as_deref()
         .unwrap();
-    let FunctionFragmentBranchEvidence::Conditional(cond) = b1_branch else {
+    let ResolvedBranchEvidence::Conditional(cond) = b1_branch else {
         panic!("expected conditional branch in B1");
     };
     assert_eq!(
         cond.predicate,
-        FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1
     );
     assert_eq!(cond.when_fallthrough_block, b3);
     assert_eq!(cond.when_taken_block, b2);
@@ -495,23 +493,21 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
         },
         offset: 0,
         bytes: (vec![0x0f, 0x84, 0, 0, 0, 0]).into(),
-        branch: Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                    source_block: b0,
-                    when_taken_edge: Some(edge(10)),
-                    when_taken_block: b2_fast,
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: Some(edge(11)),
-                    when_fallthrough_block: b1_refill,
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ),
-        )),
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                source_block: b0,
+                when_taken_edge: Some(edge(10)),
+                when_taken_block: b2_fast,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(11)),
+                when_fallthrough_block: b1_refill,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            },
+        ))),
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
@@ -546,7 +542,7 @@ fn conditional_call_block_stays_warm_statically_and_sinks_with_empirical_profile
         },
         offset: 0,
         bytes: machine_code::InstructionBytes::empty(), // originally elided fallthrough to B2
-        branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b1_refill,
                 target_edge: Some(edge(12)),
@@ -678,23 +674,21 @@ fn empirical_pgo_profile_overrides_static_priors_and_inverts_placement() {
             },
             offset: 0,
             bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
-            branch: Some(std::sync::Arc::new(
-                FunctionFragmentBranchEvidence::Conditional(
-                    FunctionFragmentConditionalBranchEvidence {
-                        predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
-                        source_block: b0,
-                        when_taken_edge: Some(edge(20)),
-                        when_taken_block: b2,
-                        when_taken_offset: 0,
-                        when_fallthrough_edge: Some(edge(21)),
-                        when_fallthrough_block: b1,
-                        when_fallthrough_offset: 0,
-                        byte_displacement: 0,
-                        decoded_register_reads: std::sync::Arc::from([]),
-                        decoded_effects: std::sync::Arc::new(empty_effects()),
-                    },
-                ),
-            )),
+            branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+                ResolvedConditionalBranchEvidence {
+                    predicate: ResolvedConditionalBranchPredicate::BranchIfZeroI64V1,
+                    source_block: b0,
+                    when_taken_edge: Some(edge(20)),
+                    when_taken_block: b2,
+                    when_taken_offset: 0,
+                    when_fallthrough_edge: Some(edge(21)),
+                    when_fallthrough_block: b1,
+                    when_fallthrough_offset: 0,
+                    byte_displacement: 0,
+                    decoded_register_reads: std::sync::Arc::from([]),
+                    decoded_effects: std::sync::Arc::new(empty_effects()),
+                },
+            ))),
             internal_machine_fixup: None,
             normalized_foreign_call_fixup: None,
             image_address_fixup: None,
@@ -769,23 +763,21 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
         },
         offset: 0,
         bytes: (0xb400_0000_u32.to_le_bytes().to_vec()).into(),
-        branch: Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
-                    source_block: b0,
-                    when_taken_edge: Some(edge(30)),
-                    when_taken_block: b2,
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: Some(edge(31)),
-                    when_fallthrough_block: b1,
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ),
-        )),
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::BranchIfZeroI64V1,
+                source_block: b0,
+                when_taken_edge: Some(edge(30)),
+                when_taken_block: b2,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(31)),
+                when_fallthrough_block: b1,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            },
+        ))),
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
@@ -801,7 +793,7 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
         },
         offset: 0,
         bytes: (0x1400_0000_u32.to_le_bytes().to_vec()).into(),
-        branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
             ResolvedJumpEvidence {
                 source_block: b1,
                 target_edge: Some(edge(32)),
@@ -861,7 +853,7 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
         .branch
         .as_deref()
         .unwrap();
-    let FunctionFragmentBranchEvidence::Jump(j) = jmp else {
+    let ResolvedBranchEvidence::Jump(j) = jmp else {
         panic!("expected back-edge jump in B1");
     };
     assert_eq!(j.target_block, b0);
@@ -869,23 +861,23 @@ fn negative_soundness_entry_block_never_moves_even_under_hot_backedge() {
 
     // Double-check predicate inversion is an exact involution across all predicates.
     for pred in [
-        FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-        FunctionFragmentConditionalBranchPredicate::ZeroV1,
-        FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1,
-        FunctionFragmentConditionalBranchPredicate::BranchIfZeroI64V1,
-        FunctionFragmentConditionalBranchPredicate::U64LessThanV1,
-        FunctionFragmentConditionalBranchPredicate::U64GreaterOrEqualV1,
-        FunctionFragmentConditionalBranchPredicate::I64LessThanV1,
-        FunctionFragmentConditionalBranchPredicate::I64GreaterOrEqualV1,
-        FunctionFragmentConditionalBranchPredicate::U64LessOrEqualV1,
-        FunctionFragmentConditionalBranchPredicate::U64GreaterThanV1,
+        ResolvedConditionalBranchPredicate::NonZeroV1,
+        ResolvedConditionalBranchPredicate::ZeroV1,
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1,
+        ResolvedConditionalBranchPredicate::BranchIfZeroI64V1,
+        ResolvedConditionalBranchPredicate::U64LessThanV1,
+        ResolvedConditionalBranchPredicate::U64GreaterOrEqualV1,
+        ResolvedConditionalBranchPredicate::I64LessThanV1,
+        ResolvedConditionalBranchPredicate::I64GreaterOrEqualV1,
+        ResolvedConditionalBranchPredicate::U64LessOrEqualV1,
+        ResolvedConditionalBranchPredicate::U64GreaterThanV1,
     ] {
         assert_eq!(invert_predicate(invert_predicate(pred)), pred);
     }
     let flipped = invert_control_alternatives(
         Architecture::Aarch64,
         &aarch64_cbz_alternatives(),
-        FunctionFragmentConditionalBranchPredicate::BranchIfNonZeroI64V1,
+        ResolvedConditionalBranchPredicate::BranchIfNonZeroI64V1,
     )
     .unwrap();
     assert_eq!(
@@ -909,23 +901,21 @@ fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
         },
         offset: 0,
         bytes: (vec![0x0f, 0x84, 0, 0, 0, 0]).into(),
-        branch: Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                    source_block: b0,
-                    when_taken_edge: Some(edge(40)),
-                    when_taken_block: b2,
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: Some(edge(41)),
-                    when_fallthrough_block: b1,
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_register_reads: std::sync::Arc::from([]),
-                    decoded_effects: std::sync::Arc::new(empty_effects()),
-                },
-            ),
-        )),
+        branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                source_block: b0,
+                when_taken_edge: Some(edge(40)),
+                when_taken_block: b2,
+                when_taken_offset: 0,
+                when_fallthrough_edge: Some(edge(41)),
+                when_fallthrough_block: b1,
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(empty_effects()),
+            },
+        ))),
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
         image_address_fixup: None,
@@ -1032,7 +1022,7 @@ fn preserves_implicit_fallthrough_adjacency_and_rejects_mid_block_branches() {
 
 #[test]
 fn static_loop_refill_falls_out_of_line_on_both_targets() {
-    use FunctionFragmentConditionalBranchPredicate as Predicate;
+    use ResolvedConditionalBranchPredicate as Predicate;
     for (architecture, conditional, jump, predicate, inverted, nop, ret) in [
         (
             Architecture::X86_64,
@@ -1058,30 +1048,28 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
             FunctionFragmentInstructionSpan {
                 alternative: conditional.baseline.alternative,
                 bytes: (conditional.baseline.bytes.clone()).into(),
-                branch: Some(std::sync::Arc::new(
-                    FunctionFragmentBranchEvidence::Conditional(
-                        FunctionFragmentConditionalBranchEvidence {
-                            predicate,
-                            source_block,
-                            when_taken_block,
-                            when_fallthrough_block,
-                            when_taken_edge: Some(edge(u64::from(id) * 2)),
-                            when_fallthrough_edge: Some(edge(u64::from(id) * 2 + 1)),
-                            when_taken_offset: 0,
-                            when_fallthrough_offset: 0,
-                            byte_displacement: 0,
-                            decoded_register_reads: std::sync::Arc::from([]),
-                            decoded_effects: std::sync::Arc::new(empty_effects()),
-                        },
-                    ),
-                )),
+                branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+                    ResolvedConditionalBranchEvidence {
+                        predicate,
+                        source_block,
+                        when_taken_block,
+                        when_fallthrough_block,
+                        when_taken_edge: Some(edge(u64::from(id) * 2)),
+                        when_fallthrough_edge: Some(edge(u64::from(id) * 2 + 1)),
+                        when_taken_offset: 0,
+                        when_fallthrough_offset: 0,
+                        byte_displacement: 0,
+                        decoded_register_reads: std::sync::Arc::from([]),
+                        decoded_effects: std::sync::Arc::new(empty_effects()),
+                    },
+                ))),
                 ..aarch64_nop_row(id, 0)
             }
         };
         let join = |id, source_block| FunctionFragmentInstructionSpan {
             alternative: jump.baseline.alternative,
             bytes: (jump.baseline.bytes.clone()).into(),
-            branch: Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
+            branch: Some(std::sync::Arc::new(ResolvedBranchEvidence::Jump(
                 ResolvedJumpEvidence {
                     source_block,
                     target_edge: Some(edge(u64::from(id) + 20)),
@@ -1176,8 +1164,7 @@ fn static_loop_refill_falls_out_of_line_on_both_targets() {
             [header, body, latch, exit, refill]
         );
         let guard = &blocks[0].instructions[0];
-        let Some(FunctionFragmentBranchEvidence::Conditional(condition)) = guard.branch.as_deref()
-        else {
+        let Some(ResolvedBranchEvidence::Conditional(condition)) = guard.branch.as_deref() else {
             panic!("missing loop guard")
         };
         assert_eq!(condition.predicate, inverted);

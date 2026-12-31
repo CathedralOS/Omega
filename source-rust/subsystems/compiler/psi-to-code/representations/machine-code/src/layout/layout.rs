@@ -55,9 +55,8 @@ pub use evidence::{
     relaxation, relaxation_identity,
 };
 pub use text_section::{
-    InternalMachineCallResolutionState, NormalizedForeignCallResolutionKind,
-    NormalizedForeignCallResolutionState, PlacedBlockSpan, PlacedFunctionFragment,
-    PlacedInstructionSpan, PlacedInternalMachineCallResolution,
+    InternalMachineCallResolutionState, NormalizedForeignCallResolutionState, PlacedBlockSpan,
+    PlacedFunctionFragment, PlacedInstructionSpan, PlacedInternalMachineCallResolution,
     PlacedNormalizedForeignCallResolution, RelocationFreeTextSectionPlacement,
     TextSectionPlacementPolicy, TextSectionRelocationRequirements,
 };
@@ -462,7 +461,7 @@ impl<Publication> BoundEncodingRequirements<Publication> {
             crate::program_context::BoundEncodingSubject::from_encoded(context, Arc::clone(frame))?;
         if self.subject.contracts != encoded.contracts
             || self.subject.target != encoded.target
-            || self.subject.physical != encoded.physical
+            || self.subject.post_allocation_machine != encoded.post_allocation_machine
             || (!Arc::ptr_eq(&self.subject.frame, &encoded.frame)
                 && self.subject.frame != encoded.frame)
         {
@@ -551,7 +550,14 @@ impl<Contracts> EncodedBodyPublication<Contracts> {
         physical: Option<std::sync::Arc<post_allocation_machine::PostAllocationMachineProgram>>,
     ) -> Result<Self, &'static str> {
         if physical.as_ref().is_some_and(|original| {
-            original.identity != context.identity || !context.plan.names(&original.machine)
+            !context.plan.names(&original.machine)
+                || original.psi != context.psi
+                || original.work_schedule != context.work_schedule
+                || original.entry != context.entry
+                || original.phase != context.phase
+                || (!Arc::ptr_eq(&original.contracts, &context.contracts)
+                    && original.contracts != context.contracts)
+                || original.environment != context.environment
         }) {
             return Err("original physical instructions differ from the encoded program");
         }

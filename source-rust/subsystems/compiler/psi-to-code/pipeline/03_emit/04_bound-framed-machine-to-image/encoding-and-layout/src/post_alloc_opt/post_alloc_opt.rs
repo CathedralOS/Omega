@@ -31,8 +31,8 @@ use aarch64::decode::{DecodedInsn, REG_FLAGS};
 use aarch64::ldpstp::optimize_aarch64_region;
 use bound_framed_machine::FrameSlotEscapeFacts;
 use machine_code::{
-    FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
-    FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
+    FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentControlProvenance,
+    FunctionFragmentInstructionSpan, FunctionTargetFrameLayout, ResolvedBranchEvidence,
 };
 use scheduler::{MAX_SCHED_REGION, ScheduleRegionOptions, schedule_region_into};
 use selected_instruction_analyses::simd_cost::SimdProfile;
@@ -912,7 +912,7 @@ fn compute_aarch64_live_in_out_into(
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                    ResolvedBranchEvidence::Jump(jump) => {
                         if jump.target_block == block.block {
                             self_loop = true;
                             break;
@@ -920,7 +920,7 @@ fn compute_aarch64_live_in_out_into(
                         exit_mask = AARCH64_LIVE_ALL_MASK;
                         terminated = true;
                     }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                    ResolvedBranchEvidence::Conditional(cond) => {
                         if cond.when_taken_block == block.block
                             || cond.when_fallthrough_block == block.block
                         {
@@ -1022,7 +1022,7 @@ fn compute_aarch64_live_in_out_into(
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                    ResolvedBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
                             let destination_index = dst as usize;
                             if scratch.blocks[destination_index].succ_seen_stamp != succ_stamp {
@@ -1034,7 +1034,7 @@ fn compute_aarch64_live_in_out_into(
                         }
                         terminated = true;
                     }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                    ResolvedBranchEvidence::Conditional(cond) => {
                         if let Some(taken) = index_of(cond.when_taken_block) {
                             let taken_index = taken as usize;
                             if scratch.blocks[taken_index].succ_seen_stamp != succ_stamp {
@@ -1164,7 +1164,7 @@ fn compute_x86_64_live_in_out_into(
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                    ResolvedBranchEvidence::Jump(jump) => {
                         if jump.target_block == block.block {
                             self_loop = true;
                             break;
@@ -1172,7 +1172,7 @@ fn compute_x86_64_live_in_out_into(
                         exit_mask = LIVE_ALL_MASK;
                         terminated = true;
                     }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                    ResolvedBranchEvidence::Conditional(cond) => {
                         if cond.when_taken_block == block.block
                             || cond.when_fallthrough_block == block.block
                         {
@@ -1282,7 +1282,7 @@ fn compute_x86_64_live_in_out_into(
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
-                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                    ResolvedBranchEvidence::Jump(jump) => {
                         if let Some(dst) = index_of(jump.target_block) {
                             let destination_index = dst as usize;
                             if scratch.blocks[destination_index].succ_seen_stamp != succ_stamp {
@@ -1294,7 +1294,7 @@ fn compute_x86_64_live_in_out_into(
                         }
                         terminated = true;
                     }
-                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                    ResolvedBranchEvidence::Conditional(cond) => {
                         if let Some(t) = index_of(cond.when_taken_block) {
                             let t_idx = t as usize;
                             if scratch.blocks[t_idx].succ_seen_stamp != succ_stamp {
@@ -1676,7 +1676,7 @@ fn x86_64_row_liveness_transfer(
     ipra_enabled: bool,
 ) -> (u32, u32) {
     if let Some(branch) = row.branch.as_deref() {
-        let use_mask = if matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
+        let use_mask = if matches!(branch, ResolvedBranchEvidence::Conditional(_)) {
             LIVE_FLAGS_BIT
         } else {
             0
@@ -1783,7 +1783,7 @@ fn elide_fallthrough_jumps(fragment: &mut FunctionFragment) -> bool {
         let Some(row) = fragment.blocks[block_index].instructions.last_mut() else {
             continue;
         };
-        let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
+        let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
             continue;
         };
         if !row.bytes.is_empty() && jump.target_block == next_block {
@@ -1805,7 +1805,7 @@ fn shorten_x86_64_conditional_branches(
     let mut changed = false;
     for block in &mut fragment.blocks {
         for row in &mut block.instructions {
-            let Some(FunctionFragmentBranchEvidence::Conditional(_)) = row.branch.as_deref() else {
+            let Some(ResolvedBranchEvidence::Conditional(_)) = row.branch.as_deref() else {
                 continue;
             };
             if row.bytes.is_empty() {
@@ -2053,7 +2053,7 @@ fn optimize_block(
                 architecture == Architecture::X86_64
                     && matches!(
                         row.branch.as_deref(),
-                        Some(FunctionFragmentBranchEvidence::Conditional(_))
+                        Some(ResolvedBranchEvidence::Conditional(_))
                     )
                     && live_after_row[end] & LIVE_FLAGS_BIT == 0
             })
@@ -2361,9 +2361,9 @@ mod worklist_liveness_tests {
         };
         use crate::post_alloc_opt::tests::make_row;
         use machine_code::{
-            FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentBranchEvidence,
-            FunctionFragmentConditionalBranchEvidence, FunctionFragmentConditionalBranchPredicate,
-            FunctionFragmentControlProvenance,
+            FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,
+            ResolvedBranchEvidence, ResolvedConditionalBranchEvidence,
+            ResolvedConditionalBranchPredicate,
         };
         use selected_instructions::{MachineEncodedEffects, SelectedBlockId};
         use semantic_vocabulary::{EdgeId, MachineId};
@@ -2455,26 +2455,24 @@ mod worklist_liveness_tests {
             cbz_x2.to_le_bytes().to_vec(),
             FunctionFragmentControlProvenance::None,
         );
-        cbz_row.branch = Some(std::sync::Arc::new(
-            FunctionFragmentBranchEvidence::Conditional(
-                FunctionFragmentConditionalBranchEvidence {
-                    predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
-                    source_block: SelectedBlockId(0),
-                    when_taken_edge: None,
-                    when_taken_block: SelectedBlockId(1),
-                    when_taken_offset: 0,
-                    when_fallthrough_edge: None,
-                    when_fallthrough_block: SelectedBlockId(2),
-                    when_fallthrough_offset: 0,
-                    byte_displacement: 0,
-                    decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
-                        vec![],
-                        vec![],
-                    )),
-                    decoded_register_reads: std::sync::Arc::from([]),
-                },
-            ),
-        ));
+        cbz_row.branch = Some(std::sync::Arc::new(ResolvedBranchEvidence::Conditional(
+            ResolvedConditionalBranchEvidence {
+                predicate: ResolvedConditionalBranchPredicate::ZeroV1,
+                source_block: SelectedBlockId(0),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(1),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(2),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
+                    vec![],
+                    vec![],
+                )),
+                decoded_register_reads: std::sync::Arc::from([]),
+            },
+        )));
         let mut cbz_frag = FunctionFragment {
             machine: MachineId::new(1).unwrap(),
             attachment: None,

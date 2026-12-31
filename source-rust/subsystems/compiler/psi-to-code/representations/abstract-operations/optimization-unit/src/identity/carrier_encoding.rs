@@ -251,19 +251,22 @@ pub(super) fn encode_multiplicity(
 
 pub(super) fn encode_window_root(
     bytes: &mut CanonicalBytes,
-    root: &abstract_operations::StructuralWindowRoot,
+    root: &abstract_operations::StructuralScalarStoreDestination,
 ) {
     match root {
-        abstract_operations::StructuralWindowRoot::Parameter(parameter) => {
+        abstract_operations::StructuralScalarStoreDestination::Parameter(parameter) => {
             bytes.u8(0);
             encode_structural_parameter(bytes, parameter);
         }
-        abstract_operations::StructuralWindowRoot::OwnedResult { producer, result } => {
+        abstract_operations::StructuralScalarStoreDestination::OwnedResult { producer, result } => {
             bytes.u8(1);
             bytes.id(*producer);
             encode_structural_operation_result(bytes, result);
         }
-        abstract_operations::StructuralWindowRoot::OwnedBlockParameter { block, parameter } => {
+        abstract_operations::StructuralScalarStoreDestination::OwnedBlockParameter {
+            block,
+            parameter,
+        } => {
             bytes.u8(2);
             bytes.id(*block);
             encode_structural_parameter(bytes, parameter);

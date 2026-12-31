@@ -17,7 +17,6 @@ pub enum PhysicalProgramValidationError {
     FunctionRosterMismatch,
     BlockRosterMismatch,
     InstructionRosterMismatch,
-    IdentityMismatch,
 }
 
 /// Original admitted owners used only by an independent correspondence check.
@@ -118,6 +117,14 @@ pub fn validate_current_program_integrity(
 ) -> Result<(), PhysicalProgramValidationError> {
     use PhysicalProgramValidationError as Error;
     let machine = &program.machine;
+    if program.psi != machine.selected.psi
+        || program.work_schedule != machine.selected.work_schedule
+        || program.entry != machine.selected.entry
+        || (!std::sync::Arc::ptr_eq(&program.contracts, &machine.selected.contracts)
+            && program.contracts != machine.selected.contracts)
+    {
+        return Err(Error::SourceMismatch);
+    }
     if machine.register_environment != program.environment.identity()
         || machine.physical_register_model != program.physical().identity()
         || machine.target != program.environment.target()
@@ -187,9 +194,6 @@ pub fn validate_current_program_integrity(
                 .identity()
     {
         return Err(Error::PhaseMismatch);
-    }
-    if program.identity != program.recomputed_identity() {
-        return Err(Error::IdentityMismatch);
     }
     Ok(())
 }
@@ -389,7 +393,7 @@ mod tests {
         };
         let preservation: register_homes::AllocatedCalleeSavedRequirements =
             Arc::new(preservation_plan);
-        let mut program = PostAllocationMachineProgram {
+        let program = PostAllocationMachineProgram {
             contracts: Arc::clone(&selected.contracts),
             psi: selected.psi,
             work_schedule: selected.work_schedule,
@@ -399,10 +403,8 @@ mod tests {
             publication,
             phase,
             machine: Arc::new(machine),
-            identity: [0; 32],
             functions: selected.functions.clone(),
         };
-        program.identity = program.recomputed_identity();
         (selected, program)
     }
 
@@ -447,7 +449,6 @@ mod tests {
                 .for_phase(optimization_core::OptimizationExecutionPhase::PostAllocationMachine)
                 .identity(),
         );
-        program.identity = program.recomputed_identity();
         assert_eq!(super::validate_current_program_integrity(&program), Ok(()));
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
@@ -467,7 +468,6 @@ mod tests {
             program.phase.complete_selection(),
             other.identity(),
         );
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::PhaseMismatch)
@@ -501,7 +501,6 @@ mod tests {
         let mut operations = contracts.provenance.operations.to_vec();
         operations.push(OperationId::new(27).unwrap());
         contracts.provenance.operations = Arc::from(operations);
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::SourceMismatch)
@@ -515,7 +514,6 @@ mod tests {
         Arc::make_mut(&mut program.machine)
             .rows
             .edit(|functions| functions[0].machine = MachineId::new(2).unwrap());
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::MachineMismatch)
@@ -529,7 +527,6 @@ mod tests {
         machine.rows.edit(|functions| {
             functions[0].blocks[0].instructions[0].instruction = SelectedInstructionId(8);
         });
-        program.identity = program.recomputed_identity();
         // A canonical machine body still has to join its operation column.
         // The separate substitution control checks replacement of the owner.
         let admitted = program.clone();
@@ -549,7 +546,6 @@ mod tests {
                 .key
                 .variant += 1;
         });
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::MachineMismatch)
@@ -560,7 +556,6 @@ mod tests {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
         Arc::make_mut(&mut program.preservation).usage.candidates += 1;
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::PreservationMismatch)
@@ -595,7 +590,6 @@ mod tests {
         );
         Arc::make_mut(&mut program.contracts).borrowed_storage_layouts =
             runtime_abi::NativeBorrowedStorageLayouts::seal(vec![layout]).unwrap();
-        program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
             Err(Error::SourceMismatch)
@@ -683,7 +677,6 @@ mod tests {
                 )
                 .unwrap(),
             );
-            changed.identity = changed.recomputed_identity();
             assert_eq!(
                 validate_current_program(&changed, replay(&selected, &original)),
                 Err(Error::SourceMismatch)
@@ -723,7 +716,7 @@ mod tests {
         assert!(sparse_machine.function(machine_1).is_none());
         assert_ne!(*program.machine, sparse_machine);
 
-        program.identity[0] ^= 1;
+        program.entry = machine_9;
         assert_ne!(program, cloned);
     }
 }

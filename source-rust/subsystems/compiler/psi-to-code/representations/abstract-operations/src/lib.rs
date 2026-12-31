@@ -116,7 +116,6 @@ pub use values::{
 pub mod operations;
 pub use operation_operands::structural_stores::{
     InstantiatedFieldTypes, StructuralCopyPath, StructuralScalarStoreDestination,
-    StructuralWindowRoot,
 };
 pub use operations::{
     AbstractOperation, ModuleInvocation, OpenedPackageCall, StructuralResultMetadata,

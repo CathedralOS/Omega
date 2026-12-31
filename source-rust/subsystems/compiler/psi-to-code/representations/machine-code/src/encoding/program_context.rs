@@ -13,7 +13,6 @@ pub struct EncodedProgramContext {
     pub preservation: register_homes::AllocatedCalleeSavedRequirements,
     pub publication: Arc<register_homes::AllocationPublicationFacts>,
     pub phase: post_allocation_machine::PostAllocationMachinePhaseReceipt,
-    pub identity: [u8; 32],
     pub checked_encoding: crate::SelectedFormEncodingHandle,
 }
 impl EncodedProgramContext {
@@ -28,14 +27,14 @@ impl std::ops::Deref for EncodedProgramContext {
     }
 }
 
-/// Program identities and the frame plan carried from encoding to object verification.
+/// Program roots, physical plan handle, and frame plan carried from encoding to object verification.
 /// The contract digest covers the storage geometry, ABI, publication and execution facts;
-/// the frame is compared as the plan itself.
+/// the physical plan and frame are compared directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundEncodingSubject {
     pub contracts: [u8; 32],
     pub target: target::NativeTarget,
-    pub physical: [u8; 32],
+    pub post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle,
     pub frame: Arc<crate::TargetFrameLayoutPlan>,
 }
 
@@ -61,7 +60,7 @@ impl BoundEncodingSubject {
         Ok(Self {
             contracts: encoded.contracts.identity_bytes(),
             target: encoded.target,
-            physical: encoded.identity,
+            post_allocation_machine: encoded.plan.clone(),
             frame,
         })
     }

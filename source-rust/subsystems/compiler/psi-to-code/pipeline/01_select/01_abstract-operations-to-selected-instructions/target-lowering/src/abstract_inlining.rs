@@ -16,7 +16,7 @@ use abstract_operations::{
     AbstractParameter, AbstractResult, AbstractStructuralBinding, AbstractStructuralCallResult,
     AbstractStructuralCaseSuccessor, AbstractSuccessor, AtomicResidencyEdge, AtomicResidencySource,
     InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
-    InlinedValueOrigin, StructuralCopyPath, StructuralWindowRoot, ValueBinding,
+    InlinedValueOrigin, StructuralCopyPath, StructuralScalarStoreDestination, ValueBinding,
     compute_function_place_facts,
 };
 use calling_conventions::terminal_layout::StructuralLayouts;
@@ -477,7 +477,7 @@ pub(crate) fn inline_acyclic_calls<Workers: optimization_core::function_ranges::
         let mut cursor_block = 0usize;
         let mut cursor_op = 0usize;
         let mut id_allocator: Option<IdAllocator> = None;
-        let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
+        let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralScalarStoreDestination>> = None;
         let mut caller_analysis = CallerInlineAnalysisCache::default();
         loop {
             guard_rounds += 1;
@@ -1784,7 +1784,7 @@ struct IdAllocator {
 enum PlaceSubst {
     CallerArg {
         arg: StructuralArgument,
-        root: Option<StructuralWindowRoot>,
+        root: Option<StructuralScalarStoreDestination>,
     },
     Fresh(PlaceId),
 }
@@ -1796,7 +1796,7 @@ struct Remapper<'a> {
     op_map: DenseIdMap<OperationId, OperationId>,
     edge_map: DenseIdMap<EdgeId, EdgeId>,
     block_map: DenseIdMap<BlockId, BlockId>,
-    new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot>,
+    new_window_roots: DenseIdMap<PlaceId, StructuralScalarStoreDestination>,
     caller_obligation_origins: &'a [(ObligationId, (MachineId, OperationId, ObligationId))],
     current_op: Cell<Option<OperationId>>,
     next_obligation: Cell<u64>,

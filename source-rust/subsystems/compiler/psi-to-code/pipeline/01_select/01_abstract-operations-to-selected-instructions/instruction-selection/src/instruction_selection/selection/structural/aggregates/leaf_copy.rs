@@ -975,7 +975,7 @@ pub(crate) fn reseat(
         return Err(invalid());
     }
     let (destination_admits, destination_parameter) = match destination {
-        operation_operands::structural_stores::StructuralWindowRoot::Parameter(destination) => {
+        operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(destination) => {
             let parameter =
                 crate::instruction_selection::selection::arrival_parameter_input::parameter(
                     source,
@@ -999,10 +999,10 @@ pub(crate) fn reseat(
                         .any(|block| block.structural_parameters.contains(destination)))));
             (admits, parameter)
         }
-        operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. } => {
+        operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedResult { .. } => {
             (true, None)
         }
-        operation_operands::structural_stores::StructuralWindowRoot::OwnedBlockParameter {
+        operation_operands::structural_stores::StructuralScalarStoreDestination::OwnedBlockParameter {
             block,
             parameter,
         } => {

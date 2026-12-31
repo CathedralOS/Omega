@@ -1719,7 +1719,7 @@ fn plan_branch_stops_fusion_when_conditional_edge_cleanup_call_uses_condition() 
             descriptor_origins: std::sync::Arc::from([]),
             access_bindings: std::sync::Arc::from([]),
             source: target_vocabulary::NativeCallOrigin::Authored,
-            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
             call_plan: call_plan.clone(),
             arguments: vec![LegalizedScalarArgument::Scalar {
                 source: operation_operands::values::AbstractResult {

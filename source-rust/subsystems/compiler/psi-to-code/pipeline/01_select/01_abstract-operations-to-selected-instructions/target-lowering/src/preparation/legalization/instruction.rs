@@ -163,7 +163,7 @@ pub(crate) fn project<'a>(
                 Ok::<_, Error>(legalized_operations::LegalizedScalarCall {
                     suspension_crossing: None,
                     source: target_operations::NativeCallOrigin::Authored,
-                    target: target_operations::NativeCallTarget::Machine(call.callee),
+                    target: target_operations::AbstractCallTarget::Machine(call.callee),
                     call_plan: call.call_plan.clone(),
                     arguments: call_arguments.into(),
                     result_placement: call.call_plan.result.clone(),

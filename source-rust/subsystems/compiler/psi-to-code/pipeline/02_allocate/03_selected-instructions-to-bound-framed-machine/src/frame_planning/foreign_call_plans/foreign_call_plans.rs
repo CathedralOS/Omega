@@ -568,7 +568,7 @@ pub(crate) fn capture_function(
 pub(crate) fn finalize_foreign_calls(
     psi: terminal_psi::TerminalPsiIdentity,
     target: target::NativeTarget,
-    physical_identity: [u8; 32],
+    post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle,
     custody: Vec<PhysicalForeignCallPlan>,
 ) -> Result<PhysicalForeignCallPlans, ForeignCallPlanError> {
     for (index, row) in custody.iter().enumerate() {
@@ -585,7 +585,7 @@ pub(crate) fn finalize_foreign_calls(
     Ok(PhysicalForeignCallPlans {
         psi,
         target,
-        physical_identity,
+        post_allocation_machine,
         calls: custody,
     })
 }
@@ -616,7 +616,12 @@ pub fn capture(
             &mut custody,
         )?;
     }
-    finalize_foreign_calls(selected.psi, selected.target, selected.identity, custody)
+    finalize_foreign_calls(
+        selected.psi,
+        selected.target,
+        post_allocation_machine::PostAllocationMachinePlanHandle::of(&selected.machine),
+        custody,
+    )
 }
 
 #[cfg(test)]

@@ -3957,7 +3957,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                     descriptor_origins: std::sync::Arc::from([]),
                     access_bindings: std::sync::Arc::from([]),
                     source: target_vocabulary::NativeCallOrigin::Authored,
-                    target: target_vocabulary::NativeCallTarget::Machine(
+                    target: target_vocabulary::AbstractCallTarget::Machine(
                         MachineId::new(callee).unwrap(),
                     ),
                     call_plan: calling_conventions::CallPlan {

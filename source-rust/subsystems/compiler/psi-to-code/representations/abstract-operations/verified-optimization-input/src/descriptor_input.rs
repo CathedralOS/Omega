@@ -11,8 +11,8 @@ use semantic_vocabulary::{
 };
 use std::borrow::Borrow;
 use target_vocabulary::{
-    DescriptorInputGuard, NormalizedForeignCallBinding, NormalizedForeignScalarArgument,
-    TargetBoundaryResult, TargetStructuralArgument,
+    DescriptorInputGuard, NormalizedForeignCallBinding, TargetBoundaryResult,
+    TargetStructuralArgument, TargetUnitScalarCallArgument,
 };
 use terminal_psi::StructuralTypeShape;
 use terminal_psi::{
@@ -65,7 +65,7 @@ pub fn descriptor_input_guard_for_call_with_closed_scalars<
 >(
     binding: &NormalizedForeignCallBinding,
     structural_types: &[StructuralTypeDeclaration],
-    scalar_arguments: &[NormalizedForeignScalarArgument],
+    scalar_arguments: &[TargetUnitScalarCallArgument],
     structural_arguments: &[TargetStructuralArgument],
     result: &TargetBoundaryResult,
     layout_of: impl FnOnce(StructuralTypeId) -> Option<Layout>,

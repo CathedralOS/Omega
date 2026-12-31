@@ -14,7 +14,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
     };
     use semantic_vocabulary::{EdgeId, IeeeFloatFormat, MachineId, ScalarType, ValueId};
     use target::NativeTarget;
-    use target_vocabulary::NativeCallTarget;
+    use target_vocabulary::AbstractCallTarget;
 
     let target = NativeTarget::macos_arm64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -42,7 +42,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
     let mut selected = machine_effects::indirect_call_tests::selected_call(
         &environment,
         target,
-        NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
     );
     let virtual_register_0 = VirtualRegisterId(0);
     let virtual_register_1 = VirtualRegisterId(1);
@@ -159,7 +159,7 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
     use register_homes::AllocatorAvailabilityPolicy;
     use semantic_vocabulary::{CallableContractId, ValueId};
     use target::NativeTarget;
-    use target_vocabulary::NativeCallTarget;
+    use target_vocabulary::AbstractCallTarget;
 
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -180,7 +180,7 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
     let mut selected = machine_effects::indirect_call_tests::selected_call(
         &environment,
         target,
-        NativeCallTarget::Callable {
+        AbstractCallTarget::Callable {
             callee: ValueId::new(1).unwrap(),
             contract: CallableContractId::new(1).unwrap(),
         },
@@ -316,7 +316,7 @@ fn reanalysis_tracks_added_and_removed_functions_and_seals_only_its_selection() 
     use register_homes::AllocatorAvailabilityPolicy;
     use semantic_vocabulary::MachineId;
     use target::NativeTarget;
-    use target_vocabulary::NativeCallTarget;
+    use target_vocabulary::AbstractCallTarget;
 
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -335,7 +335,7 @@ fn reanalysis_tracks_added_and_removed_functions_and_seals_only_its_selection() 
     let first = machine_effects::indirect_call_tests::selected_call(
         &environment,
         target,
-        NativeCallTarget::Machine(MachineId::new(1).unwrap()),
+        AbstractCallTarget::Machine(MachineId::new(1).unwrap()),
     );
     let mut two = first.clone();
     let plan = Arc::make_mut(&mut two.plan);
@@ -410,7 +410,7 @@ fn rewritten_function_reanalysis_equals_a_fresh_analysis_and_carries_the_rest() 
     use register_homes::AllocatorAvailabilityPolicy;
     use semantic_vocabulary::MachineId;
     use target::NativeTarget;
-    use target_vocabulary::NativeCallTarget;
+    use target_vocabulary::AbstractCallTarget;
 
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -445,7 +445,7 @@ fn rewritten_function_reanalysis_equals_a_fresh_analysis_and_carries_the_rest() 
     let mut original = machine_effects::indirect_call_tests::selected_call(
         &environment,
         target,
-        NativeCallTarget::Machine(MachineId::new(1).unwrap()),
+        AbstractCallTarget::Machine(MachineId::new(1).unwrap()),
     );
     let plan = Arc::make_mut(&mut original.plan);
     let mut helper = plan.functions[0].clone();
@@ -534,7 +534,7 @@ fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
     use selected_instructions::StagedOptimizedCustodyCore;
     use semantic_vocabulary::MachineId;
     use target::NativeTarget;
-    use target_vocabulary::NativeCallTarget;
+    use target_vocabulary::AbstractCallTarget;
 
     let target = NativeTarget::linux_x64();
     let environment = baseline_target_register_environment(target).unwrap();
@@ -552,7 +552,7 @@ fn compact_live_ranges_and_anchor_count_sealing_match_materialized_path() {
     let original = machine_effects::indirect_call_tests::selected_call(
         &environment,
         target,
-        NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
     );
     let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
     let custody = StagedOptimizedCustodyCore {

@@ -71,7 +71,7 @@ pub(crate) fn retain_origin(
         });
     };
     if semantic_vocabulary::InvocationSite::Operation(*psi_operation) != installed.invocation_site
-        || *target != target_operations::NativeCallTarget::Machine(installed.callee)
+        || *target != target_operations::AbstractCallTarget::Machine(installed.callee)
         || *actual != target_operations::NativeCallOrigin::Authored
     {
         return Err(LoweringError::SelectedBoundaryCall {

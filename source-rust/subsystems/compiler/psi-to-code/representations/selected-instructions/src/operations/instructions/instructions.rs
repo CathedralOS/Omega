@@ -363,10 +363,10 @@ pub enum SelectedCallTarget {
 }
 
 impl SelectedCallTarget {
-    pub const fn from_native(target: target_vocabulary::NativeCallTarget) -> Self {
+    pub const fn from_native(target: target_vocabulary::AbstractCallTarget) -> Self {
         match target {
-            target_vocabulary::NativeCallTarget::Machine(machine) => Self::Machine(machine),
-            target_vocabulary::NativeCallTarget::Callable { contract, .. } => {
+            target_vocabulary::AbstractCallTarget::Machine(machine) => Self::Machine(machine),
+            target_vocabulary::AbstractCallTarget::Callable { contract, .. } => {
                 Self::Callable { contract }
             }
         }

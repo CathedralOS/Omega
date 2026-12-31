@@ -10,10 +10,10 @@ use crate::post_alloc_opt::aarch64::decode::{
 use crate::post_alloc_opt::spill_reload::SuccessorGraph;
 use crate::post_alloc_opt::{ForeignSiteSet, is_region_eligible};
 use machine_code::{
-    FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
-    FunctionFragmentConditionalBranchEvidence as Conditional,
-    FunctionFragmentConditionalBranchPredicate as Predicate,
+    FunctionFragment, FunctionFragmentBlockSpan as Block,
     FunctionFragmentControlProvenance as Control, FunctionFragmentInstructionSpan as Row,
+    ResolvedBranchEvidence as Branch, ResolvedConditionalBranchEvidence as Conditional,
+    ResolvedConditionalBranchPredicate as Predicate,
 };
 use target::Architecture;
 
@@ -538,9 +538,8 @@ mod tests {
     fn guard_and_thread_repeated_tests_reject_barriers_and_self_loops() {
         use super::{guard, thread_repeated_tests};
         use machine_code::{
-            FunctionFragmentBranchEvidence as Branch,
-            FunctionFragmentConditionalBranchEvidence as Conditional,
-            FunctionFragmentConditionalBranchPredicate as Predicate,
+            ResolvedBranchEvidence as Branch, ResolvedConditionalBranchEvidence as Conditional,
+            ResolvedConditionalBranchPredicate as Predicate,
         };
         use selected_instructions::MachineEncodedEffects;
 

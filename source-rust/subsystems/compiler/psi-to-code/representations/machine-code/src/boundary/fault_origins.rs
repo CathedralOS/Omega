@@ -8,7 +8,7 @@ pub struct PhysicalFaultOrigins {
     pub psi: terminal_psi::TerminalPsiIdentity,
     pub entry: MachineId,
     pub target: target::NativeTarget,
-    pub physical_identity: [u8; 32], // Binds these fault origins to one specific physical plan digest.
+    pub post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle, // Binds these fault origins to one specific physical plan.
     pub functions: Vec<PhysicalFunctionFaultOrigins>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]

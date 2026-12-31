@@ -34,7 +34,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId, OperationId};
 use std::sync::Arc;
-use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
+use target_vocabulary::{AbstractCallTarget, CallSiteOwner, NativeCallOrigin};
 use terminal_psi::execution::callable_reach::{
     CallableInvocation, CallableInvocationTarget, ReachedCallableTarget,
 };
@@ -236,7 +236,7 @@ fn direct_call<'a>(
     if reached.target != ReachedCallableTarget::Declaration(callee)
         || reached.selected_machines != [callee]
         || reached.invocation.target != CallableInvocationTarget::Machine(callee)
-        || call.target != NativeCallTarget::Machine(callee)
+        || call.target != AbstractCallTarget::Machine(callee)
         || call.source != NativeCallOrigin::Authored
         || !contract.inline_path.is_empty()
     {
@@ -348,7 +348,7 @@ pub(crate) fn from_legalized<Workers: legalized_operations::function_ranges::Fun
                     .iter()
                     .filter_map(|row| Some((slab.op_meta(row).operation, slab.call(row)?)))
                 {
-                    let NativeCallTarget::Machine(callee) = call.target else {
+                    let AbstractCallTarget::Machine(callee) = call.target else {
                         continue;
                     };
                     if expected.binary_search(&callee).is_err() {

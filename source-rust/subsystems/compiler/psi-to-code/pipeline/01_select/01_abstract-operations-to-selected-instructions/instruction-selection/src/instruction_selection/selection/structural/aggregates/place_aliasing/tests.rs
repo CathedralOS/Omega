@@ -12,7 +12,7 @@ use legalized_operations::{
     LegalizedStructuralBinding, LegalizedStructuralContract,
 };
 use operation_evidence::provenance::EffectLink;
-use operation_operands::structural_stores::{StructuralCopyPath, StructuralWindowRoot};
+use operation_operands::structural_stores::{StructuralCopyPath, StructuralScalarStoreDestination};
 use operation_operands::values::AbstractStructuralBinding;
 use semantic_vocabulary::{
     BlockId, EdgeId, IntegerSign, IntegerType, MachineId, OperationId, PlaceId, ScalarType,
@@ -230,7 +230,7 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
                     3,
                     Kind::StoreStructuralField {
                         streaming: false,
-                        destination: StructuralWindowRoot::OwnedResult {
+                        destination: StructuralScalarStoreDestination::OwnedResult {
                             producer: OperationId::new(1).unwrap(),
                             result: dest_res,
                         },
@@ -275,7 +275,7 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
             op,
             Kind::StoreStructuralField {
                 streaming: false,
-                destination: StructuralWindowRoot::OwnedResult {
+                destination: StructuralScalarStoreDestination::OwnedResult {
                     producer: OperationId::new(1).unwrap(),
                     result: dest_res.clone(),
                 },
@@ -604,7 +604,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
         .into(),
         call_plan: borrow_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
-        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
         result_placement: None,
         structural_result: None,
         claim_transfers: std::sync::Arc::from([]),
@@ -807,7 +807,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
         .into(),
         call_plan: borrow_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
-        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+        target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
         result_placement: None,
         structural_result: None,
         claim_transfers: std::sync::Arc::from([]),
@@ -830,7 +830,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
         result_placement: source_call_plan.result.clone(),
         call_plan: source_call_plan,
         source: target_vocabulary::NativeCallOrigin::Authored,
-        target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(3).unwrap()),
+        target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(3).unwrap()),
         structural_result: Some(test_result(
             source_place,
             rec_type,
@@ -847,7 +847,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
             op,
             Kind::StoreStructuralField {
                 streaming: false,
-                destination: StructuralWindowRoot::OwnedResult {
+                destination: StructuralScalarStoreDestination::OwnedResult {
                     producer: OperationId::new(producer).unwrap(),
                     result: test_result(dest, rec_type, StructuralMultiplicity::Unrestricted),
                 },
@@ -998,7 +998,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                 3,
                 Kind::StoreStructuralField {
                     streaming: false,
-                    destination: StructuralWindowRoot::OwnedResult {
+                    destination: StructuralScalarStoreDestination::OwnedResult {
                         producer: op_local,
                         result: test_result(
                             local,
@@ -1223,7 +1223,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                 3,
                 Kind::StoreStructuralField {
                     streaming: false,
-                    destination: StructuralWindowRoot::OwnedResult {
+                    destination: StructuralScalarStoreDestination::OwnedResult {
                         producer: op_local,
                         result: test_result(
                             prod_local,
@@ -1515,7 +1515,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                 13,
                 Kind::StoreStructuralField {
                     streaming: false,
-                    destination: StructuralWindowRoot::OwnedResult {
+                    destination: StructuralScalarStoreDestination::OwnedResult {
                         producer: op_local,
                         result: test_result(
                             local_place,
@@ -1687,7 +1687,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
             .into(),
             call_plan: callee_plan,
             source: target_vocabulary::NativeCallOrigin::Authored,
-            target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+            target: target_vocabulary::AbstractCallTarget::Machine(MachineId::new(2).unwrap()),
             result_placement: None,
             structural_result: None,
             claim_transfers: std::sync::Arc::from([]),
@@ -1703,7 +1703,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
             op,
             Kind::StoreStructuralField {
                 streaming: false,
-                destination: StructuralWindowRoot::OwnedResult {
+                destination: StructuralScalarStoreDestination::OwnedResult {
                     producer: OperationId::new(1).unwrap(),
                     result: test_result(
                         source_place,
@@ -1985,7 +1985,9 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
             op.get(),
             Kind::StoreStructuralField {
                 streaming,
-                destination: StructuralWindowRoot::Parameter(parameter_declaration.clone()),
+                destination: StructuralScalarStoreDestination::Parameter(
+                    parameter_declaration.clone(),
+                ),
                 path: Vec::new().into(),
                 field: None,
                 value: zero_place,
@@ -2036,7 +2038,7 @@ fn direct_zero_store_admits_single_use_zeroed_and_rejects_streaming_multi_use_or
             op_store.get(),
             Kind::StoreStructuralField {
                 streaming: false,
-                destination: StructuralWindowRoot::OwnedResult {
+                destination: StructuralScalarStoreDestination::OwnedResult {
                     producer: op_extra,
                     result: test_result(
                         local_place,
@@ -2267,7 +2269,7 @@ fn byte_sequence_literal_and_float_classify_do_not_poison_unrelated_aliasing() {
         store_op.get(),
         Kind::StoreStructuralField {
             streaming: false,
-            destination: StructuralWindowRoot::Parameter(destination_parameter.clone()),
+            destination: StructuralScalarStoreDestination::Parameter(destination_parameter.clone()),
             path: Vec::new().into(),
             field: None,
             value: zero_place,

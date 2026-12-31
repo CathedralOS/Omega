@@ -395,7 +395,7 @@ fn build_with_facts(
     facts: BodyFacts,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source =
-        crate::instruction_selection::native_geometry::NativeInput::with_body(source, geometry);
+        crate::instruction_selection::native_geometry::NativeFunction::with_body(source, geometry);
     let mut current_operation = None;
     let result = select_function(
         function,

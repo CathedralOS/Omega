@@ -528,7 +528,6 @@ pub fn plan_streamed_call(
         crate::PhysicalRecipeOrigin(()),
         FixedCall {
             target,
-            physical_identity: body.instructions.identity,
             frame: body.frame.shared_plan(),
             binding: binding.clone(),
             before,
