@@ -68,6 +68,68 @@ Optimization validation records Psi-local selections and input/output semantic i
 
 Every authoritative vocabulary extension must define its encoding, execution, reconstructed obligations and admissions, proof rules and soundness argument, interpretation, lowering rules, and work identity. Incomplete consumers reject unsupported forms; metadata-only support is not executable support. Obligation-affecting policies are closed operation variants, not ordinary values that require constant folding to discover the question. Adding sound proof lemmas does not alter operation or program identity.
 
+### Named mathematical exports
+
+A receiver can check a named mathematical definition from saved Psi without
+the source compiler. For example, a package can publish Cantor's diagonal
+argument even when its product contains only mathematical definitions.
+
+```omega
+use cantor.omg as cantor;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "cantor" };
+    Build::export_mathematics::<|cantor|::diagonal>(builder);
+}
+```
+
+`omega --emit-psi cantor.psi build.omg` saves the selected definition in
+`cantor.psi`. This requires no executable entry, dummy machine or data
+carrier. The same [Build selection](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)
+can accompany executable code. It creates no runtime entry or authority.
+
+**Publication.** With no selections, omit the export table and skip its
+construction. Otherwise publish the exact selected roots in one optional,
+versioned table covered by the artifact's integrity checks. Each root binds
+its package, module, canonical declaration name and checked source content
+identity to a declaration with its full universe parameters, kernel type,
+transparent body and exact assumption dependencies. Two definitions of the
+same type remain independently addressable.
+
+Use the [mathematical evidence encoding](../../../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md#mathematical-proof-evidence)
+for terms and declarations. Share terms and dependency-ordered declarations
+across roots. Publication consumes resolved identities and checked terms
+carried through the normal pipeline. It must never re-elaborate source or
+infer an export from a type match, declaration order or carrier key.
+
+For each root keep the transitive dependencies of its statement, body and
+conversion. Selecting a transparent definition discloses the required
+transparent private helpers, including those from imported packages, without
+making them selectable roots. Exclude unrelated declarations from the export
+table. Retain opaque dependencies as explicit assumptions with their exact
+[trust identities](../proofs/mathematical_bindings.md#assumptions-and-executable-demand).
+Keep enough evidence to recover dependencies through aliases, statement-only
+references and uses erased by normalization. Failure to represent or check
+any selected root, incomplete dependencies or exhausted output budgets
+fail publication of the whole artifact.
+
+**Independent checking.** A receiver supplies the expected identities,
+universe parameters, statements and allowed assumptions independently.
+Within the artifact's input and work limits, validate integrity and canonical
+structure, check the shared signature in a fresh kernel context, and recompute
+each root's dependencies from the evidence. Reject inconsistent tables,
+missing dependencies, unsupported terms and invalid judgments. Check each
+requested root against its expected statement and reject any ungranted
+assumption it uses. A grant needed by one root need not be granted to accept
+an independent root.
+
+This check works with or without the [modular proof ledger](../build/compiler_storage.md#modular-proof-reuse).
+Ordinary loading and execution keep their existing trust rules. A successful
+check establishes the supplied judgment under the admitted assumptions.
+Binding it to an actual source revision requires trusted provenance or
+independent reproduction. A name and digest supplied by the artifact alone
+cannot establish that correspondence.
+
 ## Build-owned companion
 
 The target-neutral module keeps every supplied named implementation under its own declaration identity and requirement-satisfaction edges; it never groups source bodies into target-tagged same-path families or invents a portable family head. Target realization data rides alongside the module in an owned build companion keyed by target: profile, ProgramEntry, target-constrained provider plans, external-binding requirements, compiler-builtin proposals, and pending Omega optimization selections. These rows are not executable semantics in Psi, and holding them grants no realization authority.

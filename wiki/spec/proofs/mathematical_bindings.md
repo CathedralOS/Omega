@@ -202,6 +202,11 @@ evaluated values). Local `let` keeps its ordinary binding rules; Omega adds
 neither local parameterized definitions nor anonymous mathematical expression
 syntax. An empty ordinary parameter list declares a nullary definition.
 
+Build can [select a public definition](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)
+for [independent checking from saved Psi](../terminal-psi/product.md#named-mathematical-exports).
+Selection preserves the checked statement, body and assumption dependencies
+without creating runtime demand.
+
 Definitions elaborate into nested dependent functions over their ordered
 parameters. Generic arguments resolve first under their own binder rules, then
 ordinary arguments apply left to right by prefix:
