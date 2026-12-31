@@ -3,12 +3,237 @@
 // 1:1 Omega port of `source-rust/.../callable-encoding/src/oracle_bitstream.rs`.
 
 use verification/oracle_bitstream/compact_terms.omg as terms;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/terms/integer_values.omg as int_values;
 
 const MAX_U64: u64 = 18446744073709551615u64;
 const I64_MIN_ABS: u64 = 9223372036854775808u64;
 const I64_MAX_U64: u64 = 9223372036854775807u64;
 const I64_MIN_VAL: i64 = -9223372036854775808i64;
-const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+data FallbackInteger [copy] {
+    ok: bool8;
+    integer_type: |terms|::CompactIntType;
+    value: |int_values|::IntegerValue;
+}
+
+data WideWords [copy] {
+    low: u64;
+    high: u64;
+}
+
+machine compact_int_type_to_wire(
+    integer_type: |terms|::CompactIntType
+) -> |places|::ScalarTypeWire {
+    let invalid: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
+    let valid: bool8 = |terms|::int_type_valid(integer_type);
+    transition {
+        !valid -> invalid,
+        integer_type.carrier == |terms|::CARRIER_FIXED && integer_type.sign == |terms|::SIGN_SIGNED ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_SIGNED,
+                width_bits: integer_type.bits,
+                contract_id: 0u64
+            },
+        integer_type.carrier == |terms|::CARRIER_FIXED && integer_type.sign == |terms|::SIGN_UNSIGNED ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: integer_type.bits,
+                contract_id: 0u64
+            },
+        integer_type.carrier == |terms|::CARRIER_ADDRESS ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_ADDRESS,
+                width_bits: integer_type.bits,
+                contract_id: 0u64
+            },
+        integer_type.carrier == |terms|::CARRIER_UNBOUNDED && integer_type.sign == |terms|::SIGN_SIGNED ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNBOUNDED_SIGNED,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        integer_type.carrier == |terms|::CARRIER_UNBOUNDED && integer_type.sign == |terms|::SIGN_UNSIGNED ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNBOUNDED_UNSIGNED,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
+        _ -> invalid
+    }
+}
+
+machine wire_int_type_to_compact(
+    wire_type: |places|::ScalarTypeWire
+) -> |terms|::OptIntType {
+    let empty: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let outcome: |terms|::OptIntType = match {
+        wire_type.tag != |places|::SCALAR_INTEGER -> |terms|::OptIntType { present: false, value: empty },
+        wire_type.sub_tag == |places|::INT_WIRE_SIGNED ->
+            |terms|::OptIntType {
+                present: true,
+                value: |terms|::int_type_fixed(|terms|::SIGN_SIGNED, wire_type.width_bits)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_UNSIGNED ->
+            |terms|::OptIntType {
+                present: true,
+                value: |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, wire_type.width_bits)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_ADDRESS -> |terms|::OptIntType {
+                present: true,
+                value: |terms|::int_type_address(wire_type.width_bits)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_SIGNED ->
+            |terms|::OptIntType {
+                present: true,
+                value: |terms|::int_type_unbounded(|terms|::SIGN_SIGNED)
+            },
+        wire_type.sub_tag == |places|::INT_WIRE_UNBOUNDED_UNSIGNED ->
+            |terms|::OptIntType {
+                present: true,
+                value: |terms|::int_type_unbounded(|terms|::SIGN_UNSIGNED)
+            },
+        _ -> |terms|::OptIntType { present: false, value: empty }
+    };
+    outcome
+}
+
+machine twos_complement_negate(
+    low_word: u64,
+    high_word: u64
+) -> WideWords {
+    let negated_low: u64 = (~low_word) +% 1u64;
+    let carry: u64 = match negated_low == 0u64 {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let negated_high: u64 = (~high_word) +% carry;
+    WideWords { low: negated_low, high: negated_high }
+}
+
+machine decode_fallback_scalar_integer(
+    arena: @|terms|::CompactTermArena,
+    node: |terms|::CompactScalarNode
+) -> FallbackInteger {
+    let empty_type: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let empty_value: |int_values|::IntegerValue = |int_values|::IntegerValue { sign_tag: 0u8, low: 0u64, high: 0u64 };
+    let invalid: FallbackInteger = FallbackInteger { ok: false, integer_type: empty_type, value: empty_value };
+    let start: u64 = node.left as u64;
+    let byte_len: u64 = node.right as u64;
+    let fallback_len: u64 = |terms|::arena_fallback_len(arena);
+    let outcome: FallbackInteger = match node.kind != |terms|::SCALAR_TABLE_FALLBACK || byte_len < 5u64 || byte_len > fallback_len || byte_len > |terms|::COMPACT_FALLBACK_CAP
+            || start > fallback_len - byte_len || start > |terms|::COMPACT_FALLBACK_CAP - byte_len {
+        true -> invalid,
+        false -> {
+            let table_slice: @[u8] = @arena.fallback_bytes[start..start + byte_len];
+            let row_count: u32 = |byte_obs|::load_u32_le(table_slice, 0u64);
+            let root_tag: u8 = table_slice[4u64];
+            match row_count != 1u32 || root_tag != 3u8 {
+                true -> invalid,
+                false -> {
+                    mutable reader: |wire|::WireReader;
+                    reader.offset = 5u64;
+                    let type_result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, table_slice);
+                    mutable literal: |int_values|::IntegerValue;
+                    let value_status: u8 = match type_result.status == |codec|::CODEC_OK {
+                        true -> |int_values|::read_value(@mutable reader, table_slice, @mutable literal),
+                        false -> type_result.status
+                    };
+                    let compact_type: |terms|::OptIntType = wire_int_type_to_compact(type_result.value);
+                    match type_result.status == |codec|::CODEC_OK && value_status == |codec|::CODEC_OK && reader.offset == byte_len && compact_type.present
+                            && |terms|::int_type_valid(compact_type.value) && |int_values|::admits(type_result.value, literal) {
+                        true -> FallbackInteger { ok: true, integer_type: compact_type.value, value: literal },
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine make_scalar_int_128(
+    arena: @mutable |terms|::CompactTermArena,
+    integer_type: |terms|::CompactIntType,
+    value: |int_values|::IntegerValue
+) -> u32 {
+    let wire_type: |places|::ScalarTypeWire = compact_int_type_to_wire(integer_type);
+    let outcome: u32 = match !|terms|::int_type_valid(integer_type) || wire_type.tag != |places|::SCALAR_INTEGER || !|int_values|::admits(wire_type, value) {
+        true -> |terms|::INVALID_HANDLE,
+        false ->
+            match {
+                value.sign_tag == 2u8 && value.high == 0u64 -> |terms|::make_scalar_int_unsigned(arena, integer_type, value.low),
+                value.sign_tag == 1u8 && value.high == 0u64 && value.low <= I64_MAX_U64 ->
+                    |terms|::make_scalar_int_signed(arena, integer_type, value.low as i64),
+                value.sign_tag == 1u8 && value.high == MAX_U64 && value.low >= I64_MIN_ABS -> {
+                    let signed_value: i64 = match value.low == I64_MIN_ABS {
+                        true -> I64_MIN_VAL,
+                        false -> {
+                            let magnitude: u64 = (MAX_U64 - value.low) + 1u64;
+                            0i64 - (magnitude as i64)
+                        }
+                    };
+                    |terms|::make_scalar_int_signed(arena, integer_type, signed_value)
+                },
+                _ -> {
+                    mutable raw_bytes: [u8; 32];
+                    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+                    let status_rows: u8 = |wire|::write_u32(@mutable writer, @mutable raw_bytes[..], 1u32);
+                    let status_tag: u8 = match status_rows == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable writer, @mutable raw_bytes[..], 3u8),
+                        false -> status_rows
+                    };
+                    let status_sub: u8 = match status_tag == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable writer, @mutable raw_bytes[..], wire_type.sub_tag),
+                        false -> status_tag
+                    };
+                    let status_width: u8 = match status_sub == |codec|::CODEC_OK && wire_type.sub_tag <= |places|::INT_WIRE_ADDRESS {
+                        true -> |wire|::write_u16(@mutable writer, @mutable raw_bytes[..], wire_type.width_bits),
+                        false -> status_sub
+                    };
+                    let status_value: u8 = match status_width == |codec|::CODEC_OK {
+                        true -> |int_values|::write_value(@mutable writer, @mutable raw_bytes[..], value),
+                        false -> status_width
+                    };
+                    let byte_count: u64 = writer.offset;
+                    match status_value != |codec|::CODEC_OK || byte_count == 0u64 || byte_count > raw_bytes.length {
+                        true -> |terms|::INVALID_HANDLE,
+                        false -> {
+                            let fallback_start: u32 = |terms|::arena_push_fallback_bytes(arena, @raw_bytes[..byte_count]);
+                            let empty_type: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+                            match fallback_start == |terms|::INVALID_HANDLE {
+                                true -> |terms|::INVALID_HANDLE,
+                                false ->
+                                    |terms|::arena_push_scalar(
+                                        arena,
+                                        |terms|::CompactScalarNode {
+                                            kind: |terms|::SCALAR_TABLE_FALLBACK,
+                                            has_int_type: true,
+                                            int_type: integer_type,
+                                            target_type: empty_type,
+                                            bool_width: 0u16,
+                                            left: fallback_start,
+                                            right: byte_count as u32,
+                                            value_u64: 0u64,
+                                            value_i64: 0i64
+                                        }
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
 
 public const ORDER_HINT_NONE: u8 = 0u8;
 public const ORDER_HINT_SCALAR: u8 = 1u8;
@@ -289,6 +514,21 @@ public machine lift_fixed_integer_term_with_stack(
                                                         };
                                                         lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
                                                     },
+                                                    node.kind == |terms|::SCALAR_TABLE_FALLBACK -> {
+                                                        let decoded: FallbackInteger = decode_fallback_scalar_integer(@$arena, node);
+                                                        let built: u32 = match !decoded.ok {
+                                                            true -> |terms|::INVALID_HANDLE,
+                                                            false ->
+                                                                match decoded.value.sign_tag == 1u8 && decoded.value.high >= I64_MIN_ABS {
+                                                                    true -> {
+                                                                        let magnitude: WideWords = twos_complement_negate(decoded.value.low, decoded.value.high);
+                                                                        |terms|::make_math_literal(arena, true, magnitude.low, magnitude.high)
+                                                                    },
+                                                                    false -> |terms|::make_math_literal(arena, false, decoded.value.low, decoded.value.high)
+                                                                }
+                                                        };
+                                                        lift_loop(arena, stack, top_idx, true, built, remaining_steps - 1u64)
+                                                    },
                                                     node.kind == |terms|::SCALAR_INT_WIDEN || node.kind == |terms|::SCALAR_INT_EXACT_CAST -> {
                                                         stack[top_idx].scalar_handle = node.left;
                                                         stack[top_idx].depth = frame.depth - 1u64;
@@ -394,31 +634,43 @@ public machine lower_integer_math_term_local(
                         false -> |terms|::INVALID_HANDLE
                     },
                 node.kind == |terms|::MATH_LIT_POS || node.kind == |terms|::MATH_LIT_NEG || node.kind == |terms|::MATH_LIT_WIDE ->
-                    match node.mag_high > 0u64 {
-                        true -> |terms|::INVALID_HANDLE,
-                        false ->
-                            match {
-                                integer_type.sign == |terms|::SIGN_UNSIGNED ->
-                                    match node.negative {
-                                        true -> |terms|::INVALID_HANDLE,
-                                        false -> |terms|::make_scalar_int_unsigned(arena, integer_type, node.mag_low)
+                    match {
+                        integer_type.sign == |terms|::SIGN_UNSIGNED ->
+                            match node.negative {
+                                true -> |terms|::INVALID_HANDLE,
+                                false ->
+                                    make_scalar_int_128(
+                                        arena,
+                                        integer_type,
+                                        |int_values|::IntegerValue { sign_tag: 2u8, low: node.mag_low, high: node.mag_high }
+                                    )
+                            },
+                        integer_type.sign == |terms|::SIGN_SIGNED ->
+                            match node.negative {
+                                true ->
+                                    match node.mag_high < I64_MIN_ABS || (node.mag_high == I64_MIN_ABS && node.mag_low == 0u64) {
+                                        false -> |terms|::INVALID_HANDLE,
+                                        true -> {
+                                            let encoded: WideWords = twos_complement_negate(node.mag_low, node.mag_high);
+                                            make_scalar_int_128(
+                                                arena,
+                                                integer_type,
+                                                |int_values|::IntegerValue { sign_tag: 1u8, low: encoded.low, high: encoded.high }
+                                            )
+                                        }
                                     },
-                                integer_type.sign == |terms|::SIGN_SIGNED ->
-                                    match node.negative {
+                                false ->
+                                    match node.mag_high <= I64_MAX_U64 {
+                                        false -> |terms|::INVALID_HANDLE,
                                         true ->
-                                            match {
-                                                node.mag_low == I64_MIN_ABS -> |terms|::make_scalar_int_signed(arena, integer_type, I64_MIN_VAL),
-                                                node.mag_low < I64_MIN_ABS -> |terms|::make_scalar_int_signed(arena, integer_type, 0i64 - (node.mag_low as i64)),
-                                                _ -> |terms|::INVALID_HANDLE
-                                            },
-                                        false ->
-                                            match node.mag_low <= I64_MAX_U64 {
-                                                true -> |terms|::make_scalar_int_signed(arena, integer_type, node.mag_low as i64),
-                                                false -> |terms|::INVALID_HANDLE
-                                            }
-                                    },
-                                _ -> |terms|::INVALID_HANDLE
-                            }
+                                            make_scalar_int_128(
+                                                arena,
+                                                integer_type,
+                                                |int_values|::IntegerValue { sign_tag: 1u8, low: node.mag_low, high: node.mag_high }
+                                            )
+                                    }
+                            },
+                        _ -> |terms|::INVALID_HANDLE
                     },
                 _ -> |terms|::INVALID_HANDLE
             }
@@ -1316,44 +1568,115 @@ public machine shift_integer_literal(
         false -> {
             let node: |terms|::CompactScalarNode = arena.scalars[idx];
             match {
-                node.kind == |terms|::SCALAR_INT_UNSIGNED ->
-                    match delta >= 0i64 {
-                        true -> {
-                            let add_u64: u64 = delta as u64;
-                            match node.value_u64 > MAX_U64 - add_u64 {
-                                true -> |terms|::INVALID_HANDLE,
-                                false -> |terms|::make_scalar_int_unsigned(arena, node.int_type, node.value_u64 + add_u64)
-                            }
-                        },
-                        false -> {
-                            let sub_u64: u64 = match delta == I64_MIN_VAL {
-                                true -> I64_MIN_ABS,
-                                false -> (0i64 - delta) as u64
-                            };
-                            match node.value_u64 < sub_u64 {
-                                true -> |terms|::INVALID_HANDLE,
-                                false -> |terms|::make_scalar_int_unsigned(arena, node.int_type, node.value_u64 - sub_u64)
-                            }
-                        }
-                    },
-                node.kind == |terms|::SCALAR_INT_SIGNED ->
-                    match delta >= 0i64 {
-                        true ->
-                            match node.value_i64 > I64_MAX_VAL - delta {
-                                true -> |terms|::INVALID_HANDLE,
-                                false -> |terms|::make_scalar_int_signed(arena, node.int_type, node.value_i64 + delta)
-                            },
+                node.kind == |terms|::SCALAR_INT_UNSIGNED -> shift_unsigned_128(arena, node.int_type, node.value_u64, 0u64, delta),
+                node.kind == |terms|::SCALAR_INT_SIGNED -> {
+                    let sign_high: u64 = match node.value_i64 < 0i64 {
+                        true -> MAX_U64,
+                        false -> 0u64
+                    };
+                    let low_bits: u64 = match {
+                        node.value_i64 >= 0i64 -> node.value_i64 as u64,
+                        node.value_i64 == I64_MIN_VAL -> I64_MIN_ABS,
+                        _ -> (~((0i64 - node.value_i64) as u64)) +% 1u64
+                    };
+                    shift_signed_128(arena, node.int_type, low_bits, sign_high, delta)
+                },
+                node.kind == |terms|::SCALAR_TABLE_FALLBACK -> {
+                    let decoded: FallbackInteger = decode_fallback_scalar_integer(@$arena, node);
+                    match !decoded.ok {
+                        true -> |terms|::INVALID_HANDLE,
                         false ->
-                            match node.value_i64 < I64_MIN_VAL - delta {
-                                true -> |terms|::INVALID_HANDLE,
-                                false -> |terms|::make_scalar_int_signed(arena, node.int_type, node.value_i64 + delta)
+                            match decoded.value.sign_tag == 1u8 {
+                                true -> shift_signed_128(arena, decoded.integer_type, decoded.value.low, decoded.value.high, delta),
+                                false -> shift_unsigned_128(arena, decoded.integer_type, decoded.value.low, decoded.value.high, delta)
                             }
-                    },
+                    }
+                },
                 _ -> |terms|::INVALID_HANDLE
             }
         }
     };
     outcome
+
+    machine shift_unsigned_128(
+        arena: @mutable |terms|::CompactTermArena,
+        integer_type: |terms|::CompactIntType,
+        low_word: u64,
+        high_word: u64,
+        delta: i64
+    ) -> u32 {
+        let outcome: u32 = match delta >= 0i64 {
+            true -> {
+                let add_low: u64 = delta as u64;
+                let sum_low: u64 = low_word +% add_low;
+                let carry: u64 = match sum_low < low_word {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match high_word > MAX_U64 - carry {
+                    true -> |terms|::INVALID_HANDLE,
+                    false -> make_scalar_int_128(arena, integer_type, |int_values|::IntegerValue { sign_tag: 2u8, low: sum_low, high: high_word + carry })
+                }
+            },
+            false -> {
+                let sub_low: u64 = match delta == I64_MIN_VAL {
+                    true -> I64_MIN_ABS,
+                    false -> (0i64 - delta) as u64
+                };
+                let borrow: u64 = match low_word < sub_low {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match high_word < borrow {
+                    true -> |terms|::INVALID_HANDLE,
+                    false ->
+                        make_scalar_int_128(
+                            arena,
+                            integer_type,
+                            |int_values|::IntegerValue {
+                                sign_tag: 2u8,
+                                low: low_word -% sub_low,
+                                high: high_word - borrow
+                            }
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine shift_signed_128(
+        arena: @mutable |terms|::CompactTermArena,
+        integer_type: |terms|::CompactIntType,
+        low_word: u64,
+        high_word: u64,
+        delta: i64
+    ) -> u32 {
+        let was_negative: bool8 = high_word >= I64_MIN_ABS;
+        let delta_negative: bool8 = delta < 0i64;
+        let delta_low: u64 = match {
+            !delta_negative -> delta as u64,
+            delta == I64_MIN_VAL -> I64_MIN_ABS,
+            _ -> (~((0i64 - delta) as u64)) +% 1u64
+        };
+        let delta_high: u64 = match delta_negative {
+            true -> MAX_U64,
+            false -> 0u64
+        };
+        let sum_low: u64 = low_word +% delta_low;
+        let carry: u64 = match sum_low < low_word {
+            true -> 1u64,
+            false -> 0u64
+        };
+        let sum_high: u64 = high_word +% delta_high +% carry;
+        let now_negative: bool8 = sum_high >= I64_MIN_ABS;
+        let overflowed: bool8 = was_negative == delta_negative && now_negative != was_negative;
+        let outcome: u32 = match overflowed {
+            true -> |terms|::INVALID_HANDLE,
+            false -> make_scalar_int_128(arena, integer_type, |int_values|::IntegerValue { sign_tag: 1u8, low: sum_low, high: sum_high })
+        };
+        outcome
+    }
 }
 
 public machine synthesize_bottom_up_implication(

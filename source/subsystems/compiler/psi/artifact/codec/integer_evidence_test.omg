@@ -5,6 +5,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 use {psi_artifact_wire}/verification/operation_evidence.omg as sites;
 use {psi_artifact_wire}/verification/oracle_bitstream/compact_terms.omg as terms;
+use {psi_artifact_wire}/verification/oracle_bitstream/oracle_codec.omg as oracle;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 
@@ -623,4 +624,359 @@ public machine test_128bit_exact_cast_and_resident_range_twins()
     require_ok(!|evidence|::encode_resident_range(@mutable payload, 15u64, u64_type, 21u64, -1i128, 100i128, in_u64_range));
     require_ok(!|evidence|::encode_resident_range(@mutable payload, 0u64, u64_type, 21u64, 0i128, 100i128, in_u64_range));
     require_ok(!|evidence|::encode_resident_range(@mutable payload, 16u64, u64_type, 0u64, 0i128, 100i128, in_u64_range));
+}
+
+machine verify_seal_matches_goal(
+    seal_payload: @|evidence|::Payload,
+    goal_payload: @|evidence|::Payload
+)
+    crashes? Trap
+{
+    let seal_len: u64 = seal_payload.cursor.next_pos;
+    let goal_len: u64 = goal_payload.cursor.next_pos;
+    require_ok(seal_payload.cursor.ok && goal_payload.cursor.ok && goal_len > 0u64 && seal_len > goal_len && seal_len <= seal_payload.bytes.length);
+    require_ok(|oracle|::validate_raw_seal_payload(@seal_payload.bytes[..seal_len]));
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    mutable scratch: |tables|::PropositionScratch;
+    mutable assump_spans: [|oracle|::ByteSpan; 32];
+    mutable axiom_spans: [|oracle|::ByteSpan; 32];
+    mutable assump_handles: [u32; 32];
+    mutable axiom_handles: [u32; 32];
+    let parsed: |oracle|::RawSealPartsResult = |oracle|::validate_and_parse_raw_seal_payload_with_arena(
+        @mutable arena,
+        @mutable scratch,
+        @seal_payload.bytes[..seal_len],
+        @mutable assump_spans[..],
+        @mutable axiom_spans[..],
+        @mutable assump_handles[..],
+        @mutable axiom_handles[..]
+    );
+    require_ok(parsed.ok && parsed.goal_end == goal_len);
+    require_ok(contract_bytes_eq(@seal_payload.bytes[..goal_len], @goal_payload.bytes[..goal_len], 0u64));
+}
+
+public machine test_128bit_arithmetic_division_shift_and_cast_seals()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap
+{
+    mutable seal: |evidence|::Payload;
+    mutable goal: |evidence|::Payload;
+    let u128_type: |scalar|::ScalarType = |scalar|::unsigned_type(128u16);
+    let i128_type: |scalar|::ScalarType = |scalar|::signed_type(128u16);
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+    let i64_type: |scalar|::ScalarType = |scalar|::signed_type(64u16);
+    let u128_carrier: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 128u16 };
+    let i128_carrier: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_SIGNED, width: 128u16 };
+    let u64_carrier: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64u16 };
+    let max_u64: u64 = 18446744073709551615u64;
+    let i64_max_u64: u64 = 9223372036854775807u64;
+    let i64_min_abs: u64 = 9223372036854775808u64;
+
+    // 1. Positive twins: u128 ADD, SUB (bounded + unbounded correlated), MUL (> i128::MAX!), DIV (bounded + nonzero assumption).
+    let fact_u64_range: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: max_u64, .. };
+    let fact_const_1000: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: 1000u64,
+        hi_mag: 1000u64,
+        ..
+    };
+    let fact_2p64_window: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_mag: 0u64,
+        lo_mag_hi: 1u64,
+        hi_mag: 100u64,
+        hi_mag_hi: 1u64,
+        ..
+    };
+    let fact_50_to_100: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 50u64, hi_mag: 100u64, .. };
+
+    // u128 ADD: [0, u64::MAX] + [0, u64::MAX]
+    let u128_add_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_ADD,
+        sign: u128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u128_carrier,
+        left: 11u64,
+        right: 12u64
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_add_site));
+    require_ok(|evidence|::encode(@mutable seal, 1u64, |operations|::OP_EXACT_INTEGER_ADD, u128_type, 11u64, 12u64, fact_u64_range, fact_u64_range));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // u128 ADD correlated fits_with on unbounded operands
+    let unknown_fact: |evidence|::OperandFact = |evidence|::OperandFact { .. };
+    let fits_left_fact: |evidence|::OperandFact = |evidence|::OperandFact { fits_with: 11u64, .. };
+    require_ok(|evidence|::encode(@mutable seal, 2u64, |operations|::OP_EXACT_INTEGER_ADD, u128_type, 11u64, 12u64, unknown_fact, fits_left_fact));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // u128 SUB: [2^64, 2^64 + 100] - [50, 100] and unbounded correlated at_most_value
+    let u128_sub_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_SUBTRACT,
+        sign: u128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u128_carrier,
+        left: 11u64,
+        right: 12u64
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_sub_site));
+    require_ok(|evidence|::encode(@mutable seal, 3u64, |operations|::OP_EXACT_INTEGER_SUBTRACT, u128_type, 11u64, 12u64, fact_2p64_window, fact_50_to_100));
+    verify_seal_matches_goal(@seal, @goal);
+    let at_most_left_fact: |evidence|::OperandFact = |evidence|::OperandFact { at_most_value: 11u64, .. };
+    require_ok(|evidence|::encode(@mutable seal, 4u64, |operations|::OP_EXACT_INTEGER_SUBTRACT, u128_type, 11u64, 12u64, unknown_fact, at_most_left_fact));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // u128 MUL: [0, u64::MAX] * [0, u64::MAX] (product = 2^128 - 2^65 + 1 > i128::MAX!) and [0, u64::MAX] * 1000u128
+    let u128_mul_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_MULTIPLY,
+        sign: u128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u128_carrier,
+        left: 11u64,
+        right: 12u64
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_mul_site));
+    require_ok(|evidence|::encode(@mutable seal, 5u64, |operations|::OP_EXACT_INTEGER_MULTIPLY, u128_type, 11u64, 12u64, fact_u64_range, fact_u64_range));
+    verify_seal_matches_goal(@seal, @goal);
+    require_ok(|evidence|::encode(@mutable seal, 6u64, |operations|::OP_EXACT_INTEGER_MULTIPLY, u128_type, 11u64, 12u64, fact_u64_range, fact_const_1000));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // u128 DIV: bounded [1, u128::MAX] AND unbounded nonzero assumption
+    let u128_div_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_DIVIDE,
+        sign: u128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u128_carrier,
+        left: 11u64,
+        right: 12u64
+    };
+    let fact_u128_pos: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_mag: 1u64,
+        hi_mag: max_u64,
+        hi_mag_hi: max_u64,
+        ..
+    };
+    let fact_nonzero_unbounded: |evidence|::OperandFact = |evidence|::OperandFact { nonzero: true, .. };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_div_site));
+    require_ok(|evidence|::encode(@mutable seal, 7u64, |operations|::OP_EXACT_INTEGER_DIVIDE, u128_type, 11u64, 12u64, unknown_fact, fact_u128_pos));
+    verify_seal_matches_goal(@seal, @goal);
+    require_ok(|evidence|::encode(@mutable seal, 8u64, |operations|::OP_EXACT_INTEGER_DIVIDE, u128_type, 11u64, 12u64, unknown_fact, fact_nonzero_unbounded));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // 2. Positive twins: i128 SUB (with >64-bit literal), MUL (signed [-2^63, 2^63-1]^2), DIV/MOD (all 3 clauses).
+    let fact_i64_range: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: i64_min_abs,
+        hi_neg: 0u8,
+        hi_mag: i64_max_u64,
+        ..
+    };
+    let fact_const_2p64: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: 0u64,
+        lo_mag_hi: 1u64,
+        hi_mag: 0u64,
+        hi_mag_hi: 1u64,
+        ..
+    };
+    let i128_sub_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_SUBTRACT,
+        sign: i128_carrier.sign,
+        width: 128u16,
+        first: i128_carrier,
+        last: i128_carrier,
+        left: 21u64,
+        right: 22u64
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, i128_sub_site));
+    require_ok(|evidence|::encode(@mutable seal, 9u64, |operations|::OP_EXACT_INTEGER_SUBTRACT, i128_type, 21u64, 22u64, fact_i64_range, fact_const_2p64));
+    verify_seal_matches_goal(@seal, @goal);
+
+    let i128_mul_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_MULTIPLY,
+        sign: i128_carrier.sign,
+        width: 128u16,
+        first: i128_carrier,
+        last: i128_carrier,
+        left: 21u64,
+        right: 22u64
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, i128_mul_site));
+    require_ok(|evidence|::encode(@mutable seal, 10u64, |operations|::OP_EXACT_INTEGER_MULTIPLY, i128_type, 21u64, 22u64, fact_i64_range, fact_i64_range));
+    verify_seal_matches_goal(@seal, @goal);
+
+    let i128_mod_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_REMAINDER,
+        sign: i128_carrier.sign,
+        width: 128u16,
+        first: i128_carrier,
+        last: i128_carrier,
+        left: 21u64,
+        right: 22u64
+    };
+    let fact_i128_pos: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_mag: 1u64,
+        hi_mag: max_u64,
+        hi_mag_hi: i64_max_u64,
+        ..
+    };
+    let fact_neg_one: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 1u64,
+        hi_neg: 1u8,
+        hi_mag: 1u64,
+        ..
+    };
+    let fact_not_i128_min: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: max_u64,
+        lo_mag_hi: i64_max_u64,
+        hi_mag: max_u64,
+        hi_mag_hi: i64_max_u64,
+        ..
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, i128_mod_site));
+    require_ok(|evidence|::encode(@mutable seal, 11u64, |operations|::OP_EXACT_INTEGER_REMAINDER, i128_type, 21u64, 22u64, unknown_fact, fact_i128_pos));
+    verify_seal_matches_goal(@seal, @goal);
+    require_ok(|evidence|::encode(@mutable seal, 12u64, |operations|::OP_EXACT_INTEGER_REMAINDER, i128_type, 21u64, 22u64, fact_not_i128_min, fact_neg_one));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // 3. Positive twins: u128 exact SHL and u128 -> i128 / u64 exact casts with wide bounds.
+    let u128_shl_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        sign: u128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u64_carrier,
+        left: 31u64,
+        right: 32u64
+    };
+    let fact_shift_0_64: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 64u64, .. };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_shl_site));
+    require_ok(|evidence|::encode_shift(
+        @mutable seal,
+        13u64,
+        |operations|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        u128_type,
+        u64_type,
+        31u64,
+        32u64,
+        fact_const_1000,
+        fact_shift_0_64
+    ));
+    verify_seal_matches_goal(@seal, @goal);
+
+    let fact_0_to_i128_max: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_mag: 0u64,
+        hi_mag: max_u64,
+        hi_mag_hi: i64_max_u64,
+        ..
+    };
+    let u128_to_i128_site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_INTEGER_EXACT_CAST,
+        sign: i128_carrier.sign,
+        width: 128u16,
+        first: u128_carrier,
+        last: u128_carrier,
+        left: 41u64,
+        ..
+    };
+    require_ok(|evidence|::encode_goal(@mutable goal, u128_to_i128_site));
+    require_ok(|evidence|::encode_cast(@mutable seal, 14u64, u128_type, i128_type, 41u64, fact_0_to_i128_max));
+    verify_seal_matches_goal(@seal, @goal);
+
+    // 4. Negative twins (fail closed): overflows, underflows, division by zero / i128::MIN / -1, shift overflow, wide cast overflow.
+    let fact_u128_max: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: max_u64,
+        lo_mag_hi: max_u64,
+        hi_mag: max_u64,
+        hi_mag_hi: max_u64,
+        ..
+    };
+    let fact_const_1: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: 1u64,
+        hi_mag: 1u64,
+        ..
+    };
+    let fact_const_0: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: 0u64,
+        hi_mag: 0u64,
+        ..
+    };
+    let fact_i128_min: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_neg: 1u8,
+        lo_mag: 0u64,
+        lo_mag_hi: i64_min_abs,
+        hi_neg: 1u8,
+        hi_mag: 0u64,
+        hi_mag_hi: i64_min_abs,
+        ..
+    };
+    let fact_i128_max: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: max_u64,
+        lo_mag_hi: i64_max_u64,
+        hi_mag: max_u64,
+        hi_mag_hi: i64_max_u64,
+        ..
+    };
+    require_ok(!|evidence|::encode(@mutable seal, 20u64, |operations|::OP_EXACT_INTEGER_ADD, u128_type, 11u64, 12u64, fact_u128_max, fact_const_1));
+    require_ok(!|evidence|::encode(@mutable seal, 21u64, |operations|::OP_EXACT_INTEGER_SUBTRACT, u128_type, 11u64, 12u64, fact_50_to_100, fact_2p64_window));
+    require_ok(!|evidence|::encode(@mutable seal, 22u64, |operations|::OP_EXACT_INTEGER_MULTIPLY, u128_type, 11u64, 12u64, fact_const_2p64, fact_const_2p64));
+    require_ok(!|evidence|::encode(@mutable seal, 23u64, |operations|::OP_EXACT_INTEGER_ADD, i128_type, 21u64, 22u64, fact_i128_max, fact_const_1));
+    require_ok(!|evidence|::encode(@mutable seal, 24u64, |operations|::OP_EXACT_INTEGER_SUBTRACT, i128_type, 21u64, 22u64, fact_i128_min, fact_const_1));
+    require_ok(!|evidence|::encode(@mutable seal, 25u64, |operations|::OP_EXACT_INTEGER_MULTIPLY, i128_type, 21u64, 22u64, fact_const_2p64, fact_const_2p64));
+    require_ok(!|evidence|::encode(@mutable seal, 26u64, |operations|::OP_EXACT_INTEGER_DIVIDE, u128_type, 11u64, 12u64, unknown_fact, fact_const_0));
+    require_ok(!|evidence|::encode(@mutable seal, 27u64, |operations|::OP_EXACT_INTEGER_DIVIDE, u128_type, 11u64, 12u64, unknown_fact, unknown_fact));
+    require_ok(!|evidence|::encode(@mutable seal, 28u64, |operations|::OP_EXACT_INTEGER_DIVIDE, i128_type, 21u64, 22u64, fact_i128_min, fact_neg_one));
+    let fact_shift_128: |evidence|::OperandFact = |evidence|::OperandFact {
+        is_const: true,
+        has_bounds: true,
+        lo_mag: 128u64,
+        hi_mag: 128u64,
+        ..
+    };
+    require_ok(!|evidence|::encode_shift(
+        @mutable seal,
+        29u64,
+        |operations|::OP_EXACT_INTEGER_SHIFT_LEFT,
+        u128_type,
+        u64_type,
+        31u64,
+        32u64,
+        fact_const_1,
+        fact_shift_128
+    ));
+    let fact_2p127: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_mag: 0u64,
+        hi_mag: 0u64,
+        hi_mag_hi: i64_min_abs,
+        ..
+    };
+    require_ok(!|evidence|::encode_cast(@mutable seal, 30u64, u128_type, i128_type, 41u64, fact_2p127));
+    require_ok(!|evidence|::encode_cast(@mutable seal, 31u64, u128_type, u64_type, 41u64, fact_2p64_window));
+    require_ok(!|evidence|::encode_cast(@mutable seal, 32u64, i128_type, i64_type, 41u64, fact_i128_min));
 }

@@ -567,6 +567,102 @@ machine test_unbounded_depth_and_equality_rewrites()
     }
 }
 
+machine test_128bit_fallback_lift_lower_and_shift_twins()
+    crashes? Trap
+{
+    mutable arena: |terms|::CompactTermArena;
+    |terms|::arena_reset(@mutable arena);
+    let u128_type: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, 128u16);
+    let i128_type: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_SIGNED, 128u16);
+    let u64_type: |terms|::CompactIntType = |terms|::int_type_fixed(|terms|::SIGN_UNSIGNED, 64u16);
+    let max_u64: u64 = 18446744073709551615u64;
+    let i64_max_u64: u64 = 9223372036854775807u64;
+    let i64_min_abs: u64 = 9223372036854775808u64;
+
+    // 1. Positive twins: lower MATH_LIT_WIDE -> SCALAR_TABLE_FALLBACK and lift back identically.
+    let math_u128_max: u32 = |terms|::make_math_literal(@mutable arena, false, max_u64, max_u64);
+    let scalar_u128_max: u32 = |rewrites|::lower_integer_math_term_local(@mutable arena, math_u128_max, u128_type);
+    require_true(scalar_u128_max != |terms|::INVALID_HANDLE && (scalar_u128_max as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[scalar_u128_max].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let lifted_u128_max: u32 = |rewrites|::lift_fixed_integer_term_local(@mutable arena, scalar_u128_max);
+    require_true(lifted_u128_max != |terms|::INVALID_HANDLE && |terms|::math_equal(@arena, lifted_u128_max, math_u128_max));
+
+    let math_i128_min: u32 = |terms|::make_math_literal(@mutable arena, true, 0u64, i64_min_abs);
+    let scalar_i128_min: u32 = |rewrites|::lower_integer_math_term_local(@mutable arena, math_i128_min, i128_type);
+    require_true(scalar_i128_min != |terms|::INVALID_HANDLE && (scalar_i128_min as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[scalar_i128_min].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let lifted_i128_min: u32 = |rewrites|::lift_fixed_integer_term_local(@mutable arena, scalar_i128_min);
+    require_true(lifted_i128_min != |terms|::INVALID_HANDLE && |terms|::math_equal(@arena, lifted_i128_min, math_i128_min));
+
+    let math_i128_max: u32 = |terms|::make_math_literal(@mutable arena, false, max_u64, i64_max_u64);
+    let scalar_i128_max: u32 = |rewrites|::lower_integer_math_term_local(@mutable arena, math_i128_max, i128_type);
+    require_true(scalar_i128_max != |terms|::INVALID_HANDLE && (scalar_i128_max as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[scalar_i128_max].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let lifted_i128_max: u32 = |rewrites|::lift_fixed_integer_term_local(@mutable arena, scalar_i128_max);
+    require_true(lifted_i128_max != |terms|::INVALID_HANDLE && |terms|::math_equal(@arena, lifted_i128_max, math_i128_max));
+
+    let math_neg_2p64: u32 = |terms|::make_math_literal(@mutable arena, true, 0u64, 1u64);
+    let scalar_neg_2p64: u32 = |rewrites|::lower_integer_math_term_local(@mutable arena, math_neg_2p64, i128_type);
+    require_true(scalar_neg_2p64 != |terms|::INVALID_HANDLE && (scalar_neg_2p64 as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[scalar_neg_2p64].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let lifted_neg_2p64: u32 = |rewrites|::lift_fixed_integer_term_local(@mutable arena, scalar_neg_2p64);
+    require_true(lifted_neg_2p64 != |terms|::INVALID_HANDLE && |terms|::math_equal(@arena, lifted_neg_2p64, math_neg_2p64));
+
+    // 2. Positive twins: shift_integer_literal across 64-bit boundaries for u128 and i128.
+    let scalar_u128_u64max: u32 = |terms|::make_scalar_int_unsigned(@mutable arena, u128_type, max_u64);
+    let shifted_u128_2p64: u32 = |rewrites|::shift_integer_literal(@mutable arena, scalar_u128_u64max, 1i64);
+    require_true(shifted_u128_2p64 != |terms|::INVALID_HANDLE && (shifted_u128_2p64 as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[shifted_u128_2p64].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let expected_math_2p64: u32 = |terms|::make_math_literal(@mutable arena, false, 0u64, 1u64);
+    require_true(|terms|::math_equal(@arena, |rewrites|::lift_fixed_integer_term_local(@mutable arena, shifted_u128_2p64), expected_math_2p64));
+    let shifted_back_u64max: u32 = |rewrites|::shift_integer_literal(@mutable arena, shifted_u128_2p64, -1i64);
+    require_true(shifted_back_u64max != |terms|::INVALID_HANDLE && (shifted_back_u64max as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[shifted_back_u64max].kind == |terms|::SCALAR_INT_UNSIGNED && arena.scalars[shifted_back_u64max].value_u64 == max_u64);
+
+    let scalar_i128_i64max: u32 = |terms|::make_scalar_int_signed(@mutable arena, i128_type, 9223372036854775807i64);
+    let shifted_i128_hi: u32 = |rewrites|::shift_integer_literal(@mutable arena, scalar_i128_i64max, 1i64);
+    require_true(shifted_i128_hi != |terms|::INVALID_HANDLE && (shifted_i128_hi as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[shifted_i128_hi].kind == |terms|::SCALAR_TABLE_FALLBACK);
+    let shifted_i128_back: u32 = |rewrites|::shift_integer_literal(@mutable arena, shifted_i128_hi, -1i64);
+    require_true(shifted_i128_back != |terms|::INVALID_HANDLE && (shifted_i128_back as u64) < |terms|::COMPACT_SCALAR_CAP);
+    require_true(arena.scalars[shifted_i128_back].kind == |terms|::SCALAR_INT_SIGNED && arena.scalars[shifted_i128_back].value_i64 == 9223372036854775807i64);
+
+    let shifted_i128_min_plus_one: u32 = |rewrites|::shift_integer_literal(@mutable arena, scalar_i128_min, 1i64);
+    require_true(shifted_i128_min_plus_one != |terms|::INVALID_HANDLE);
+    let expected_i128_min_plus_one: u32 = |terms|::make_math_literal(@mutable arena, true, max_u64, i64_max_u64);
+    require_true(|terms|::math_equal(@arena, |rewrites|::lift_fixed_integer_term_local(@mutable arena, shifted_i128_min_plus_one), expected_i128_min_plus_one));
+
+    // 3. Negative twins: out-of-range lowering, overflow shifts, and malformed fallback fail closed.
+    require_true(|rewrites|::lower_integer_math_term_local(@mutable arena, math_neg_2p64, u128_type) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::lower_integer_math_term_local(@mutable arena, math_u128_max, i128_type) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::lower_integer_math_term_local(@mutable arena, expected_math_2p64, u64_type) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::shift_integer_literal(@mutable arena, scalar_u128_max, 1i64) == |terms|::INVALID_HANDLE);
+    let scalar_u128_zero: u32 = |terms|::make_scalar_int_unsigned(@mutable arena, u128_type, 0u64);
+    require_true(|rewrites|::shift_integer_literal(@mutable arena, scalar_u128_zero, -1i64) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::shift_integer_literal(@mutable arena, scalar_i128_max, 1i64) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::shift_integer_literal(@mutable arena, scalar_i128_min, -1i64) == |terms|::INVALID_HANDLE);
+
+    let malformed_fallback: [u8; 4] = [1u8, 0u8, 0u8, 0u8];
+    let bad_start: u32 = |terms|::arena_push_fallback_bytes(@mutable arena, @malformed_fallback[..]);
+    let empty_type: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let bad_scalar: u32 = |terms|::arena_push_scalar(
+        @mutable arena,
+        |terms|::CompactScalarNode {
+            kind: |terms|::SCALAR_TABLE_FALLBACK,
+            has_int_type: true,
+            int_type: u128_type,
+            target_type: empty_type,
+            bool_width: 0u16,
+            left: bad_start,
+            right: 4u32,
+            value_u64: 0u64,
+            value_i64: 0i64
+        }
+    );
+    require_true(|rewrites|::lift_fixed_integer_term_local(@mutable arena, bad_scalar) == |terms|::INVALID_HANDLE);
+    require_true(|rewrites|::shift_integer_literal(@mutable arena, bad_scalar, 1i64) == |terms|::INVALID_HANDLE);
+}
+
 public machine run()
     satisfies OracleBitstreamTests::run
     crashes? Trap
@@ -577,4 +673,5 @@ public machine run()
     test_oracle_proof_roundtrip_and_negative_twins();
     test_pool_epoch_wrap();
     test_unbounded_depth_and_equality_rewrites();
+    test_128bit_fallback_lift_lower_and_shift_twins();
 }
