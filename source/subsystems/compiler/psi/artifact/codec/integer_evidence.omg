@@ -20,13 +20,20 @@ use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 // for unsupported op tags (distinct from wire `SCALAR_TABLE_FALLBACK`).
 const INVALID_COMPACT_KIND: u8 = 255u8;
 
+const MAX_U64: u64 = 18446744073709551615u64;
+const I64_MAX_U64: u64 = 9223372036854775807u64;
+const I64_MIN_ABS: u64 = 9223372036854775808u64;
+const I64_MIN_VAL: i64 = -9223372036854775808i64;
+
 public data OperandFact [copy] {
     is_const: bool8;
     has_bounds: bool8;
     lo_neg: u8;
     lo_mag: u64;
+    lo_mag_hi: u64;
     hi_neg: u8;
     hi_mag: u64;
+    hi_mag_hi: u64;
     // A checked comparison at this use also bounds the operand by
     // another Psi value. Zero means only independent facts are known.
     at_most_value: u64;
@@ -37,26 +44,459 @@ public data OperandFact [copy] {
     nonzero: bool8;
 }
 
+// Canonical sign-magnitude integer in [-(2^128 - 1), 2^128 - 1].
+// Zero is always canonicalized with `negative == false, low == 0, high == 0`.
+data WideInt [copy] {
+    negative: bool8;
+    low: u64;
+    high: u64;
+}
+
+data WideIntChecked [copy] {
+    ok: bool8;
+    value: WideInt;
+}
+
+data WideBounds [copy] {
+    valid: bool8;
+    minimum: WideInt;
+    maximum: WideInt;
+}
+
+data WideScalarBound [copy] {
+    left: bool8;
+    strict: bool8;
+    upper: bool8;
+    limit: WideInt;
+}
+
+data TwoWords [copy] {
+    ok: bool8;
+    low: u64;
+    high: u64;
+}
+
+data WideWitness [copy] {
+    known: bool8;
+    constant: bool8;
+    endpoint: WideInt;
+}
+
+machine wide_make(
+    negative: bool8,
+    low_word: u64,
+    high_word: u64
+) -> WideInt {
+    transition low_word == 0u64 && high_word == 0u64 {
+        true -> WideInt { negative: false, low: 0u64, high: 0u64 },
+        false -> WideInt { negative: negative, low: low_word, high: high_word }
+    }
+}
+
+machine wide_zero(
+) -> WideInt {
+    WideInt { negative: false, low: 0u64, high: 0u64 }
+}
+
+machine wide_from_i128(
+    value: i128
+) -> WideInt {
+    let negative: bool8 = value < 0i128;
+    let magnitude: i128 = match negative {
+        true -> 0i128 -% value,
+        false -> value
+    };
+    let low_word: u64 = (magnitude & 18446744073709551615i128) as u64;
+    let high_word: u64 = ((magnitude >> 64i128) & 18446744073709551615i128) as u64;
+    wide_make(negative, low_word, high_word)
+}
+
+machine wide_bound_from_scalar(
+    bound: |goal|::ScalarBound
+) -> WideScalarBound {
+    let limit_wide: WideInt = wide_from_i128(bound.limit);
+    WideScalarBound {
+        left: bound.left,
+        strict: bound.strict,
+        upper: bound.upper,
+        limit: limit_wide
+    }
+}
+
+machine wide_cmp_mag(
+    left_low: u64,
+    left_high: u64,
+    right_low: u64,
+    right_high: u64
+) -> i8 {
+    transition {
+        left_high < right_high -> -1i8,
+        left_high > right_high -> 1i8,
+        left_low < right_low -> -1i8,
+        left_low > right_low -> 1i8,
+        _ -> 0i8
+    }
+}
+
+machine wide_cmp(
+    left: WideInt,
+    right: WideInt
+) -> i8 {
+    transition {
+        left.negative && !right.negative -> -1i8,
+        !left.negative && right.negative -> 1i8,
+        left.negative -> wide_cmp_mag(right.low, right.high, left.low, left.high),
+        _ -> wide_cmp_mag(left.low, left.high, right.low, right.high)
+    }
+}
+
+machine wide_eq(
+    left: WideInt,
+    right: WideInt
+) -> bool8 {
+    let ordering: i8 = wide_cmp(left, right);
+    ordering == 0i8
+}
+
+machine wide_lt(
+    left: WideInt,
+    right: WideInt
+) -> bool8 {
+    let ordering: i8 = wide_cmp(left, right);
+    ordering < 0i8
+}
+
+machine wide_le(
+    left: WideInt,
+    right: WideInt
+) -> bool8 {
+    let ordering: i8 = wide_cmp(left, right);
+    ordering <= 0i8
+}
+
+machine wide_gt(
+    left: WideInt,
+    right: WideInt
+) -> bool8 {
+    let ordering: i8 = wide_cmp(left, right);
+    ordering > 0i8
+}
+
+machine wide_ge(
+    left: WideInt,
+    right: WideInt
+) -> bool8 {
+    let ordering: i8 = wide_cmp(left, right);
+    ordering >= 0i8
+}
+
+machine wide_min(
+    left: WideInt,
+    right: WideInt
+) -> WideInt {
+    let left_smaller: bool8 = wide_lt(left, right);
+    transition left_smaller {
+        true -> left,
+        false -> right
+    }
+}
+
+machine wide_max(
+    left: WideInt,
+    right: WideInt
+) -> WideInt {
+    let left_larger: bool8 = wide_gt(left, right);
+    transition left_larger {
+        true -> left,
+        false -> right
+    }
+}
+
+machine wide_negate(
+    value: WideInt
+) -> WideInt {
+    wide_make(!value.negative, value.low, value.high)
+}
+
+machine wide_add_magnitude(
+    negative: bool8,
+    left_low: u64,
+    left_high: u64,
+    right_low: u64,
+    right_high: u64
+) -> WideIntChecked {
+    let sum_low: u64 = left_low +% right_low;
+    let carry: u64 = match sum_low < left_low {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let outcome: WideIntChecked = match left_high > MAX_U64 - right_high {
+        true -> WideIntChecked { ok: false, value: wide_zero() },
+        false -> {
+            let partial_high: u64 = left_high + right_high;
+            match partial_high > MAX_U64 - carry {
+                true -> WideIntChecked { ok: false, value: wide_zero() },
+                false -> WideIntChecked {
+                        ok: true,
+                        value: wide_make(negative, sum_low, partial_high + carry)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine wide_sub_magnitude(
+    negative: bool8,
+    larger_low: u64,
+    larger_high: u64,
+    smaller_low: u64,
+    smaller_high: u64
+) -> WideInt {
+    let borrow: u64 = match larger_low < smaller_low {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let diff_low: u64 = larger_low -% smaller_low;
+    let diff_high: u64 = (larger_high -% smaller_high) -% borrow;
+    wide_make(negative, diff_low, diff_high)
+}
+
+machine wide_add(
+    left: WideInt,
+    right: WideInt
+) -> WideIntChecked {
+    let outcome: WideIntChecked = match left.negative == right.negative {
+        true -> wide_add_magnitude(left.negative, left.low, left.high, right.low, right.high),
+        false -> {
+            let mag_order: i8 = wide_cmp_mag(left.low, left.high, right.low, right.high);
+            match {
+                mag_order == 0i8 -> WideIntChecked { ok: true, value: wide_zero() },
+                mag_order > 0i8 -> WideIntChecked {
+                        ok: true,
+                        value: wide_sub_magnitude(left.negative, left.low, left.high, right.low, right.high)
+                    },
+                _ -> WideIntChecked {
+                        ok: true,
+                        value: wide_sub_magnitude(right.negative, right.low, right.high, left.low, left.high)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine wide_sub(
+    left: WideInt,
+    right: WideInt
+) -> WideIntChecked {
+    let negated_right: WideInt = wide_negate(right);
+    wide_add(left, negated_right)
+}
+
+machine mul_u64_to_u128(
+    first: u64,
+    second: u64
+) -> TwoWords {
+    let first_low: u64 = first & 4294967295u64;
+    let first_high: u64 = first >> 32u64;
+    let second_low: u64 = second & 4294967295u64;
+    let second_high: u64 = second >> 32u64;
+    let prod_ll: u64 = first_low * second_low;
+    let prod_lh: u64 = first_low * second_high;
+    let prod_hl: u64 = first_high * second_low;
+    let prod_hh: u64 = first_high * second_high;
+    let middle_low: u64 = (prod_ll >> 32u64) +% (prod_lh & 4294967295u64) +% (prod_hl & 4294967295u64);
+    let low_word: u64 = (prod_ll & 4294967295u64) | ((middle_low & 4294967295u64) <<% 32u64);
+    let high_word: u64 = prod_hh +% (prod_lh >> 32u64) +% (prod_hl >> 32u64) +% (middle_low >> 32u64);
+    TwoWords { ok: true, low: low_word, high: high_word }
+}
+
+machine wide_mul(
+    left: WideInt,
+    right: WideInt
+) -> WideIntChecked {
+    let result_negative: bool8 = left.negative != right.negative;
+    let outcome: WideIntChecked = match {
+        (left.low == 0u64 && left.high == 0u64) || (right.low == 0u64 && right.high == 0u64) -> WideIntChecked { ok: true, value: wide_zero() },
+        left.high != 0u64 && right.high != 0u64 -> WideIntChecked { ok: false, value: wide_zero() },
+        _ -> {
+            let base: TwoWords = mul_u64_to_u128(left.low, right.low);
+            let cross: TwoWords = match {
+                left.high != 0u64 -> mul_u64_to_u128(left.high, right.low),
+                right.high != 0u64 -> mul_u64_to_u128(left.low, right.high),
+                _ -> TwoWords { ok: true, low: 0u64, high: 0u64 }
+            };
+            match cross.high != 0u64 || base.high > MAX_U64 - cross.low {
+                true -> WideIntChecked { ok: false, value: wide_zero() },
+                false -> WideIntChecked {
+                        ok: true,
+                        value: wide_make(result_negative, base.low, base.high + cross.low)
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine wide_shl(
+    value: WideInt,
+    shift_bits: u64
+) -> WideIntChecked {
+    let outcome: WideIntChecked = match {
+        value.low == 0u64 && value.high == 0u64 -> WideIntChecked { ok: true, value: wide_zero() },
+        shift_bits == 0u64 -> WideIntChecked { ok: true, value: value },
+        shift_bits >= 128u64 -> WideIntChecked { ok: false, value: wide_zero() },
+        shift_bits >= 64u64 -> {
+            let high_shift: u64 = shift_bits - 64u64;
+            let overflow_low: bool8 = high_shift > 0u64 && (value.low >>(64u64 - high_shift)) != 0u64;
+            match value.high != 0u64 || overflow_low {
+                true -> WideIntChecked { ok: false, value: wide_zero() },
+                false -> WideIntChecked {
+                        ok: true,
+                        value: wide_make(value.negative, 0u64, value.low <<% high_shift)
+                    }
+            }
+        },
+        _ -> {
+            let complement_shift: u64 = 64u64 - shift_bits;
+            match (value.high >> complement_shift) != 0u64 {
+                true -> WideIntChecked { ok: false, value: wide_zero() },
+                false -> {
+                    let shifted_low: u64 = value.low <<% shift_bits;
+                    let shifted_high: u64 = (value.high <<% shift_bits) | (value.low >> complement_shift);
+                    WideIntChecked {
+                        ok: true,
+                        value: wide_make(value.negative, shifted_low, shifted_high)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine wide_bit_mask(
+    bit_count: u64
+) -> u64 {
+    transition bit_count >= 64u64 {
+        true -> MAX_U64,
+        false -> (1u64 <<% bit_count) -% 1u64
+    }
+}
+
+machine wide_carrier_bounds(
+    integer_meta: |goal|::IntegerTypeMeta
+) -> WideBounds {
+    let invalid: WideBounds = WideBounds { valid: false, minimum: wide_zero(), maximum: wide_zero() };
+    let valid_sign: bool8 = integer_meta.sign == |goal|::SIGN_SIGNED || integer_meta.sign == |goal|::SIGN_UNSIGNED;
+    let outcome: WideBounds = match integer_meta.carrier != |goal|::CARRIER_FIXED || !valid_sign || integer_meta.bits == 0u64 || integer_meta.bits > 128u64 {
+        true -> invalid,
+        false ->
+            match integer_meta.sign == |goal|::SIGN_UNSIGNED {
+                true ->
+                    WideBounds {
+                        valid: true,
+                        minimum: wide_zero(),
+                        maximum: wide_make(false, wide_bit_mask(integer_meta.bits), wide_bit_mask(integer_meta.bits -| 64u64))
+                    },
+                false ->
+                    match integer_meta.bits <= 64u64 {
+                        true -> {
+                            let sign_bit: u64 = 1u64 <<% (integer_meta.bits - 1u64);
+                            WideBounds {
+                                valid: true,
+                                minimum: wide_make(true, sign_bit, 0u64),
+                                maximum: wide_make(false, sign_bit -% 1u64, 0u64)
+                            }
+                        },
+                        false -> {
+                            let high_sign_bit: u64 = 1u64 <<% (integer_meta.bits - 65u64);
+                            WideBounds {
+                                valid: true,
+                                minimum: wide_make(true, 0u64, high_sign_bit),
+                                maximum: wide_make(false, MAX_U64, high_sign_bit -% 1u64)
+                            }
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine wide_to_twos(
+    value: WideInt,
+    signed: bool8
+) -> TwoWords {
+    let invalid: TwoWords = TwoWords { ok: false, low: 0u64, high: 0u64 };
+    let outcome: TwoWords = match {
+        !signed ->
+            match value.negative {
+                true -> invalid,
+                false -> TwoWords { ok: true, low: value.low, high: value.high }
+            },
+        !value.negative ->
+            match value.high <= I64_MAX_U64 {
+                true -> TwoWords { ok: true, low: value.low, high: value.high },
+                false -> invalid
+            },
+        value.high < I64_MIN_ABS || (value.high == I64_MIN_ABS && value.low == 0u64) -> {
+            let negated_low: u64 = (~value.low) +% 1u64;
+            let carry: u64 = match negated_low == 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let negated_high: u64 = (~value.high) +% carry;
+            TwoWords { ok: true, low: negated_low, high: negated_high }
+        },
+        _ -> invalid
+    };
+    outcome
+}
+
+machine checked_wide_endpoint(
+    fact: OperandFact,
+    upper: bool8,
+    minimum: WideInt,
+    maximum: WideInt
+) -> WideWitness {
+    let low_value: WideInt = wide_make(fact.lo_neg != 0u8, fact.lo_mag, fact.lo_mag_hi);
+    let high_value: WideInt = match !fact.has_bounds && fact.is_const {
+        true -> low_value,
+        false -> wide_make(fact.hi_neg != 0u8, fact.hi_mag, fact.hi_mag_hi)
+    };
+    let valid_signs: bool8 = fact.lo_neg <= 1u8 && fact.hi_neg <= 1u8;
+    let is_known: bool8 = (fact.is_const || fact.has_bounds) && valid_signs && wide_le(low_value, high_value) && (!fact.is_const || wide_eq(
+        low_value,
+        high_value
+    )) && wide_ge(low_value, minimum) && wide_le(high_value, maximum);
+    let chosen: WideInt = match upper {
+        true -> high_value,
+        false -> low_value
+    };
+    WideWitness { known: is_known, constant: fact.is_const, endpoint: chosen }
+}
+
+machine wide_witness(
+    fact: OperandFact,
+    bound: WideScalarBound,
+    minimum: WideInt,
+    maximum: WideInt
+) -> WideWitness {
+    mutable checked: WideWitness = checked_wide_endpoint(fact, bound.upper, minimum, maximum);
+    let proves: bool8 = match {
+        bound.strict -> wide_lt(checked.endpoint, bound.limit),
+        bound.upper -> wide_le(checked.endpoint, bound.limit),
+        _ -> wide_ge(checked.endpoint, bound.limit)
+    };
+    checked.known = checked.known && proves;
+    checked
+}
+
 data Witness [copy] {
     known: bool8;
     constant: bool8;
     endpoint: i128;
-}
-
-machine witness(
-    fact: OperandFact,
-    bound: |goal|::ScalarBound,
-    minimum: i128,
-    maximum: i128
-) -> Witness {
-    mutable checked: Witness = checked_endpoint(fact, bound.upper, minimum, maximum);
-    let proves: bool8 = match {
-        bound.strict -> checked.endpoint < bound.limit,
-        bound.upper -> checked.endpoint <= bound.limit,
-        _ -> checked.endpoint >= bound.limit
-    };
-    checked.known = checked.known && proves;
-    checked
 }
 
 machine checked_endpoint(
@@ -74,9 +514,10 @@ machine checked_endpoint(
         fact.hi_neg == 0 -> fact.hi_mag as i128,
         _ -> 0i128 - (fact.hi_mag as i128)
     };
+    let fits_u64_mag: bool8 = fact.lo_mag_hi == 0u64 && ((!fact.has_bounds && fact.is_const) || fact.hi_mag_hi == 0u64);
     Witness {
-        known: (fact.is_const || fact.has_bounds) && fact.lo_neg <= 1 && fact.hi_neg <= 1 && low <= high && (!fact.is_const || low == high) && low >= minimum
-            && high <= maximum,
+        known: (fact.is_const || fact.has_bounds) && fits_u64_mag && fact.lo_neg <= 1 && fact.hi_neg <= 1 && low <= high && (!fact.is_const || low == high)
+            && low >= minimum && high <= maximum,
         constant: fact.is_const,
         endpoint: match upper {
             true -> high,
@@ -222,11 +663,34 @@ machine scalar_type_to_compact(
     }
 }
 
+machine term_words(
+    writer: @mutable Payload,
+    low_word: u64,
+    high_word: u64
+) {
+    count(writer, 1u32);
+    tag(writer, 3u8);
+    carrier(writer);
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    tag(
+        writer,
+        match scalar_type.signed {
+            true -> 1u8,
+            false -> 2u8
+        }
+    );
+    word(writer, low_word);
+    word(writer, high_word);
+}
+
 machine push_fallback_scalar(
     arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
     raw_bytes: @[u8]
 ) -> u32 {
     let empty_type: |terms|::CompactIntType = |terms|::CompactIntType { carrier: 0u8, sign: 0u8, bits: 0u16 };
+    let compact_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    let valid_type: bool8 = |terms|::int_type_valid(compact_type);
     let start: u32 = |terms|::arena_push_fallback_bytes(arena, raw_bytes);
     transition start == |terms|::INVALID_HANDLE || raw_bytes.length == 0u64 || raw_bytes.length > |terms|::COMPACT_FALLBACK_CAP {
         true -> |terms|::INVALID_HANDLE,
@@ -235,8 +699,8 @@ machine push_fallback_scalar(
                 arena,
                 |terms|::CompactScalarNode {
                     kind: |terms|::SCALAR_TABLE_FALLBACK,
-                    has_int_type: false,
-                    int_type: empty_type,
+                    has_int_type: valid_type,
+                    int_type: compact_type,
                     target_type: empty_type,
                     bool_width: 0u16,
                     left: start,
@@ -248,6 +712,44 @@ machine push_fallback_scalar(
     }
 }
 
+// Encodes a `ScalarTerm` value or wide integer literal in compact form,
+// escaping >64-bit integer literals via canonical `0xFF` DAG-table fallback.
+machine push_scalar_term_wide(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    id: u64,
+    value: WideInt
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    let outcome: u32 = match {
+        id != 0u64 -> |terms|::make_scalar_value_int(arena, int_type, id),
+        !scalar_type.signed && !value.negative && value.high == 0u64 -> |terms|::make_scalar_int_unsigned(arena, int_type, value.low),
+        scalar_type.signed && value.high == 0u64 && !value.negative && value.low <= I64_MAX_U64 ->
+            |terms|::make_scalar_int_signed(arena, int_type, value.low as i64),
+        scalar_type.signed && value.high == 0u64 && value.negative && value.low == I64_MIN_ABS -> |terms|::make_scalar_int_signed(arena, int_type, I64_MIN_VAL),
+        scalar_type.signed && value.high == 0u64 && value.negative && value.low <= I64_MAX_U64 ->
+            |terms|::make_scalar_int_signed(arena, int_type, 0i64 - (value.low as i64)),
+        _ -> {
+            let encoded: TwoWords = wide_to_twos(value, scalar_type.signed);
+            match !encoded.ok {
+                true -> |terms|::INVALID_HANDLE,
+                false -> {
+                    mutable scratch: Payload;
+                    scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+                    scratch.carrier = scalar_type;
+                    term_words(@mutable scratch, encoded.low, encoded.high);
+                    let used: u64 = scratch.cursor.next_pos;
+                    match scratch.cursor.ok && used > 0u64 && used <= scratch.bytes.length {
+                        true -> push_fallback_scalar(arena, scalar_type, @scratch.bytes[..used]),
+                        false -> |terms|::INVALID_HANDLE
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 // Encodes a `ScalarTerm` value or integer literal in compact form, escaping
 // >64-bit integer literals via canonical `0xFF` DAG-table fallback.
 machine push_scalar_term(
@@ -256,39 +758,23 @@ machine push_scalar_term(
     id: u64,
     value: i128
 ) -> u32 {
-    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
-    let outcome: u32 = match {
-        id != 0u64 -> |terms|::make_scalar_value_int(arena, int_type, id),
-        !scalar_type.signed && value >= 0i128 && value <= 18446744073709551615i128 -> |terms|::make_scalar_int_unsigned(arena, int_type, value as u64),
-        scalar_type.signed && value >= -9223372036854775808i128 && value <= 9223372036854775807i128 ->
-            |terms|::make_scalar_int_signed(arena, int_type, value as i64),
-        _ -> {
-            mutable scratch: Payload;
-            scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-            scratch.carrier = scalar_type;
-            term(@mutable scratch, 0u64, value);
-            let used: u64 = scratch.cursor.next_pos;
-            match scratch.cursor.ok && used > 0u64 && used <= scratch.bytes.length {
-                true -> push_fallback_scalar(arena, @scratch.bytes[..used]),
-                false -> |terms|::INVALID_HANDLE
-            }
-        }
-    };
-    outcome
+    let wide_value: WideInt = wide_from_i128(value);
+    push_scalar_term_wide(arena, scalar_type, id, wide_value)
+}
+
+machine push_math_wide(
+    arena: @mutable |terms|::CompactTermArena,
+    value: WideInt
+) -> u32 {
+    |terms|::make_math_literal(arena, value.negative, value.low, value.high)
 }
 
 machine push_math_literal(
     arena: @mutable |terms|::CompactTermArena,
     value: i128
 ) -> u32 {
-    let negative: bool8 = value < 0i128;
-    let magnitude: i128 = match negative {
-        true -> 0i128 -% value,
-        false -> value
-    };
-    let mag_low: u64 = (magnitude & 18446744073709551615i128) as u64;
-    let mag_high: u64 = ((magnitude >> 64i128) & 18446744073709551615i128) as u64;
-    |terms|::make_math_literal(arena, negative, mag_low, mag_high)
+    let wide_value: WideInt = wide_from_i128(value);
+    push_math_wide(arena, wide_value)
 }
 
 machine push_math_unsigned_max(
@@ -296,17 +782,22 @@ machine push_math_unsigned_max(
     width: u16
 ) -> u32 {
     let bit_count: u64 = width as u64;
-    let mag_low: u64 = bit_mask(bit_count);
-    let mag_high: u64 = bit_mask(bit_count -| 64u64);
-    |terms|::make_math_literal(arena, false, mag_low, mag_high)
+    let low_mask: u64 = wide_bit_mask(bit_count);
+    let high_mask: u64 = wide_bit_mask(bit_count -| 64u64);
+    |terms|::make_math_literal(arena, false, low_mask, high_mask)
+}
 
-    machine bit_mask(
-        count_bits: u64
-    ) -> u64 {
-        transition count_bits >= 64u64 {
-            true -> 18446744073709551615u64,
-            false -> (1u64 << count_bits) -% 1u64
-        }
+machine push_math_operand_wide(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    id: u64,
+    value: WideInt,
+    closed: bool8
+) -> u32 {
+    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
+    transition closed {
+        true -> push_math_wide(arena, value),
+        false -> |terms|::make_math_value(arena, int_type, id)
     }
 }
 
@@ -317,11 +808,8 @@ machine push_math_operand(
     value: i128,
     closed: bool8
 ) -> u32 {
-    let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
-    transition closed {
-        true -> push_math_literal(arena, value),
-        false -> |terms|::make_math_value(arena, int_type, id)
-    }
+    let wide_value: WideInt = wide_from_i128(value);
+    push_math_operand_wide(arena, scalar_type, id, wide_value, closed)
 }
 
 machine compact_math_kind(
@@ -347,14 +835,14 @@ machine compact_scalar_arith_kind(
     }
 }
 
-machine push_scalar_relation(
+machine push_scalar_relation_wide(
     arena: @mutable |terms|::CompactTermArena,
     scalar_type: |scalar|::ScalarType,
     left_id: u64,
     right_id: u64,
-    bound: |goal|::ScalarBound,
+    bound: WideScalarBound,
     closed: bool8,
-    endpoint: i128
+    endpoint: WideInt
 ) -> u32 {
     let id: u64 = match {
         closed -> 0u64,
@@ -366,14 +854,39 @@ machine push_scalar_relation(
         false -> |terms|::PROP_LESS_OR_EQUAL
     };
     let lhs_h: u32 = match bound.upper {
-        true -> push_scalar_term(arena, scalar_type, id, endpoint),
-        false -> push_scalar_term(arena, scalar_type, 0u64, bound.limit)
+        true -> push_scalar_term_wide(arena, scalar_type, id, endpoint),
+        false -> push_scalar_term_wide(arena, scalar_type, 0u64, bound.limit)
     };
     let rhs_h: u32 = match bound.upper {
-        true -> push_scalar_term(arena, scalar_type, 0u64, bound.limit),
-        false -> push_scalar_term(arena, scalar_type, id, endpoint)
+        true -> push_scalar_term_wide(arena, scalar_type, 0u64, bound.limit),
+        false -> push_scalar_term_wide(arena, scalar_type, id, endpoint)
     };
     |terms|::make_prop_binary(arena, prop_kind, lhs_h, rhs_h)
+}
+
+machine push_scalar_relation(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    bound: |goal|::ScalarBound,
+    closed: bool8,
+    endpoint: i128
+) -> u32 {
+    let wide_bound: WideScalarBound = wide_bound_from_scalar(bound);
+    let wide_endpoint: WideInt = wide_from_i128(endpoint);
+    push_scalar_relation_wide(arena, scalar_type, left_id, right_id, wide_bound, closed, wide_endpoint)
+}
+
+machine push_scalar_definition_wide(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    id: u64,
+    value: WideInt
+) -> u32 {
+    let lhs_h: u32 = push_scalar_term_wide(arena, scalar_type, id, wide_zero());
+    let rhs_h: u32 = push_scalar_term_wide(arena, scalar_type, 0u64, value);
+    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, lhs_h, rhs_h)
 }
 
 machine push_scalar_definition(
@@ -382,9 +895,34 @@ machine push_scalar_definition(
     id: u64,
     value: i128
 ) -> u32 {
-    let lhs_h: u32 = push_scalar_term(arena, scalar_type, id, 0i128);
-    let rhs_h: u32 = push_scalar_term(arena, scalar_type, 0u64, value);
-    |terms|::make_prop_binary(arena, |terms|::PROP_EQUAL, lhs_h, rhs_h)
+    let wide_value: WideInt = wide_from_i128(value);
+    push_scalar_definition_wide(arena, scalar_type, id, wide_value)
+}
+
+machine push_hypothesis_prop_wide(
+    arena: @mutable |terms|::CompactTermArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    bound: WideScalarBound,
+    fact: WideWitness
+) -> u32 {
+    let outcome: u32 = match fact.constant {
+        true -> {
+            let id: u64 = match bound.left {
+                true -> left_id,
+                false -> right_id
+            };
+            push_scalar_definition_wide(arena, scalar_type, id, fact.endpoint)
+        },
+        false -> {
+            mutable premise: WideScalarBound = bound;
+            premise.limit = fact.endpoint;
+            premise.strict = false;
+            push_scalar_relation_wide(arena, scalar_type, left_id, right_id, premise, false, wide_zero())
+        }
+    };
+    outcome
 }
 
 machine push_hypothesis_prop(
@@ -395,40 +933,32 @@ machine push_hypothesis_prop(
     bound: |goal|::ScalarBound,
     fact: Witness
 ) -> u32 {
-    let outcome: u32 = match fact.constant {
-        true -> {
-            let id: u64 = match bound.left {
-                true -> left_id,
-                false -> right_id
-            };
-            push_scalar_definition(arena, scalar_type, id, fact.endpoint)
-        },
-        false -> {
-            mutable premise: |goal|::ScalarBound = bound;
-            premise.limit = fact.endpoint;
-            premise.strict = false;
-            push_scalar_relation(arena, scalar_type, left_id, right_id, premise, false, 0i128)
-        }
+    let wide_bound: WideScalarBound = wide_bound_from_scalar(bound);
+    let wide_endpoint: WideInt = wide_from_i128(fact.endpoint);
+    let wide_fact: WideWitness = WideWitness {
+        known: fact.known,
+        constant: fact.constant,
+        endpoint: wide_endpoint
     };
-    outcome
+    push_hypothesis_prop_wide(arena, scalar_type, left_id, right_id, wide_bound, wide_fact)
 }
 
 // Proves a scalar bound (`bound`) from either a definition axiom (`fact.constant`)
 // via `ValueEqualityTransport([axiom], ClosedIntegerRelation)` or an assumption
 // via `IntegerLessOrEqualTransitivity` / `IntegerStrictOrderTransitivity`.
-machine prove_bound_node(
+machine prove_bound_node_wide(
     arena: @mutable |terms|::CompactTermArena,
     proofs: @mutable |oracle|::OracleProofArena,
     scalar_type: |scalar|::ScalarType,
     left_id: u64,
     right_id: u64,
-    bound: |goal|::ScalarBound,
-    fact: Witness,
+    bound: WideScalarBound,
+    fact: WideWitness,
     index: u64
 ) -> u32 {
-    let goal_prop: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, bound, false, 0i128);
-    let closed_prop: u32 = push_scalar_relation(arena, scalar_type, left_id, right_id, bound, true, fact.endpoint);
-    let hyp_prop: u32 = push_hypothesis_prop(arena, scalar_type, left_id, right_id, bound, fact);
+    let goal_prop: u32 = push_scalar_relation_wide(arena, scalar_type, left_id, right_id, bound, false, wide_zero());
+    let closed_prop: u32 = push_scalar_relation_wide(arena, scalar_type, left_id, right_id, bound, true, fact.endpoint);
+    let hyp_prop: u32 = push_hypothesis_prop_wide(arena, scalar_type, left_id, right_id, bound, fact);
     let prim_node: u32 = |oracle|::proof_make_primitive(proofs, closed_prop, |synth|::PRIM_CLOSED_INTEGER_RELATION);
     let outcome: u32 = match fact.constant {
         true -> {
@@ -448,6 +978,26 @@ machine prove_bound_node(
         }
     };
     outcome
+}
+
+machine prove_bound_node(
+    arena: @mutable |terms|::CompactTermArena,
+    proofs: @mutable |oracle|::OracleProofArena,
+    scalar_type: |scalar|::ScalarType,
+    left_id: u64,
+    right_id: u64,
+    bound: |goal|::ScalarBound,
+    fact: Witness,
+    index: u64
+) -> u32 {
+    let wide_bound: WideScalarBound = wide_bound_from_scalar(bound);
+    let wide_endpoint: WideInt = wide_from_i128(fact.endpoint);
+    let wide_fact: WideWitness = WideWitness {
+        known: fact.known,
+        constant: fact.constant,
+        endpoint: wide_endpoint
+    };
+    prove_bound_node_wide(arena, proofs, scalar_type, left_id, right_id, wide_bound, wide_fact, index)
 }
 
 machine push_affine_bound_node(
@@ -659,9 +1209,9 @@ machine integer_type(
 data Arithmetic [copy] {
     shape: u8;
     op: u8;
-    left: i128;
-    right: i128;
-    bounds: |goal|::FixedBounds;
+    left: WideInt;
+    right: WideInt;
+    bounds: WideBounds;
     definitions: u32;
     unsigned_limit_width: u16;
     right_type: |scalar|::ScalarType;
@@ -677,10 +1227,10 @@ machine push_math_comparison(
     closed: bool8
 ) -> u32 {
     let expr_h: u32 = match right_id == 0u64 {
-        true -> push_math_operand(arena, left_type, left_id, arithmetic_spec.left, closed),
+        true -> push_math_operand_wide(arena, left_type, left_id, arithmetic_spec.left, closed),
         false -> {
-            let l_h: u32 = push_math_operand(arena, left_type, left_id, arithmetic_spec.left, closed);
-            let r_h: u32 = push_math_operand(arena, arithmetic_spec.right_type, right_id, arithmetic_spec.right, closed);
+            let l_h: u32 = push_math_operand_wide(arena, left_type, left_id, arithmetic_spec.left, closed);
+            let r_h: u32 = push_math_operand_wide(arena, arithmetic_spec.right_type, right_id, arithmetic_spec.right, closed);
             let kind: u8 = compact_math_kind(arithmetic_spec.op);
             match kind == INVALID_COMPACT_KIND {
                 true -> |terms|::INVALID_HANDLE,
@@ -690,12 +1240,12 @@ machine push_math_comparison(
     };
     let outcome: u32 = match upper {
         false -> {
-            let min_h: u32 = push_math_literal(arena, arithmetic_spec.bounds.minimum);
+            let min_h: u32 = push_math_wide(arena, arithmetic_spec.bounds.minimum);
             |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, min_h, expr_h)
         },
         true -> {
             let max_h: u32 = match arithmetic_spec.unsigned_limit_width == 0u16 {
-                true -> push_math_literal(arena, arithmetic_spec.bounds.maximum),
+                true -> push_math_wide(arena, arithmetic_spec.bounds.maximum),
                 false -> push_math_unsigned_max(arena, arithmetic_spec.unsigned_limit_width)
             };
             |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, expr_h, max_h)
@@ -753,7 +1303,7 @@ machine address_goal(
                 op: math_operation(site.operation),
                 right_type: right,
                 unsigned_limit_width: magnitude_bits,
-                bounds: |goal|::FixedBounds { minimum: 0i128, .. },
+                bounds: WideBounds { minimum: wide_zero(), .. },
                 ..
             };
             let goal_h: u32 = push_arithmetic_goal(@mutable arena, left, site.left, site.right, spec);
@@ -786,13 +1336,10 @@ machine received_arithmetic(
     let outcome: bool8 = match {
         shape == |goal|::PROP_ERR || result.width == 0u16 || result.width > 128u16 -> false,
         _ -> {
+            let carrier_bounds: WideBounds = wide_carrier_bounds(fixed_type(result));
             let magnitude: u16 = match result.signed {
                 true -> result.width -| 1u16,
                 false -> result.width
-            };
-            let lower: i128 = match result.signed {
-                true -> signed_minimum(result.width),
-                false -> 0i128
             };
             mutable arena: |terms|::CompactTermArena;
             |terms|::arena_reset(@mutable arena);
@@ -801,7 +1348,7 @@ machine received_arithmetic(
                 op: operation,
                 right_type: right,
                 unsigned_limit_width: magnitude,
-                bounds: |goal|::FixedBounds { minimum: lower, .. },
+                bounds: carrier_bounds,
                 ..
             };
             let goal_h: u32 = push_arithmetic_goal(@mutable arena, writer.carrier, writer.left, writer.right, spec);
@@ -942,10 +1489,15 @@ public machine encode(
         identity == 0u64 || left == 0u64 || right == 0u64 || scalar_type.tag != |places|::SCALAR_INTEGER -> false,
         math != 0u8 -> arithmetic(writer, identity, math, meta, left_side, right_side),
         _ -> {
-            let goal_question: |goal|::DivisionGoal = division(meta, operation);
-            match attempt(writer, identity, scalar_type, left, right, left_side, right_side, goal_question, 0u64) {
-                true -> true,
-                false -> emit_nonzero_assumption(writer, identity, scalar_type, left, right, right_side, goal_question)
+            let goal_question: |goal|::DivisionGoal = received_division(scalar_type, operation);
+            let carrier_bounds: WideBounds = wide_carrier_bounds(meta);
+            match carrier_bounds.valid && goal_question.alternatives > 0u32 {
+                false -> false,
+                true ->
+                    match attempt(writer, identity, scalar_type, left, right, left_side, right_side, goal_question, carrier_bounds, 0u64) {
+                        true -> true,
+                        false -> emit_nonzero_assumption(writer, identity, scalar_type, left, right, right_side, goal_question)
+                    }
             }
         }
     };
@@ -960,9 +1512,10 @@ public machine encode(
         divisor: OperandFact,
         goal_question: |goal|::DivisionGoal
     ) -> bool8 {
-        let known_zero: bool8 = (divisor.is_const || divisor.has_bounds) && divisor.lo_neg == 0u8 && divisor.lo_mag == 0u64 && divisor.hi_neg == 0u8
-            && divisor.hi_mag == 0u64;
-        let outcome: bool8 = match goal_question.alternatives == 2u32 && divisor.nonzero && !divisor.is_const && !known_zero {
+        let known_zero: bool8 = (divisor.is_const || divisor.has_bounds) && divisor.lo_neg == 0u8 && divisor.lo_mag == 0u64 && divisor.lo_mag_hi == 0u64
+            && divisor.hi_neg == 0u8 && divisor.hi_mag == 0u64 && divisor.hi_mag_hi == 0u64;
+        let nonzero_goal_shape: bool8 = goal_question.alternatives == 1u32 || goal_question.alternatives == 2u32;
+        let outcome: bool8 = match nonzero_goal_shape && divisor.nonzero && !divisor.is_const && !known_zero {
             false -> false,
             true -> {
                 mutable arena: |terms|::CompactTermArena;
@@ -988,6 +1541,7 @@ public machine encode(
         dividend: OperandFact,
         divisor: OperandFact,
         goal_question: |goal|::DivisionGoal,
+        carrier_bounds: WideBounds,
         index: u64
     ) -> bool8
         requires index <= 3u64
@@ -998,12 +1552,14 @@ public machine encode(
             1u64 -> goal_question.positive,
             _ -> goal_question.exceptional
         };
-        let arithmetic_spec: Witness = witness(divisor, part.first, goal_question.minimum, goal_question.maximum);
-        let bounds_spec: Witness = witness(dividend, part.second, goal_question.minimum, goal_question.maximum);
+        let first_bound: WideScalarBound = wide_bound_from_scalar(part.first);
+        let second_bound: WideScalarBound = wide_bound_from_scalar(part.second);
+        let arithmetic_spec: WideWitness = wide_witness(divisor, first_bound, carrier_bounds.minimum, carrier_bounds.maximum);
+        let bounds_spec: WideWitness = wide_witness(dividend, second_bound, carrier_bounds.minimum, carrier_bounds.maximum);
         let outcome: bool8 = match {
             index >= 3u64 || index >= (goal_question.alternatives as u64) -> false,
             !arithmetic_spec.known || (part.pair && !bounds_spec.known) ->
-                attempt(writer, identity, scalar_type, left_id, right_id, dividend, divisor, goal_question, index + 1u64),
+                attempt(writer, identity, scalar_type, left_id, right_id, dividend, divisor, goal_question, carrier_bounds, index + 1u64),
             _ -> {
                 mutable arena: |terms|::CompactTermArena;
                 |terms|::arena_reset(@mutable arena);
@@ -1012,7 +1568,7 @@ public machine encode(
                 let goal_h: u32 = push_division_question(@mutable arena, scalar_type, left_id, right_id, goal_question);
                 mutable assumptions: [u32; 2];
                 mutable axioms: [u32; 2];
-                let hyp0: u32 = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, part.first, arithmetic_spec);
+                let hyp0: u32 = push_hypothesis_prop_wide(@mutable arena, scalar_type, left_id, right_id, first_bound, arithmetic_spec);
                 let a0_len: u64 = match arithmetic_spec.constant {
                     true -> 0u64,
                     false -> 1u64
@@ -1039,7 +1595,7 @@ public machine encode(
                 };
                 match part.pair {
                     true -> {
-                        let hyp1: u32 = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, part.second, bounds_spec);
+                        let hyp1: u32 = push_hypothesis_prop_wide(@mutable arena, scalar_type, left_id, right_id, second_bound, bounds_spec);
                         match bounds_spec.constant {
                             true -> {
                                 axioms[x0_len] = hyp1;
@@ -1051,7 +1607,7 @@ public machine encode(
                     },
                     false -> {}
                 };
-                let p0: u32 = prove_bound_node(@mutable arena, @mutable proofs, scalar_type, left_id, right_id, part.first, arithmetic_spec, 0u64);
+                let p0: u32 = prove_bound_node_wide(@mutable arena, @mutable proofs, scalar_type, left_id, right_id, first_bound, arithmetic_spec, 0u64);
                 let clause_proof: u32 = match part.pair {
                     false -> p0,
                     true -> {
@@ -1059,7 +1615,16 @@ public machine encode(
                             true -> 1u64,
                             false -> 0u64
                         };
-                        let p1: u32 = prove_bound_node(@mutable arena, @mutable proofs, scalar_type, left_id, right_id, part.second, bounds_spec, second_idx);
+                        let p1: u32 = prove_bound_node_wide(
+                            @mutable arena,
+                            @mutable proofs,
+                            scalar_type,
+                            left_id,
+                            right_id,
+                            second_bound,
+                            bounds_spec,
+                            second_idx
+                        );
                         let clause_prop: u32 = push_clause_prop(@mutable arena, scalar_type, left_id, right_id, part);
                         let children: [u32; 2] = [p0, p1];
                         |oracle|::proof_make_nary(@mutable proofs, clause_prop, |synth|::RULE_CONJUNCTION_INTRO, @children[..], 0u64)
@@ -1095,11 +1660,11 @@ machine collect_definitions(
         true -> left_type,
         false -> arithmetic_spec.right_type
     };
-    let first_val: i128 = match first_left {
+    let first_val: WideInt = match first_left {
         true -> arithmetic_spec.left,
         false -> arithmetic_spec.right
     };
-    out_axioms[0u64] = push_scalar_definition(arena, first_type, first_id, first_val);
+    out_axioms[0u64] = push_scalar_definition_wide(arena, first_type, first_id, first_val);
     let outcome: u64 = match arithmetic_spec.definitions == 2u32 {
         false -> 1u64,
         true -> {
@@ -1111,11 +1676,11 @@ machine collect_definitions(
                 true -> left_type,
                 false -> arithmetic_spec.right_type
             };
-            let second_val: i128 = match !first_left {
+            let second_val: WideInt = match !first_left {
                 true -> arithmetic_spec.left,
                 false -> arithmetic_spec.right
             };
-            out_axioms[1u64] = push_scalar_definition(arena, second_type, second_id, second_val);
+            out_axioms[1u64] = push_scalar_definition_wide(arena, second_type, second_id, second_val);
             2u64
         }
     };
@@ -1153,67 +1718,68 @@ machine prove_const_math_bound(
 }
 
 data ArithmeticBounds [copy] {
-    lo_left: i128;
-    hi_left: i128;
-    lo_right: i128;
-    hi_right: i128;
-    minimum: i128;
-    maximum: i128;
+    ok: bool8;
+    min_ok: bool8;
+    max_ok: bool8;
+    lo_left: WideInt;
+    hi_left: WideInt;
+    lo_right: WideInt;
+    hi_right: WideInt;
+    minimum: WideInt;
+    maximum: WideInt;
 }
 
 machine arithmetic_bounds(
     operation_kind: u8,
-    left_min: i128,
-    left_max: i128,
-    right_min: i128,
-    right_max: i128
+    left_min: WideInt,
+    left_max: WideInt,
+    right_min: WideInt,
+    right_max: WideInt
 ) -> ArithmeticBounds {
     mutable result_bounds: ArithmeticBounds = ArithmeticBounds {
+        ok: false,
+        min_ok: false,
+        max_ok: false,
         lo_left: left_min,
         hi_left: left_max,
         lo_right: right_min,
         hi_right: right_max,
-        ..
+        minimum: wide_zero(),
+        maximum: wide_zero()
     };
     match operation_kind {
         3u8 -> {
-            result_bounds.minimum = left_min +% right_min;
-            result_bounds.maximum = left_max +% right_max;
+            let low_sum: WideIntChecked = wide_add(left_min, right_min);
+            let high_sum: WideIntChecked = wide_add(left_max, right_max);
+            result_bounds.min_ok = low_sum.ok;
+            result_bounds.max_ok = high_sum.ok;
+            result_bounds.ok = low_sum.ok && high_sum.ok;
+            result_bounds.minimum = low_sum.value;
+            result_bounds.maximum = high_sum.value;
         },
         4u8 -> {
-            result_bounds.minimum = left_min -% right_max;
-            result_bounds.maximum = left_max -% right_min;
+            let low_diff: WideIntChecked = wide_sub(left_min, right_max);
+            let high_diff: WideIntChecked = wide_sub(left_max, right_min);
+            result_bounds.min_ok = low_diff.ok;
+            result_bounds.max_ok = high_diff.ok;
+            result_bounds.ok = low_diff.ok && high_diff.ok;
+            result_bounds.minimum = low_diff.value;
+            result_bounds.maximum = high_diff.value;
         },
         _ -> {
-            let product_min_min: i128 = left_min *% right_min;
-            let product_min_max: i128 = left_min *% right_max;
-            let product_max_min: i128 = left_max *% right_min;
-            let product_max_max: i128 = left_max *% right_max;
-            result_bounds.minimum = lesser(lesser(product_min_min, product_min_max), lesser(product_max_min, product_max_max));
-            result_bounds.maximum = greater(greater(product_min_min, product_min_max), greater(product_max_min, product_max_max));
+            let product_min_min: WideIntChecked = wide_mul(left_min, right_min);
+            let product_min_max: WideIntChecked = wide_mul(left_min, right_max);
+            let product_max_min: WideIntChecked = wide_mul(left_max, right_min);
+            let product_max_max: WideIntChecked = wide_mul(left_max, right_max);
+            let all_ok: bool8 = product_min_min.ok && product_min_max.ok && product_max_min.ok && product_max_max.ok;
+            result_bounds.min_ok = all_ok;
+            result_bounds.max_ok = all_ok;
+            result_bounds.ok = all_ok;
+            result_bounds.minimum = wide_min(wide_min(product_min_min.value, product_min_max.value), wide_min(product_max_min.value, product_max_max.value));
+            result_bounds.maximum = wide_max(wide_max(product_min_min.value, product_min_max.value), wide_max(product_max_min.value, product_max_max.value));
         }
     };
     result_bounds
-
-    machine lesser(
-        left_value: i128,
-        right_value: i128
-    ) -> i128 {
-        transition left_value < right_value {
-            true -> left_value,
-            false -> right_value
-        }
-    }
-
-    machine greater(
-        left_value: i128,
-        right_value: i128
-    ) -> i128 {
-        transition left_value > right_value {
-            true -> left_value,
-            false -> right_value
-        }
-    }
 }
 
 machine push_operand_bound_prop(
@@ -1228,24 +1794,25 @@ machine push_operand_bound_prop(
 ) -> u32 {
     let left: bool8 = item_index == 0u32 || (operation_kind == 5u8 && item_index == 1u32);
     let high: bool8 = upper != ((operation_kind == 4u8 && !left) || (operation_kind == 5u8 && (item_index == 1u32 || item_index == 3u32)));
-    let value: i128 = match {
+    let value: WideInt = match {
         left && high -> bounds_spec.hi_left,
         left -> bounds_spec.lo_left,
         high -> bounds_spec.hi_right,
         _ -> bounds_spec.lo_right
     };
-    push_scalar_relation(arena, scalar_type, left_id, right_id, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0i128)
+    let zero_endpoint: WideInt = wide_zero();
+    push_scalar_relation_wide(arena, scalar_type, left_id, right_id, WideScalarBound { left: left, upper: high, limit: value,.. }, false, zero_endpoint)
 }
 
 machine push_sum_limit_scalar(
     arena: @mutable |terms|::CompactTermArena,
     scalar_type: |scalar|::ScalarType,
     right_id: u64,
-    maximum: i128
+    maximum: WideInt
 ) -> u32 {
     let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
-    let max_h: u32 = push_scalar_term(arena, scalar_type, 0u64, maximum);
-    let right_h: u32 = push_scalar_term(arena, scalar_type, right_id, 0i128);
+    let max_h: u32 = push_scalar_term_wide(arena, scalar_type, 0u64, maximum);
+    let right_h: u32 = push_scalar_term_wide(arena, scalar_type, right_id, wide_zero());
     |terms|::make_scalar_binary_typed(arena, |terms|::SCALAR_EXACT_SUB, int_type, max_h, right_h)
 }
 
@@ -1257,8 +1824,8 @@ machine push_target_arith_scalar(
     op_tag: u8
 ) -> u32 {
     let int_type: |terms|::CompactIntType = scalar_type_to_compact(scalar_type);
-    let l_h: u32 = push_scalar_term(arena, scalar_type, left_id, 0i128);
-    let r_h: u32 = push_scalar_term(arena, scalar_type, right_id, 0i128);
+    let l_h: u32 = push_scalar_term_wide(arena, scalar_type, left_id, wide_zero());
+    let r_h: u32 = push_scalar_term_wide(arena, scalar_type, right_id, wide_zero());
     let kind: u8 = compact_scalar_arith_kind(op_tag);
     transition kind == INVALID_COMPACT_KIND {
         true -> |terms|::INVALID_HANDLE,
@@ -1282,19 +1849,19 @@ machine correlated_arithmetic(
     let goal_h: u32 = push_arithmetic_goal(@mutable arena, scalar_type, left_id, right_id, arithmetic_spec);
     let premise_prop: u32 = match is_sum {
         true -> {
-            let l_h: u32 = push_scalar_term(@mutable arena, scalar_type, left_id, 0i128);
+            let l_h: u32 = push_scalar_term_wide(@mutable arena, scalar_type, left_id, wide_zero());
             let lim_h: u32 = push_sum_limit_scalar(@mutable arena, scalar_type, right_id, arithmetic_spec.bounds.maximum);
             |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, l_h, lim_h)
         },
         false -> {
-            let r_h: u32 = push_scalar_term(@mutable arena, scalar_type, right_id, 0i128);
-            let l_h: u32 = push_scalar_term(@mutable arena, scalar_type, left_id, 0i128);
+            let r_h: u32 = push_scalar_term_wide(@mutable arena, scalar_type, right_id, wide_zero());
+            let l_h: u32 = push_scalar_term_wide(@mutable arena, scalar_type, left_id, wide_zero());
             |terms|::make_prop_binary(@mutable arena, |terms|::PROP_LESS_OR_EQUAL, r_h, l_h)
         }
     };
     let root_scalar: u32 = match is_sum {
         true -> push_sum_limit_scalar(@mutable arena, scalar_type, right_id, arithmetic_spec.bounds.maximum),
-        false -> push_scalar_term(@mutable arena, scalar_type, right_id, 0i128)
+        false -> push_scalar_term_wide(@mutable arena, scalar_type, right_id, wide_zero())
     };
     let target_scalar: u32 = push_target_arith_scalar(@mutable arena, scalar_type, left_id, right_id, arithmetic_spec.op);
     let assump_node: u32 = |oracle|::proof_make_assumption(@mutable proofs, premise_prop, 0u64);
@@ -1307,11 +1874,11 @@ machine correlated_arithmetic(
 machine push_closed_math_limit(
     arena: @mutable |terms|::CompactTermArena,
     proofs: @mutable |oracle|::OracleProofArena,
-    left_limit: i128,
-    right_limit: i128
+    left_limit: WideInt,
+    right_limit: WideInt
 ) -> u32 {
-    let l_h: u32 = push_math_literal(arena, left_limit);
-    let r_h: u32 = push_math_literal(arena, right_limit);
+    let l_h: u32 = push_math_wide(arena, left_limit);
+    let r_h: u32 = push_math_wide(arena, right_limit);
     let prop_h: u32 = |terms|::make_prop_binary(arena, |terms|::PROP_MATH_LESS_OR_EQUAL, l_h, r_h);
     |oracle|::proof_make_primitive(proofs, prop_h, |synth|::PRIM_CLOSED_INTEGER_RELATION)
 }
@@ -1567,11 +2134,11 @@ machine arithmetic(
 ) -> bool8 {
     let same: bool8 = writer.left == writer.right;
     let shape: u8 = arithmetic_shape(scalar_type, operation_kind, same);
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(scalar_type);
-    let left_min_witness: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
-    let right_min_witness: Witness = checked_endpoint(right, false, bounds.minimum, bounds.maximum);
-    let left_max_witness: Witness = checked_endpoint(left, true, bounds.minimum, bounds.maximum);
-    let right_max_witness: Witness = checked_endpoint(right, true, bounds.minimum, bounds.maximum);
+    let bounds: WideBounds = wide_carrier_bounds(scalar_type);
+    let left_min_witness: WideWitness = checked_wide_endpoint(left, false, bounds.minimum, bounds.maximum);
+    let right_min_witness: WideWitness = checked_wide_endpoint(right, false, bounds.minimum, bounds.maximum);
+    let left_max_witness: WideWitness = checked_wide_endpoint(left, true, bounds.minimum, bounds.maximum);
+    let right_max_witness: WideWitness = checked_wide_endpoint(right, true, bounds.minimum, bounds.maximum);
     let result: ArithmeticBounds = arithmetic_bounds(
         operation_kind,
         left_min_witness.endpoint,
@@ -1586,6 +2153,14 @@ machine arithmetic(
         right_type: writer.carrier,
         ..
     };
+    let left_absent: bool8 = !left.is_const && !left.has_bounds;
+    let right_absent: bool8 = !right.is_const && !right.has_bounds;
+    let left_valid_or_absent: bool8 = left_min_witness.known || left_absent;
+    let right_valid_or_absent: bool8 = right_min_witness.known || right_absent;
+    let sub_unbounded_correlated: bool8 = operation_kind == 4u8 && shape == |goal|::PROP_LOWER_ONLY && !writer.carrier.signed && right.at_most_value == writer.left
+        && writer.left != 0u64 && !same && (left_absent || right_absent) && left_valid_or_absent && right_valid_or_absent;
+    let add_unbounded_correlated: bool8 = operation_kind == 3u8 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && right.fits_with == writer.left
+        && writer.left != 0u64 && (left_absent || right_absent) && left_valid_or_absent && right_valid_or_absent;
     let outcome: bool8 = match {
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
@@ -1598,13 +2173,14 @@ machine arithmetic(
             let empty_props: [u32; 0] = [];
             write_seal_to_payload(@mutable arena, @proofs, truth_h, @empty_props[..], @empty_props[..], root_h, identity, writer)
         },
-        !left_min_witness.known || !right_min_witness.known || (same && (left_min_witness.endpoint != right_min_witness.endpoint || left_max_witness.endpoint != right_max_witness.endpoint)) ->
+        sub_unbounded_correlated || add_unbounded_correlated -> correlated_arithmetic(writer, identity, open_goal),
+        !left_min_witness.known || !right_min_witness.known || (same && (!wide_eq(left_min_witness.endpoint, right_min_witness.endpoint) || !wide_eq(left_max_witness.endpoint, right_max_witness.endpoint))) ->
             false,
-        operation_kind == 4u8 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0i128 && right.at_most_value == writer.left && right_min_witness.endpoint <= left_max_witness.endpoint ->
+        operation_kind == 4u8 && shape == |goal|::PROP_LOWER_ONLY && (!result.min_ok || result.minimum.negative) && right.at_most_value == writer.left && wide_le(right_min_witness.endpoint, left_max_witness.endpoint) ->
             correlated_arithmetic(writer, identity, open_goal),
-        operation_kind == 3u8 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == writer.left && writer.left != 0u64 ->
+        operation_kind == 3u8 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && (!result.max_ok || wide_gt(result.maximum, bounds.maximum)) && result.min_ok && wide_le(result.minimum, bounds.maximum) && right.fits_with == writer.left && writer.left != 0u64 ->
             correlated_arithmetic(writer, identity, open_goal),
-        result.minimum < bounds.minimum || result.maximum > bounds.maximum -> false,
+        !result.ok || wide_lt(result.minimum, bounds.minimum) || wide_gt(result.maximum, bounds.maximum) -> false,
         !left_min_witness.constant || !right_min_witness.constant -> bounded_arithmetic(writer, identity, open_goal, result),
         _ -> {
             let arithmetic_spec: Arithmetic = Arithmetic {
@@ -1844,11 +2420,11 @@ machine shift_range(
 ) -> RangeGoal {
     let value: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
+    let bounds: WideBounds = wide_carrier_bounds(value);
     let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0u64);
     mutable question_spec: RangeGoal = scalar_range(shape, (scalar_type.width as i128) -% 1i128, false);
     let outcome: RangeGoal = match {
-        !bounds.valid || !|goal|::fixed_bounds(amount).valid || !question_spec.formed -> RangeGoal { .. },
+        !bounds.valid || !wide_carrier_bounds(amount).valid || !question_spec.formed -> RangeGoal { .. },
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> question_spec,
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> {
             question_spec.value_type = scalar_type;
@@ -1886,52 +2462,48 @@ public machine encode_shift(
         left == right && !|scalar|::same_type(scalar_type, count_type) -> false,
         question_spec.math_count == 0u32 -> encode_range(writer, identity, question_spec, right_side),
         _ -> {
-            let bounds: |goal|::FixedBounds = question_spec.shifted.bounds;
+            let bounds: WideBounds = question_spec.shifted.bounds;
             let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
-            let count_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(amount);
-            let left_lower: Witness = checked_endpoint(left_side, false, bounds.minimum, bounds.maximum);
-            let left_upper: Witness = checked_endpoint(left_side, true, bounds.minimum, bounds.maximum);
-            let right_lower: Witness = checked_endpoint(right_side, false, count_bounds.minimum, count_bounds.maximum);
-            let right_upper: Witness = checked_endpoint(right_side, true, count_bounds.minimum, count_bounds.maximum);
+            let count_bounds: WideBounds = wide_carrier_bounds(amount);
+            let left_lower: WideWitness = checked_wide_endpoint(left_side, false, bounds.minimum, bounds.maximum);
+            let left_upper: WideWitness = checked_wide_endpoint(left_side, true, bounds.minimum, bounds.maximum);
+            let right_lower: WideWitness = checked_wide_endpoint(right_side, false, count_bounds.minimum, count_bounds.maximum);
+            let right_upper: WideWitness = checked_wide_endpoint(right_side, true, count_bounds.minimum, count_bounds.maximum);
+            let count_in_width: bool8 = !right_lower.endpoint.negative && right_lower.endpoint.high == 0u64 && !right_upper.endpoint.negative
+                && right_upper.endpoint.high == 0u64 && right_lower.endpoint.low <= right_upper.endpoint.low && right_upper.endpoint.low < (scalar_type.width as u64);
             match {
                 !count_bounds.valid || !left_lower.known || !left_upper.known || !right_lower.known || !right_upper.known -> false,
-                left == right && (left_lower.endpoint != right_lower.endpoint || left_upper.endpoint != right_upper.endpoint) -> false,
-                right_lower.endpoint < 0i128 || right_upper.endpoint < right_lower.endpoint || right_upper.endpoint >= (scalar_type.width as i128) || right_upper.endpoint >= 64i128 ->
-                    false,
+                left == right && (!wide_eq(left_lower.endpoint, right_lower.endpoint) || !wide_eq(left_upper.endpoint, right_upper.endpoint)) -> false,
+                !count_in_width -> false,
                 left_lower.constant && right_lower.constant -> {
-                    let shift: u64 = right_side.lo_mag;
-                    match shift >= 64u64 {
-                        true -> false,
-                        false -> {
-                            let result: i128 = left_lower.endpoint *% ((1u64 << shift) as i128);
-                            question_spec.shifted.left = left_lower.endpoint;
-                            question_spec.shifted.right = right_lower.endpoint;
-                            question_spec.shifted.definitions = match left == right {
-                                true -> 1u32,
-                                false -> 2u32
-                            };
-                            match result >= bounds.minimum && result <= bounds.maximum {
-                                true -> encode_range(writer, identity, question_spec, right_side),
-                                false -> false
-                            }
-                        }
+                    let shift_bits: u64 = right_lower.endpoint.low;
+                    let shifted: WideIntChecked = wide_shl(left_lower.endpoint, shift_bits);
+                    question_spec.shifted.left = left_lower.endpoint;
+                    question_spec.shifted.right = right_lower.endpoint;
+                    question_spec.shifted.definitions = match left == right {
+                        true -> 1u32,
+                        false -> 2u32
+                    };
+                    match shifted.ok && wide_ge(shifted.value, bounds.minimum) && wide_le(shifted.value, bounds.maximum) {
+                        true -> encode_range(writer, identity, question_spec, right_side),
+                        false -> false
                     }
                 },
                 left == right -> false,
                 _ -> {
-                    let shift_min: u64 = (right_lower.endpoint & 63i128) as u64;
-                    let shift_max: u64 = (right_upper.endpoint & 63i128) as u64;
-                    let lower_shift: u64 = match left_lower.endpoint < 0i128 {
+                    let shift_min: u64 = right_lower.endpoint.low;
+                    let shift_max: u64 = right_upper.endpoint.low;
+                    let lower_shift: u64 = match left_lower.endpoint.negative {
                         true -> shift_max,
                         false -> shift_min
                     };
-                    let upper_shift: u64 = match left_upper.endpoint < 0i128 {
+                    let upper_shift: u64 = match left_upper.endpoint.negative {
                         true -> shift_min,
                         false -> shift_max
                     };
-                    let min_result: i128 = left_lower.endpoint *% ((1u64 << lower_shift) as i128);
-                    let max_result: i128 = left_upper.endpoint *% ((1u64 << upper_shift) as i128);
-                    match min_result >= bounds.minimum && max_result <= bounds.maximum {
+                    let min_shifted: WideIntChecked = wide_shl(left_lower.endpoint, lower_shift);
+                    let max_shifted: WideIntChecked = wide_shl(left_upper.endpoint, upper_shift);
+                    match min_shifted.ok && max_shifted.ok && wide_ge(min_shifted.value, bounds.minimum) && wide_le(max_shifted.value, bounds.maximum) {
                         true ->
                             encode_bounded_shift_left(
                                 writer,
@@ -1941,8 +2513,8 @@ public machine encode_shift(
                                 left_upper.endpoint,
                                 right_lower.endpoint,
                                 right_upper.endpoint,
-                                min_result,
-                                max_result
+                                min_shifted.value,
+                                max_shifted.value
                             ),
                         false -> false
                     }
@@ -1979,7 +2551,7 @@ machine push_shift_left_target_scalar(
     count(@mutable scratch, 1u32);
     let used: u64 = scratch.cursor.next_pos;
     transition scratch.cursor.ok && used > 0u64 && used <= scratch.bytes.length {
-        true -> push_fallback_scalar(arena, @scratch.bytes[..used]),
+        true -> push_fallback_scalar(arena, value_type, @scratch.bytes[..used]),
         false -> |terms|::INVALID_HANDLE
     }
 }
@@ -1988,12 +2560,12 @@ machine encode_bounded_shift_left(
     writer: @mutable Payload,
     identity: u64,
     question_spec: RangeGoal,
-    left_lower: i128,
-    left_upper: i128,
-    right_lower: i128,
-    right_upper: i128,
-    min_result: i128,
-    max_result: i128
+    left_lower: WideInt,
+    left_upper: WideInt,
+    right_lower: WideInt,
+    right_upper: WideInt,
+    min_result: WideInt,
+    max_result: WideInt
 ) -> bool8 {
     let count_type: |scalar|::ScalarType = writer.carrier;
     let value_type: |scalar|::ScalarType = question_spec.value_type;
@@ -2008,32 +2580,32 @@ machine encode_bounded_shift_left(
             |oracle|::proof_arena_reset(@mutable proofs);
             let goal_h: u32 = push_range_question(@mutable arena, count_type, left_id, right_id, question_spec);
             mutable assumptions: [u32; 4];
-            assumptions[0u64] = push_scalar_relation(
+            assumptions[0u64] = push_scalar_relation_wide(
                 @mutable arena,
                 count_type,
                 left_id,
                 right_id,
-                |goal|::ScalarBound { left: false, upper: true, limit: right_upper, .. },
+                WideScalarBound { left: false, upper: true, limit: right_upper, .. },
                 false,
-                0i128
+                wide_zero()
             );
-            assumptions[1u64] = push_scalar_relation(
+            assumptions[1u64] = push_scalar_relation_wide(
                 @mutable arena,
                 count_type,
                 left_id,
                 right_id,
-                |goal|::ScalarBound { left: false, upper: false, limit: right_lower, .. },
+                WideScalarBound { left: false, upper: false, limit: right_lower, .. },
                 false,
-                0i128
+                wide_zero()
             );
-            assumptions[2u64] = push_scalar_relation(
+            assumptions[2u64] = push_scalar_relation_wide(
                 @mutable arena,
                 value_type,
                 left_id,
                 right_id,
-                |goal|::ScalarBound { left: true, upper: true, limit: left_upper, .. },
+                WideScalarBound { left: true, upper: true, limit: left_upper, .. },
                 false,
-                0i128
+                wide_zero()
             );
             let assump_len: u64 = match question_spec.math_count == 2u32 {
                 true -> 4u64,
@@ -2041,21 +2613,21 @@ machine encode_bounded_shift_left(
             };
             match question_spec.math_count == 2u32 {
                 true -> {
-                    assumptions[3u64] = push_scalar_relation(
+                    assumptions[3u64] = push_scalar_relation_wide(
                         @mutable arena,
                         value_type,
                         left_id,
                         right_id,
-                        |goal|::ScalarBound { left: true, upper: false, limit: left_lower, .. },
+                        WideScalarBound { left: true, upper: false, limit: left_lower, .. },
                         false,
-                        0i128
+                        wide_zero()
                     );
                 },
                 false -> {}
             };
 
-            let upper_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_upper };
-            let lower_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_lower };
+            let upper_count_witness: WideWitness = WideWitness { known: true, constant: false, endpoint: right_upper };
+            let lower_count_witness: WideWitness = WideWitness { known: true, constant: false, endpoint: right_lower };
             mutable conjunct_nodes: [u32; 4];
             let has_s1: bool8 = question_spec.scalar_count > 0u32;
             let has_s2: bool8 = question_spec.scalar_count == 2u32;
@@ -2080,23 +2652,23 @@ machine encode_bounded_shift_left(
             let conjunct_len: u64 = idx_m_hi + 1u64;
             match has_s1 {
                 true -> {
-                    conjunct_nodes[idx_s1] = match question_spec.first.upper {
-                        true -> prove_bound_node(@mutable arena, @mutable proofs, count_type, left_id, right_id, question_spec.first, upper_count_witness, 0u64),
-                        false ->
-                            prove_bound_node(@mutable arena, @mutable proofs, count_type, left_id, right_id, question_spec.first, lower_count_witness, 1u64)
+                    let first_bound: WideScalarBound = wide_bound_from_scalar(question_spec.first);
+                    conjunct_nodes[idx_s1] = match first_bound.upper {
+                        true -> prove_bound_node_wide(@mutable arena, @mutable proofs, count_type, left_id, right_id, first_bound, upper_count_witness, 0u64),
+                        false -> prove_bound_node_wide(@mutable arena, @mutable proofs, count_type, left_id, right_id, first_bound, lower_count_witness, 1u64)
                     };
                 },
                 false -> {}
             };
             match has_s2 {
                 true -> {
-                    conjunct_nodes[idx_s2] = prove_bound_node(
+                    conjunct_nodes[idx_s2] = prove_bound_node_wide(
                         @mutable arena,
                         @mutable proofs,
                         count_type,
                         left_id,
                         right_id,
-                        question_spec.second,
+                        wide_bound_from_scalar(question_spec.second),
                         lower_count_witness,
                         1u64
                     );
@@ -2156,43 +2728,43 @@ machine encode_bounded_shift_left(
         left_id: u64,
         right_id: u64,
         goal_range: RangeGoal,
-        value_limit: i128,
-        count_low: i128,
-        count_high: i128,
-        min_result: i128,
-        max_result: i128,
+        value_limit: WideInt,
+        count_low: WideInt,
+        count_high: WideInt,
+        min_result: WideInt,
+        max_result: WideInt,
         upper: bool8
     ) -> u32 {
         let value_slot: u64 = match upper {
             true -> 2u64,
             false -> 3u64
         };
-        let p_val: u32 = push_scalar_relation(
+        let p_val: u32 = push_scalar_relation_wide(
             arena,
             value_type,
             left_id,
             right_id,
-            |goal|::ScalarBound { left: true, upper: upper, limit: value_limit, .. },
+            WideScalarBound { left: true, upper: upper, limit: value_limit, .. },
             false,
-            0i128
+            wide_zero()
         );
-        let p_hi: u32 = push_scalar_relation(
+        let p_hi: u32 = push_scalar_relation_wide(
             arena,
             count_type,
             left_id,
             right_id,
-            |goal|::ScalarBound { left: false, upper: true, limit: count_high, .. },
+            WideScalarBound { left: false, upper: true, limit: count_high, .. },
             false,
-            0i128
+            wide_zero()
         );
-        let p_lo: u32 = push_scalar_relation(
+        let p_lo: u32 = push_scalar_relation_wide(
             arena,
             count_type,
             left_id,
             right_id,
-            |goal|::ScalarBound { left: false, upper: false, limit: count_low, .. },
+            WideScalarBound { left: false, upper: false, limit: count_low, .. },
             false,
-            0i128
+            wide_zero()
         );
         let n_val: u32 = |oracle|::proof_make_assumption(proofs, p_val, value_slot);
         let n_hi: u32 = |oracle|::proof_make_assumption(proofs, p_hi, 0u64);
@@ -2206,7 +2778,7 @@ machine encode_bounded_shift_left(
         mapped.bounds.minimum = min_result;
         mapped.bounds.maximum = max_result;
         let mapped_prop: u32 = push_math_comparison(arena, value_type, left_id, right_id, mapped, upper, false);
-        let root_scalar: u32 = push_scalar_term(arena, value_type, left_id, 0i128);
+        let root_scalar: u32 = push_scalar_term_wide(arena, value_type, left_id, wide_zero());
         let target_scalar: u32 = push_shift_left_target_scalar(arena, value_type, count_type, left_id, right_id);
         let affine_node: u32 = push_affine_bound_node(proofs, mapped_prop, root_scalar, target_scalar, conj_node);
         let goal_prop: u32 = push_math_comparison(arena, value_type, left_id, right_id, goal_range.shifted, upper, false);
@@ -2233,9 +2805,11 @@ machine encode_range(
     let scalar_type: |scalar|::ScalarType = writer.carrier;
     let left_id: u64 = writer.left;
     let right_id: u64 = writer.right;
-    let target_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
-    let first_witness: Witness = witness(fact, range_spec.first, target_bounds.minimum, target_bounds.maximum);
-    let second_witness: Witness = witness(fact, range_spec.second, target_bounds.minimum, target_bounds.maximum);
+    let target_bounds: WideBounds = wide_carrier_bounds(fixed_type(scalar_type));
+    let first_bound: WideScalarBound = wide_bound_from_scalar(range_spec.first);
+    let second_bound: WideScalarBound = wide_bound_from_scalar(range_spec.second);
+    let first_witness: WideWitness = wide_witness(fact, first_bound, target_bounds.minimum, target_bounds.maximum);
+    let second_witness: WideWitness = wide_witness(fact, second_bound, target_bounds.minimum, target_bounds.maximum);
     let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
     let outcome: bool8 = match {
         !range_spec.formed || !target_bounds.valid || identity == 0u64 || (range_spec.scalar_count > 0u32 && !first_witness.known) || (range_spec.scalar_count == 2u32 && !second_witness.known) ->
@@ -2258,14 +2832,14 @@ machine encode_range(
                     collect_definitions(@mutable arena, range_spec.value_type, left_id, right_id, range_spec.shifted, @mutable axioms),
                 range_spec.scalar_count == 0u32 -> 0u64,
                 first_witness.constant -> {
-                    axioms[0u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.first, first_witness);
+                    axioms[0u64] = push_hypothesis_prop_wide(@mutable arena, scalar_type, left_id, right_id, first_bound, first_witness);
                     1u64
                 },
                 _ -> {
-                    assumptions[0u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.first, first_witness);
+                    assumptions[0u64] = push_hypothesis_prop_wide(@mutable arena, scalar_type, left_id, right_id, first_bound, first_witness);
                     match range_spec.scalar_count == 2u32 {
                         true -> {
-                            assumptions[1u64] = push_hypothesis_prop(@mutable arena, scalar_type, left_id, right_id, range_spec.second, second_witness);
+                            assumptions[1u64] = push_hypothesis_prop_wide(@mutable arena, scalar_type, left_id, right_id, second_bound, second_witness);
                         },
                         false -> {}
                     };
@@ -2309,13 +2883,13 @@ machine encode_range(
                     };
                     match has_s1 {
                         true -> {
-                            conjunct_nodes[idx_s1] = prove_bound_node(
+                            conjunct_nodes[idx_s1] = prove_bound_node_wide(
                                 @mutable arena,
                                 @mutable proofs,
                                 scalar_type,
                                 left_id,
                                 right_id,
-                                range_spec.first,
+                                first_bound,
                                 first_witness,
                                 axiom_index
                             );
@@ -2328,13 +2902,13 @@ machine encode_range(
                                 true -> axiom_index,
                                 false -> 1u64
                             };
-                            conjunct_nodes[idx_s2] = prove_bound_node(
+                            conjunct_nodes[idx_s2] = prove_bound_node_wide(
                                 @mutable arena,
                                 @mutable proofs,
                                 scalar_type,
                                 left_id,
                                 right_id,
-                                range_spec.second,
+                                second_bound,
                                 second_witness,
                                 second_idx
                             );
@@ -2423,27 +2997,11 @@ public machine encode_cast(
             write_seal_to_payload(@mutable arena, @proofs, truth_h, @empty_props[..], @empty_props[..], root_h, identity, writer)
         },
         _ -> {
-            let source_u128: bool8 = !source.is_address && !source.signed && source.width == 128u16;
-            let target_u128: bool8 = !target.is_address && !target.signed && target.width == 128u16;
-            let domain: |goal|::FixedBounds = match source_u128 {
-                true -> |goal|::FixedBounds {
-                        valid: true,
-                        minimum: 0i128,
-                        maximum: 170141183460469231731687303715884105727i128
-                    },
-                false -> |goal|::fixed_bounds(input)
-            };
-            let bounds: |goal|::FixedBounds = match target_u128 {
-                true ->
-                    match shape == |goal|::PROP_LOWER_ONLY {
-                        true -> |goal|::FixedBounds { valid: true, minimum: 0i128, maximum: 0i128 },
-                        false -> |goal|::FixedBounds { .. }
-                    },
-                false -> |goal|::fixed_bounds(output)
-            };
+            let domain: WideBounds = wide_carrier_bounds(input);
+            let bounds: WideBounds = wide_carrier_bounds(output);
             let both: bool8 = shape == |goal|::PROP_BOTH_BOUNDS;
             let upper: bool8 = shape == |goal|::PROP_UPPER_ONLY;
-            let first: |goal|::ScalarBound = |goal|::ScalarBound {
+            let first: WideScalarBound = WideScalarBound {
                 left: true,
                 upper: upper,
                 limit: match upper {
@@ -2452,9 +3010,9 @@ public machine encode_cast(
                 },
                 ..
             };
-            let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
-            let source_bounds: Witness = witness(fact, first, domain.minimum, domain.maximum);
-            let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
+            let second: WideScalarBound = WideScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
+            let source_bounds: WideWitness = wide_witness(fact, first, domain.minimum, domain.maximum);
+            let target_bounds: WideWitness = wide_witness(fact, second, domain.minimum, domain.maximum);
             match {
                 !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
                 !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
@@ -2481,10 +3039,10 @@ public machine encode_cast(
                     let x_len: u64 = match source_bounds.constant {
                         true -> collect_definitions(@mutable arena, source, operand, 0u64, question_spec, @mutable axioms),
                         false -> {
-                            assumptions[0u64] = push_hypothesis_prop(@mutable arena, source, operand, 0u64, first, source_bounds);
+                            assumptions[0u64] = push_hypothesis_prop_wide(@mutable arena, source, operand, 0u64, first, source_bounds);
                             match both {
                                 true -> {
-                                    assumptions[1u64] = push_hypothesis_prop(@mutable arena, source, operand, 0u64, second, target_bounds);
+                                    assumptions[1u64] = push_hypothesis_prop_wide(@mutable arena, source, operand, 0u64, second, target_bounds);
                                 },
                                 false -> {}
                             };
@@ -2533,8 +3091,8 @@ public machine encode_cast(
         source_type: |scalar|::ScalarType,
         operand: u64,
         question_spec: Arithmetic,
-        bound: |goal|::ScalarBound,
-        fact: Witness,
+        bound: WideScalarBound,
+        fact: WideWitness,
         axioms: @[u32],
         index: u64
     ) -> u32 {
@@ -2542,8 +3100,8 @@ public machine encode_cast(
             true -> prove_const_math_bound(arena, proofs, source_type, operand, 0u64, question_spec, axioms, bound.upper),
             false -> {
                 let goal_prop: u32 = push_math_comparison(arena, source_type, operand, 0u64, question_spec, bound.upper, false);
-                let hyp_prop: u32 = push_hypothesis_prop(arena, source_type, operand, 0u64, bound, fact);
-                let closed_prop: u32 = push_scalar_relation(arena, source_type, operand, 0u64, bound, true, fact.endpoint);
+                let hyp_prop: u32 = push_hypothesis_prop_wide(arena, source_type, operand, 0u64, bound, fact);
+                let closed_prop: u32 = push_scalar_relation_wide(arena, source_type, operand, 0u64, bound, true, fact.endpoint);
                 let assump_node: u32 = |oracle|::proof_make_assumption(proofs, hyp_prop, index);
                 let prim_node: u32 = |oracle|::proof_make_primitive(proofs, closed_prop, |synth|::PRIM_CLOSED_INTEGER_RELATION);
                 match bound.upper {

@@ -1,0 +1,631 @@
+// Positive and fail-closed negative twin tests for Stage-07 128-bit (`u128`/`i128`)
+// scalar operations (`OP_ADD`, `OP_SUB`, `OP_MUL`, `OP_DIV`, `OP_MOD`, `OP_CAST`),
+// 128-bit literal materialization (`typed_literal`, `OP_CONST_INTEGER128`),
+// and full PSIART v4 Oracle-PCC v3 seal verification.
+
+use {system}/virtual_memory/virtual_memory.omg;
+use publish_canonical_psiart.omg as publisher;
+use {lowered_program_names}/publication_facts.omg as declarations;
+use {lowered_program_names}/lowered_types.omg as facts;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
+
+public trait S07U128I128OpsTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+const TEST_TYPE_U128: u32 = 18u32;
+const TEST_TYPE_I128: u32 = 19u32;
+
+machine require_ok(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine set_pool_entry(
+    pool: @mutable |facts|::TypePool,
+    slot: u64,
+    kind: u8,
+    data_a: u32,
+    data_b: u32
+) {
+    set_kind(pool, slot, kind);
+    set_a(pool, slot, data_a);
+    set_b(pool, slot, data_b);
+
+    machine set_kind(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u8
+    ) {
+        let slice: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
+        match slot < slice.length {
+            true -> {
+                slice[slot] = value;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_a(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u32
+    ) {
+        let slice: @mutable [u32] = |facts|::pool_data_a_mut_slice(pool);
+        match slot < slice.length {
+            true -> {
+                slice[slot] = value;
+            },
+            false -> {}
+        };
+    }
+
+    machine set_b(
+        pool: @mutable |facts|::TypePool,
+        slot: u64,
+        value: u32
+    ) {
+        let slice: @mutable [u32] = |facts|::pool_data_b_mut_slice(pool);
+        match slot < slice.length {
+            true -> {
+                slice[slot] = value;
+            },
+            false -> {}
+        };
+    }
+}
+
+machine define_symbol(
+    symbols: @mutable |declarations|::Publication,
+    symbol: u32,
+    kind: u8,
+    label: @[u8],
+    parent: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let slot: u64 = (symbol as u64) -| 1u64;
+    let name: u32 = |declarations|::intern_name(@mutable symbols.names, label);
+    require_ok(name != 0u32);
+    set_name(symbols, slot, name);
+    set_kind(symbols, slot, kind);
+    set_parent(symbols, slot, parent);
+
+    machine set_name(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        value: u32
+    )
+        crashes? Trap
+    {
+        let slice: @mutable [u32] = |declarations|::symbol_name_mut_slice(symbols);
+        require_ok(slot < slice.length);
+        slice[slot] = value;
+    }
+
+    machine set_kind(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        value: u8
+    )
+        crashes? Trap
+    {
+        let slice: @mutable [u8] = |declarations|::symbol_kind_mut_slice(symbols);
+        require_ok(slot < slice.length);
+        slice[slot] = value;
+    }
+
+    machine set_parent(
+        symbols: @mutable |declarations|::Publication,
+        slot: u64,
+        value: u32
+    )
+        crashes? Trap
+    {
+        let slice: @mutable [u32] = |declarations|::symbol_parent_mut_slice(symbols);
+        require_ok(slot < slice.length);
+        slice[slot] = value;
+    }
+}
+
+machine init_u128_test_program(
+    program: @mutable |lowered|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    |lowered|::init_lowered_program(program);
+    require_ok(|declarations|::ensure_publication_symbol_capacity(@mutable program.types.publication, 16u64));
+    require_ok(|facts|::ensure_sym_types_capacity(@mutable program.types, 16u64));
+    require_ok(|facts|::ensure_type_pool_capacity(@mutable program.types.pool, 20u64));
+    program.types.symbol_count = 16u64;
+    program.types.publication.symbol_count = 16u32;
+    program.types.pool.count = 19u32;
+    // Builtin slots 0..16 matching `lowered_types.omg` TYPE_* (1-based).
+    set_pool_entry(@mutable program.types.pool, 0u64, |facts|::TY_KIND_UNIT, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 1u64, |facts|::TY_KIND_BOOL, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 2u64, |facts|::TY_KIND_NEVER, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 3u64, |facts|::TY_KIND_STR, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 4u64, |facts|::TY_KIND_INT, 0u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 5u64, |facts|::TY_KIND_INT, 0u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 6u64, |facts|::TY_KIND_INT, 0u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 7u64, |facts|::TY_KIND_INT, 0u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 8u64, |facts|::TY_KIND_INT, 1u32, 8u32);
+    set_pool_entry(@mutable program.types.pool, 9u64, |facts|::TY_KIND_INT, 1u32, 16u32);
+    set_pool_entry(@mutable program.types.pool, 10u64, |facts|::TY_KIND_INT, 1u32, 32u32);
+    set_pool_entry(@mutable program.types.pool, 11u64, |facts|::TY_KIND_INT, 1u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 12u64, |facts|::TY_KIND_INT, 2u32, 64u32);
+    set_pool_entry(@mutable program.types.pool, 13u64, |facts|::TY_KIND_FLOAT, 32u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 14u64, |facts|::TY_KIND_FLOAT, 64u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 15u64, |facts|::TY_KIND_UNTYPED_INT, 0u32, 0u32);
+    set_pool_entry(@mutable program.types.pool, 16u64, |facts|::TY_KIND_UNTYPED_FLOAT, 0u32, 0u32);
+    // Interned 128-bit integer carriers (TypeId 18 = u128, TypeId 19 = i128).
+    set_pool_entry(@mutable program.types.pool, 17u64, |facts|::TY_KIND_INT, 0u32, 128u32);
+    set_pool_entry(@mutable program.types.pool, 18u64, |facts|::TY_KIND_INT, 1u32, 128u32);
+    define_symbol(@mutable program.types.publication, 1u32, |declarations|::KIND_MODULE, "u128_mod", 0u32);
+    define_symbol(@mutable program.types.publication, 2u32, |declarations|::KIND_MACHINE, "u128_probe", 1u32);
+    define_symbol(@mutable program.types.publication, 3u32, |declarations|::KIND_LOCAL, "left_param", 2u32);
+    define_symbol(@mutable program.types.publication, 4u32, |declarations|::KIND_LOCAL, "right_param", 2u32);
+}
+
+// 1. Positive twin: `ticks_to_ms` + `typed_literal` + `u128` exact ADD/MUL/DIV/CAST end-to-end PSIART v4 verification.
+public machine test_s07_u128_ticks_to_ms_and_typed_literal_positive()
+    satisfies S07U128I128OpsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_u128_test_program(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 3u32, |facts|::TYPE_U64, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 4u32, |facts|::TYPE_U64, true, false) == 2u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_U64,
+                            param_start: 0u32,
+                            param_count: 2u32,
+                            local_start: 0u32,
+                            local_count: 2u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let block_id: u32 = |lowered|::append_block(@mutable program);
+                    let delta_u64: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_U64, 1u32, 0u32, 0u64);
+                    let freq_u64: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, |facts|::TYPE_U64, 2u32, 0u32, 0u64);
+                    let delta_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CAST, TEST_TYPE_U128, delta_u64, 0u32, 0u64);
+                    let freq_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CAST, TEST_TYPE_U128, freq_u64, 0u32, 0u64);
+                    // Untyped literal materialized to u128 via `typed_literal`.
+                    let raw_thousand: u32 = |lowered|::append_inst(
+                        @mutable program,
+                        block_id,
+                        |lowered|::OP_CONST_UINT,
+                        |facts|::TYPE_UNTYPED_INT,
+                        0u32,
+                        0u32,
+                        1000u64
+                    );
+                    let thousand_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CAST, TEST_TYPE_U128, raw_thousand, 0u32, 0u64);
+                    let scaled_u128: u32 = |lowered|::append_inst(
+                        @mutable program,
+                        block_id,
+                        |lowered|::OP_MUL,
+                        TEST_TYPE_U128,
+                        delta_u128,
+                        thousand_u128,
+                        0u64
+                    );
+                    let summed_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_ADD, TEST_TYPE_U128, scaled_u128, delta_u128, 0u64);
+                    let millis_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_DIV, TEST_TYPE_U128, summed_u128, freq_u128, 0u64);
+                    let millis_u64: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CAST, |facts|::TYPE_U64, millis_u128, 0u32, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, block_id, |lowered|::TERM_RETURN, millis_u64, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_verdict;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            let u64_max_i128: i128 = 18446744073709551615i128;
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                delta_u64,
+                                |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                freq_u64,
+                                |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                delta_u128,
+                                |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                freq_u128,
+                                |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                raw_thousand,
+                                |checked_verdict|::Interval { known: true, minimum: 1000i128, maximum: 1000i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                thousand_u128,
+                                |checked_verdict|::Interval { known: true, minimum: 1000i128, maximum: 1000i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                scaled_u128,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: 18446744073709551615000i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                summed_u128,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: 18465190817783261166615i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                millis_u128,
+                                |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                millis_u64,
+                                |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: u64_max_i128 }
+                            );
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (scaled_u128 as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (summed_u128 as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (millis_u128 as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (millis_u64 as u64) -| 1u64, true);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length
+                                && published.result.machine_count == 1u64);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 1u64);
+
+                            // Negative twin: narrowing cast `u128 -> u64` with range exceeding u64::MAX fails closed.
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                millis_u128,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: 18446744073709551616i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                millis_u64,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 0i128,
+                                    maximum: 18446744073709551616i128
+                                }
+                            );
+                            let bad_cast: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_cast.result.ok);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 2. Positive & negative twins: `u128` unbounded proved SUB + unknown-interval proved DIV (`check_instruction.omg:6969,15831`).
+public machine test_s07_u128_unbounded_sub_and_div_twins()
+    satisfies S07U128I128OpsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_u128_test_program(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 3u32, TEST_TYPE_U128, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 4u32, TEST_TYPE_U128, true, false) == 2u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: TEST_TYPE_U128,
+                            param_start: 0u32,
+                            param_count: 2u32,
+                            local_start: 0u32,
+                            local_count: 2u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let block_id: u32 = |lowered|::append_block(@mutable program);
+                    let left_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, TEST_TYPE_U128, 1u32, 0u32, 0u64);
+                    let right_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, TEST_TYPE_U128, 2u32, 0u32, 0u64);
+                    let diff_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_SUB, TEST_TYPE_U128, left_u128, right_u128, 0u64);
+                    let quot_u128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_DIV, TEST_TYPE_U128, diff_u128, right_u128, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, block_id, |lowered|::TERM_RETURN, quot_u128, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_verdict;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (diff_u128 as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (quot_u128 as u64) -| 1u64, true);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 1u64);
+
+                            // Negative twin 1: divisor bounded [0, 100] (may be zero) fails closed even if proved flag is set.
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                right_u128,
+                                |checked_verdict|::Interval { known: true, minimum: 0i128, maximum: 100i128 }
+                            );
+                            let bad_zero_div: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_zero_div.result.ok);
+
+                            // Negative twin 2: unproved `OP_DIV` (`exact_arithmetic_proved == false`) fails closed.
+                            |checked_verdict|::set_value_range(@mutable verdict, right_u128, |checked_verdict|::Interval { .. });
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (quot_u128 as u64) -| 1u64, false);
+                            let bad_unproved: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_unproved.result.ok);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}
+
+// 3. Positive & negative twins: `i128` wide literal (`2^64`), `OP_SUB`, `OP_MOD` (`embed_equations.omg:5548`), and `i128 -> i64` cast.
+public machine test_s07_i128_wide_sub_mod_and_cast_twins()
+    satisfies S07U128I128OpsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |publisher|::create_arena() {
+        |publisher|::CreateArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |publisher|::CreateArenaOutcome::Ok { arena as created_arena } -> {
+            mutable arena: |publisher|::CanonicalPublishArena = move created_arena;
+            match |lowered|::lowered_program_create() {
+                |lowered|::LoweredProgramCreateOutcome::Failed -> {
+                    |publisher|::release_arena(move arena);
+                    crash Trap;
+                },
+                |lowered|::LoweredProgramCreateOutcome::Ok { program as created_prog } -> {
+                    mutable program: |lowered|::LoweredProgram = move created_prog;
+                    init_u128_test_program(@mutable program);
+                    require_ok(|lowered|::append_local(@mutable program, 3u32, TEST_TYPE_I128, true, false) == 1u32);
+                    require_ok(|lowered|::append_local(@mutable program, 4u32, TEST_TYPE_I128, true, false) == 2u32);
+                    require_ok(|lowered|::append_machine(
+                        @mutable program,
+                        |lowered|::LoweredMachine {
+                            sym_id: 2u32,
+                            spec_id: 1u32,
+                            return_type: |facts|::TYPE_I64,
+                            param_start: 0u32,
+                            param_count: 2u32,
+                            local_start: 0u32,
+                            local_count: 2u32,
+                            block_start: 0u32,
+                            entry_block: 1u32,
+                            block_count: 1u32,
+                            ..
+                        }
+                    ) == 1u32);
+                    let block_id: u32 = |lowered|::append_block(@mutable program);
+                    let kc_i128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, TEST_TYPE_I128, 1u32, 0u32, 0u64);
+                    let wc_i128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_LOAD_LOCAL, TEST_TYPE_I128, 2u32, 0u32, 0u64);
+                    // OP_CONST_INTEGER128 carrying 2^64 (low = 0, high = 1 -> arg_a = 1, arg_b = 0).
+                    let two_p64_i128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CONST_INTEGER128, TEST_TYPE_I128, 1u32, 0u32, 0u64);
+                    let shifted_kc: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_SUB, TEST_TYPE_I128, kc_i128, two_p64_i128, 0u64);
+                    let rem_i128: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_MOD, TEST_TYPE_I128, shifted_kc, wc_i128, 0u64);
+                    let rem_i64: u32 = |lowered|::append_inst(@mutable program, block_id, |lowered|::OP_CAST, |facts|::TYPE_I64, rem_i128, 0u32, 0u64);
+                    |lowered|::set_block_terminator(@mutable program, block_id, |lowered|::TERM_RETURN, rem_i64, 0u32, 0u32, 0u32);
+                    program.total_instructions = program.inst_count as u64;
+
+                    match |checked_verdict|::verdict_create() {
+                        |checked_verdict|::VerdictCreateOutcome::Failed -> {
+                            |lowered|::lowered_program_release(move program);
+                            |publisher|::release_arena(move arena);
+                            crash Trap;
+                        },
+                        |checked_verdict|::VerdictCreateOutcome::Ok { verdict as created_verdict } -> {
+                            mutable verdict: |checked_verdict|::CheckedProgramVerdict = move created_verdict;
+                            |checked_verdict|::init_checked_verdict_for_values(@mutable verdict, program.inst_count as u64);
+                            let i128_max_val: i128 = 170141183460469231731687303715884105727i128;
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                kc_i128,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 1i128,
+                                    maximum: 20000000000000000000i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                wc_i128,
+                                |checked_verdict|::Interval { known: true, minimum: 1i128, maximum: i128_max_val }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                two_p64_i128,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: 18446744073709551616i128,
+                                    maximum: 18446744073709551616i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                shifted_kc,
+                                |checked_verdict|::Interval {
+                                    known: true,
+                                    minimum: -18446744073709551615i128,
+                                    maximum: 1553255926290448384i128
+                                }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                rem_i128,
+                                |checked_verdict|::Interval { known: true, minimum: -1000i128, maximum: 1000i128 }
+                            );
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                rem_i64,
+                                |checked_verdict|::Interval { known: true, minimum: -1000i128, maximum: 1000i128 }
+                            );
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (shifted_kc as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (rem_i128 as u64) -| 1u64, true);
+                            |checked_verdict|::set_exact_arithmetic_proved(@mutable verdict, (rem_i64 as u64) -| 1u64, true);
+                            verdict.checked_machine_count = 1u32;
+                            verdict.admitted = true;
+
+                            mutable artifact: [u8; 65536];
+                            let custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+                            let published: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(published.result.ok && published.result.written > 35u64 && published.result.written <= artifact.length);
+                            require_ok(|publisher|::verify_canonical_psiart_v4_bytes(@artifact[..published.result.written]) == 1u64);
+
+                            // Negative twin: `kc` range includes `i128::MIN` so `kc - 2^64` underflows and fails closed.
+                            let i128_min_val: i128 = -170141183460469231731687303715884105727i128 -% 1i128;
+                            |checked_verdict|::set_value_range(
+                                @mutable verdict,
+                                kc_i128,
+                                |checked_verdict|::Interval { known: true, minimum: i128_min_val, maximum: 0i128 }
+                            );
+                            let bad_sub: |publisher|::CanonicalPsiCustodyPublishResult = |publisher|::publish_canonical_psiart_with_custody(
+                                @program,
+                                @verdict,
+                                @custody,
+                                @mutable arena,
+                                @mutable artifact[..]
+                            );
+                            require_ok(!bad_sub.result.ok);
+                            |checked_verdict|::verdict_release(move verdict);
+                        }
+                    };
+                    |lowered|::lowered_program_release(move program);
+                }
+            };
+            |publisher|::release_arena(move arena);
+        }
+    };
+}

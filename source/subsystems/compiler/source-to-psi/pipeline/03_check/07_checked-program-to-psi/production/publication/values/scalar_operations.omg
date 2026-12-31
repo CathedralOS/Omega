@@ -162,10 +162,14 @@ machine emit_integer_site(
         },
         false -> {}
     };
+    let proved_exact_slot: bool8 = slot < verdict.value_rows.length && |checked_verdict|::exact_arithmetic_proved_at(verdict, slot);
+    let checked_wave_ok: bool8 = |block_state|::checked_wave(program, verdict);
     match safety == |structural|::OP_EXACT_INTEGER_SUBTRACT && slot < verdict.value_rows.length {
         true -> {
             let order: |checked_verdict|::ValueOrder = |checked_verdict|::operand_order_at(verdict, slot);
-            match order.lower == instruction.arg_b && order.upper == instruction.arg_a {
+            let u128_unbounded_proved_order: bool8 = !value.signed && value.width == 128u16 && instruction.arg_a != instruction.arg_b && (!left_operand_fact.has_bounds
+                || !right_operand_fact.has_bounds) && checked_wave_ok && proved_exact_slot;
+            match (order.lower == instruction.arg_b && order.upper == instruction.arg_a) || u128_unbounded_proved_order {
                 true -> {
                     right_operand_fact.at_most_value = left;
                 },
@@ -176,9 +180,11 @@ machine emit_integer_site(
     };
     let wrapping_or_saturating_div_rem: bool8 = safety == |structural|::OP_WRAPPING_INTEGER_DIVIDE || safety == |structural|::OP_WRAPPING_INTEGER_REMAINDER
         || safety == |structural|::OP_SATURATING_INTEGER_DIVIDE || safety == |structural|::OP_SATURATING_INTEGER_REMAINDER;
+    let exact_u128_div_rem: bool8 = !value.signed && value.width == 128u16 && (safety == |structural|::OP_EXACT_INTEGER_DIVIDE || safety == |structural|::OP_EXACT_INTEGER_REMAINDER);
     let divisor_known_zero: bool8 = (right_operand_fact.is_const || right_operand_fact.has_bounds) && right_operand_fact.lo_neg == 0u8 && right_operand_fact.lo_mag == 0u64
-        && right_operand_fact.hi_neg == 0u8 && right_operand_fact.hi_mag == 0u64;
-    match wrapping_or_saturating_div_rem && |block_state|::checked_wave(program, verdict) && !right_operand_fact.is_const && !divisor_known_zero {
+        && right_operand_fact.lo_mag_hi == 0u64 && right_operand_fact.hi_neg == 0u8 && right_operand_fact.hi_mag == 0u64 && right_operand_fact.hi_mag_hi == 0u64;
+    match checked_wave_ok && !right_operand_fact.is_const && !divisor_known_zero && (wrapping_or_saturating_div_rem || (exact_u128_div_rem && !right_operand_fact.has_bounds
+            && proved_exact_slot)) {
         true -> {
             right_operand_fact.nonzero = true;
         },
@@ -250,7 +256,7 @@ machine typed_literal(
     let outcome: |lowered_ir|::LoweredInst = match {
         cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 || source == 0 || source > slot -> cast,
         source > program.insts.length || source > verdict.value_rows.length || slot >= verdict.value_rows.length -> cast,
-        !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id as u32) == |typed_table|::TYPE_NONE ->
+        !|value_bindings|::is_fixed_integer_scalar(target) || (target.width > 64u16 && target.width != 128u16) || |storage|::fixed_cast_scalar(typed, cast.type_id as u32) == |typed_table|::TYPE_NONE ->
             cast,
         _ -> {
             let literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
@@ -259,11 +265,15 @@ machine typed_literal(
                 true -> (target.width as u64) -| 1,
                 false -> target.width as u64
             };
+            let literal_fits: bool8 = match magnitude_bits >= 64u64 {
+                true -> true,
+                false -> literal.imm_u64 <= |bits|::bit_width_mask_u64(magnitude_bits)
+            };
             let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, source - 1);
             let result: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, slot);
             match {
                 literal.op != |lowered_ir|::OP_CONST_UINT || literal.type_id != |typed_table|::TYPE_UNTYPED_INT -> cast,
-                literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || literal.imm_u64 > |bits|::bit_width_mask_u64(magnitude_bits) -> cast,
+                literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || !literal_fits -> cast,
                 !fact.known || fact.minimum != value || fact.maximum != value -> cast,
                 result.known && (result.minimum != value || result.maximum != value) -> cast,
                 _ -> |lowered_ir|::LoweredInst {
