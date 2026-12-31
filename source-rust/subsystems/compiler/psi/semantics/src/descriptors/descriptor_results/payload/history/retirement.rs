@@ -541,24 +541,30 @@ pub(super) fn filter_private_grants_indexed(
         // Unknown calls require an unexposed value. A store proven to
         // target incoming storage or a provider access view cannot change
         // an independent local's inline fields in typed memory. Borrows
-        // may still alias the destination, so the shape check applies to
-        // the entire owner before we keep content-dependent memberships.
+        // may still alias the destination, so whole-owner content-dependent
+        // memberships require the entire owner to be plain-owned, while a
+        // projected membership on an inline subfield survives when that
+        // subfield's own type is plain-owned.
         let storage = &machine.private_storage;
-        let owned =
-            match source {
-                GrantSource::UnknownCall => {
-                    independent
-                        && storage.typed_memory
-                        && storage.no_native_write_reach
-                        && (storage.unexposed_locals.binary_search(root).is_ok()
-                            || unexposed(*root))
-                }
-                GrantSource::ExternalStore => {
-                    independent && storage.typed_memory && storage.no_native_write_reach
-                }
-                GrantSource::Store => false,
-            } && crate::descriptor_results::plain_owned_shape_indexed(index, contract.carrier);
-        let private = owned || (independent && !content_independent.is_empty() && unexposed(*root));
+        let private_storage = match source {
+            GrantSource::UnknownCall => {
+                independent
+                    && storage.typed_memory
+                    && storage.no_native_write_reach
+                    && (storage.unexposed_locals.binary_search(root).is_ok() || unexposed(*root))
+            }
+            GrantSource::ExternalStore => {
+                independent && storage.typed_memory && storage.no_native_write_reach
+            }
+            GrantSource::Store => false,
+        };
+        let owned = private_storage
+            && crate::descriptor_results::plain_owned_shape_indexed(index, contract.carrier);
+        let can_keep_content_independent =
+            independent && !content_independent.is_empty() && unexposed(*root);
+        let private = owned
+            || (private_storage && !contract.projected_qualifications.is_empty())
+            || can_keep_content_independent;
         if !private {
             let contract = Arc::make_mut(contract);
             contract.scalar_observations.clear();
@@ -567,7 +573,9 @@ pub(super) fn filter_private_grants_indexed(
             continue;
         }
         let keep = |domain: &semantic_vocabulary::StructuralDomainId| {
-            owned || content_independent.binary_search(domain).is_ok()
+            owned
+                || (can_keep_content_independent
+                    && content_independent.binary_search(domain).is_ok())
         };
         let carrier = contract.carrier;
         if contract.projected_qualifications.is_empty() {
@@ -580,15 +588,29 @@ pub(super) fn filter_private_grants_indexed(
             continue;
         }
         let keep_projection = |row: &terminal_psi::StructuralPathQualification| {
+            let runtime_path = if crate::canonical_inline_region(index, carrier, &row.path)
+                .is_some()
+            {
+                Some(&row.path[..])
+            } else {
+                crate::descriptors::descriptor_results::invocation::erased_argument_runtime_prefix(
+                    index, carrier, &row.path,
+                )
+                .filter(|prefix| {
+                    prefix.is_empty()
+                        || crate::canonical_inline_region(index, carrier, prefix).is_some()
+                })
+            };
+            let Some(runtime_path) = runtime_path else {
+                return false;
+            };
             keep(&row.domain)
-                && (crate::canonical_inline_region(index, carrier, &row.path).is_some()
-                    || crate::descriptors::descriptor_results::invocation::erased_argument_runtime_prefix(
-                        index, carrier, &row.path,
-                    )
-                    .is_some_and(|prefix| {
-                        prefix.is_empty()
-                            || crate::canonical_inline_region(index, carrier, prefix).is_some()
-                    }))
+                || (private_storage
+                    && !runtime_path.is_empty()
+                    && crate::runtime_structural_path_tip(index, carrier, runtime_path)
+                        .is_some_and(|tip| {
+                            crate::descriptor_results::plain_owned_shape_indexed(index, tip.id)
+                        }))
         };
         if contract.scalar_observations.is_empty()
             && contract.qualifications.iter().all(keep)

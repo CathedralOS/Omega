@@ -683,6 +683,152 @@ fn private_memberships_require_an_owned_image_and_a_disjoint_write() {
 }
 
 #[test]
+fn inline_plain_owned_subfields_survive_when_sibling_borrows_prevent_whole_owner_retention() {
+    use retirement::{GrantSource, filter_private_grants};
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralPathQualification, StructuralRecordStorage, TerminalIdentityIndex,
+    };
+
+    let (mut machine, mut contract) = forked_history(&[]);
+    let root = machine.places[0].place;
+    let scalar = crate::fixtures::structural_type(
+        StructuralTypeId::new(2).unwrap(),
+        TerminalIdentityIndex(2),
+        StructuralTypeShape::PrimitiveScalar(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+    );
+    let shared_bytes = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(3).unwrap(),
+        identity: TerminalIdentityIndex(3),
+        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+            access: Some(StructuralAccess::SharedBorrow),
+        }),
+        ..scalar.clone()
+    };
+    let shared_ref = StructuralTypeDeclaration {
+        id: StructuralTypeId::new(4).unwrap(),
+        identity: TerminalIdentityIndex(4),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar.id,
+            access: StructuralAccess::SharedBorrow,
+        },
+        ..scalar.clone()
+    };
+    let mixed_record = StructuralTypeDeclaration {
+        id: contract.carrier,
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![
+                StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(11),
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(shared_bytes.id),
+                    storage: None,
+                },
+                StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(2).unwrap(),
+                    identity: TerminalIdentityIndex(12),
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(scalar.id),
+                    storage: None,
+                },
+                StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(3).unwrap(),
+                    identity: TerminalIdentityIndex(13),
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(shared_ref.id),
+                    storage: None,
+                },
+            ],
+        },
+        ..scalar.clone()
+    };
+    let types = [mixed_record, scalar, shared_bytes, shared_ref];
+    let content_dependent = semantic_vocabulary::StructuralDomainId::new(1).unwrap();
+    let content_independent = semantic_vocabulary::StructuralDomainId::new(2).unwrap();
+
+    let borrowed_sibling = StructuralPathQualification {
+        path: [StructuralPathSegment::Field(TerminalIdentityIndex(11))].into(),
+        domain: content_dependent,
+    };
+    let plain_inline_field = StructuralPathQualification {
+        path: [StructuralPathSegment::Field(TerminalIdentityIndex(12))].into(),
+        domain: content_dependent,
+    };
+    let ref_referent_field = StructuralPathQualification {
+        path: [
+            StructuralPathSegment::Field(TerminalIdentityIndex(13)),
+            StructuralPathSegment::Referent,
+        ]
+        .into(),
+        domain: content_dependent,
+    };
+    let borrowed_sibling_ci = StructuralPathQualification {
+        path: [StructuralPathSegment::Field(TerminalIdentityIndex(11))].into(),
+        domain: content_independent,
+    };
+    contract.qualifications = vec![content_dependent, content_independent];
+    contract.projected_qualifications = vec![
+        borrowed_sibling,
+        plain_inline_field.clone(),
+        ref_referent_field,
+        borrowed_sibling_ci.clone(),
+    ];
+
+    use GrantSource::{ExternalStore, Store, UnknownCall};
+    for (typed, safe, unexposed_flag, source, expect_plain_subfield, expect_ci) in [
+        (true, true, true, UnknownCall, true, true),
+        (true, true, false, UnknownCall, false, false),
+        (false, true, true, UnknownCall, false, true),
+        (true, false, true, UnknownCall, false, true),
+        (true, true, true, Store, false, true),
+        (true, true, true, ExternalStore, true, true),
+        (false, true, true, ExternalStore, false, true),
+        (true, false, true, ExternalStore, false, true),
+    ] {
+        machine.private_storage.typed_memory = typed;
+        machine.private_storage.no_native_write_reach = safe;
+        machine.private_storage.unexposed_locals = vec![];
+        let mut values = PayloadContracts::from([(root, contract.clone())]);
+        filter_private_grants(
+            &types,
+            &machine,
+            &[content_independent],
+            &mut values,
+            |_| unexposed_flag,
+            source,
+        );
+        let retained = values.get(&root).unwrap();
+        // Whole-owner content-dependent membership is always retired because
+        // the enclosing record carries borrowed siblings.
+        let expected_whole = if expect_ci {
+            vec![content_independent]
+        } else {
+            vec![]
+        };
+        assert_eq!(retained.qualifications, expected_whole);
+        let mut expected_projected = Vec::new();
+        if expect_plain_subfield {
+            expected_projected.push(plain_inline_field.clone());
+        }
+        if expect_ci {
+            expected_projected.push(borrowed_sibling_ci.clone());
+        }
+        assert_eq!(retained.projected_qualifications, expected_projected);
+    }
+}
+
+#[test]
 fn an_unexposed_local_keeps_the_grant_on_its_pointer_but_not_on_the_referent() {
     use terminal_psi::{StructuralPathQualification, TerminalIdentityIndex};
 
