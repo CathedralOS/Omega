@@ -29,9 +29,22 @@ machine view_recast_admitted(
             source_access == |typed_syntax_side_table|::REF_ACCESS_SHARED || source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
         _ -> false
     };
+    let source_referent: u32 = match is_reference {
+        true -> |typed_syntax_side_table|::type_data_a(pool, source),
+        false -> source
+    };
+    let target_referent: u32 = match target_kind == |typed_syntax_side_table|::TY_KIND_REFERENCE {
+        true -> |typed_syntax_side_table|::type_data_a(pool, target),
+        false -> target
+    };
+    let source_is_unsized_bool: bool8 = |typed_syntax_side_table|::type_kind(pool, source_referent) == |typed_syntax_side_table|::TY_KIND_BOOL
+        && |typed_syntax_side_table|::boolean_width(pool, source_referent) == 0u64;
+    let target_is_unsized_bool: bool8 = |typed_syntax_side_table|::type_kind(pool, target_referent) == |typed_syntax_side_table|::TY_KIND_BOOL
+        && |typed_syntax_side_table|::boolean_width(pool, target_referent) == 0u64;
     let structural_view: bool8 = target_kind == |typed_syntax_side_table|::TY_KIND_DATA || target_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
         || target_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || target_kind == |typed_syntax_side_table|::TY_KIND_SLICE;
-    scalar_view_recast(pool, cast, source, target, access_ok) || (is_reference && access_ok && structural_view)
+    !source_is_unsized_bool && !target_is_unsized_bool && (scalar_view_recast(pool, cast, source, target, access_ok) || (is_reference && access_ok
+        && structural_view))
 }
 
 data ArgumentPair [copy] {

@@ -487,9 +487,10 @@ fn new_typer<'input>(
     typer.deferred_body_symbol_set =
         DeclarationTable(std::borrow::Cow::Owned(deferred_body_symbol_set));
     typer.root_by_symbol = DeclarationTable(std::borrow::Cow::Owned(root_by_symbol));
-    // Only a fresh declaration pass needs to defer implementation checks.
-    // Appended Build bodies already have the installed conformances.
+    // Only a fresh declaration pass needs to defer implementation and generic storage checks.
+    // Appended Build bodies already have the installed conformances and data field tables.
     typer.pending_data_implementations = Some(Vec::new());
+    typer.pending_generic_storage_checks = Some(Vec::new());
     typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
     typer.all_domain_items = DeclarationSlice::from_owned(all_domain_items);
     typer.type_alias_items = DeclarationSlice::from_owned(type_alias_items);
@@ -564,6 +565,7 @@ fn empty_typer<'input>(
         pending_operational_refinement_checks: Vec::new(),
         pending_selection_checks: Vec::new(),
         pending_data_implementations: None,
+        pending_generic_storage_checks: None,
         domain_carrier_types: DeclarationTable::default(),
         domain_index_param_symbols: DeclarationTable::default(),
         owner_lifetime_counts: DeclarationTable::default(),
@@ -1155,6 +1157,7 @@ struct SideTableTyper<'input> {
     pending_selection_checks: Vec<(SymbolId, SymbolId, std::sync::Arc<[TypeId]>, SourceSpan)>,
     // Drain after registering all conformances, then check body references immediately.
     pending_data_implementations: Option<Vec<(TypeId, TypeId, SourceSpan)>>,
+    pending_generic_storage_checks: Option<Vec<(TypeId, SourceSpan)>>,
     domain_carrier_types: DeclarationTable<'input, FlatFnvMap<u32, TypeId>>,
     domain_index_param_symbols:
         DeclarationTable<'input, FlatFnvMap<u32, std::sync::Arc<[Option<u32>]>>>,

@@ -301,18 +301,32 @@ impl PublishedEntryMetadata {
         if self.validate_exported_tables_structure().is_err() {
             return false;
         }
+        let foreign_export_uses_unsized_bool = |machine_id: semantic_vocabulary::MachineId| {
+            let Some(machine) = module.machine(machine_id) else {
+                return true;
+            };
+            let param_unsized = machine.parameters.iter().any(|parameter| {
+                parameter.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            });
+            let result_unsized = matches!(
+                machine.result,
+                terminal_psi::TerminalMachineResult::Scalar(ref result)
+                    if result.scalar_type == semantic_vocabulary::ScalarType::UnsizedBoolean
+            );
+            param_unsized || result_unsized
+        };
         if self.exported_data.iter().any(|object| {
             object
                 .relocations
                 .iter()
-                .any(|relocation| module.machine(relocation.target_machine).is_none())
+                .any(|relocation| foreign_export_uses_unsized_bool(relocation.target_machine))
         }) {
             return false;
         }
         if self
             .exported_machines
             .iter()
-            .any(|export| module.machine(export.machine).is_none())
+            .any(|export| foreign_export_uses_unsized_bool(export.machine))
         {
             return false;
         }

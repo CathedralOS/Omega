@@ -1282,6 +1282,7 @@ impl<'input> SideTableTyper<'input> {
                     if !applies_alias {
                         self.validate_data_const_trait_bounds(application, span);
                     }
+                    self.validate_unsized_boolean_generic_instantiation(application, span);
                     Some(application)
                 }
             }
@@ -1708,11 +1709,18 @@ impl<'input> SideTableTyper<'input> {
                                 )
                             }
                         } else if self.find_alias(symbol.raw()).is_some() {
-                            self.resolve_applied_alias_type(
+                            let expanded = self.resolve_applied_alias_type(
                                 symbol.raw(),
                                 &lowered_args,
                                 fallback_span,
-                            )
+                            );
+                            if let Some(ty) = expanded {
+                                self.validate_unsized_boolean_generic_instantiation(
+                                    ty,
+                                    fallback_span,
+                                );
+                            }
+                            expanded
                         } else {
                             if matches!(
                                 self.resolved.intrinsic(symbol.raw()),
@@ -1730,11 +1738,15 @@ impl<'input> SideTableTyper<'input> {
                                     fallback_span,
                                 );
                             }
-                            Some(
-                                self.typed
-                                    .type_pool
-                                    .intern_generic_instance(symbol.raw(), &lowered_args),
-                            )
+                            let application = self
+                                .typed
+                                .type_pool
+                                .intern_generic_instance(symbol.raw(), &lowered_args);
+                            self.validate_unsized_boolean_generic_instantiation(
+                                application,
+                                fallback_span,
+                            );
+                            Some(application)
                         }
                     } else if self.find_alias(symbol.raw()).is_some() {
                         self.resolve_alias_type(symbol.raw(), fallback_span)

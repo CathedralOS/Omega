@@ -181,6 +181,41 @@ impl BodyLowerer<'_, '_> {
         source: SourceOrigin,
     ) -> Checked<Expression> {
         let operand = self.lower_expression(handle)?;
+        let is_unsized_boolean_value = |value_type: Option<ValueType>| -> bool {
+            match value_type {
+                Some(ValueType::Scalar(ScalarType::UnsizedBoolean, _)) => true,
+                Some(ValueType::Record(record, ..)) => match self.context.records.get(record) {
+                    Some(record_info) => match record_info.shape {
+                        StorageShape::PrimitiveScalar {
+                            scalar_type: ScalarType::UnsizedBoolean,
+                            ..
+                        } => true,
+                        StorageShape::Reference { referent, .. } => self
+                            .context
+                            .records
+                            .get(referent)
+                            .is_some_and(|referent_info| {
+                                matches!(
+                                    referent_info.shape,
+                                    StorageShape::PrimitiveScalar {
+                                        scalar_type: ScalarType::UnsizedBoolean,
+                                        ..
+                                    }
+                                )
+                            }),
+                        _ => false,
+                    },
+                    None => false,
+                },
+                _ => false,
+            }
+        };
+        if is_unsized_boolean_value(operand.result) || is_unsized_boolean_value(target) {
+            return Err(Unserved::Expression(
+                "computational `bool` is unsized and cannot be used in a raw view or representation recast; use a sized Boolean such as `bool8` or `bool1`",
+            )
+            .at_machine(self.machine_id));
+        }
         let (mut place, home, mut window, explicit) = match operand.kind {
             ExpressionKind::Borrow {
                 access,
