@@ -15,6 +15,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as structural_fie
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as structural_types;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
 use codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/machines/scalar/tests/scalar_test_support.omg as support;
@@ -2020,5 +2021,851 @@ public machine test_byte_sequence_word_read_and_write_widths_twins()
         @locals,
         @mutable runtime_store.pool,
         @mutable runtime_store.rows[..]
+    ));
+}
+
+public machine test_composite_record_view_declarations_sum_array_byte_view_and_large_stride()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap
+{
+    // Build StructuralRow payloads using `encode_field` and `wire` helpers:
+    //   type 1: scalar u8 carrier (TAG_SCALAR u8)
+    //   type 2: fixed array [u8; 4] (TAG_FIXED_ARRAY target=1 len=4)
+    //   type 3: fixed array [u8; 1024] (TAG_FIXED_ARRAY target=1 len=1024, >512B stride!)
+    //   type 4: affine packed record Inner { flag: u8 (id=1, identity=41), count: u64 (id=2, identity=42) }
+    //   type 5: sum Status { Empty (case 1, 0 fields), Ready { code: u32 (id=1, identity=51) } (case 2, 1 field) }
+    //   type 6: packed record Composite {
+    //              tag: u8 (id=1, identity=61),
+    //              bytes: [u8; 4] (id=2, identity=62, type 2),
+    //              status: Status (id=3, identity=63, type 5),
+    //              name: @[u8] (id=4, identity=64, ByteSequence),
+    //              inner: Inner (id=5, identity=65, type 4),
+    //              buf: [u8; 1024] (id=6, identity=66, type 3)
+    //           }
+    //   type 7: @mutable [Composite] (TAG_ELEMENT_VIEW target=6 mutable)
+    //   type 8: fixed array [u8; 65536] + extra u8 record (stride > VIEW_MAX_STRIDE -> fail closed!)
+    mutable wire_bytes: [u8; 1024];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    let u32_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(32));
+    let u64_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+
+    // Type 1: scalar u8 payload (tag, sub_tag, width_bits, bounded=false)
+    let type1_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], u8_wire.tag) == 0u8);
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], u8_wire.sub_tag) == 0u8);
+    |support|::require_true(|wire|::write_u16(@mutable writer, @mutable wire_bytes[..], u8_wire.width_bits) == 0u8);
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], 0u8) == 0u8);
+    let type1_end: u64 = writer.offset;
+
+    // Type 2: [u8; 4] payload
+    let type2_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_id(@mutable writer, @mutable wire_bytes[..], 1u64) == 0u8);
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], |structural_types|::EXTENT_LITERAL) == 0u8);
+    |support|::require_true(|wire|::write_u64(@mutable writer, @mutable wire_bytes[..], 4u64) == 0u8);
+    let type2_end: u64 = writer.offset;
+
+    // Type 3: [u8; 1024] payload
+    let type3_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_id(@mutable writer, @mutable wire_bytes[..], 1u64) == 0u8);
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], |structural_types|::EXTENT_LITERAL) == 0u8);
+    |support|::require_true(|wire|::write_u64(@mutable writer, @mutable wire_bytes[..], 1024u64) == 0u8);
+    let type3_end: u64 = writer.offset;
+
+    // Type 4: affine Inner { flag: u8, count: u64 }
+    let type4_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 2u32) == 0u8);
+    let inner_f1: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 1u64,
+            identity: 41u32,
+            declaration_identity: 41u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Scalar { value: u8_wire },
+        ..
+    };
+    let inner_f2: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 2u64,
+            identity: 42u32,
+            declaration_identity: 42u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Scalar { value: u64_wire },
+        ..
+    };
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @inner_f1) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @inner_f2) == 0u8);
+    let type4_end: u64 = writer.offset;
+
+    // Type 5: sum Status { Empty (0 fields), Ready { code: u32 } (1 field) }
+    let type5_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 2u32) == 0u8);
+    // Case 1 header: declaration(u32)=1, id(u64)=1, name(u32)=1, count(u32)=0
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 1u32) == 0u8);
+    |support|::require_true(|wire|::write_id(@mutable writer, @mutable wire_bytes[..], 1u64) == 0u8);
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 1u32) == 0u8);
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 0u32) == 0u8);
+    // Case 2 header: declaration(u32)=2, id(u64)=2, name(u32)=2, count(u32)=1
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 2u32) == 0u8);
+    |support|::require_true(|wire|::write_id(@mutable writer, @mutable wire_bytes[..], 2u64) == 0u8);
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 2u32) == 0u8);
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 1u32) == 0u8);
+    let ready_code: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 1u64,
+            identity: 51u32,
+            declaration_identity: 51u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Scalar { value: u32_wire },
+        ..
+    };
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @ready_code) == 0u8);
+    let type5_end: u64 = writer.offset;
+
+    // Type 6: Composite record (6 fields)
+    let type6_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 6u32) == 0u8);
+    let comp_f1: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 1u64,
+            identity: 61u32,
+            declaration_identity: 61u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Scalar { value: u8_wire },
+        ..
+    };
+    let comp_f2: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 2u64,
+            identity: 62u32,
+            declaration_identity: 62u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Structural { type_id: 2u64 },
+        ..
+    };
+    let comp_f3: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 3u64,
+            identity: 63u32,
+            declaration_identity: 63u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Structural { type_id: 5u64 },
+        ..
+    };
+    let comp_f4: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 4u64,
+            identity: 64u32,
+            declaration_identity: 64u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::ByteSequence {
+            carrier: |structural_fields|::ByteSequenceCarrierRecord {
+                tag: |structural_fields|::TAG_CARRIER_BORROWED_VIEW,
+                access: |structural_fields|::TAG_ACCESS_SHARED_BORROW,
+                capacity: 0u64
+            }
+        },
+        ..
+    };
+    let comp_f5: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 5u64,
+            identity: 65u32,
+            declaration_identity: 65u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Structural { type_id: 4u64 },
+        ..
+    };
+    let comp_f6: |structural_fields|::FieldDeclaration = |structural_fields|::FieldDeclaration {
+        header: |structural_fields|::StructuralFieldHeader {
+            field_id: 6u64,
+            identity: 66u32,
+            declaration_identity: 66u32,
+            relevance: |structural_fields|::TAG_RELEVANCE_RELEVANT,
+            ..
+        },
+        field_type: |structural_fields|::FieldType::Structural { type_id: 3u64 },
+        ..
+    };
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f1) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f2) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f3) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f4) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f5) == 0u8);
+    |support|::require_true(|structural_fields|::encode_field(@mutable writer, @mutable wire_bytes[..], @comp_f6) == 0u8);
+    let type6_end: u64 = writer.offset;
+
+    // Place declarations: 1 parameter place (@mutable [Composite], type 7)
+    let places_start: u64 = writer.offset;
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 1u32) == 0u8);
+    |support|::require_true(|wire|::write_id(@mutable writer, @mutable wire_bytes[..], 1u64) == 0u8);
+    |support|::require_true(|wire|::write_u8(@mutable writer, @mutable wire_bytes[..], |places|::PLACE_PARAMETER) == 0u8);
+    |support|::require_true(|wire|::write_u32(@mutable writer, @mutable wire_bytes[..], 0u32) == 0u8);
+    let places_end: u64 = writer.offset;
+
+    let records: [|catalog|::StructuralRow; 7] = [
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 1u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_PRIMITIVE_SCALAR,
+                    offset: type1_start,
+                    ..
+                },
+                ..
+            },
+            payload_end: type1_end,
+            end: type1_end,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 2u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_FIXED_ARRAY,
+                    offset: type2_start,
+                    ..
+                },
+                ..
+            },
+            payload_end: type2_end,
+            end: type2_end,
+            target_type: 1u64,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 3u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_FIXED_ARRAY,
+                    offset: type3_start,
+                    ..
+                },
+                ..
+            },
+            payload_end: type3_end,
+            end: type3_end,
+            target_type: 1u64,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 4u64,
+                identity: 40u32,
+                declaration_identity: 40u32,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_RECORD_PACKED,
+                    offset: type4_start,
+                    ..
+                },
+                ..
+            },
+            field_count: 2u64,
+            payload_end: type4_end,
+            end: type4_end,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 5u64,
+                identity: 50u32,
+                declaration_identity: 50u32,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_SUM,
+                    offset: type5_start,
+                    ..
+                },
+                ..
+            },
+            case_count: 2u64,
+            payload_end: type5_end,
+            end: type5_end,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 6u64,
+                identity: 60u32,
+                declaration_identity: 60u32,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_RECORD_PACKED,
+                    offset: type6_start,
+                    ..
+                },
+                ..
+            },
+            field_count: 6u64,
+            payload_end: type6_end,
+            end: type6_end,
+            ..
+        },
+        |catalog|::StructuralRow {
+            header: |structural_types|::DeclarationHeader {
+                type_id: 7u64,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                multiplicity: |tags|::MULTIPLICITY_AFFINE,
+                shape: |structural_types|::ShapeHeaderDecoded {
+                    shape_tag: |structural_types|::TAG_ELEMENT_VIEW,
+                    offset: places_start,
+                    ..
+                },
+                ..
+            },
+            payload_end: places_start,
+            end: places_start,
+            target_type: 6u64,
+            target_access: |structural_fields|::TAG_ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ];
+
+    mutable locals: |homes|::Locals;
+    mutable parameters: [|inputs|::Input; 1];
+    parameters[0] = |inputs|::Input {
+        place: 1u64,
+        storage: 7u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        ..
+    };
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: places_start };
+    match places_end <= wire_bytes.length {
+        false -> |support|::require_true(false),
+        true ->
+            |support|::require_true(|homes|::declarations(
+                @wire_bytes[..places_end],
+                @mutable cursor_position,
+                @records[..],
+                @mutable locals,
+                @mutable parameters[..]
+            ))
+    };
+    let view_home: |homes|::Place = locals.slots[0u64];
+    // Layout offsets:
+    //   tag: u8 at 0 (1B)
+    //   bytes: [u8; 4] at 1 (4B, repeat=4)
+    //   status: disc u64 at 8 (8B) + Ready.code u32 at 16 (4B) -> end 20
+    //   name: @[u8] at 24 (8B addr) + 32 (8B u64) -> end 40
+    //   inner: flag u8 at 40 (1B), count u64 at 48 (8B) -> end 56
+    //   buf: [u8; 1024] at 56 (1024B, repeat=1024) -> end 1080 (aligned 8 -> stride 1080)
+    // Slots: 1(tag) + 1(bytes) + 2(status) + 2(name) + 2(inner) + 1(buf) = 9 slots, leaf total = 1+4+2+2+2+1024 = 1035.
+    |support|::require_true(view_home.byte_view && view_home.view_mutable && view_home.view_field_count == 9u64);
+    |support|::require_true(view_home.view_stride == 1080u64 && |homes|::view_leaf_total(@locals, view_home) == 1035u64);
+
+    // Scalar lookup finds scalar leaves (`tag` at 0, `inner.count` at 48) and FAILS CLOSED on sum/array/byte-view!
+    |support|::require_true(|homes|::find_view_field_slot(@locals, view_home, 61u64) == 0u64);
+    |support|::require_true(|homes|::find_view_field_slot(@locals, view_home, 62u64) == locals.view_fields.length);
+    |support|::require_true(|homes|::find_view_field_slot(@locals, view_home, 63u64) == locals.view_fields.length);
+    |support|::require_true(|homes|::find_view_field_slot(@locals, view_home, 64u64) == locals.view_fields.length);
+
+    // Span lookup resolves array (`62` -> offset 1, leaves 4, scalar_array), sum (`63` -> offset 8, leaves 2),
+    // byte-view (`64` -> offset 24, leaves 2, is_byte_view), and nested record (`65` -> offset 40, leaves 2),
+    // while failing closed on scalar leaf (`61`).
+    mutable query_path: |places|::StructuralPathList = |places|::StructuralPathList { len: 1u64, .. };
+    query_path.segments[0u64].tag = |places|::SEG_FIELD;
+    query_path.segments[0u64].field_index = 62u32;
+    let arr_span: |homes|::ViewFieldSpan = |homes|::find_view_field_span(@locals, view_home, @query_path, 0u64);
+    |support|::require_true(arr_span.found && arr_span.is_scalar_array && arr_span.byte_offset == 1u64 && arr_span.leaf_count == 4u64 && arr_span.storage == 2u64);
+
+    query_path.segments[0u64].field_index = 63u32;
+    let sum_span: |homes|::ViewFieldSpan = |homes|::find_view_field_span(@locals, view_home, @query_path, 0u64);
+    |support|::require_true(sum_span.found && !sum_span.is_scalar_array && !sum_span.is_byte_view && sum_span.byte_offset == 8u64 && sum_span.leaf_count == 2u64
+        && sum_span.storage == 5u64);
+
+    query_path.segments[0u64].field_index = 64u32;
+    let bv_span: |homes|::ViewFieldSpan = |homes|::find_view_field_span(@locals, view_home, @query_path, 0u64);
+    |support|::require_true(bv_span.found && bv_span.is_byte_view && bv_span.byte_offset == 24u64 && bv_span.leaf_count == 2u64);
+
+    query_path.segments[0u64].field_index = 65u32;
+    let inner_span: |homes|::ViewFieldSpan = |homes|::find_view_field_span(@locals, view_home, @query_path, 0u64);
+    |support|::require_true(inner_span.found && inner_span.byte_offset == 40u64 && inner_span.leaf_count == 2u64 && inner_span.storage == 4u64);
+
+    // Negative twin: scalar leaf path fails closed on find_view_field_span.
+    query_path.segments[0u64].field_index = 61u32;
+    |support|::require_true(!|homes|::find_view_field_span(@locals, view_home, @query_path, 0u64).found);
+
+    // Byte-view field lookup by field_id=4 resolves offset 24 and fails closed on wrong field_id=3.
+    mutable empty_path: |places|::StructuralPathList = |places|::StructuralPathList { len: 0u64, .. };
+    let bv_by_id: |homes|::ViewFieldSpan = |homes|::find_view_byte_view_field(@locals, view_home, @empty_path, 0u64, 4u64);
+    |support|::require_true(bv_by_id.found && bv_by_id.is_byte_view && bv_by_id.byte_offset == 24u64);
+    |support|::require_true(!|homes|::find_view_byte_view_field(@locals, view_home, @empty_path, 0u64, 3u64).found);
+}
+
+public machine test_view_whole_sum_and_projected_subfield_stores_twins()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap
+{
+    // Element record `Owner` (storage 10, stride 48):
+    //   slot 0: status (id=10, storage 20, VIEW_LEAF_SUM, disc u64 at 0, 8B)
+    //   slot 1: status (id=10, storage 20, VIEW_LEAF_SUM, payload u32 at 8, 4B)
+    //   slot 2: bytes  (id=11, storage 21, VIEW_LEAF_ARRAY, [u8; 4] at 12, 1B x 4)
+    //   slot 3: build.a (path=[12, 30], path_storages=[22, 0], VIEW_LEAF_SCALAR, u64 at 16, 8B)
+    //   slot 4: build.b (path=[12, 31], path_storages=[22, 0], VIEW_LEAF_SCALAR, u32 at 24, 4B)
+    //   slot 5: name.ptr (id=13, decl=4, storage 23, VIEW_LEAF_BYTE_VIEW, addr64 at 32, 8B)
+    //   slot 6: name.len (id=13, decl=4, storage 23, VIEW_LEAF_BYTE_VIEW, u64 at 40, 8B)
+    // Total leaves: 1 + 1 + 4 + 1 + 1 + 1 + 1 = 10.
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    let u32_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(32));
+    let u64_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(64));
+    let addr_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::address_type());
+    let u8_ty: |body|::ScalarType = |body|::unsigned_type(8);
+    let u32_ty: |body|::ScalarType = |body|::unsigned_type(32);
+    let u64_ty: |body|::ScalarType = |body|::unsigned_type(64);
+    let addr_ty: |body|::ScalarType = |body|::address_type();
+
+    mutable decode_store: |support|::OperandDecodeStore;
+    mutable locals: |homes|::Locals;
+    locals.count = 6u64;
+    locals.established = 6u64;
+    locals.readable_parameters = |sets|::set(|sets|::single(1u64), 6u64, true);
+    locals.writable_parameters = |sets|::single(1u64);
+    locals.roots = |sets|::set(|sets|::set(|sets|::set(|sets|::single(2u64), 3u64, true), 4u64, true), 5u64, true);
+
+    // Place 1: @mutable [Owner]
+    locals.slots[0u64] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        storage: 11u64,
+        element_storage: 10u64,
+        count: 2u64,
+        view_field_first: 0u64,
+        view_field_count: 7u64,
+        view_stride: 48u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.view_fields[0u64] = |homes|::ViewField {
+        identity: 10u64,
+        path: [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 1u8,
+        leaf_kind: |homes|::VIEW_LEAF_SUM,
+        byte_offset: 0u64,
+        byte_size: 8u64,
+        scalar: u64_wire,
+        ..
+    };
+    locals.view_fields[1u64] = |homes|::ViewField {
+        identity: 10u64,
+        path: [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 1u8,
+        leaf_kind: |homes|::VIEW_LEAF_SUM,
+        byte_offset: 8u64,
+        byte_size: 4u64,
+        scalar: u32_wire,
+        ..
+    };
+    locals.view_fields[2u64] = |homes|::ViewField {
+        declaration: 2u64,
+        identity: 11u64,
+        path: [11u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [21u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 1u8,
+        leaf_kind: |homes|::VIEW_LEAF_ARRAY,
+        repeat_count: 4u64,
+        byte_offset: 12u64,
+        byte_size: 1u64,
+        scalar: u8_wire,
+        ..
+    };
+    locals.view_fields[3u64] = |homes|::ViewField {
+        declaration: 30u64,
+        identity: 12u64,
+        path: [12u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 2u8,
+        leaf_kind: |homes|::VIEW_LEAF_SCALAR,
+        byte_offset: 16u64,
+        byte_size: 8u64,
+        scalar: u64_wire,
+        ..
+    };
+    locals.view_fields[4u64] = |homes|::ViewField {
+        declaration: 31u64,
+        identity: 12u64,
+        path: [12u64, 31u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [22u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 2u8,
+        leaf_kind: |homes|::VIEW_LEAF_SCALAR,
+        byte_offset: 24u64,
+        byte_size: 4u64,
+        scalar: u32_wire,
+        ..
+    };
+    locals.view_fields[5u64] = |homes|::ViewField {
+        declaration: 4u64,
+        identity: 13u64,
+        path: [13u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [23u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 1u8,
+        leaf_kind: |homes|::VIEW_LEAF_BYTE_VIEW,
+        byte_offset: 32u64,
+        byte_size: 8u64,
+        scalar: addr_wire,
+        ..
+    };
+    locals.view_fields[6u64] = |homes|::ViewField {
+        declaration: 4u64,
+        identity: 13u64,
+        path: [13u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        path_storages: [23u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
+        depth: 1u8,
+        leaf_kind: |homes|::VIEW_LEAF_BYTE_VIEW,
+        byte_offset: 40u64,
+        byte_size: 8u64,
+        scalar: u64_wire,
+        ..
+    };
+    locals.view_field_count = 7u64;
+
+    // Place 2: whole Owner value (storage 10, 10 leaves at layout[0..10])
+    locals.slots[1u64] = |homes|::Place {
+        live: true,
+        storage: 10u64,
+        first: 0u64,
+        count: 10u64,
+        producer: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    decode_store.layout.first[1u64] = 0u16;
+    decode_store.layout.fields[0u64] = u64_ty;
+    decode_store.layout.fields[1u64] = u32_ty;
+    decode_store.layout.fields[2u64] = u8_ty;
+    decode_store.layout.fields[3u64] = u8_ty;
+    decode_store.layout.fields[4u64] = u8_ty;
+    decode_store.layout.fields[5u64] = u8_ty;
+    decode_store.layout.fields[6u64] = u64_ty;
+    decode_store.layout.fields[7u64] = u32_ty;
+    decode_store.layout.fields[8u64] = addr_ty;
+    decode_store.layout.fields[9u64] = u64_ty;
+
+    // Place 3: sub-record `build` (storage 22, 2 leaves at layout[10..12])
+    locals.slots[2u64] = |homes|::Place {
+        live: true,
+        storage: 22u64,
+        first: 10u64,
+        count: 2u64,
+        producer: 3u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    decode_store.layout.first[2u64] = 10u16;
+    decode_store.layout.fields[10u64] = u64_ty;
+    decode_store.layout.fields[11u64] = u32_ty;
+
+    // Place 4: scalar fixed array `bytes` ([u8; 4], storage 21, extent 4)
+    locals.slots[3u64] = |homes|::Place {
+        live: true,
+        storage: 21u64,
+        extent: 4u64,
+        element: u8_wire,
+        producer: 4u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    decode_store.layout.first[3u64] = decode_store.layout.fields.length as u16;
+    decode_store.layout.array_elements[3u64] = u8_ty;
+
+    // Place 5: sum `status` (storage 20, 2 leaves at layout[12..14], case_count=2)
+    locals.slots[4u64] = |homes|::Place {
+        live: true,
+        storage: 20u64,
+        first: 12u64,
+        count: 2u64,
+        case_count: 2u64,
+        producer: 5u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    decode_store.layout.first[4u64] = 12u16;
+    decode_store.layout.fields[12u64] = u64_ty;
+    decode_store.layout.fields[13u64] = u32_ty;
+
+    // Place 6: shared parameter byte view `name` (@[u8], storage 23, 2 leaves at layout[14..16])
+    locals.slots[5u64] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: false,
+        storage: 23u64,
+        first: 14u64,
+        count: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    decode_store.layout.first[5u64] = 14u16;
+    decode_store.layout.fields[14u64] = addr_ty;
+    decode_store.layout.fields[15u64] = u64_ty;
+    decode_store.layout.place_count = 6u64;
+    decode_store.layout.field_count = 16u64;
+    locals.copies = |sets|::set(|sets|::set(|sets|::set(|sets|::set(|sets|::single(2u64), 3u64, true), 4u64, true), 5u64, true), 6u64, true);
+
+    let site: |body|::CallSite = |body|::CallSite { .. };
+    let empty_produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { .. };
+
+    // Helper buffer for OP_STORE_STRUCTURAL_FIELD (prefix byte 0 is op tag, byte 1 is disposition=1, cursor starts at 1).
+    // Whole-element view store (`owners[idx] = row`, fixing `sum_whole_write`!):
+    //   [0]=tag(78), [1]=disp(1), dest=1(8B), path_len=1(4B), SEG_RUNTIME_INDEX(1B)+idx=5(8B)+obl=9(8B),
+    //   field=0(8B), value.place=2(8B), value.access=OWNED(1B), value.path_len=0(4B) = 52B.
+    mutable whole_wire: [u8; 52];
+    whole_wire[0u64] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
+    whole_wire[1u64] = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    whole_wire[2u64] = 1u8;
+    whole_wire[10u64] = 1u8;
+    whole_wire[14u64] = |places|::SEG_RUNTIME_INDEX;
+    whole_wire[15u64] = 5u8;
+    whole_wire[23u64] = 9u8;
+    whole_wire[39u64] = 2u8;
+    whole_wire[47u64] = |tags|::ACCESS_OWNED;
+
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 1u64 };
+    mutable whole_op: |body|::ScalarOperation = |support|::kind_operation(40u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    whole_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(|support|::read_operands_at(
+        @whole_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable whole_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    let whole_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], whole_op.runtime_index_slot);
+    |support|::require_true(cursor_position.offset == whole_wire.length && whole_op.left == 1u64 && whole_op.right == 2u64);
+    |support|::require_true(whole_op.constant == 48u64 && whole_op.constant_high == 10u64 && whole_rt.field == 0u64 && whole_rt.value == 5u64
+        && whole_rt.obligation == 9u64);
+
+    // Projected sub-field store wire (57B): [0]=tag(78), [1]=disp(1), dest=1(8B), path_len=2(4B),
+    //   SEG_RUNTIME_INDEX(1B)+idx=5(8B)+obl=9(8B), SEG_FIELD(1B)+field_id(4B),
+    //   field=0(8B), value.place(8B), value.access=OWNED(1B), value.path_len=0(4B).
+    mutable sub_wire: [u8; 57];
+    sub_wire[0u64] = |storage_ops|::OP_STORE_STRUCTURAL_FIELD;
+    sub_wire[1u64] = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    sub_wire[2u64] = 1u8;
+    sub_wire[10u64] = 2u8;
+    sub_wire[14u64] = |places|::SEG_RUNTIME_INDEX;
+    sub_wire[15u64] = 5u8;
+    sub_wire[23u64] = 9u8;
+    sub_wire[31u64] = |places|::SEG_FIELD;
+    sub_wire[32u64] = 12u8; // build (record, offset 16, leaves 2)
+    sub_wire[44u64] = 3u8; // place 3
+    sub_wire[52u64] = |tags|::ACCESS_OWNED;
+
+    // Positive 2: projected nested record sub-field (`owners[idx].build = next_build`)
+    cursor_position.offset = 1u64;
+    mutable rec_sub_op: |body|::ScalarOperation = |support|::kind_operation(41u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    rec_sub_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable rec_sub_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    let rec_sub_rt: |body|::RuntimeIndex = |body|::get_runtime_index(
+        @decode_store.runtime_indices,
+        @decode_store.runtime_rows[..],
+        rec_sub_op.runtime_index_slot
+    );
+    |support|::require_true(cursor_position.offset == sub_wire.length && rec_sub_op.constant == 48u64 && rec_sub_op.constant_high == 2u64 && rec_sub_rt.field == 17u64);
+
+    // Positive 3: projected fixed-array sub-field (`owners[idx].bytes = next_bytes`, offset 12, 4 leaves)
+    sub_wire[32u64] = 11u8;
+    sub_wire[44u64] = 4u8;
+    cursor_position.offset = 1u64;
+    mutable arr_sub_op: |body|::ScalarOperation = |support|::kind_operation(42u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    arr_sub_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable arr_sub_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    let arr_sub_rt: |body|::RuntimeIndex = |body|::get_runtime_index(
+        @decode_store.runtime_indices,
+        @decode_store.runtime_rows[..],
+        arr_sub_op.runtime_index_slot
+    );
+    |support|::require_true(cursor_position.offset == sub_wire.length && arr_sub_op.constant == 48u64 && arr_sub_op.constant_high == 4u64 && arr_sub_rt.field == 13u64);
+
+    // Positive 4: projected sum sub-field (`owners[idx].status = next_status`, offset 0, 2 leaves)
+    sub_wire[32u64] = 10u8;
+    sub_wire[44u64] = 5u8;
+    cursor_position.offset = 1u64;
+    mutable sum_sub_op: |body|::ScalarOperation = |support|::kind_operation(43u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    sum_sub_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable sum_sub_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    let sum_sub_rt: |body|::RuntimeIndex = |body|::get_runtime_index(
+        @decode_store.runtime_indices,
+        @decode_store.runtime_rows[..],
+        sum_sub_op.runtime_index_slot
+    );
+    |support|::require_true(cursor_position.offset == sub_wire.length && sum_sub_op.constant == 48u64 && sum_sub_op.constant_high == 2u64 && sum_sub_rt.field == 1u64);
+
+    // Positive 5: projected byte-view sub-field via OP_BYTE_VIEW_FIELD_STORE_PLAIN (100u8):
+    //   dest=1(8B), path_len=1(4B), SEG_RUNTIME_INDEX(1B)+idx=5(8B)+obl=9(8B), field_id=4(8B), source=6(8B), has_obl=0(1B) = 46B.
+    mutable bv_wire: [u8; 46];
+    bv_wire[0u64] = 1u8;
+    bv_wire[8u64] = 1u8;
+    bv_wire[12u64] = |places|::SEG_RUNTIME_INDEX;
+    bv_wire[13u64] = 5u8;
+    bv_wire[21u64] = 9u8;
+    bv_wire[29u64] = 4u8;
+    bv_wire[37u64] = 6u8;
+    bv_wire[45u64] = 0u8;
+    cursor_position.offset = 0u64;
+    mutable bv_op: |body|::ScalarOperation = |support|::kind_operation(44u64, |blocks|::OP_BYTE_VIEW_FIELD_STORE_PLAIN);
+    |support|::require_true(|support|::read_operands_at(
+        @bv_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable bv_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    let bv_rt: |body|::RuntimeIndex = |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], bv_op.runtime_index_slot);
+    |support|::require_true(cursor_position.offset == bv_wire.length && bv_op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD && bv_op.constant == 48u64
+        && bv_op.constant_high == 2u64 && bv_rt.field == 33u64);
+
+    // Negative 1: immutable view (`view_mutable == false`) fails closed.
+    locals.slots[0u64].view_mutable = false;
+    sub_wire[32u64] = 12u8;
+    sub_wire[44u64] = 3u8;
+    cursor_position.offset = 1u64;
+    mutable neg_op: |body|::ScalarOperation = |support|::kind_operation(45u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    neg_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(!|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable neg_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    locals.slots[0u64].view_mutable = true;
+
+    // Negative 2: mismatched sub-field storage ID (passing status place 5 into build field 12) fails closed.
+    sub_wire[44u64] = 5u8;
+    cursor_position.offset = 1u64;
+    neg_op = |support|::kind_operation(46u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    neg_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(!|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable neg_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+
+    // Negative 3: non-discardable linear replacement value fails closed.
+    sub_wire[44u64] = 3u8;
+    locals.slots[2u64].multiplicity = |tags|::MULTIPLICITY_LINEAR;
+    cursor_position.offset = 1u64;
+    neg_op = |support|::kind_operation(47u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    neg_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(!|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable neg_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    locals.slots[2u64].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+
+    // Negative 4: misaligned nested sub-record (`build.b` shifted from 24 to 25 -> relative 9 != standalone 8) fails closed.
+    locals.view_fields[4u64].byte_offset = 25u64;
+    cursor_position.offset = 1u64;
+    neg_op = |support|::kind_operation(48u64, |storage_ops|::OP_STORE_STRUCTURAL_FIELD);
+    neg_op.disposition = |storage_ops|::DISPOSITION_REPLACE_DISCARDABLE;
+    |support|::require_true(!|support|::read_operands_at(
+        @sub_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable neg_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
+    ));
+    locals.view_fields[4u64].byte_offset = 24u64;
+
+    // Negative 5: local non-parameter byte-view source into parameter view fails closed (lifetime escape).
+    locals.readable_parameters = |sets|::single(1u64);
+    locals.slots[5u64].origin = 2u64;
+    cursor_position.offset = 0u64;
+    neg_op = |support|::kind_operation(49u64, |blocks|::OP_BYTE_VIEW_FIELD_STORE_PLAIN);
+    |support|::require_true(!|support|::read_operands_at(
+        @bv_wire[..],
+        @mutable cursor_position,
+        @mutable decode_store,
+        @mutable neg_op,
+        site,
+        @mutable locals,
+        @empty_produced,
+        true
     ));
 }

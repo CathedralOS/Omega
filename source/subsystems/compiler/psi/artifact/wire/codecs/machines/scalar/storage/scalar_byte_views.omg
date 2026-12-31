@@ -712,7 +712,7 @@ machine resident_slice(
 ) -> bool8 {
     let target: u64 = call.left;
     let outcome: bool8 = match {
-        call.kind != |scalar|::DIRECT_CALL || call.call_kind != |scalar|::CALL_STRUCTURAL_WITH_SCALARS || call.callee != 0 || call.argument_count != 5 || call.right == 0 ->
+        call.kind != |scalar|::DIRECT_CALL || call.call_kind != |scalar|::CALL_STRUCTURAL_WITH_SCALARS || call.callee != 0 || (call.argument_count != 5 && !(call.argument_count == 2 && call.record_arguments.count == 0)) || call.right == 0 ->
             false,
         target == 0 || target > locals.count || target > locals.slots.length -> false,
         _ -> {
@@ -1634,7 +1634,7 @@ public machine subslice(
             };
             match {
                 !source_allowed || !access_ok -> false,
-                stride == 0 || stride > 512 || source_home.element_storage != target_home.element_storage -> false,
+                stride == 0 || stride > |local_records|::VIEW_MAX_STRIDE || source_home.element_storage != target_home.element_storage -> false,
                 source_home.view_field_count != target_home.view_field_count || source_home.view_stride != target_home.view_stride -> false,
                 !record_view && !|scalar|::same_type(source_element, target_element) -> false,
                 byte_only && (record_view || !|scalar|::same_type(target_element, |scalar|::unsigned_type(8))) -> false,
@@ -1682,12 +1682,12 @@ public machine member_view_extent(
     element: u64
 ) -> u64 {
     let extent: u64 = member.array_dims[0] as u64;
-    let width: u64 = target.view_field_count;
+    let width: u64 = |local_records|::view_leaf_total(locals, target);
     let outcome: u64 = match {
         member.storage == 0 || member.array_rank != 1 || extent == 0 || member.width == 0 || element == 0 -> 0,
         target.element_storage != 0 && target.element_storage != element -> 0,
         member.element_storage != element || member.element_case_count != 0 -> 0,
-        width == 0 -> {
+        target.view_field_count == 0 -> {
             let carrier: |scalar|::ScalarType = |element_views|::view_scalar_type(target);
             match {
                 member.nested || extent != member.width || |element_views|::view_stride(carrier) == 0 -> 0,
@@ -1695,35 +1695,77 @@ public machine member_view_extent(
                 _ -> extent
             }
         },
-        !member.nested || member.width % width != 0 || member.width / width != extent || target.view_stride == 0 -> 0,
-        !fields_match(locals, layout, place, member.first, target, member.width) -> 0,
+        !member.nested || width == 0 || member.width % width != 0 || member.width / width != extent || target.view_stride == 0 -> 0,
+        !elements_match(locals, layout, place, member.first, target, width, extent) -> 0,
         _ -> extent
     };
     outcome
 
-    machine fields_match(
+    machine elements_match(
         locals: @|local_records|::Locals,
         layout: @|scalar|::FieldLayout,
         place: u64,
-        first: u64,
+        base_first: u64,
         target: |local_records|::Place,
+        elem_leaves: u64,
+        remaining_elements: u64
+    ) -> bool8
+        terminates by remaining_elements
+    {
+        let outcome: bool8 = match remaining_elements == 0 {
+            true -> true,
+            false -> {
+                let elem_start: u64 = base_first +| ((remaining_elements - 1u64) *| elem_leaves);
+                match slots_match(locals, layout, place, elem_start, target.view_field_first, target.view_field_count) {
+                    false -> false,
+                    true -> elements_match(locals, layout, place, base_first, target, elem_leaves, remaining_elements - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine slots_match(
+        locals: @|local_records|::Locals,
+        layout: @|scalar|::FieldLayout,
+        place: u64,
+        layout_offset: u64,
+        slot: u64,
+        remaining_slots: u64
+    ) -> bool8
+        terminates by remaining_slots
+    {
+        let outcome: bool8 = match {
+            remaining_slots == 0 -> true,
+            slot >= locals.view_field_count || slot >= locals.view_fields.length -> false,
+            _ -> {
+                let vf: |local_records|::ViewField = locals.view_fields[slot];
+                let count: u64 = |local_records|::view_field_leaf_count(vf);
+                match repeated_match(layout, place, layout_offset, |element_views|::view_field_type(vf), count) {
+                    false -> false,
+                    true -> slots_match(locals, layout, place, layout_offset +| count, slot + 1u64, remaining_slots - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine repeated_match(
+        layout: @|scalar|::FieldLayout,
+        place: u64,
+        layout_offset: u64,
+        expected: |scalar|::ScalarType,
         remaining: u64
     ) -> bool8
         terminates by remaining
     {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            target.view_field_count == 0 -> false,
-            _ -> {
-                let offset: u64 = remaining - 1;
-                let slot: u64 = target.view_field_first +| (offset % target.view_field_count);
-                match {
-                    slot >= locals.view_field_count || slot >= locals.view_fields.length -> false,
-                    !|scalar|::same_qualified_type(|element_views|::view_field_type(locals.view_fields[slot]), |field_layout|::local_field_type(layout, place, first +| offset)) ->
-                        false,
-                    _ -> fields_match(locals, layout, place, first, target, remaining - 1)
+        let outcome: bool8 = match remaining == 0 {
+            true -> true,
+            false ->
+                match |scalar|::same_qualified_type(expected, |field_layout|::local_field_type(layout, place, layout_offset +| (remaining - 1u64))) {
+                    false -> false,
+                    true -> repeated_match(layout, place, layout_offset, expected, remaining - 1u64)
                 }
-            }
         };
         outcome
     }
@@ -1806,7 +1848,7 @@ public machine establish_byte_view(
                     operation.constant = extent;
                     mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
                     rt_idx.field = member.first +| 1;
-                    rt_idx.element_fields = target.view_field_count;
+                    rt_idx.element_fields = |local_records|::view_leaf_total(locals, target);
                     |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_idx)
                 }
             }
@@ -1817,8 +1859,10 @@ public machine establish_byte_view(
             let target: |local_records|::Place = locals.slots[result - 1];
             match target.view_field_count > 0 {
                 true -> {
+                    let target_leaves: u64 = |local_records|::view_leaf_total(locals, target);
                     match {
-                        !array.live || element.value == 0 || target.view_stride == 0 || target.view_stride > 512 -> false,
+                        !array.live || element.value == 0 || target.view_stride == 0 || target.view_stride > |local_records|::VIEW_MAX_STRIDE || target_leaves == 0 ->
+                            false,
                         target.element_storage != 0 && target.element_storage != element.value -> false,
                         array.byte_view -> {
                             match {
@@ -1841,7 +1885,7 @@ public machine establish_byte_view(
                         },
                         _ -> {
                             match {
-                                array.record_element != element.value || array.rank > 1 || array.extent == 0 || array.fields_per_element != target.view_field_count ->
+                                array.record_element != element.value || array.rank > 1 || array.extent == 0 || array.fields_per_element != target_leaves ->
                                     false,
                                 writable && (|local_records|::is_shared(locals, place) || array.requirements.end != 0) -> false,
                                 !mark_address(locals, layout, records, record_rows, place, entry) -> false,
@@ -1858,7 +1902,7 @@ public machine establish_byte_view(
                                         operation.runtime_index_slot
                                     );
                                     rt_idx.field = 1;
-                                    rt_idx.element_fields = target.view_field_count;
+                                    rt_idx.element_fields = target_leaves;
                                     |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_idx)
                                 }
                             }
@@ -1913,6 +1957,174 @@ public machine establish_byte_view(
     outcome
 }
 
+machine view_field_alignment(
+    byte_size: u64
+) -> u64 {
+    transition {
+        byte_size == 0 || byte_size > 8 -> 0u64,
+        byte_size <= 1 -> 1u64,
+        byte_size <= 2 -> 2u64,
+        byte_size <= 4 -> 4u64,
+        _ -> 8u64
+    }
+}
+
+public machine view_copy_subfields_match(
+    locals: @|local_records|::Locals,
+    layout: @|scalar|::FieldLayout,
+    source_home: |local_records|::Place,
+    first_slot: u64,
+    slot_count: u64,
+    base_byte_offset: u64,
+    target_place: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        slot_count == 0 || first_slot < source_home.view_field_first -> false,
+        first_slot >= locals.view_fields.length || slot_count > locals.view_fields.length - first_slot -> false,
+        first_slot +| slot_count > locals.view_field_count || first_slot +| slot_count > source_home.view_field_first +| source_home.view_field_count -> false,
+        source_home.view_stride == 0 || source_home.view_stride > |local_records|::VIEW_MAX_STRIDE || base_byte_offset >= source_home.view_stride -> false,
+        target_place == 0 || target_place > locals.slots.length -> false,
+        _ -> {
+            let target_home: |local_records|::Place = locals.slots[target_place - 1];
+            match target_home.element.tag != 0 {
+                true -> {
+                    let vf: |local_records|::ViewField = locals.view_fields[first_slot];
+                    let elem_type: |scalar|::ScalarType = match target_place <= layout.array_elements.length && layout.array_elements[target_place - 1].tag != 0 {
+                        true -> layout.array_elements[target_place - 1],
+                        false -> |scalar|::admitted_type(target_home.element)
+                    };
+                    let elem_bytes: u64 = |element_views|::view_stride(elem_type);
+                    slot_count == 1u64 && vf.leaf_kind == |local_records|::VIEW_LEAF_ARRAY && vf.repeat_count > 0 && vf.repeat_count == target_home.extent
+                        && vf.byte_size > 0 && vf.byte_size <= 8 && vf.byte_size == elem_bytes && vf.byte_offset == base_byte_offset && vf.repeat_count <= (source_home.view_stride - vf.byte_offset) / vf.byte_size
+                        && |scalar|::same_qualified_type(|element_views|::view_field_type(vf), elem_type)
+                },
+                false ->
+                    match_record_slots(
+                        locals,
+                        layout,
+                        source_home.view_stride,
+                        base_byte_offset,
+                        target_place,
+                        |local_records|::field_span(target_home),
+                        first_slot,
+                        slot_count,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    };
+    outcome
+
+    machine match_repeated(
+        layout: @|scalar|::FieldLayout,
+        target_place: u64,
+        expected: |scalar|::ScalarType,
+        vf_offset: u64,
+        base_byte_offset: u64,
+        byte_size: u64,
+        align: u64,
+        layout_index: u64,
+        standalone_end: u64,
+        step: u64,
+        total: u64
+    ) -> u64
+        requires step <= total && align > 0 && byte_size > 0
+        terminates by total - step
+    {
+        let outcome: u64 = match step == total {
+            true -> standalone_end,
+            false -> {
+                let aligned: u64 = align_up_bytes(standalone_end, align);
+                let rel_offset: u64 = (vf_offset +| (step *| byte_size)) -| base_byte_offset;
+                match aligned < standalone_end || rel_offset != aligned || !|scalar|::same_qualified_type(
+                        expected,
+                        |field_layout|::local_field_type(layout, target_place, layout_index +| step)
+                    ) {
+                    true -> |local_records|::VIEW_MAX_STRIDE + 1u64,
+                    false ->
+                        match_repeated(
+                            layout,
+                            target_place,
+                            expected,
+                            vf_offset,
+                            base_byte_offset,
+                            byte_size,
+                            align,
+                            layout_index,
+                            aligned +| byte_size,
+                            step + 1u64,
+                            total
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine match_record_slots(
+        locals: @|local_records|::Locals,
+        layout: @|scalar|::FieldLayout,
+        stride: u64,
+        base_byte_offset: u64,
+        target_place: u64,
+        expected_leaves: u64,
+        slot: u64,
+        remaining: u64,
+        layout_index: u64,
+        standalone_end: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> layout_index == expected_leaves && expected_leaves > 0,
+            slot >= locals.view_field_count || slot >= locals.view_fields.length -> false,
+            _ -> {
+                let field: |local_records|::ViewField = locals.view_fields[slot];
+                let align: u64 = view_field_alignment(field.byte_size);
+                let count: u64 = |local_records|::view_field_leaf_count(field);
+                match {
+                    field.byte_size == 0 || field.byte_size > 8 || align == 0 -> false,
+                    field.byte_offset < base_byte_offset || field.byte_offset >= stride -> false,
+                    count >(stride - field.byte_offset) / field.byte_size || count > expected_leaves -| layout_index -> false,
+                    _ -> {
+                        let next_end: u64 = match_repeated(
+                            layout,
+                            target_place,
+                            |element_views|::view_field_type(field),
+                            field.byte_offset,
+                            base_byte_offset,
+                            field.byte_size,
+                            align,
+                            layout_index,
+                            standalone_end,
+                            0u64,
+                            count
+                        );
+                        match next_end > |local_records|::VIEW_MAX_STRIDE {
+                            true -> false,
+                            false ->
+                                match_record_slots(
+                                    locals,
+                                    layout,
+                                    stride,
+                                    base_byte_offset,
+                                    target_place,
+                                    expected_leaves,
+                                    slot + 1u64,
+                                    remaining - 1u64,
+                                    layout_index +| count,
+                                    next_end
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 public machine view_copy_fields_match(
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
@@ -1921,28 +2133,11 @@ public machine view_copy_fields_match(
     field_index: u64
 ) -> bool8
     requires field_index <= source_home.view_field_count
-    terminates by source_home.view_field_count - field_index
 {
-    let outcome: bool8 = match field_index == source_home.view_field_count {
-        true -> true,
-        false -> {
-            let field_slot: u64 = source_home.view_field_first +| field_index;
-            match field_slot >= locals.view_field_count || field_slot >= locals.view_fields.length {
-                true -> false,
-                false -> {
-                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
-                    match field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > source_home.view_stride -| field.byte_size || !|scalar|::same_qualified_type(
-                            |element_views|::view_field_type(field),
-                            |field_layout|::local_field_type(layout, target_place, field_index)
-                        ) {
-                        true -> false,
-                        false -> view_copy_fields_match(locals, layout, source_home, target_place, field_index + 1)
-                    }
-                }
-            }
-        }
-    };
-    outcome
+    transition field_index == 0 {
+        true -> view_copy_subfields_match(locals, layout, source_home, source_home.view_field_first, source_home.view_field_count, 0u64, target_place),
+        false -> false
+    }
 }
 
 machine copy_literal_bytes(

@@ -122,7 +122,7 @@ public machine read_collection(
                                 }
                             }
                         },
-                        home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
+                        home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > |local_records|::VIEW_MAX_STRIDE -> false,
                         _ -> {
                             let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
                             match field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
@@ -337,7 +337,7 @@ public machine write_element_view(
                 home.view_field_count > 0 -> {
                     match {
                         element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
-                        home.view_stride == 0 || home.view_stride > 512 -> false,
+                        home.view_stride == 0 || home.view_stride > |local_records|::VIEW_MAX_STRIDE -> false,
                         _ -> {
                             let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
                             match field_slot < locals.view_field_count && field_slot < locals.view_fields.length {

@@ -1013,7 +1013,7 @@ machine copy_leaves(
         source == 0 || source > arrays_buffer.length || source > homes_buffer.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
         operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 ->
-            store_indexed_record(locals, zext, fields_buffer, homes_buffer, arrays_buffer, operation, index, entry, program_operations, cursor),
+            store_indexed_record(locals, zext, fields_buffer, homes_buffer, arrays_buffer, operation, index, arguments, entry, program_operations, cursor),
         operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && arrays_buffer[source - 1].live ->
             target <= homes_buffer.length && operation.constant > 0 && operation.constant == (arrays_buffer[source - 1].extent as u64) && operation.constant_high <= homes_buffer[target -1].count
                 && operation.constant <= homes_buffer[target -1].count - operation.constant_high && scalar_row(
@@ -1211,6 +1211,107 @@ machine emit_indexed_element_address(
     outcome
 }
 
+machine store_scalar_array_to_address(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buffer: @mutable [FieldBytes],
+    homes_buffer: @mutable [RecordHome],
+    arrays_buffer: @mutable [ArrayHome],
+    arguments: @[u64],
+    operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
+    cursor: @mutable u64,
+    destination_address: u64,
+    source: u64,
+    element_count: u64,
+    element_stride: u64,
+    element_bytes: u32,
+    element_scalar: |body|::ScalarType,
+    element_type_tag: u8,
+    column: u64
+) -> bool8
+    requires zext.length <= |abstract_operation_program|::VALUE_ID_END
+        && homes_buffer.length == LOCAL_HOMES_CAPACITY
+        && arrays_buffer.length == LOCAL_HOMES_CAPACITY
+        && element_stride <= 8u64
+        && element_count <= 4294967295u64 / 8u64
+        && column <= element_count
+    terminates by element_count - column
+{
+    let outcome: bool8 = match column == element_count {
+        true -> true,
+        false -> {
+            let value_register: u64 = locals.next_register;
+            let byte_offset_u64: u64 = column *| element_stride;
+            match value_register == 0u64 || value_register >= zext.length || source == 0u64 || source > arrays_buffer.length || byte_offset_u64 > 4294967295u64 {
+                true -> false,
+                false -> {
+                    locals.next_register = value_register + 1u64;
+                    let value_descriptor: |body|::ScalarValue = |body|::ScalarValue { id: value_register, scalar_type: element_scalar };
+                    let load_step: FieldStep = load_element(
+                        locals,
+                        zext,
+                        fields_buffer,
+                        homes_buffer,
+                        arrays_buffer,
+                        arrays_buffer[source - 1u64],
+                        arguments,
+                        source,
+                        column,
+                        value_descriptor,
+                        element_type_tag,
+                        $cursor,
+                        operations
+                    );
+                    $cursor = load_step.next_dest;
+                    match load_step.ok {
+                        false -> false,
+                        true -> {
+                            let destination_field: LocalField = LocalField {
+                                address: destination_address,
+                                byte_offset: byte_offset_u64 as u32,
+                                byte_size: element_bytes,
+                                ..
+                            };
+                            let store_step: FieldStep = access_field(
+                                operations,
+                                $cursor,
+                                destination_field,
+                                value_register,
+                                0u64,
+                                |abstract_operation_program|::SCALAR_TYPE_UNIT
+                            );
+                            $cursor = store_step.next_dest;
+                            match store_step.ok {
+                                false -> false,
+                                true ->
+                                    store_scalar_array_to_address(
+                                        locals,
+                                        zext,
+                                        fields_buffer,
+                                        homes_buffer,
+                                        arrays_buffer,
+                                        arguments,
+                                        operations,
+                                        cursor,
+                                        destination_address,
+                                        source,
+                                        element_count,
+                                        element_stride,
+                                        element_bytes,
+                                        element_scalar,
+                                        element_type_tag,
+                                        column + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine store_indexed_record(
     locals: @mutable LocalFields,
     zext: @mutable [u8],
@@ -1219,6 +1320,7 @@ machine store_indexed_record(
     arrays_buf: @mutable [ArrayHome],
     operation: @|body|::ScalarOperation,
     index: |body|::RuntimeIndex,
+    arguments: @[u64],
     entry: bool8,
     operations: @mutable [|abstract_operation_program|::AdmittedOpInput],
     cursor: @mutable u64
@@ -1228,6 +1330,7 @@ machine store_indexed_record(
     let source: u64 = operation.right;
     let target: u64 = operation.left;
     let is_view: bool8 = |sets|::contains (locals.layout.byte_views, target) == true;
+    let projected_view: bool8 = is_view && index.field != 0u64;
     let member: bool8 = !is_view && index.field != 0u64;
     let base_pos: u64 = match member {
         true -> index.field -| 1u64,
@@ -1237,13 +1340,19 @@ machine store_indexed_record(
         true -> operation.constant_high,
         false -> operation.constant
     };
+    let source_is_byte_view: bool8 = |sets|::contains (locals.layout.byte_views, source) == true;
+    let source_is_array: bool8 = is_view && source > 0u64 && source <= arrays_buf.length && arrays_buf[source - 1u64].live;
     let total_fields: u64 = index.extent *| field_count;
     let outcome: bool8 = match {
-        source == 0 || target == 0 || target == source || |sets|::contains (locals.layout.byte_views, source) || target > homes_buf.length || source > homes_buf.length ->
+        source == 0 || target == 0 || target == source || target > homes_buf.length || source > homes_buf.length || source > locals.layout.array_elements.length ->
             false,
-        field_count == 0 || field_count != homes_buf[source - 1].count -> false,
+        source_is_byte_view && !(projected_view && field_count == 2u64) -> false,
+        field_count == 0 -> false,
+        source_is_array && (field_count != (arrays_buf[source - 1u64].extent as u64) || (homes_buf[source - 1u64].count != 0u64 && homes_buf[source - 1u64].count != field_count)) ->
+            false,
+        !source_is_array && field_count != homes_buf[source - 1u64].count -> false,
         index.value == 0 || index.value >= zext.length || index.obligation == 0 -> false,
-        is_view && (index.field != 0u64 || index.extent != 0 || index.measurement == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64))) -> false,
+        is_view && (index.extent != 0 || index.measurement == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64))) -> false,
         !is_view && (index.extent == 0 || index.measurement != 0 || operation.constant_high != 0 || base_pos >= homes_buf[target -1].count || total_fields == 0u64 || total_fields > homes_buf[target -1].count - base_pos || (!member && total_fields != homes_buf[target -1].count)) ->
             false,
         _ -> {
@@ -1251,9 +1360,10 @@ machine store_indexed_record(
                 true -> LocalField { .. },
                 false -> field_at(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], target, base_pos)
             };
-            let base_byte_offset: u64 = match is_view {
-                true -> 0u64,
-                false -> first_field.byte_offset as u64
+            let base_byte_offset: u64 = match {
+                projected_view -> index.field -| 1u64,
+                is_view -> 0u64,
+                _ -> first_field.byte_offset as u64
             };
             let align: u64 = match homes_buf[source - 1].alignment > 0u16 {
                 true -> homes_buf[source - 1].alignment as u64,
@@ -1280,16 +1390,13 @@ machine store_indexed_record(
                         false -> 0u64
                     }
             };
-            let max_stride: u64 = match is_view {
-                true -> 512u64,
-                false -> 65536u64
-            };
+            let max_stride: u64 = |local_records|::VIEW_MAX_STRIDE;
             let base: u64 = match {
                 is_view -> byte_pointer(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], target),
                 member -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, target, entry, operations, cursor),
                 _ -> homes_buf[target -1].address
             };
-            match stride == 0u64 || stride > max_stride || base == 0u64 {
+            match stride == 0u64 || stride > max_stride || base == 0u64 || (projected_view && base_byte_offset >= stride) {
                 true -> false,
                 false -> {
                     let pointer: u64 = emit_indexed_element_address(
@@ -1303,9 +1410,40 @@ machine store_indexed_record(
                         operations,
                         cursor
                     );
-                    match pointer == 0u64 {
-                        true -> false,
-                        false ->
+                    match {
+                        pointer == 0u64 -> false,
+                        source_is_array -> {
+                            let element_scalar: |body|::ScalarType = locals.layout.array_elements[source - 1u64];
+                            let element_shape: |abi|::ValueShape = field_geometry(element_scalar);
+                            let element_stride: u64 = |zeroed|::compute_aligned_stride(element_shape.byte_size as u64, element_shape.alignment as u64);
+                            let element_type_tag: u8 = field_type(element_scalar);
+                            let remaining_stride: u64 = stride -| base_byte_offset;
+                            match element_shape.byte_size == 0u32 || element_shape.byte_size > 8u32 || element_stride == 0u64 || element_stride > 8u64
+                                    || element_type_tag == |abstract_operation_program|::SCALAR_TYPE_UNIT || field_count > 4294967295u64 / 8u64
+                                    || field_count > remaining_stride / element_stride {
+                                true -> false,
+                                false ->
+                                    store_scalar_array_to_address(
+                                        locals,
+                                        zext,
+                                        fields_buf,
+                                        homes_buf,
+                                        arrays_buf,
+                                        arguments,
+                                        operations,
+                                        cursor,
+                                        pointer,
+                                        source,
+                                        field_count,
+                                        element_stride,
+                                        element_shape.byte_size,
+                                        element_scalar,
+                                        element_type_tag,
+                                        0u64
+                                    )
+                            }
+                        },
+                        _ ->
                             store_fields(
                                 locals,
                                 zext,
@@ -1316,6 +1454,10 @@ machine store_indexed_record(
                                 cursor,
                                 pointer,
                                 stride,
+                                match is_view {
+                                    true -> base_byte_offset,
+                                    false -> 0u64
+                                },
                                 target,
                                 source,
                                 is_view,
@@ -1341,6 +1483,7 @@ machine store_indexed_record(
         cursor: @mutable u64,
         element_address: u64,
         stride: u64,
+        view_byte_offset: u64,
         target: u64,
         source: u64,
         is_view: bool8,
@@ -1378,9 +1521,9 @@ machine store_indexed_record(
                         )
                     }
                 };
+                let within_stride: bool8 = view_byte_offset <= stride && (source_field.byte_size as u64) <= stride - view_byte_offset && (source_field.byte_offset as u64) <= stride - view_byte_offset - (source_field.byte_size as u64);
                 match {
-                    !array_match || source_field.place == 0 || source_field.byte_size == 0 || source_field.byte_size > 8 || (source_field.byte_offset as u64) > stride -| (source_field.byte_size as u64) ->
-                        false,
+                    !array_match || source_field.place == 0 || source_field.byte_size == 0 || source_field.byte_size > 8 || !within_stride -> false,
                     _ -> {
                         let value_register: u64 = operand(locals, zext, fields_buffer, homes_buffer, arrays_buffer, source_field, operations, cursor);
                         match value_register == 0 || value_register >= zext.length {
@@ -1413,6 +1556,7 @@ machine store_indexed_record(
                                             cursor,
                                             element_address,
                                             stride,
+                                            view_byte_offset,
                                             target,
                                             source,
                                             is_view,
@@ -1503,10 +1647,7 @@ machine copy_indexed_record(
                         false -> 0u64
                     }
             };
-            let max_stride: u64 = match is_view {
-                true -> 512u64,
-                false -> 65536u64
-            };
+            let max_stride: u64 = |local_records|::VIEW_MAX_STRIDE;
             let base: u64 = match {
                 is_view -> byte_pointer(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], source),
                 member -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, source, entry, operations, cursor),
@@ -4678,7 +4819,7 @@ machine subslice(
     let op2: u64 = destination +| 2;
     let op3: u64 = destination +| 3;
     let outcome: FieldStep = match {
-        stride == 0 || stride > 512 -> failed,
+        stride == 0 || stride > |local_records|::VIEW_MAX_STRIDE -> failed,
         place == 0 || place > homes_buffer.length || operation.right == 0 || operation.right > homes_buffer.length -> failed,
         !|sets|::contains (locals.layout.byte_views, operation.right) || !|sets|::contains (locals.layout.byte_views, place) -> failed,
         index.value == 0 || index.end == 0 || index.measurement == 0 || index.obligation == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64)) ->
@@ -4971,7 +5112,7 @@ machine indexed_read(
         stride != 1 && mul_at >= operations.length -> rejected,
         stride == 0 || place == 0 || place > homes_buffer.length || place > arrays_buffer.length -> rejected,
         measured != (index.measurement != 0) || (measured && (index.extent != 0 || shape.byte_size == 0 || shape.byte_size > 8)) -> rejected,
-        projected_view && (member || stride > 512 || (shape.byte_size as u64) > stride || operation.constant_high > stride - (shape.byte_size as u64)) ->
+        projected_view && (member || stride > |local_records|::VIEW_MAX_STRIDE || (shape.byte_size as u64) > stride || operation.constant_high > stride - (shape.byte_size as u64)) ->
             rejected,
         !projected_view && measured && operation.constant_high != 0 -> rejected,
         word_bytes != 0 && (!measured || projected_view || member || (word_bytes != 1 && word_bytes != 4 && word_bytes != 8) || (shape.byte_size as u64) != word_bytes) ->
@@ -5509,7 +5650,7 @@ machine store_view_element(
     let outcome: FieldStep = match {
         !projected && ((stride != 1 && stride != 2 && stride != 4 && stride != 8) || index.extent != 0 || index.projected_bytes != 0 || operation.constant_high != 0) ->
             rejected,
-        projected && (index.extent != 0 || stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || write_bytes > stride || field_offset > stride - write_bytes) ->
+        projected && (index.extent != 0 || stride == 0 || stride > |local_records|::VIEW_MAX_STRIDE || write_bytes == 0 || write_bytes > 8 || write_bytes > stride || field_offset > stride - write_bytes) ->
             rejected,
         write_bytes == 0 || write_bytes > 8 -> rejected,
         word_bytes != 0 && (projected || stride != 1 || (word_bytes != 1 && word_bytes != 4 && word_bytes != 8)) -> rejected,
@@ -6572,8 +6713,11 @@ public machine lower_core_memory_call(
         let is_borrow_mut: bool8 = each_op == |body|::CORE_EACH_OP_BORROW_ONE_MUT || each_op == |body|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT;
         let is_empty_ctor: bool8 = each_op == |body|::CORE_EACH_OP_EMPTY_QUANTITY || each_op == |body|::CORE_EACH_OP_EMPTY || each_op == |body|::CORE_EACH_OP_SPARSE_EMPTY;
         let is_merge: bool8 = each_op == |body|::CORE_EACH_OP_MERGE_QUANTITY || each_op == |body|::CORE_EACH_OP_MERGE || each_op == |body|::CORE_EACH_OP_SPARSE_MERGE;
+        let erased_unit: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && rec_result.place == 0u64
+            && !rec_result.reference && rec_result.count == 0u64 && rec_count == 0u64;
         let outcome: FieldStep = match {
             each_op > |body|::CORE_EACH_OP_MAX -> rejected,
+            erased_unit -> FieldStep { ok: true, next_dest: destination },
             is_retire ->
                 FieldStep {
                     ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && rec_result.place == 0u64 && rec_count == 1u64,
@@ -6644,21 +6788,26 @@ public machine lower_core_memory_call(
         let place: u64 = rec_result.place;
         let outcome: FieldStep = match {
             resident_op > |body|::CORE_RESIDENT_OP_MAX -> rejected,
-            resident_op == |body|::CORE_RESIDENT_OP_ADOPT_ZEROED || resident_op == |body|::CORE_RESIDENT_OP_RETIRE_PLAIN ->
+            resident_op == |body|::CORE_RESIDENT_OP_ADOPT_ZEROED || resident_op == |body|::CORE_RESIDENT_OP_RETIRE_PLAIN -> {
+                let rust_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
+                    && !rec_result.reference && rec_result.count == 0u64 && (arg_count == 4u64 || arg_count == 0u64) && rec_count == 1u64;
+                let erased_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && place == 0u64
+                    && !rec_result.reference && rec_result.count == 0u64 && arg_count == 0u64 && rec_count == 0u64;
+                FieldStep { ok: rust_form || erased_form, next_dest: destination }
+            },
+            resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE -> {
+                let rust_form: bool8 = arg_count == 2u64 && rec_count == 1u64;
+                let erased_form: bool8 = arg_count == 0u64 && rec_count == 0u64;
                 FieldStep {
-                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
-                        && !rec_result.reference && rec_result.count == 0u64 && (arg_count == 4u64 || arg_count == 0u64) && rec_count == 1u64,
+                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && place == 0u64 && (rust_form || erased_form),
                     next_dest: destination
-                },
-            resident_op == |body|::CORE_RESIDENT_OP_STACK_BACKING_CLOSE ->
-                FieldStep {
-                    ok: (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && place == 0u64 && arg_count == 2u64
-                        && rec_count == 1u64,
-                    next_dest: destination
-                },
+                }
+            },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE || resident_op == |body|::CORE_RESIDENT_OP_BORROW_SLICE_MUT -> {
-                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 5u64 && (rec_count == 1u64
-                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && rec_result.count == 2u64 {
+                let rust_arity: bool8 = arg_count == 5u64 && (rec_count == 1u64 || rec_count == 2u64);
+                let erased_arity: bool8 = arg_count == 2u64 && rec_count == 0u64;
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arguments.length >= 2u64 && arg_start <= arguments.length - 2u64
+                        && (rust_arity || erased_arity) && place > 0u64 && place <= homes_buffer.length && rec_result.count == 2u64 {
                     false -> rejected,
                     true -> {
                         let base_register: u64 = arguments[arg_start];
@@ -6684,11 +6833,10 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_SHARED || resident_op == |body|::CORE_RESIDENT_OP_BORROW_MUT -> {
-                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 2u64 && (rec_count == 1u64
-                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && rec_result.reference && !|sets|::contains (
-                        locals.layout.byte_views,
-                        place
-                    ) {
+                let rust_arity: bool8 = arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64);
+                let erased_arity: bool8 = arg_count == 1u64 && rec_count == 0u64;
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count >= 1u64 && (rust_arity || erased_arity)
+                        && place > 0u64 && place <= homes_buffer.length && rec_result.reference && !|sets|::contains (locals.layout.byte_views, place) {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6703,8 +6851,10 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_BORROW_PINNED_MUT -> {
-                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 2u64 && (rec_count == 1u64
-                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 1u64 {
+                let rust_arity: bool8 = arg_count == 2u64 && (rec_count == 1u64 || rec_count == 2u64);
+                let erased_arity: bool8 = arg_count == 1u64 && rec_count == 0u64;
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count >= 1u64 && (rust_arity || erased_arity)
+                        && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 1u64 {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6823,48 +6973,83 @@ public machine lower_core_memory_call(
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE || resident_op == |body|::CORE_RESIDENT_OP_INITIALIZE_PINNED -> {
-                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
-                        && !rec_result.reference && rec_result.count == 0u64 {
-                    false -> rejected,
-                    true ->
-                        match {
-                            arg_count == 4u64 && (rec_count == 1u64 || rec_count == 2u64) -> {
-                                let address_register: u64 = arguments[arg_start];
-                                let value_register: u64 = arguments[arg_start + 1u64];
-                                let value_type: |body|::ScalarType = |value_types|::get(types, value_register);
-                                let geometry: |abi|::ValueShape = field_geometry(value_type);
-                                match address_register > 0u64 && address_register < zext.length && value_register > 0u64 && value_register < zext.length
-                                        && |body|::same_type(|value_types|::get(types, address_register), |body|::address_type()) && geometry.byte_size > 0u32
-                                        && geometry.byte_size <= 8u32 {
-                                    false -> rejected,
-                                    true -> {
-                                        let target_field: LocalField = LocalField {
-                                            address: address_register,
-                                            byte_offset: 0u32,
-                                            byte_size: geometry.byte_size,
-                                            ..
-                                        };
-                                        access_field(
-                                            operations,
-                                            destination,
-                                            target_field,
-                                            value_register,
-                                            0u64,
-                                            |abstract_operation_program|::SCALAR_TYPE_UNIT
-                                        )
-                                    }
+                let rust_call: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && place > 0u64 && place <= homes_buffer.length
+                    && !rec_result.reference && rec_result.count == 0u64;
+                let erased_call: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && place == 0u64
+                    && !rec_result.reference && rec_result.count == 0u64;
+                let scalar_init: bool8 = (rust_call && arg_count == 4u64 && (rec_count == 1u64 || rec_count == 2u64)) || (erased_call && arg_count == 2u64
+                    && rec_count == 0u64);
+                let struct_init_rust: bool8 = rust_call && arg_count == 3u64 && (rec_count == 2u64 || rec_count == 3u64);
+                let struct_init_erased: bool8 = erased_call && arg_count == 1u64 && rec_count == 1u64;
+                match {
+                    scalar_init && arguments.length >= 2u64 && arg_start <= arguments.length - 2u64 -> {
+                        let address_register: u64 = arguments[arg_start];
+                        let value_register: u64 = arguments[arg_start + 1u64];
+                        let value_type: |body|::ScalarType = |value_types|::get(types, value_register);
+                        let geometry: |abi|::ValueShape = field_geometry(value_type);
+                        match address_register > 0u64 && address_register < zext.length && value_register > 0u64 && value_register < zext.length
+                                && |body|::same_type(|value_types|::get(types, address_register), |body|::address_type()) && geometry.byte_size > 0u32
+                                && geometry.byte_size <= 8u32 {
+                            false -> rejected,
+                            true -> {
+                                let target_field: LocalField = LocalField {
+                                    address: address_register,
+                                    byte_offset: 0u32,
+                                    byte_size: geometry.byte_size,
+                                    ..
+                                };
+                                access_field(operations, destination, target_field, value_register, 0u64, |abstract_operation_program|::SCALAR_TYPE_UNIT)
+                            }
+                        }
+                    },
+                    arg_start < arguments.length && rec_start < record_rows.length && (struct_init_rust || struct_init_erased) -> {
+                        let address_register: u64 = arguments[arg_start];
+                        let value_row: |inputs|::Input = match struct_init_erased {
+                            true -> record_rows[rec_start],
+                            false ->
+                                match record_rows.length >= 2u64 && rec_start <= record_rows.length - 2u64 {
+                                    true -> record_rows[rec_start + 1u64],
+                                    false -> |inputs|::Input { .. }
                                 }
+                        };
+                        let value_place: u64 = value_row.place;
+                        mutable cursor: u64 = destination;
+                        let value_is_array: bool8 = value_place > 0u64 && value_place <= arrays_buffer.length && arrays_buffer[value_place - 1u64].live;
+                        let header_ok: bool8 = address_register > 0u64 && address_register < zext.length && |body|::same_type(
+                            |value_types|::get(types, address_register),
+                            |body|::address_type()
+                        ) && value_row.access == |selectors|::ACCESS_OWNED && value_place > 0u64 && value_place <= homes_buffer.length && value_place <= locals.layout.array_elements.length;
+                        let ok: bool8 = match {
+                            !header_ok -> false,
+                            value_is_array -> {
+                                let element_scalar: |body|::ScalarType = locals.layout.array_elements[value_place - 1u64];
+                                let element_shape: |abi|::ValueShape = field_geometry(element_scalar);
+                                let element_stride: u64 = |zeroed|::compute_aligned_stride(element_shape.byte_size as u64, element_shape.alignment as u64);
+                                let element_type_tag: u8 = field_type(element_scalar);
+                                let element_count: u64 = arrays_buffer[value_place - 1u64].extent as u64;
+                                element_shape.byte_size > 0u32 && element_shape.byte_size <= 8u32 && element_stride > 0u64 && element_stride <= 8u64
+                                    && element_type_tag != |abstract_operation_program|::SCALAR_TYPE_UNIT && element_count <= 4294967295u64 / 8u64
+                                    && store_scalar_array_to_address(
+                                    locals,
+                                    zext,
+                                    fields_buffer,
+                                    homes_buffer,
+                                    arrays_buffer,
+                                    arguments,
+                                    operations,
+                                    @mutable cursor,
+                                    address_register,
+                                    value_place,
+                                    element_count,
+                                    element_stride,
+                                    element_shape.byte_size,
+                                    element_scalar,
+                                    element_type_tag,
+                                    0u64
+                                )
                             },
-                            arg_count == 3u64 && (rec_count == 2u64 || rec_count == 3u64) -> {
-                                let address_register: u64 = arguments[arg_start];
-                                let value_row: |inputs|::Input = record_rows[rec_start + 1u64];
-                                let value_place: u64 = value_row.place;
-                                mutable cursor: u64 = destination;
-                                let ok: bool8 = address_register > 0u64 && address_register < zext.length && |body|::same_type(
-                                    |value_types|::get(types, address_register),
-                                    |body|::address_type()
-                                ) && value_row.access == |selectors|::ACCESS_OWNED && value_place > 0u64 && value_place <= homes_buffer.length
-                                    && store_structural_fields_to_address(
+                            _ ->
+                                store_structural_fields_to_address(
                                     locals,
                                     zext,
                                     fields_buffer,
@@ -6876,16 +7061,18 @@ public machine lower_core_memory_call(
                                     0u64,
                                     operations,
                                     @mutable cursor
-                                );
-                                FieldStep { ok: ok, next_dest: cursor }
-                            },
-                            _ -> rejected
-                        }
+                                )
+                        };
+                        FieldStep { ok: ok, next_dest: cursor }
+                    },
+                    _ -> rejected
                 }
             },
             resident_op == |body|::CORE_RESIDENT_OP_MOVE_OUT || resident_op == |body|::CORE_RESIDENT_OP_DESTROY_TAKE -> {
-                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 3u64 && (rec_count == 1u64
-                        || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference {
+                let rust_arity: bool8 = arg_count == 3u64 && (rec_count == 1u64 || rec_count == 2u64);
+                let erased_arity: bool8 = arg_count == 1u64 && rec_count == 0u64;
+                match (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count >= 1u64 && (rust_arity || erased_arity)
+                        && place > 0u64 && place <= homes_buffer.length && !rec_result.reference {
                     false -> rejected,
                     true -> {
                         let address_register: u64 = arguments[arg_start];
@@ -6920,9 +7107,12 @@ public machine lower_core_memory_call(
             resident_op == |body|::CORE_RESIDENT_OP_ZERO_INITIALIZE -> {
                 let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
                     || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
-                match target_ok && destination < operations.length && (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT)
-                        && arg_count == 6u64 && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference
-                        && rec_result.count == 0u64 {
+                let rust_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 6u64
+                    && (rec_count == 1u64 || rec_count == 2u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64;
+                let erased_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && arg_count == 2u64
+                    && rec_count == 0u64 && place == 0u64 && !rec_result.reference && rec_result.count == 0u64;
+                match target_ok && destination < operations.length && arguments.length >= 2u64 && arg_start <= arguments.length - 2u64 && (rust_form
+                        || erased_form) {
                     false -> rejected,
                     true -> {
                         let base_register: u64 = arguments[arg_start];
@@ -6953,9 +7143,12 @@ public machine lower_core_memory_call(
             resident_op == |body|::CORE_RESIDENT_OP_RELOCATE -> {
                 let target_ok: bool8 = target_arch == |abstract_operation_program|::TARGET_ARCH_X86_64 || target_arch == |abstract_operation_program|::TARGET_ARCH_AARCH64
                     || target_arch == |abstract_operation_program|::TARGET_ARCH_ALPHA;
-                match target_ok && destination < operations.length && (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT)
-                        && arg_count == 8u64 && (rec_count == 2u64 || rec_count == 4u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference
-                        && rec_result.count == 0u64 {
+                let rust_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind != |body|::CALL_UNIT) && arg_count == 8u64
+                    && (rec_count == 2u64 || rec_count == 4u64) && place > 0u64 && place <= homes_buffer.length && !rec_result.reference && rec_result.count == 0u64;
+                let erased_form: bool8 = (operation.kind == |body|::DIRECT_CALL && operation.call_kind == |body|::CALL_UNIT) && arg_count == 3u64
+                    && rec_count == 0u64 && place == 0u64 && !rec_result.reference && rec_result.count == 0u64;
+                match target_ok && destination < operations.length && arguments.length >= 3u64 && arg_start <= arguments.length - 3u64 && (rust_form
+                        || erased_form) {
                     false -> rejected,
                     true -> {
                         let src_register: u64 = arguments[arg_start];

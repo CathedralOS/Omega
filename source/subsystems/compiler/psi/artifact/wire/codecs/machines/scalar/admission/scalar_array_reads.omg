@@ -382,11 +382,17 @@ public machine check_array_reads(
                         index,
                         meas_id
                     );
+                    let source_array_ok: bool8 = !view_replace || operation.right == 0 || operation.right > body.layout.array_elements.length
+                        || body.layout.array_elements[operation.right - 1].tag == 0 || array_use(block_rows, body, definitions, slot, operation.right, false);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     updated_rt.measurement = meas_id;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable operations[index].runtime_index_slot, updated_rt)
-                        && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && meas_id != 0 && |scalar|::same_type(length_type, carrier)
+                    source_array_ok && |scalar|::alloc_runtime_index(
+                        @mutable table.runtime_indices,
+                        rt_rows,
+                        @mutable operations[index].runtime_index_slot,
+                        updated_rt
+                    ) && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && meas_id != 0 && |scalar|::same_type(length_type, carrier)
                         && runtime.obligation != 0
                 },
                 array_replace -> {

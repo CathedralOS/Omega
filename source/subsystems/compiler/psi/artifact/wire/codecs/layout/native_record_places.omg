@@ -343,16 +343,39 @@ public data CaseFields [copy] {
 }
 
 public const VIEW_FIELD_MAX_DEPTH: u64 = 8u64;
+public const VIEW_MAX_STRIDE: u64 = 65536u64;
+
+public const VIEW_LEAF_SCALAR: u8 = 0u8;
+public const VIEW_LEAF_SUM: u8 = 1u8;
+public const VIEW_LEAF_ARRAY: u8 = 2u8;
+public const VIEW_LEAF_BYTE_VIEW: u8 = 3u8;
+public const VIEW_LEAF_UNIT: u8 = 4u8;
 
 public data ViewField [copy] {
     declaration: u64;
     qualifications: u64;
     identity: u64;
     path: [u64; 8];
+    path_storages: [u64; 8];
     depth: u8;
+    leaf_kind: u8;
+    byte_predicates: u8;
+    repeat_count: u64;
     byte_offset: u64;
     byte_size: u64;
     scalar: |places|::ScalarTypeWire;
+}
+
+public data ViewFieldSpan [copy] {
+    found: bool8;
+    first_slot: u64;
+    slot_count: u64;
+    leaf_count: u64;
+    byte_offset: u64;
+    storage: u64;
+    is_byte_view: bool8;
+    is_scalar_array: bool8;
+    byte_predicates: u8;
 }
 
 public data Place [copy] {
@@ -600,7 +623,7 @@ public data Locals {
     member_count: u64;
     first_member: [u64; 2048];
     scalars: [|places|::ScalarTypeWire; 2048];
-    view_fields: [ViewField; 64];
+    view_fields: [ViewField; 512];
     view_field_count: u64;
     count: u64;
     established: u64;
@@ -942,7 +965,7 @@ machine view_align_up(
     offset: u64,
     alignment: u64
 ) -> u64
-    requires alignment > 0 && alignment <= 8 && offset <= 512
+    requires alignment > 0 && alignment <= 8 && offset <= VIEW_MAX_STRIDE
 {
     let remainder: u64 = offset % alignment;
     transition remainder == 0 {
@@ -989,10 +1012,24 @@ data ViewFieldCursor [copy] {
     end: u64;
     remaining: u64;
     previous_id: u64;
+    cases_remaining: u64;
+    in_sum: bool8;
+    path_depth: u64;
+    start_slot: u64;
+    is_record: bool8;
+    repeat_count: u64;
+    repeat_origin_end: u64;
+    repeat_saved_align: u64;
+}
+
+data ViewScalarArray [copy] {
+    ok: bool8;
+    total: u64;
+    scalar: |places|::ScalarTypeWire;
 }
 
 // Record views (@[Item], @mutable [Item]) keep their two-word [address, length]
-// ABI descriptor in locals.scalars and store the flattened scalar element field
+// ABI descriptor in locals.scalars and store the flattened element field
 // geometry separately in locals.view_fields so parameter counts stay exact.
 machine describe_record_view(
     bytes: @[u8],
@@ -1002,16 +1039,29 @@ machine describe_record_view(
     home: @mutable Place
 ) -> bool8 {
     let first: u64 = locals.view_field_count;
-    let root: ViewFieldCursor = open_structural_view_child(bytes, row);
+    let root: ViewFieldCursor = open_structural_view_child(bytes, row, false, 0u64, first, false);
     let outcome: bool8 = match {
         root.remaining == 0 || first >= locals.view_fields.length -> false,
         _ -> {
-            mutable parents: [ViewFieldCursor; 8];
+            mutable parents: [ViewFieldCursor; 16];
             mutable prefix: [u64; 8];
-            let budget: u64 = locals.view_fields.length * 4u64;
-            let stride: u64 = walk_view_fields(bytes, records, locals, @mutable parents[..], @mutable prefix[..], 0u64, root, 0u64, 1u64, budget);
+            mutable prefix_storages: [u64; 8];
+            let budget: u64 = locals.view_fields.length * 8u64;
+            let stride: u64 = walk_view_fields(
+                bytes,
+                records,
+                locals,
+                @mutable parents[..],
+                @mutable prefix[..],
+                @mutable prefix_storages[..],
+                0u64,
+                root,
+                0u64,
+                1u64,
+                budget
+            );
             let recorded: u64 = locals.view_field_count -| first;
-            match stride == 0 || stride > 512 || recorded == 0 {
+            match stride == 0 || stride > VIEW_MAX_STRIDE || recorded == 0 {
                 true -> false,
                 false -> {
                     home.view_field_first = first;
@@ -1055,50 +1105,341 @@ machine describe_record_view(
         }
     }
 
+    machine copy_prefix_path(
+        prefix: @[u64],
+        depth: u64
+    ) -> [u64; 8]
+        requires depth <= 8u64 && prefix.length == 8u64
+    {
+        mutable result_path: [u64; 8];
+        fill(prefix, @mutable result_path[..], depth, 0u64);
+        result_path
+
+        machine fill(
+            prefix: @[u64],
+            result_path: @mutable [u64],
+            limit: u64,
+            position: u64
+        )
+            requires position <= limit && limit <= 8u64 && prefix.length == 8u64 && result_path.length == 8u64
+            terminates by limit - position
+        {
+            match position < limit {
+                false -> {},
+                true -> {
+                    result_path[position] = prefix[position];
+                    fill(prefix, result_path, limit, position + 1u64)
+                }
+            };
+        }
+    }
+
+    machine resolve_view_scalar_array(
+        module_bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        index: u64,
+        product: u64,
+        axis: u64
+    ) -> ViewScalarArray
+        requires axis <= 4u64
+        terminates by 4u64 - axis
+    {
+        let invalid: ViewScalarArray = ViewScalarArray { .. };
+        let outcome: ViewScalarArray = match {
+            index >= records.length || axis >= 4u64 -> invalid,
+            _ -> {
+                let row: |catalog|::StructuralRow = records[index];
+                let anonymous: bool8 = row.header.declaration_identity == 0;
+                let ext: ArrayExtent = array_extent(module_bytes, @row, anonymous);
+                let next: u64 = storage_index(records, row.target_type, 0);
+                match {
+                    row.header.shape.shape_tag != |types|::TAG_FIXED_ARRAY || !ext.ok || ext.length == 0 || product == 0 || ext.length > VIEW_MAX_STRIDE / product ->
+                        invalid,
+                    _ -> {
+                        let total: u64 = product *| ext.length;
+                        match {
+                            next < index && records[next].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
+                                resolve_view_scalar_array(module_bytes, records, next, total, axis + 1u64),
+                            _ -> {
+                                let scalar: |places|::ScalarTypeWire = scalar_carrier(module_bytes, records, row.target_type, anonymous);
+                                match scalar.tag != 0 {
+                                    true -> ViewScalarArray { ok: true, total: total, scalar: scalar },
+                                    false -> invalid
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine shift_view_fields(
+        locals: @mutable Locals,
+        first: u64,
+        end: u64,
+        delta: u64
+    ) -> bool8
+        requires first <= end && end <= locals.view_fields.length
+        terminates by end - first
+    {
+        let outcome: bool8 = match first == end {
+            true -> true,
+            false -> {
+                let next_offset: u64 = locals.view_fields[first].byte_offset +| delta;
+                match next_offset > VIEW_MAX_STRIDE || next_offset < locals.view_fields[first].byte_offset {
+                    true -> false,
+                    false -> {
+                        locals.view_fields[first].byte_offset = next_offset;
+                        shift_view_fields(locals, first + 1u64, end, delta)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine duplicate_view_element(
+        locals: @mutable Locals,
+        elem_first: u64,
+        elem_slots: u64,
+        elem_stride: u64,
+        copy_index: u64,
+        total_copies: u64
+    ) -> bool8
+        requires copy_index <= total_copies
+        terminates by total_copies - copy_index
+    {
+        let outcome: bool8 = match copy_index == total_copies {
+            true -> true,
+            false -> {
+                let dest_first: u64 = locals.view_field_count;
+                let offset_delta: u64 = copy_index *| elem_stride;
+                match elem_slots == 0 || dest_first > locals.view_fields.length || elem_slots > locals.view_fields.length - dest_first || elem_first > locals.view_fields.length
+                        || elem_slots > locals.view_fields.length - elem_first {
+                    true -> false,
+                    false ->
+                        match copy_one(locals, elem_first, dest_first, elem_slots, offset_delta, 0u64) {
+                            false -> false,
+                            true -> {
+                                locals.view_field_count = dest_first + elem_slots;
+                                duplicate_view_element(locals, elem_first, elem_slots, elem_stride, copy_index + 1u64, total_copies)
+                            }
+                        }
+                }
+            }
+        };
+        outcome
+
+        machine copy_one(
+            locals: @mutable Locals,
+            src_first: u64,
+            dst_first: u64,
+            count: u64,
+            delta: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= count
+                && src_first <= locals.view_fields.length
+                && count <= locals.view_fields.length - src_first
+                && dst_first <= locals.view_fields.length
+                && count <= locals.view_fields.length - dst_first
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset == count {
+                true -> true,
+                false -> {
+                    mutable copied: ViewField = locals.view_fields[src_first + offset];
+                    let shifted: u64 = copied.byte_offset +| delta;
+                    match shifted > VIEW_MAX_STRIDE || shifted < copied.byte_offset {
+                        true -> false,
+                        false -> {
+                            copied.byte_offset = shifted;
+                            locals.view_fields[dst_first + offset] = copied;
+                            copy_one(locals, src_first, dst_first, count, delta, offset + 1u64)
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine walk_view_fields(
         module_bytes: @[u8],
         records: @[|catalog|::StructuralRow],
         locals: @mutable Locals,
         parents: @mutable [ViewFieldCursor],
         prefix: @mutable [u64],
-        depth: u64,
+        prefix_storages: @mutable [u64],
+        stack_depth: u64,
         current: ViewFieldCursor,
         byte_end: u64,
         max_alignment: u64,
         budget: u64
     ) -> u64
-        requires depth < 8u64 && parents.length == 8u64 && prefix.length == 8u64
-        requires max_alignment > 0 && max_alignment <= 8 && byte_end <= 512
+        requires stack_depth < 16u64 && parents.length == 16u64 && prefix.length == 8u64 && prefix_storages.length == 8u64
+        requires max_alignment > 0 && max_alignment <= 8 && byte_end <= VIEW_MAX_STRIDE
         terminates by budget
     {
         mutable field: |fields|::FieldDeclaration;
         let slot: u64 = locals.view_field_count;
         let outcome: u64 = match {
-            current.end > module_bytes.length || current.offset > current.end -> 0,
+            current.path_depth > 8u64 || current.end > module_bytes.length || current.offset > current.end -> 0,
+            current.remaining == 0 && current.cases_remaining != 0 -> {
+                match budget == 0 {
+                    true -> 0,
+                    false -> {
+                        mutable case_reader: |wire|::WireReader = |wire|::WireReader { offset: current.offset };
+                        let crow: CaseFields = case_header(@mutable case_reader, @module_bytes[..current.end]);
+                        match crow.case_id == 0 {
+                            true -> 0,
+                            false -> {
+                                let case_cursor: ViewFieldCursor = ViewFieldCursor {
+                                    offset: case_reader.offset,
+                                    end: current.end,
+                                    remaining: crow.count,
+                                    previous_id: 0u64,
+                                    cases_remaining: current.cases_remaining - 1u64,
+                                    in_sum: true,
+                                    path_depth: current.path_depth,
+                                    start_slot: current.start_slot,
+                                    is_record: false,
+                                    repeat_count: current.repeat_count,
+                                    repeat_origin_end: current.repeat_origin_end,
+                                    repeat_saved_align: current.repeat_saved_align
+                                };
+                                walk_view_fields(
+                                    module_bytes,
+                                    records,
+                                    locals,
+                                    parents,
+                                    prefix,
+                                    prefix_storages,
+                                    stack_depth,
+                                    case_cursor,
+                                    byte_end,
+                                    max_alignment,
+                                    budget - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            },
             current.remaining == 0 -> {
                 match current.offset != current.end {
                     true -> 0,
                     false -> {
-                        match depth == 0 {
-                            true -> view_align_up(byte_end, max_alignment),
-                            false -> {
-                                match budget == 0 {
-                                    true -> 0,
-                                    false ->
-                                        walk_view_fields(
-                                            module_bytes,
-                                            records,
-                                            locals,
-                                            parents,
-                                            prefix,
-                                            depth - 1u64,
-                                            parents[depth - 1u64],
-                                            byte_end,
-                                            max_alignment,
-                                            budget - 1u64
-                                        )
+                        let need_unit_pad: bool8 = current.is_record && stack_depth > 0 && locals.view_field_count == current.start_slot;
+                        let padded_end: u64 = match need_unit_pad {
+                            false -> byte_end,
+                            true ->
+                                match slot >= locals.view_fields.length || byte_end +| 1u64 > VIEW_MAX_STRIDE || current.path_depth == 0 {
+                                    true -> VIEW_MAX_STRIDE + 1u64,
+                                    false -> {
+                                        let pad_path: [u64; 8] = copy_prefix_path(@prefix[..], current.path_depth);
+                                        let pad_storages: [u64; 8] = copy_prefix_path(@prefix_storages[..], current.path_depth);
+                                        locals.view_fields[slot] = ViewField {
+                                            declaration: 0u64,
+                                            qualifications: 0u64,
+                                            identity: pad_path[0],
+                                            path: pad_path,
+                                            path_storages: pad_storages,
+                                            depth: current.path_depth as u8,
+                                            leaf_kind: match current.in_sum {
+                                                true -> VIEW_LEAF_SUM,
+                                                false -> VIEW_LEAF_UNIT
+                                            },
+                                            byte_predicates: 0u8,
+                                            repeat_count: 0u64,
+                                            byte_offset: byte_end,
+                                            byte_size: 1u64,
+                                            scalar: |places|::ScalarTypeWire {
+                                                tag: |places|::SCALAR_INTEGER,
+                                                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                                                width_bits: 8u16,
+                                                ..
+                                            }
+                                        };
+                                        locals.view_field_count = slot + 1u64;
+                                        byte_end +| 1u64
+                                    }
                                 }
-                            }
+                        };
+                        match padded_end > VIEW_MAX_STRIDE {
+                            true -> 0,
+                            false ->
+                                match stack_depth == 0 {
+                                    true -> view_align_up(padded_end, max_alignment),
+                                    false -> {
+                                        let saved: ViewFieldCursor = parents[stack_depth - 1u64];
+                                        match {
+                                            budget == 0 || saved.path_depth > 8u64 -> 0,
+                                            current.repeat_count == 0u64 ->
+                                                walk_view_fields(
+                                                    module_bytes,
+                                                    records,
+                                                    locals,
+                                                    parents,
+                                                    prefix,
+                                                    prefix_storages,
+                                                    stack_depth - 1u64,
+                                                    saved,
+                                                    padded_end,
+                                                    max_alignment,
+                                                    budget - 1u64
+                                                ),
+                                            _ -> {
+                                                let elem_first: u64 = current.start_slot;
+                                                let elem_end: u64 = locals.view_field_count;
+                                                let elem_slots: u64 = elem_end -| elem_first;
+                                                let elem_stride: u64 = view_align_up(padded_end, max_alignment);
+                                                let origin_end: u64 = current.repeat_origin_end;
+                                                let saved_align: u64 = current.repeat_saved_align;
+                                                match origin_end > VIEW_MAX_STRIDE || saved_align == 0u64 || saved_align > 8u64 || elem_stride == 0u64
+                                                        || elem_slots == 0u64 || elem_first > elem_end || elem_end > locals.view_fields.length {
+                                                    true -> 0,
+                                                    false -> {
+                                                        let array_origin: u64 = view_align_up(origin_end, max_alignment);
+                                                        let next_align: u64 = match max_alignment > saved_align {
+                                                            true -> max_alignment,
+                                                            false -> saved_align
+                                                        };
+                                                        let next_end: u64 = array_origin +| (current.repeat_count *| elem_stride);
+                                                        match array_origin < origin_end || array_origin > VIEW_MAX_STRIDE || current.repeat_count >(VIEW_MAX_STRIDE - array_origin) / elem_stride
+                                                                || next_end > VIEW_MAX_STRIDE || !shift_view_fields(locals, elem_first, elem_end, array_origin)
+                                                                || !duplicate_view_element(
+                                                                locals,
+                                                                elem_first,
+                                                                elem_slots,
+                                                                elem_stride,
+                                                                1u64,
+                                                                current.repeat_count
+                                                            ) {
+                                                            true -> 0,
+                                                            false ->
+                                                                walk_view_fields(
+                                                                    module_bytes,
+                                                                    records,
+                                                                    locals,
+                                                                    parents,
+                                                                    prefix,
+                                                                    prefix_storages,
+                                                                    stack_depth - 1u64,
+                                                                    saved,
+                                                                    next_end,
+                                                                    next_align,
+                                                                    budget - 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                         }
                     }
                 }
@@ -1111,9 +1452,29 @@ machine describe_record_view(
                     offset: field.end,
                     end: current.end,
                     remaining: current.remaining - 1u64,
-                    previous_id: field.header.field_id
+                    previous_id: field.header.field_id,
+                    cases_remaining: current.cases_remaining,
+                    in_sum: current.in_sum,
+                    path_depth: current.path_depth,
+                    start_slot: current.start_slot,
+                    is_record: current.is_record,
+                    repeat_count: current.repeat_count,
+                    repeat_origin_end: current.repeat_origin_end,
+                    repeat_saved_align: current.repeat_saved_align
                 };
-                walk_view_fields(module_bytes, records, locals, parents, prefix, depth, next_cursor, byte_end, max_alignment, budget - 1u64)
+                walk_view_fields(
+                    module_bytes,
+                    records,
+                    locals,
+                    parents,
+                    prefix,
+                    prefix_storages,
+                    stack_depth,
+                    next_cursor,
+                    byte_end,
+                    max_alignment,
+                    budget - 1u64
+                )
             },
             field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> 0,
             _ -> {
@@ -1121,7 +1482,15 @@ machine describe_record_view(
                     offset: field.end,
                     end: current.end,
                     remaining: current.remaining - 1u64,
-                    previous_id: field.header.field_id
+                    previous_id: field.header.field_id,
+                    cases_remaining: current.cases_remaining,
+                    in_sum: current.in_sum,
+                    path_depth: current.path_depth,
+                    start_slot: current.start_slot,
+                    is_record: current.is_record,
+                    repeat_count: current.repeat_count,
+                    repeat_origin_end: current.repeat_origin_end,
+                    repeat_saved_align: current.repeat_saved_align
                 };
                 match field.field_type {
                     |fields|::FieldType::Scalar { value } -> {
@@ -1135,6 +1504,8 @@ machine describe_record_view(
                             slot >= locals.view_fields.length -> 0,
                             !local_scalar(value) || !same_scalar_carrier(carrier, value) -> 0,
                             byte_size == 0 || alignment == 0 || alignment > 8 -> 0,
+                            !current.in_sum && current.path_depth >= 8u64 -> 0,
+                            current.in_sum && current.path_depth == 0 -> 0,
                             _ -> {
                                 let field_offset: u64 = view_align_up(byte_end, alignment);
                                 let next_end: u64 = field_offset +| byte_size;
@@ -1142,16 +1513,34 @@ machine describe_record_view(
                                     true -> alignment,
                                     false -> max_alignment
                                 };
-                                match field_offset < byte_end || next_end > 512 {
+                                match field_offset < byte_end || next_end > VIEW_MAX_STRIDE {
                                     true -> 0,
                                     false -> {
-                                        let leaf_path: [u64; 8] = copy_view_path(@prefix[..], depth, field.header.identity as u64);
+                                        let leaf_path: [u64; 8] = match current.in_sum {
+                                            true -> copy_prefix_path(@prefix[..], current.path_depth),
+                                            false -> copy_view_path(@prefix[..], current.path_depth, field.header.identity as u64)
+                                        };
+                                        let leaf_storages: [u64; 8] = match current.in_sum {
+                                            true -> copy_prefix_path(@prefix_storages[..], current.path_depth),
+                                            false -> copy_view_path(@prefix_storages[..], current.path_depth, 0u64)
+                                        };
+                                        let leaf_depth: u8 = match current.in_sum {
+                                            true -> current.path_depth as u8,
+                                            false -> (current.path_depth + 1u64) as u8
+                                        };
                                         locals.view_fields[slot] = ViewField {
                                             declaration: field.header.field_id,
                                             qualifications: 0,
                                             identity: leaf_path[0],
                                             path: leaf_path,
-                                            depth: (depth + 1u64) as u8,
+                                            path_storages: leaf_storages,
+                                            depth: leaf_depth,
+                                            leaf_kind: match current.in_sum {
+                                                true -> VIEW_LEAF_SUM,
+                                                false -> VIEW_LEAF_SCALAR
+                                            },
+                                            byte_predicates: 0u8,
+                                            repeat_count: 0u64,
                                             byte_offset: field_offset,
                                             byte_size: byte_size,
                                             scalar: value
@@ -1163,7 +1552,8 @@ machine describe_record_view(
                                             locals,
                                             parents,
                                             prefix,
-                                            depth,
+                                            prefix_storages,
+                                            stack_depth,
                                             next_cursor,
                                             next_end,
                                             next_align,
@@ -1174,33 +1564,434 @@ machine describe_record_view(
                             }
                         }
                     },
-                    |fields|::FieldType::Structural { type_id } -> {
-                        let child_index: u64 = record_index(records, type_id, false);
-                        match {
-                            field.header.has_inline_carrier || depth + 1u64 >= 8u64 || child_index >= records.length -> 0,
-                            _ -> {
-                                let child_row: |catalog|::StructuralRow = records[child_index];
-                                let child_cursor: ViewFieldCursor = open_structural_view_child(module_bytes, @child_row);
-                                match child_cursor.remaining == 0 {
+                    |fields|::FieldType::ByteSequence { carrier } -> {
+                        let next_end: u64 = emit_view_byte_sequence_field(
+                            module_bytes,
+                            records,
+                            locals,
+                            @prefix[..],
+                            @prefix_storages[..],
+                            current,
+                            @field,
+                            carrier,
+                            0u8,
+                            byte_end
+                        );
+                        match next_end == 0u64 || next_end > VIEW_MAX_STRIDE {
+                            true -> 0,
+                            false ->
+                                walk_view_fields(
+                                    module_bytes,
+                                    records,
+                                    locals,
+                                    parents,
+                                    prefix,
+                                    prefix_storages,
+                                    stack_depth,
+                                    next_cursor,
+                                    next_end,
+                                    8u64,
+                                    budget - 1u64
+                                )
+                        }
+                    },
+                    |fields|::FieldType::PredicateByteSequence { value } ->
+                        match |fields|::is_valid_nonempty_predicate_bits(value.predicate_bits) {
+                            false -> 0,
+                            true -> {
+                                let next_end: u64 = emit_view_byte_sequence_field(
+                                    module_bytes,
+                                    records,
+                                    locals,
+                                    @prefix[..],
+                                    @prefix_storages[..],
+                                    current,
+                                    @field,
+                                    value.carrier,
+                                    value.predicate_bits,
+                                    byte_end
+                                );
+                                match next_end == 0u64 || next_end > VIEW_MAX_STRIDE {
                                     true -> 0,
-                                    false -> {
-                                        parents[depth] = next_cursor;
-                                        prefix[depth] = field.header.identity as u64;
+                                    false ->
                                         walk_view_fields(
                                             module_bytes,
                                             records,
                                             locals,
                                             parents,
                                             prefix,
-                                            depth + 1u64,
-                                            child_cursor,
+                                            prefix_storages,
+                                            stack_depth,
+                                            next_cursor,
+                                            next_end,
+                                            8u64,
+                                            budget - 1u64
+                                        )
+                                }
+                            }
+                        },
+                    |fields|::FieldType::Structural { type_id } -> {
+                        let target_index: u64 = storage_index(records, type_id, 0);
+                        let rec_child: u64 = record_index(records, type_id, true);
+                        let sum_child: u64 = sum_index(records, type_id, true);
+                        match {
+                            field.header.has_inline_carrier || target_index >= records.length -> 0,
+                            rec_child < records.length -> {
+                                match {
+                                    stack_depth + 1u64 >= 16u64 -> 0,
+                                    !current.in_sum && current.path_depth >= 8u64 -> 0,
+                                    _ -> {
+                                        let child_row: |catalog|::StructuralRow = records[rec_child];
+                                        let next_path_depth: u64 = match current.in_sum {
+                                            true -> current.path_depth,
+                                            false -> current.path_depth + 1u64
+                                        };
+                                        let child_cursor: ViewFieldCursor = open_structural_view_child(
+                                            module_bytes,
+                                            @child_row,
+                                            current.in_sum,
+                                            next_path_depth,
+                                            locals.view_field_count,
+                                            true
+                                        );
+                                        match child_cursor.end == 0 {
+                                            true -> 0,
+                                            false -> {
+                                                parents[stack_depth] = next_cursor;
+                                                match !current.in_sum && current.path_depth < 8u64 {
+                                                    true -> {
+                                                        prefix[current.path_depth] = field.header.identity as u64;
+                                                        prefix_storages[current.path_depth] = type_id;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                walk_view_fields(
+                                                    module_bytes,
+                                                    records,
+                                                    locals,
+                                                    parents,
+                                                    prefix,
+                                                    prefix_storages,
+                                                    stack_depth + 1u64,
+                                                    child_cursor,
+                                                    byte_end,
+                                                    max_alignment,
+                                                    budget - 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            sum_child < records.length -> {
+                                match {
+                                    stack_depth + 1u64 >= 16u64 || slot >= locals.view_fields.length -> 0,
+                                    !current.in_sum && current.path_depth >= 8u64 -> 0,
+                                    current.in_sum && current.path_depth == 0 -> 0,
+                                    _ -> {
+                                        let sum_row: |catalog|::StructuralRow = records[sum_child];
+                                        let disc_offset: u64 = view_align_up(byte_end, 8u64);
+                                        let next_end: u64 = disc_offset +| 8u64;
+                                        match {
+                                            sum_row.payload_end > module_bytes.length || sum_row.header.shape.offset > sum_row.payload_end -> 0,
+                                            sum_row.case_count == 0 || disc_offset < byte_end || next_end > VIEW_MAX_STRIDE -> 0,
+                                            _ -> {
+                                                mutable sum_reader: |wire|::WireReader = |wire|::WireReader { offset: sum_row.header.shape.offset };
+                                                let case_count: |wire|::ReadU32Result = |wire|::read_u32(
+                                                    @mutable sum_reader,
+                                                    @module_bytes[..sum_row.payload_end]
+                                                );
+                                                match case_count.status != |codec|::CODEC_OK || (case_count.value as u64) != sum_row.case_count {
+                                                    true -> 0,
+                                                    false -> {
+                                                        let sum_path_depth: u64 = match current.in_sum {
+                                                            true -> current.path_depth,
+                                                            false -> current.path_depth + 1u64
+                                                        };
+                                                        match !current.in_sum && current.path_depth < 8u64 {
+                                                            true -> {
+                                                                prefix[current.path_depth] = field.header.identity as u64;
+                                                                prefix_storages[current.path_depth] = type_id;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        let disc_path: [u64; 8] = copy_prefix_path(@prefix[..], sum_path_depth);
+                                                        let disc_storages: [u64; 8] = copy_prefix_path(@prefix_storages[..], sum_path_depth);
+                                                        locals.view_fields[slot] = ViewField {
+                                                            declaration: 0u64,
+                                                            qualifications: 0u64,
+                                                            identity: disc_path[0],
+                                                            path: disc_path,
+                                                            path_storages: disc_storages,
+                                                            depth: sum_path_depth as u8,
+                                                            leaf_kind: VIEW_LEAF_SUM,
+                                                            byte_predicates: 0u8,
+                                                            repeat_count: 0u64,
+                                                            byte_offset: disc_offset,
+                                                            byte_size: 8u64,
+                                                            scalar: |places|::ScalarTypeWire {
+                                                                tag: |places|::SCALAR_INTEGER,
+                                                                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                                                                width_bits: 64u16,
+                                                                ..
+                                                            }
+                                                        };
+                                                        locals.view_field_count = slot + 1u64;
+                                                        parents[stack_depth] = next_cursor;
+                                                        let sum_cursor: ViewFieldCursor = ViewFieldCursor {
+                                                            offset: sum_reader.offset,
+                                                            end: sum_row.payload_end,
+                                                            remaining: 0u64,
+                                                            previous_id: 0u64,
+                                                            cases_remaining: sum_row.case_count,
+                                                            in_sum: true,
+                                                            path_depth: sum_path_depth,
+                                                            start_slot: slot,
+                                                            is_record: false,
+                                                            ..
+                                                        };
+                                                        walk_view_fields(
+                                                            module_bytes,
+                                                            records,
+                                                            locals,
+                                                            parents,
+                                                            prefix,
+                                                            prefix_storages,
+                                                            stack_depth + 1u64,
+                                                            sum_cursor,
+                                                            next_end,
+                                                            8u64,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            records[target_index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
+                                let arr_row: |catalog|::StructuralRow = records[target_index];
+                                let arr_ext: ArrayExtent = array_extent(module_bytes, @arr_row, arr_row.header.declaration_identity == 0);
+                                let scalar_arr: ViewScalarArray = resolve_view_scalar_array(module_bytes, records, target_index, 1u64, 0u64);
+                                let elem_rec: u64 = record_index(records, arr_row.target_type, true);
+                                let elem_sum: u64 = sum_index(records, arr_row.target_type, true);
+                                match {
+                                    !arr_ext.ok -> 0,
+                                    arr_ext.length == 0 ->
+                                        walk_view_fields(
+                                            module_bytes,
+                                            records,
+                                            locals,
+                                            parents,
+                                            prefix,
+                                            prefix_storages,
+                                            stack_depth,
+                                            next_cursor,
                                             byte_end,
                                             max_alignment,
                                             budget - 1u64
-                                        )
-                                    }
+                                        ),
+                                    scalar_arr.ok -> {
+                                        let elem_bytes: u64 = view_scalar_bytes(scalar_arr.scalar);
+                                        let elem_align: u64 = view_scalar_alignment(elem_bytes);
+                                        match {
+                                            slot >= locals.view_fields.length || elem_bytes == 0 || elem_align == 0 || elem_align > 8 || elem_bytes != elem_align ->
+                                                0,
+                                            !current.in_sum && current.path_depth >= 8u64 -> 0,
+                                            current.in_sum && current.path_depth == 0 -> 0,
+                                            _ -> {
+                                                let field_offset: u64 = view_align_up(byte_end, elem_align);
+                                                let next_align: u64 = match elem_align > max_alignment {
+                                                    true -> elem_align,
+                                                    false -> max_alignment
+                                                };
+                                                let next_end: u64 = field_offset +| (scalar_arr.total *| elem_bytes);
+                                                match field_offset < byte_end || field_offset > VIEW_MAX_STRIDE || scalar_arr.total >(VIEW_MAX_STRIDE - field_offset) / elem_bytes
+                                                        || next_end > VIEW_MAX_STRIDE {
+                                                    true -> 0,
+                                                    false -> {
+                                                        let arr_path: [u64; 8] = match current.in_sum {
+                                                            true -> copy_prefix_path(@prefix[..], current.path_depth),
+                                                            false -> copy_view_path(@prefix[..], current.path_depth, field.header.identity as u64)
+                                                        };
+                                                        let arr_storages: [u64; 8] = match current.in_sum {
+                                                            true -> copy_prefix_path(@prefix_storages[..], current.path_depth),
+                                                            false -> copy_view_path(@prefix_storages[..], current.path_depth, type_id)
+                                                        };
+                                                        let arr_depth: u8 = match current.in_sum {
+                                                            true -> current.path_depth as u8,
+                                                            false -> (current.path_depth + 1u64) as u8
+                                                        };
+                                                        locals.view_fields[slot] = ViewField {
+                                                            declaration: match current.in_sum {
+                                                                true -> 0u64,
+                                                                false -> field.header.field_id
+                                                            },
+                                                            qualifications: 0u64,
+                                                            identity: arr_path[0],
+                                                            path: arr_path,
+                                                            path_storages: arr_storages,
+                                                            depth: arr_depth,
+                                                            leaf_kind: match current.in_sum {
+                                                                true -> VIEW_LEAF_SUM,
+                                                                false -> VIEW_LEAF_ARRAY
+                                                            },
+                                                            byte_predicates: 0u8,
+                                                            repeat_count: scalar_arr.total,
+                                                            byte_offset: field_offset,
+                                                            byte_size: elem_bytes,
+                                                            scalar: scalar_arr.scalar
+                                                        };
+                                                        locals.view_field_count = slot + 1u64;
+                                                        walk_view_fields(
+                                                            module_bytes,
+                                                            records,
+                                                            locals,
+                                                            parents,
+                                                            prefix,
+                                                            prefix_storages,
+                                                            stack_depth,
+                                                            next_cursor,
+                                                            next_end,
+                                                            next_align,
+                                                            budget - 1u64
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    elem_rec < records.length || elem_sum < records.length -> {
+                                        let arr_path_depth: u64 = match current.in_sum {
+                                            true -> current.path_depth,
+                                            false -> current.path_depth + 1u64
+                                        };
+                                        match stack_depth + 1u64 >= 16u64 || (!current.in_sum && current.path_depth >= 8u64) || (current.in_sum
+                                                && current.path_depth == 0) {
+                                            true -> 0,
+                                            false -> {
+                                                match !current.in_sum && current.path_depth < 8u64 {
+                                                    true -> {
+                                                        prefix[current.path_depth] = field.header.identity as u64;
+                                                        prefix_storages[current.path_depth] = type_id;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                let elem_first: u64 = locals.view_field_count;
+                                                match elem_rec < records.length {
+                                                    true -> {
+                                                        let elem_row: |catalog|::StructuralRow = records[elem_rec];
+                                                        mutable elem_cursor: ViewFieldCursor = open_structural_view_child(
+                                                            module_bytes,
+                                                            @elem_row,
+                                                            true,
+                                                            arr_path_depth,
+                                                            elem_first,
+                                                            true
+                                                        );
+                                                        elem_cursor.repeat_count = arr_ext.length;
+                                                        elem_cursor.repeat_origin_end = byte_end;
+                                                        elem_cursor.repeat_saved_align = max_alignment;
+                                                        match elem_cursor.end == 0 {
+                                                            true -> 0u64,
+                                                            false -> {
+                                                                parents[stack_depth] = next_cursor;
+                                                                walk_view_fields(
+                                                                    module_bytes,
+                                                                    records,
+                                                                    locals,
+                                                                    parents,
+                                                                    prefix,
+                                                                    prefix_storages,
+                                                                    stack_depth + 1u64,
+                                                                    elem_cursor,
+                                                                    0u64,
+                                                                    1u64,
+                                                                    budget - 1u64
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        let elem_sum_row: |catalog|::StructuralRow = records[elem_sum];
+                                                        match elem_sum_row.payload_end > module_bytes.length || elem_sum_row.header.shape.offset > elem_sum_row.payload_end
+                                                                || elem_sum_row.case_count == 0 || elem_first >= locals.view_fields.length {
+                                                            true -> 0u64,
+                                                            false -> {
+                                                                mutable es_reader: |wire|::WireReader = |wire|::WireReader {
+                                                                    offset: elem_sum_row.header.shape.offset
+                                                                };
+                                                                let es_cases: |wire|::ReadU32Result = |wire|::read_u32(
+                                                                    @mutable es_reader,
+                                                                    @module_bytes[..elem_sum_row.payload_end]
+                                                                );
+                                                                match es_cases.status != |codec|::CODEC_OK || (es_cases.value as u64) != elem_sum_row.case_count {
+                                                                    true -> 0u64,
+                                                                    false -> {
+                                                                        let es_path: [u64; 8] = copy_prefix_path(@prefix[..], arr_path_depth);
+                                                                        let es_storages: [u64; 8] = copy_prefix_path(@prefix_storages[..], arr_path_depth);
+                                                                        locals.view_fields[elem_first] = ViewField {
+                                                                            declaration: 0u64,
+                                                                            qualifications: 0u64,
+                                                                            identity: es_path[0],
+                                                                            path: es_path,
+                                                                            path_storages: es_storages,
+                                                                            depth: arr_path_depth as u8,
+                                                                            leaf_kind: VIEW_LEAF_SUM,
+                                                                            byte_predicates: 0u8,
+                                                                            repeat_count: 0u64,
+                                                                            byte_offset: 0u64,
+                                                                            byte_size: 8u64,
+                                                                            scalar: |places|::ScalarTypeWire {
+                                                                                tag: |places|::SCALAR_INTEGER,
+                                                                                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                                                                                width_bits: 64u16,
+                                                                                ..
+                                                                            }
+                                                                        };
+                                                                        locals.view_field_count = elem_first + 1u64;
+                                                                        parents[stack_depth] = next_cursor;
+                                                                        let es_cursor: ViewFieldCursor = ViewFieldCursor {
+                                                                            offset: es_reader.offset,
+                                                                            end: elem_sum_row.payload_end,
+                                                                            remaining: 0u64,
+                                                                            previous_id: 0u64,
+                                                                            cases_remaining: elem_sum_row.case_count,
+                                                                            in_sum: true,
+                                                                            path_depth: arr_path_depth,
+                                                                            start_slot: elem_first,
+                                                                            is_record: false,
+                                                                            repeat_count: arr_ext.length,
+                                                                            repeat_origin_end: byte_end,
+                                                                            repeat_saved_align: max_alignment
+                                                                        };
+                                                                        walk_view_fields(
+                                                                            module_bytes,
+                                                                            records,
+                                                                            locals,
+                                                                            parents,
+                                                                            prefix,
+                                                                            prefix_storages,
+                                                                            stack_depth + 1u64,
+                                                                            es_cursor,
+                                                                            8u64,
+                                                                            8u64,
+                                                                            budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> 0
                                 }
-                            }
+                            },
+                            _ -> 0
                         }
                     },
                     _ -> 0
@@ -1210,27 +2001,175 @@ machine describe_record_view(
         outcome
     }
 
+    machine emit_view_byte_sequence_field(
+        module_bytes: @[u8],
+        records: @[|catalog|::StructuralRow],
+        locals: @mutable Locals,
+        prefix: @[u64],
+        prefix_storages: @[u64],
+        current: ViewFieldCursor,
+        field: @|fields|::FieldDeclaration,
+        carrier: |fields|::ByteSequenceCarrierRecord,
+        predicates: u8,
+        byte_end: u64
+    ) -> u64
+        requires prefix.length == 8u64 && prefix_storages.length == 8u64 && current.path_depth <= 8u64 && byte_end <= VIEW_MAX_STRIDE
+    {
+        let slot: u64 = locals.view_field_count;
+        let offset0: u64 = view_align_up(byte_end, 8u64);
+        let offset1: u64 = offset0 +| 8u64;
+        let next_end: u64 = offset1 +| 8u64;
+        let bv_storage: u64 = match field.header.has_inline_carrier {
+            true -> field.header.inline_carrier,
+            false -> 0u64
+        };
+        let outcome: u64 = match {
+            !valid_byte_view_field(module_bytes, records, field, carrier) -> 0,
+            slot >= locals.view_fields.length || slot + 1u64 >= locals.view_fields.length -> 0,
+            offset0 < byte_end || next_end > VIEW_MAX_STRIDE -> 0,
+            !current.in_sum && current.path_depth >= 8u64 -> 0,
+            current.in_sum && current.path_depth == 0 -> 0,
+            _ -> {
+                let leaf_path: [u64; 8] = match current.in_sum {
+                    true -> copy_prefix_path(prefix, current.path_depth),
+                    false -> copy_view_path(prefix, current.path_depth, field.header.identity as u64)
+                };
+                let leaf_storages: [u64; 8] = match current.in_sum {
+                    true -> copy_prefix_path(prefix_storages, current.path_depth),
+                    false -> copy_view_path(prefix_storages, current.path_depth, bv_storage)
+                };
+                let leaf_depth: u8 = match current.in_sum {
+                    true -> current.path_depth as u8,
+                    false -> (current.path_depth + 1u64) as u8
+                };
+                let kind: u8 = match current.in_sum {
+                    true -> VIEW_LEAF_SUM,
+                    false -> VIEW_LEAF_BYTE_VIEW
+                };
+                let decl: u64 = match current.in_sum {
+                    true -> 0u64,
+                    false -> field.header.field_id
+                };
+                locals.view_fields[slot] = ViewField {
+                    declaration: decl,
+                    qualifications: 0u64,
+                    identity: leaf_path[0],
+                    path: leaf_path,
+                    path_storages: leaf_storages,
+                    depth: leaf_depth,
+                    leaf_kind: kind,
+                    byte_predicates: predicates,
+                    repeat_count: 0u64,
+                    byte_offset: offset0,
+                    byte_size: 8u64,
+                    scalar: |places|::ScalarTypeWire {
+                        tag: |places|::SCALAR_INTEGER,
+                        sub_tag: |places|::INT_WIRE_ADDRESS,
+                        width_bits: 64u16,
+                        ..
+                    }
+                };
+                locals.view_fields[slot + 1u64] = ViewField {
+                    declaration: decl,
+                    qualifications: 0u64,
+                    identity: leaf_path[0],
+                    path: leaf_path,
+                    path_storages: leaf_storages,
+                    depth: leaf_depth,
+                    leaf_kind: kind,
+                    byte_predicates: predicates,
+                    repeat_count: 0u64,
+                    byte_offset: offset1,
+                    byte_size: 8u64,
+                    scalar: |places|::ScalarTypeWire {
+                        tag: |places|::SCALAR_INTEGER,
+                        sub_tag: |places|::INT_WIRE_UNSIGNED,
+                        width_bits: 64u16,
+                        ..
+                    }
+                };
+                locals.view_field_count = slot + 2u64;
+                next_end
+            }
+        };
+        outcome
+    }
+
     machine open_structural_view_child(
         module_bytes: @[u8],
-        child_row: @|catalog|::StructuralRow
-    ) -> ViewFieldCursor {
-        let empty: ViewFieldCursor = ViewFieldCursor { offset: 0u64, end: 0u64, remaining: 0u64, previous_id: 0u64 };
+        child_row: @|catalog|::StructuralRow,
+        in_sum: bool8,
+        path_depth: u64,
+        start_slot: u64,
+        allow_empty: bool8
+    ) -> ViewFieldCursor
+        requires path_depth <= 8u64
+        ensures result.path_depth <= 8u64
+    {
+        let empty: ViewFieldCursor = ViewFieldCursor { .. };
         let outcome: ViewFieldCursor = match {
             child_row.payload_end > module_bytes.length -> empty,
-            !packed_record(child_row) || child_row.header.shape.declares_requires || child_row.clause_count != 0 || child_row.field_count == 0 || child_row.header.shape.offset > child_row.payload_end ->
+            !packed_record(child_row) || child_row.header.shape.declares_requires || child_row.clause_count != 0 || (!allow_empty && child_row.field_count == 0) || child_row.header.shape.offset > child_row.payload_end ->
                 empty,
             _ -> {
                 mutable child_reader: |wire|::WireReader = |wire|::WireReader { offset: child_row.header.shape.offset };
                 let child_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable child_reader, @module_bytes[..child_row.payload_end]);
                 match child_count.status != |codec|::CODEC_OK || (child_count.value as u64) != child_row.field_count {
                     true -> empty,
-                    false -> ViewFieldCursor {
+                    false ->
+                        ViewFieldCursor {
                             offset: child_reader.offset,
                             end: child_row.payload_end,
                             remaining: child_row.field_count,
-                            previous_id: 0u64
+                            previous_id: 0u64,
+                            cases_remaining: 0u64,
+                            in_sum: in_sum,
+                            path_depth: path_depth,
+                            start_slot: start_slot,
+                            is_record: true,
+                            ..
                         }
                 }
+            }
+        };
+        outcome
+    }
+}
+
+public machine view_field_leaf_count(
+    field: ViewField
+) -> u64 {
+    transition field.repeat_count == 0u64 {
+        true -> 1u64,
+        false -> field.repeat_count
+    }
+}
+
+public machine view_leaf_total(
+    locals: @Locals,
+    home: Place
+) -> u64 {
+    let start: u64 = home.view_field_first;
+    let count: u64 = home.view_field_count;
+    transition {
+        count == 0 || start >= locals.view_fields.length || count > locals.view_fields.length - start -> 0u64,
+        start +| count > locals.view_field_count -> 0u64,
+        _ -> sum_leaves(locals, start, count, 0u64)
+    }
+
+    machine sum_leaves(
+        locals: @Locals,
+        slot: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count {
+            true -> total,
+            false -> {
+                let count: u64 = view_field_leaf_count(locals.view_fields[slot]);
+                sum_leaves(locals, slot + 1u64, remaining - 1u64, total +| count)
             }
         };
         outcome
@@ -1260,7 +2199,8 @@ public machine find_view_field_slot(
     {
         transition {
             remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count -> locals.view_fields.length,
-            (locals.view_fields[slot].depth == 0u8 || locals.view_fields[slot].depth == 1u8) && locals.view_fields[slot].identity == identity -> slot,
+            locals.view_fields[slot].leaf_kind == VIEW_LEAF_SCALAR && (locals.view_fields[slot].depth == 0u8 || locals.view_fields[slot].depth == 1u8) && locals.view_fields[slot].identity == identity ->
+                slot,
             _ -> scan(locals, slot + 1, identity, remaining - 1)
         }
     }
@@ -1336,13 +2276,271 @@ public machine find_view_field_path(
             remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count -> locals.view_fields.length,
             _ -> {
                 let vf: ViewField = locals.view_fields[slot];
-                let matched: bool8 = match vf.depth == 0u8 {
+                let matched: bool8 = vf.leaf_kind == VIEW_LEAF_SCALAR && match vf.depth == 0u8 {
                     true -> path_len == 1u64 && vf.identity == (path.segments[0].field_index as u64),
                     false -> (vf.depth as u64) == path_len && path_matches(@vf, path, path_len, 0u64)
                 };
                 match matched {
                     true -> slot,
                     false -> scan_path(locals, slot + 1u64, path, path_len, remaining - 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine find_view_field_span(
+    locals: @Locals,
+    home: Place,
+    path: @|places|::StructuralPathList,
+    start_seg: u64
+) -> ViewFieldSpan {
+    let missing: ViewFieldSpan = ViewFieldSpan { .. };
+    let start: u64 = home.view_field_first;
+    let count: u64 = home.view_field_count;
+    let outcome: ViewFieldSpan = match {
+        start_seg >= path.len || path.len > path.segments.length -> missing,
+        count == 0 || start >= locals.view_fields.length || count > locals.view_fields.length - start -> missing,
+        start +| count > locals.view_field_count -> missing,
+        !valid_field_range(path, start_seg, path.len) -> missing,
+        _ -> {
+            let seg_count: u64 = path.len - start_seg;
+            match seg_count == 0 || seg_count > VIEW_FIELD_MAX_DEPTH {
+                true -> missing,
+                false -> scan_span(locals, start, count, path, start_seg, seg_count, false, false, missing)
+            }
+        }
+    };
+    outcome
+
+    machine valid_field_range(
+        path: @|places|::StructuralPathList,
+        seg_index: u64,
+        limit: u64
+    ) -> bool8
+        requires seg_index <= limit && limit <= path.segments.length
+        terminates by limit - seg_index
+    {
+        transition {
+            seg_index == limit -> true,
+            path.segments[seg_index].tag != |places|::SEG_FIELD || path.segments[seg_index].field_index == 0 -> false,
+            _ -> valid_field_range(path, seg_index + 1u64, limit)
+        }
+    }
+
+    machine prefix_matches(
+        field: @ViewField,
+        path: @|places|::StructuralPathList,
+        start_seg: u64,
+        seg_count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= seg_count && seg_count <= VIEW_FIELD_MAX_DEPTH && start_seg <= path.segments.length && seg_count <= path.segments.length - start_seg
+        terminates by seg_count - offset
+    {
+        transition {
+            offset == seg_count -> true,
+            field.path[offset] != (path.segments[start_seg + offset].field_index as u64) -> false,
+            _ -> prefix_matches(field, path, start_seg, seg_count, offset + 1u64)
+        }
+    }
+
+    machine scan_span(
+        locals: @Locals,
+        slot: u64,
+        remaining: u64,
+        path: @|places|::StructuralPathList,
+        start_seg: u64,
+        seg_count: u64,
+        found: bool8,
+        closed: bool8,
+        acc: ViewFieldSpan
+    ) -> ViewFieldSpan
+        requires seg_count > 0 && seg_count <= VIEW_FIELD_MAX_DEPTH && start_seg <= path.segments.length && seg_count <= path.segments.length - start_seg
+        terminates by remaining
+    {
+        let missing: ViewFieldSpan = ViewFieldSpan { .. };
+        let outcome: ViewFieldSpan = match {
+            remaining == 0 || slot >= locals.view_fields.length || slot >= locals.view_field_count ->
+                match found && acc.slot_count > 0 && acc.leaf_count > 0 && (!acc.is_byte_view || (acc.slot_count == 2u64 && acc.leaf_count == 2u64))
+                        && (!acc.is_scalar_array || acc.slot_count == 1u64) {
+                    true -> acc,
+                    false -> missing
+                },
+            _ -> {
+                let vf: ViewField = locals.view_fields[slot];
+                let depth_u64: u64 = vf.depth as u64;
+                let matches_prefix: bool8 = depth_u64 >= seg_count && prefix_matches(@vf, path, start_seg, seg_count, 0u64);
+                match matches_prefix {
+                    false -> scan_span(locals, slot + 1u64, remaining - 1u64, path, start_seg, seg_count, found, found || closed, acc),
+                    true -> {
+                        let exact_scalar: bool8 = depth_u64 == seg_count && vf.leaf_kind == VIEW_LEAF_SCALAR;
+                        let slot_storage: u64 = vf.path_storages[seg_count - 1u64];
+                        let slot_bv: bool8 = depth_u64 == seg_count && vf.leaf_kind == VIEW_LEAF_BYTE_VIEW;
+                        let slot_arr: bool8 = depth_u64 == seg_count && vf.leaf_kind == VIEW_LEAF_ARRAY;
+                        let slot_leaves: u64 = view_field_leaf_count(vf);
+                        match {
+                            closed || exact_scalar -> missing,
+                            !found ->
+                                match slot_storage == 0 && !slot_bv {
+                                    true -> missing,
+                                    false ->
+                                        scan_span(
+                                            locals,
+                                            slot + 1u64,
+                                            remaining - 1u64,
+                                            path,
+                                            start_seg,
+                                            seg_count,
+                                            true,
+                                            false,
+                                            ViewFieldSpan {
+                                                found: true,
+                                                first_slot: slot,
+                                                slot_count: 1u64,
+                                                leaf_count: slot_leaves,
+                                                byte_offset: vf.byte_offset,
+                                                storage: slot_storage,
+                                                is_byte_view: slot_bv,
+                                                is_scalar_array: slot_arr,
+                                                byte_predicates: match slot_bv {
+                                                    true -> vf.byte_predicates,
+                                                    false -> 0u8
+                                                }
+                                            }
+                                        )
+                                },
+                            slot_storage != acc.storage || slot_bv != acc.is_byte_view || slot_arr != acc.is_scalar_array || vf.byte_offset < acc.byte_offset ->
+                                missing,
+                            _ ->
+                                scan_span(
+                                    locals,
+                                    slot + 1u64,
+                                    remaining - 1u64,
+                                    path,
+                                    start_seg,
+                                    seg_count,
+                                    true,
+                                    false,
+                                    ViewFieldSpan {
+                                        found: true,
+                                        first_slot: acc.first_slot,
+                                        slot_count: acc.slot_count +| 1u64,
+                                        leaf_count: acc.leaf_count +| slot_leaves,
+                                        byte_offset: acc.byte_offset,
+                                        storage: acc.storage,
+                                        is_byte_view: acc.is_byte_view,
+                                        is_scalar_array: acc.is_scalar_array,
+                                        byte_predicates: acc.byte_predicates
+                                    }
+                                )
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine find_view_byte_view_field(
+    locals: @Locals,
+    home: Place,
+    path: @|places|::StructuralPathList,
+    start_seg: u64,
+    field_id: u64
+) -> ViewFieldSpan {
+    let missing: ViewFieldSpan = ViewFieldSpan { .. };
+    let start: u64 = home.view_field_first;
+    let count: u64 = home.view_field_count;
+    let outcome: ViewFieldSpan = match {
+        field_id == 0 || start_seg > path.len || path.len > path.segments.length -> missing,
+        count < 2u64 || start >= locals.view_fields.length || count > locals.view_fields.length - start -> missing,
+        start +| count > locals.view_field_count -> missing,
+        !valid_prefix_fields(path, start_seg, path.len) -> missing,
+        _ -> {
+            let prefix_len: u64 = path.len - start_seg;
+            match prefix_len >= VIEW_FIELD_MAX_DEPTH {
+                true -> missing,
+                false -> scan_bv(locals, start, count, path, start_seg, prefix_len, field_id)
+            }
+        }
+    };
+    outcome
+
+    machine valid_prefix_fields(
+        path: @|places|::StructuralPathList,
+        seg_index: u64,
+        limit: u64
+    ) -> bool8
+        requires seg_index <= limit && limit <= path.segments.length
+        terminates by limit - seg_index
+    {
+        transition {
+            seg_index == limit -> true,
+            path.segments[seg_index].tag != |places|::SEG_FIELD || path.segments[seg_index].field_index == 0 -> false,
+            _ -> valid_prefix_fields(path, seg_index + 1u64, limit)
+        }
+    }
+
+    machine prefix_matches(
+        field: @ViewField,
+        path: @|places|::StructuralPathList,
+        start_seg: u64,
+        prefix_len: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= prefix_len
+            && prefix_len < VIEW_FIELD_MAX_DEPTH
+            && start_seg <= path.segments.length
+            && prefix_len <= path.segments.length - start_seg
+        terminates by prefix_len - offset
+    {
+        transition {
+            offset == prefix_len -> true,
+            field.path[offset] != (path.segments[start_seg + offset].field_index as u64) -> false,
+            _ -> prefix_matches(field, path, start_seg, prefix_len, offset + 1u64)
+        }
+    }
+
+    machine scan_bv(
+        locals: @Locals,
+        slot: u64,
+        remaining: u64,
+        path: @|places|::StructuralPathList,
+        start_seg: u64,
+        prefix_len: u64,
+        field_id: u64
+    ) -> ViewFieldSpan
+        requires prefix_len < VIEW_FIELD_MAX_DEPTH && start_seg <= path.segments.length && prefix_len <= path.segments.length - start_seg
+        terminates by remaining
+    {
+        let missing: ViewFieldSpan = ViewFieldSpan { .. };
+        let outcome: ViewFieldSpan = match {
+            remaining < 2u64 || slot >= locals.view_fields.length || slot + 1u64 >= locals.view_fields.length || slot + 1u64 >= locals.view_field_count ->
+                missing,
+            _ -> {
+                let first_vf: ViewField = locals.view_fields[slot];
+                let second_vf: ViewField = locals.view_fields[slot + 1u64];
+                let matched: bool8 = first_vf.leaf_kind == VIEW_LEAF_BYTE_VIEW && second_vf.leaf_kind == VIEW_LEAF_BYTE_VIEW && first_vf.declaration == field_id
+                    && second_vf.declaration == field_id && (first_vf.depth as u64) == prefix_len + 1u64 && (second_vf.depth as u64) == prefix_len + 1u64
+                    && first_vf.path[prefix_len] == second_vf.path[prefix_len] && first_vf.byte_size == 8u64 && second_vf.byte_size == 8u64 && second_vf.byte_offset == first_vf.byte_offset +| 8u64
+                    && prefix_matches(@first_vf, path, start_seg, prefix_len, 0u64) && prefix_matches(@second_vf, path, start_seg, prefix_len, 0u64);
+                match matched {
+                    true ->
+                        ViewFieldSpan {
+                            found: true,
+                            first_slot: slot,
+                            slot_count: 2u64,
+                            leaf_count: 2u64,
+                            byte_offset: first_vf.byte_offset,
+                            storage: first_vf.path_storages[prefix_len],
+                            is_byte_view: true,
+                            is_scalar_array: false,
+                            byte_predicates: first_vf.byte_predicates
+                        },
+                    false -> scan_bv(locals, slot + 1u64, remaining - 1u64, path, start_seg, prefix_len, field_id)
                 }
             }
         };
@@ -5461,20 +6659,21 @@ public machine finish_reference(
     let outcome: bool8 = match {
         place == 0 || place > locals.slots.length -> false,
         locals.slots[place - 1].byte_view && locals.slots[place - 1].origin == 0 -> {
-            // An owned block parameter can join distinct descriptors. Release
-            // the joined parameter itself, never a particular predecessor's backing.
+            // An owned block parameter can join distinct descriptors, or an
+            // erased CORE_RESIDENT borrow_slice can open a local non-escaping view.
             let home: Place = locals.slots[place - 1];
             let immutable_join: bool8 = !home.view_mutable && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && |sets|::contains (locals.copies, place)
                 && !is_open_view(locals, place);
             let mutable_join: bool8 = home.view_mutable && home.multiplicity == |tags|::MULTIPLICITY_AFFINE && owns_root(locals, place);
+            let erased_call_view: bool8 = home.block == 0 && home.from_call && is_open_view(locals, place);
             match {
-                returning || home.block == 0 || home.byte_literal || home.count != 2 || !home.live -> false,
+                returning || (home.block == 0 && !erased_call_view) || home.byte_literal || home.count != 2 || !home.live -> false,
                 borrowed_parameter(locals, place) || has_child_view(locals, place, false) -> false,
-                !immutable_join && !mutable_join -> false,
+                !immutable_join && !mutable_join && !erased_call_view -> false,
                 _ -> {
                     locals.open_views = |sets|::set(locals.open_views, place, false);
                     consume(locals, place);
-                    match mutable_join {
+                    match mutable_join || erased_call_view {
                         true -> {
                             locals.slots[place - 1].live = false;
                             locals.slots[place - 1].joined_origins = |sets|::PlaceSet { .. };
@@ -6502,8 +7701,13 @@ public machine read_store(
                 store.path.len - 1,
                 0
             );
+            let is_view_field_runtime_index: bool8 = store.path.len >= 2 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX && path_prefix_all_fields(
+                @store.path,
+                store.path.len,
+                1
+            );
             match store.path.len != 0 && (store.disposition != |storage|::DISPOSITION_REPLACE_DISCARDABLE || (!is_single_index && !is_field_chain
-                    && !is_field_fixed_index && !is_field_runtime_index)) {
+                    && !is_field_fixed_index && !is_field_runtime_index && !is_view_field_runtime_index)) {
                 true -> false,
                 false -> {
                     store.destination = local_id(locals, store.destination);
@@ -6512,6 +7716,7 @@ public machine read_store(
                     let dest: u64 = store.destination;
                     match {
                         dest == 0 || dest > locals.slots.length -> false,
+                        is_view_field_runtime_index -> replace_view_field_element_runtime(locals, dest, @store.path, @store.value),
                         is_field_runtime_index -> replace_record_field_element_runtime(locals, dest, @store.path, @store.value),
                         is_field_chain || is_field_fixed_index -> replace_record_field(locals, dest, @store.path, @store.value),
                         store.path.len == 1 && last_tag == |places|::SEG_RUNTIME_INDEX -> replace_record_element_runtime(locals, dest, @store.value),
@@ -6584,14 +7789,17 @@ machine replace_array_element(
                 target.byte_view && dynamic -> {
                     let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, destination) && !has_child_view(locals, destination, false))
                         || !open_view_aliases(locals, destination, false);
+                    let leaf_total: u64 = view_leaf_total(locals, target);
+                    let multiplicity_ok: bool8 = match value.multiplicity {
+                        |tags|::MULTIPLICITY_UNRESTRICTED -> pass_record(locals, source, argument.access),
+                        |tags|::MULTIPLICITY_AFFINE ->
+                            owns_root(locals, source) && |sets|::contains (locals.plain, source) && pass_record(locals, source, argument.access),
+                        _ -> false
+                    };
                     writable_view && !open_view_aliases(locals, source, true) && target.live && target.view_mutable && target.count == 2 && target.view_field_count > 0
-                        && target.view_stride > 0 && target.view_stride <= 512 && target.element_storage != 0 && value.live && !value.primitive
-                        && !value.byte_view && value.referent == 0 && value.extent == 0 && value.case_count == 0 && value.storage == target.element_storage
-                        && value.count == target.view_field_count && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_record(
-                        locals,
-                        source,
-                        argument.access
-                    )
+                        && leaf_total > 0 && target.view_stride > 0 && target.view_stride <= VIEW_MAX_STRIDE && target.element_storage != 0 && value.live
+                        && !value.primitive && !value.byte_view && value.referent == 0 && value.extent == 0 && value.case_count == 0 && value.requirements.end == 0
+                        && value.storage == target.element_storage && value.count == leaf_total && multiplicity_ok && mark_view_write(locals, destination)
                 },
                 target.rank > 1 || target.requirements.end != 0 || element_index >= target.extent -> false,
                 target.fields_per_element == 0 || target.extent > locals.scalars.length / target.fields_per_element -> false,
@@ -6619,6 +7827,119 @@ public machine replace_record_element(
     argument: @|operands|::StructuralArgument
 ) -> bool8 {
     replace_array_element(locals, destination, argument, false, element_index)
+}
+
+machine byte_view_source_survives_destination(
+    locals: @Locals,
+    destination: u64,
+    source: u64
+) -> bool8 {
+    let dest_root: u64 = view_root(locals, destination);
+    let src_root: u64 = view_root(locals, source);
+    let dest_escapes: bool8 = borrowed_parameter(locals, destination) || (dest_root > 0 && dest_root <= locals.slots.length && borrowed_parameter(
+        locals,
+        dest_root
+    ));
+    let src_long_lived: bool8 = src_root > 0 && src_root <= locals.slots.length && (locals.slots[src_root - 1].byte_literal || borrowed_parameter(
+        locals,
+        src_root
+    ));
+    !dest_escapes || src_long_lived
+}
+
+public machine replace_view_field_element_runtime(
+    locals: @mutable Locals,
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    argument: @|operands|::StructuralArgument
+) -> bool8 {
+    let source: u64 = argument.place;
+    let outcome: bool8 = match {
+        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || locals.vacant != 0 ->
+            false,
+        source == 0 || source > locals.slots.length || argument.path.len != 0 || argument.access != |tags|::ACCESS_OWNED -> false,
+        is_shared(locals, destination) || is_write_only(locals, destination) -> false,
+        path.len < 2 || path.len > path.segments.length || path.segments[0].tag != |places|::SEG_RUNTIME_INDEX || path.segments[0].u64_a == 0 || path.segments[0].u64_b == 0 ->
+            false,
+        _ -> {
+            let target: Place = locals.slots[destination - 1];
+            let value: Place = locals.slots[source - 1];
+            let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, destination) && !has_child_view(locals, destination, false))
+                || !open_view_aliases(locals, destination, false);
+            let span: ViewFieldSpan = find_view_field_span(locals, target, path, 1u64);
+            match {
+                !writable_view || !target.live || !target.byte_view || !target.view_mutable || target.count != 2 || target.view_field_count == 0 -> false,
+                target.view_stride == 0 || target.view_stride > VIEW_MAX_STRIDE || target.element_storage == 0 -> false,
+                !span.found || span.slot_count == 0 || span.leaf_count == 0 || span.byte_offset >= target.view_stride -> false,
+                span.is_byte_view -> {
+                    let available: bool8 = is_shared(locals, source) || is_open_view(locals, source) || !locals.closed || |sets|::contains (
+                        locals.copies,
+                        source
+                    );
+                    span.byte_predicates == 0u8 && (span.storage == 0 || value.storage == span.storage) && value.live && value.byte_view && !value.view_mutable
+                        && value.count == 2 && value.view_field_count == 0 && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && !is_write_only(
+                        locals,
+                        source
+                    ) && available && byte_view_source_survives_destination(locals, destination, source) && mark_view_write(locals, destination)
+                },
+                span.is_scalar_array ->
+                    !borrowed_parameter(locals, source) && !open_view_aliases(locals, source, true) && value.live && !value.primitive && !value.byte_view
+                        && value.referent == 0 && value.case_count == 0 && span.storage != 0 && value.storage == span.storage && value.element.tag != 0
+                        && value.extent == span.leaf_count && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && pass_array(
+                        locals,
+                        source,
+                        argument.access
+                    ) && mark_view_write(locals, destination),
+                _ -> {
+                    let sum_ok: bool8 = value.case_count == 0 || live_sum(locals, source);
+                    let multiplicity_ok: bool8 = match value.multiplicity {
+                        |tags|::MULTIPLICITY_UNRESTRICTED -> sum_ok && pass_record(locals, source, argument.access),
+                        |tags|::MULTIPLICITY_AFFINE ->
+                            sum_ok && owns_root(locals, source) && |sets|::contains (locals.plain, source) && pass_record(locals, source, argument.access),
+                        _ -> false
+                    };
+                    !borrowed_parameter(locals, source) && !open_view_aliases(locals, source, true) && value.live && !value.primitive && !value.byte_view
+                        && value.referent == 0 && value.requirements.end == 0 && value.element.tag == 0 && span.storage != 0 && value.storage == span.storage
+                        && field_span(value) == span.leaf_count && multiplicity_ok && mark_view_write(locals, destination)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine replace_view_byte_view_field(
+    locals: @mutable Locals,
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    field_id: u64,
+    source: u64
+) -> bool8 {
+    let outcome: bool8 = match {
+        destination == 0 || destination > locals.count || destination > locals.slots.length || destination == source || locals.open_reference != 0 || locals.vacant != 0 ->
+            false,
+        source == 0 || source > locals.slots.length || field_id == 0 -> false,
+        is_shared(locals, destination) || is_write_only(locals, destination) -> false,
+        path.len == 0 || path.len > path.segments.length || path.segments[0].tag != |places|::SEG_RUNTIME_INDEX || path.segments[0].u64_a == 0 || path.segments[0].u64_b == 0 ->
+            false,
+        _ -> {
+            let target: Place = locals.slots[destination - 1];
+            let value: Place = locals.slots[source - 1];
+            let writable_view: bool8 = !has_open_views(locals) || (is_open_view(locals, destination) && !has_child_view(locals, destination, false))
+                || !open_view_aliases(locals, destination, false);
+            let span: ViewFieldSpan = find_view_byte_view_field(locals, target, path, 1u64, field_id);
+            let available: bool8 = is_shared(locals, source) || is_open_view(locals, source) || !locals.closed || |sets|::contains (locals.copies, source);
+            writable_view && target.live && target.byte_view && target.view_mutable && target.count == 2 && target.view_field_count >= 2 && target.view_stride > 0
+                && target.view_stride <= VIEW_MAX_STRIDE && target.element_storage != 0 && span.found && span.is_byte_view && span.byte_predicates == 0u8
+                && span.byte_offset <= target.view_stride -| 16u64 && (span.storage == 0 || value.storage == span.storage) && value.live && value.byte_view
+                && !value.view_mutable && value.count == 2 && value.view_field_count == 0 && value.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && !is_write_only(locals, source) && available && byte_view_source_survives_destination(locals, destination, source) && mark_view_write(
+                locals,
+                destination
+            )
+        }
+    };
+    outcome
 }
 
 machine valid_replace_places(
