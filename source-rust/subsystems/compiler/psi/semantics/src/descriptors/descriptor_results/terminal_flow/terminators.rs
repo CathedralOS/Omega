@@ -18,15 +18,73 @@ enum ScalarArrival<'a> {
 }
 
 impl FlowAdapter<'_> {
-    pub(super) fn adapt_terminator(&mut self, block: &terminal_psi::Block) -> Option<()> {
+    pub(super) fn adapt_term_row(
+        &mut self,
+        block_id: BlockId,
+        operation_count: usize,
+        terminator_row: &TermRow,
+        slab: &WaveBodySlab,
+    ) -> Option<()> {
         *self.failure_position = None;
         *self.failure_successor = None;
         *self.failure_detail = None;
-        let position = (block.id, u32::try_from(block.operations.len()).ok()?);
+        let position = (block_id, u32::try_from(operation_count).ok()?);
+        *self.failure_position = Some(position);
+
+        let tag = terminator_row.term_tag()?;
+        match tag {
+            TermTag::Crash | TermTag::EliminateEmpty => {
+                let mut step = DescriptorFlowStep::default();
+                if self.graph.normal_exits.last() == Some(&position) {
+                    self.record_normal_exit_handbacks(&mut step)?;
+                }
+                if self.graph.flow.insert(position, step).is_some() {
+                    *self.failure_detail =
+                        Some("descriptor terminator repeats an existing storage-flow position");
+                    return None;
+                }
+                Some(())
+            }
+            TermTag::Return | TermTag::ReturnUnit if terminator_row.aux_b == 0 => {
+                let mut step = DescriptorFlowStep::default();
+                self.graph.normal_exits.push(position);
+                self.record_normal_exit_handbacks(&mut step)?;
+                if self.graph.flow.insert(position, step).is_some() {
+                    *self.failure_detail =
+                        Some("descriptor terminator repeats an existing storage-flow position");
+                    return None;
+                }
+                Some(())
+            }
+            TermTag::Return
+            | TermTag::ReturnUnit
+            | TermTag::Jump
+            | TermTag::Conditional
+            | TermTag::StructuralCase
+            | TermTag::ReturnStructural
+            | TermTag::InvokeNoNormal
+            | TermTag::ExternalCompletion
+            | TermTag::PrivilegeExit => {
+                let terminator = terminator_row.decode_terminator(slab);
+                self.adapt_terminator(block_id, operation_count, &terminator)
+            }
+        }
+    }
+
+    pub(super) fn adapt_terminator(
+        &mut self,
+        block_id: BlockId,
+        operation_count: usize,
+        terminator: &Terminator,
+    ) -> Option<()> {
+        *self.failure_position = None;
+        *self.failure_successor = None;
+        *self.failure_detail = None;
+        let position = (block_id, u32::try_from(operation_count).ok()?);
         *self.failure_position = Some(position);
 
         let mut step = DescriptorFlowStep::default();
-        match &block.terminator {
+        match terminator {
             Terminator::Jump {
                 edge: identity,
                 target,
@@ -79,7 +137,7 @@ impl FlowAdapter<'_> {
                 }
             }
             Terminator::ReturnStructural { source, .. } => {
-                self.adapt_return_structural(block, position, *source, &mut step)?;
+                self.adapt_return_structural(terminator, position, *source, &mut step)?;
             }
             Terminator::Crash { .. } | Terminator::EliminateEmpty { .. } => {}
             Terminator::ExternalCompletion {
@@ -97,25 +155,30 @@ impl FlowAdapter<'_> {
                 structural_arguments,
                 ..
             } => {
-                self.adapt_terminal_invocation(block, position, structural_arguments, &mut step)?;
+                self.adapt_terminal_invocation(
+                    terminator,
+                    position,
+                    structural_arguments,
+                    &mut step,
+                )?;
             }
-            _ => {
+            Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::PrivilegeExit { .. } => {
                 self.graph.normal_exits.push(position);
             }
         }
 
-        self.adapt_cleanup_rosters(block, position, &mut step)?;
-        self.attach_successor_cleanup_definitions(block, &mut step)?;
+        self.adapt_cleanup_rosters(terminator, position, &mut step)?;
+        self.attach_successor_cleanup_definitions(terminator, &mut step)?;
 
         // The case test reads its tag. An argument on that same edge can still
         // expose the whole value, as can a terminal invocation or cleanup.
-        for argument in block
-            .terminator
+        for argument in terminator
             .successor_storage_transfers()
             .flat_map(|(_, arguments)| arguments)
             .chain(
-                block
-                    .terminator
+                terminator
                     .declared_invocation()
                     .into_iter()
                     .flat_map(|(_, call)| call.structural_arguments),
@@ -127,7 +190,7 @@ impl FlowAdapter<'_> {
             let observed = self.location(argument.place, &argument.path, None);
             self.private_tags.observe(argument.place, observed.as_ref());
         }
-        for (_, actions) in block.terminator.cleanup_rosters() {
+        for (_, actions) in terminator.cleanup_rosters() {
             for action in actions {
                 if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
                     self.local_homes.observe(cleanup.subject.place, None);
@@ -143,7 +206,7 @@ impl FlowAdapter<'_> {
             source,
             path,
             cases,
-        } = &block.terminator
+        } = terminator
         {
             *self.failure_detail =
                 Some("descriptor case terminator has no checked subject projection");
@@ -182,7 +245,7 @@ impl FlowAdapter<'_> {
         }
 
         if self.scalar_premises
-            && let Terminator::Conditional { condition, .. } = &block.terminator
+            && let Terminator::Conditional { condition, .. } = terminator
             && let Some(term) = self.scalar_expression(*condition)
         {
             self.graph.payload_edge_predicates.insert(
@@ -224,7 +287,7 @@ impl FlowAdapter<'_> {
         *self.failure_successor = Some((identity, target));
         let result = (|| -> Result<(), &'static str> {
             let block = self
-                .unique_block(target)
+                .unique_block_header(target)
                 .ok_or("descriptor arrival has no unique target block")?;
             if arguments.len() != block.structural_parameters.len() {
                 return Err("descriptor arrival structural arity differs from target parameters");
@@ -295,7 +358,7 @@ impl FlowAdapter<'_> {
                     )?;
                     if captured
                         .iter()
-                        .zip(&block.parameters)
+                        .zip(block.parameters)
                         .any(|(actual, parameter)| *actual != parameter.scalar_type)
                     {
                         return Err(
@@ -317,7 +380,7 @@ impl FlowAdapter<'_> {
                 .collect::<Vec<_>>();
             let mut bindings = Vec::with_capacity(arguments.len());
             let mut definitions = Vec::new();
-            for (argument, parameter) in arguments.iter().zip(&block.structural_parameters) {
+            for (argument, parameter) in arguments.iter().zip(block.structural_parameters) {
                 if argument.access != parameter.access {
                     return Err("descriptor arrival access differs from target parameter");
                 }
@@ -413,7 +476,7 @@ impl FlowAdapter<'_> {
 
     fn adapt_return_structural(
         &mut self,
-        block: &terminal_psi::Block,
+        terminator: &Terminator,
         position: DescriptorPosition,
         source: PlaceId,
         step: &mut DescriptorFlowStep,
@@ -438,7 +501,7 @@ impl FlowAdapter<'_> {
                 .zip(crate::normal_completion::ReturnSources::new(self.machine).ok())
                 .and_then(|(inhabitation, sources)| {
                     sources
-                        .is_uninhabited_return(&block.terminator, &inhabitation)
+                        .is_uninhabited_return(terminator, &inhabitation)
                         .ok()
                 })
                 .unwrap_or(false);
@@ -502,12 +565,12 @@ impl FlowAdapter<'_> {
 
     fn adapt_terminal_invocation(
         &mut self,
-        block: &terminal_psi::Block,
+        terminator: &Terminator,
         position: DescriptorPosition,
         structural_arguments: &[StructuralArgument],
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        let call = if let Some(inputs) = block.terminator.module_invocation()
+        let call = if let Some(inputs) = terminator.module_invocation()
             && inputs.required_contract.is_none()
             && let Some(callee) = terminal_graph_machine(self.machines, inputs.callee)
         {
@@ -550,7 +613,7 @@ impl FlowAdapter<'_> {
                 self.zeroed_cases.types(),
                 callee,
                 self.slot_kind,
-                semantic_vocabulary::InvocationSite::InvokeNoNormal(block.terminator.edge()),
+                semantic_vocabulary::InvocationSite::InvokeNoNormal(terminator.edge()),
                 inputs,
                 None,
                 address_origin,
@@ -600,11 +663,11 @@ impl FlowAdapter<'_> {
 
     fn adapt_cleanup_rosters(
         &mut self,
-        block: &terminal_psi::Block,
+        terminator: &Terminator,
         position: DescriptorPosition,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
-        for (edge, actions) in block.terminator.cleanup_rosters() {
+        for (edge, actions) in terminator.cleanup_rosters() {
             for (action_ordinal, action) in actions.iter().enumerate() {
                 if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action {
                     let callee = crate::nominal_cleanup::owned_target(
@@ -681,21 +744,18 @@ impl FlowAdapter<'_> {
 
     fn attach_successor_cleanup_definitions(
         &mut self,
-        block: &terminal_psi::Block,
+        terminator: &Terminator,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         // Selected-edge disposal is a real carrier disposition.
         // Keep its definitions apart from the destination roster:
         // every binding reads the old frontier before both are killed.
-        if block.terminator.successor_edge_iter().count() != step.successors.len() {
+        if terminator.successor_edge_iter().count() != step.successors.len() {
             *self.failure_detail =
                 Some("descriptor terminator successor count differs from reconstructed arrivals");
             return None;
         }
-        for ((identity, target), edge) in block
-            .terminator
-            .successor_edge_iter()
-            .zip(&mut step.successors)
+        for ((identity, target), edge) in terminator.successor_edge_iter().zip(&mut step.successors)
         {
             *self.failure_successor = Some((identity, target));
             if edge.target != (target, 0) {
@@ -707,8 +767,7 @@ impl FlowAdapter<'_> {
             edge.edge = Some(identity);
             *self.failure_detail =
                 Some("descriptor terminator successor has no exact cleanup roster");
-            let (_, cleanup) = block
-                .terminator
+            let (_, cleanup) = terminator
                 .cleanup_rosters()
                 .find(|(at, _)| *at == identity)?;
             for action in cleanup {

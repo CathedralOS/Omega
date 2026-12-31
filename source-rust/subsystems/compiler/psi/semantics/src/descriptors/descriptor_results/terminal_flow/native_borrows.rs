@@ -192,6 +192,69 @@ impl<'t> StructuralTypeLookup<'t> for &'t StructuralTypeIndex<'t> {
     }
 }
 
+fn record_residence_capture(
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    position: DescriptorPosition,
+    source: &StructuralArgument,
+    destination_place: PlaceId,
+    rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
+) -> Option<()> {
+    let (location, _, backing) = captured_storage_source_indexed(
+        types,
+        source.place,
+        &source.path,
+        machine.structural_place_type(source.place)?,
+        position,
+    )?;
+    if backing == CapturedBacking::StorageAddress {
+        let destination = DescriptorLocation::whole(destination_place);
+        rules.insert_capture(position, location, destination);
+    }
+    Some(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_residence_borrow_at(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    position: DescriptorPosition,
+    address: ValueId,
+    destination_place: PlaceId,
+    address_index: &std::cell::OnceCell<crate::storage::native_borrows::MachineAddressIndex>,
+    return_sources: &mut crate::storage::native_borrows::ReturnSources,
+    rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
+) -> Option<()> {
+    let destination = DescriptorLocation::whole(destination_place);
+    let machine_index = address_index
+        .get_or_init(|| crate::storage::native_borrows::MachineAddressIndex::new(machine));
+    for (at, source) in crate::storage::native_borrows::address_origin_indexed(
+        module,
+        types,
+        None,
+        machine_index,
+        return_sources,
+        address,
+    )
+    .observed_sources()
+    {
+        let (location, _, backing) = captured_storage_source_indexed(
+            types,
+            source.place,
+            &source.path,
+            machine.structural_place_type(source.place)?,
+            at,
+        )?;
+        if backing == CapturedBacking::StorageAddress {
+            rules
+                .observations
+                .push((position, at, location, destination.clone()));
+        }
+    }
+    Some(())
+}
+
 pub(crate) fn residence_rules(
     module: &TerminalModule,
     types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
@@ -203,48 +266,31 @@ pub(crate) fn residence_rules(
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (block.id, u32::try_from(ordinal).ok()?);
-            let capture = |source: &StructuralArgument, at| {
-                let (location, _, backing) = captured_storage_source_indexed(
-                    types,
-                    source.place,
-                    &source.path,
-                    machine.structural_place_type(source.place)?,
-                    at,
-                )?;
-                Some((backing == CapturedBacking::StorageAddress).then_some(location))
-            };
             match &operation.kind {
                 element_view_establish_pair_pattern!(source, ..)
                 | OperationKind::EstablishAccessReference { source, .. }
                 | OperationKind::EstablishReference { source, .. } => {
-                    if let Some(source) = capture(source, position)? {
-                        let destination =
-                            DescriptorLocation::whole(operation.result.structural()?.place);
-                        rules.insert_capture(position, source, destination);
-                    }
+                    record_residence_capture(
+                        types,
+                        machine,
+                        position,
+                        source,
+                        operation.result.structural()?.place,
+                        &mut rules,
+                    )?;
                 }
                 OperationKind::BorrowAt { address, .. } => {
-                    let destination =
-                        DescriptorLocation::whole(operation.result.structural()?.place);
-                    let machine_index = address_index.get_or_init(|| {
-                        crate::storage::native_borrows::MachineAddressIndex::new(machine)
-                    });
-                    for (at, source) in crate::storage::native_borrows::address_origin_indexed(
+                    record_residence_borrow_at(
                         module,
                         types,
-                        None,
-                        machine_index,
-                        &mut return_sources,
+                        machine,
+                        position,
                         *address,
-                    )
-                    .observed_sources()
-                    {
-                        if let Some(source) = capture(source, at)? {
-                            rules
-                                .observations
-                                .push((position, at, source, destination.clone()));
-                        }
-                    }
+                        operation.result.structural()?.place,
+                        &address_index,
+                        &mut return_sources,
+                        &mut rules,
+                    )?;
                 }
                 OperationKind::CpuSupports { .. }
                 | OperationKind::ActivateTaskRegister { .. }
@@ -362,6 +408,183 @@ pub(crate) fn residence_rules(
                 | OperationKind::TrappingInteger { .. }
                 | OperationKind::AtomicAccess { .. }
                 | OperationKind::AtomicFence { .. } => {}
+            }
+        }
+    }
+    Some(rules)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn residence_rules_slab(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    machine: &TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+) -> Option<crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules> {
+    let mut rules = crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules::default();
+    let address_index = std::cell::OnceCell::new();
+    let mut return_sources = crate::storage::native_borrows::ReturnSources::default();
+    for (block_position, block_row) in slab.blocks(span).iter().enumerate() {
+        let block_id = slab.block_fields(span, block_position).id;
+        for (ordinal, operation_row) in slab.block_ops(block_row).iter().enumerate() {
+            let position = (block_id, u32::try_from(ordinal).ok()?);
+            match operation_row.op_tag()? {
+                OpTag::EstablishElementView
+                | OpTag::EstablishMutableElementView
+                | OpTag::EstablishAccessReference
+                | OpTag::EstablishReference => {
+                    let destination_place = operation_row.structural_result(slab)?.place;
+                    let (element_view_establish_pair_pattern!(source, ..)
+                    | OperationKind::EstablishAccessReference { source, .. }
+                    | OperationKind::EstablishReference { source, .. }) =
+                        operation_row.decode_kind(slab)
+                    else {
+                        return None;
+                    };
+                    record_residence_capture(
+                        types,
+                        machine,
+                        position,
+                        &source,
+                        destination_place,
+                        &mut rules,
+                    )?;
+                }
+                OpTag::BorrowAt => {
+                    let destination_place = operation_row.structural_result(slab)?.place;
+                    let OperationKind::BorrowAt { address, .. } = operation_row.decode_kind(slab)
+                    else {
+                        return None;
+                    };
+                    record_residence_borrow_at(
+                        module,
+                        types,
+                        machine,
+                        position,
+                        address,
+                        destination_place,
+                        &address_index,
+                        &mut return_sources,
+                        &mut rules,
+                    )?;
+                }
+                OpTag::CpuSupports
+                | OpTag::ActivateTaskRegister
+                | OpTag::PackedIntegerUnary
+                | OpTag::PackedIntegerBinary
+                | OpTag::PackedIntegerTernary
+                | OpTag::PackedFloatUnary
+                | OpTag::PackedFloatBinary
+                | OpTag::PackedFloatTernary
+                | OpTag::ReadTaskRegister
+                | OpTag::ReloadSegmentDescriptors
+                | OpTag::ReadSegmentSelector
+                | OpTag::ReadScalarApplication
+                | OpTag::EstablishNativeCodeLayout
+                | OpTag::MachineAddress
+                | OpTag::UpgradeMutability
+                | OpTag::StorageAddress
+                | OpTag::StorageAlignment
+                | OpTag::FixedArrayLength
+                | OpTag::GlobalDescriptorTable
+                | OpTag::FxState
+                | OpTag::ReleaseReference
+                | OpTag::EstablishScalarArray
+                | OpTag::EstablishActivationClaim
+                | OpTag::ReleaseActivationClaim
+                | OpTag::SplitActivationClaim
+                | OpTag::MergeActivationClaim
+                | OpTag::EstablishStructuralArray
+                | OpTag::EstablishZeroedStructural
+                | OpTag::EstablishStructuralLocal
+                | OpTag::EstablishPrimitiveLocal
+                | OpTag::PrimitiveScalarRead
+                | OpTag::StructuralByteSequenceFieldLength
+                | OpTag::StructuralByteSequenceFieldByteStore
+                | OpTag::WriteOnlyPrimitiveStore
+                | OpTag::ByteSequenceStore
+                | OpTag::StructuralByteSequenceFieldStore
+                | OpTag::StructuralByteViewFieldStore
+                | OpTag::StructuralByteSequenceFieldRead
+                | OpTag::StructuralScalarFieldStore
+                | OpTag::MoveStructuralField
+                | OpTag::StoreStructuralField
+                | OpTag::EstablishScalarCase
+                | OpTag::EstablishStructuralCase
+                | OpTag::StructuralCaseMembership
+                | OpTag::MoveStructuralValue
+                | OpTag::DecomposeStructuralValue
+                | OpTag::TransformContent
+                | OpTag::StructuralLeafCopy
+                | OpTag::StructuralCaseLeafCopy
+                | OpTag::EstablishByteSequenceConcatenation
+                | OpTag::EstablishByteSequenceLiteral
+                | OpTag::ByteSequenceLength
+                | OpTag::ByteSequenceRead
+                | OpTag::ByteSequenceWrite
+                | OpTag::ByteSequenceSubslice
+                | OpTag::ByteSequencePredicate
+                | OpTag::ByteSequenceEqual
+                | OpTag::ElementViewLength
+                | OpTag::ElementViewRead
+                | OpTag::ElementViewSubslice
+                | OpTag::ElementViewFixedArray
+                | OpTag::ElementViewWrite
+                | OpTag::EstablishTrivialAffineLocal
+                | OpTag::EstablishRecord
+                | OpTag::SelectMachine
+                | OpTag::CallMachine
+                | OpTag::Call
+                | OpTag::CallUnit
+                | OpTag::CallStructuralScalar
+                | OpTag::CallStructural
+                | OpTag::CallStructuralWithScalarArguments
+                | OpTag::BoundaryCall
+                | OpTag::PortWrite
+                | OpTag::RegisterAccess
+                | OpTag::IntegerConstant
+                | OpTag::BooleanConstant
+                | OpTag::IeeeFloatConstant
+                | OpTag::FloatResultPolicy
+                | OpTag::IeeeFloatCompare
+                | OpTag::ScalarRepresentationView
+                | OpTag::NearestIeeeFloatFusedMultiplyAdd
+                | OpTag::ScalarStructuralField
+                | OpTag::BooleanNot
+                | OpTag::BooleanEqual
+                | OpTag::IntegerEqual
+                | OpTag::IntegerLessThan
+                | OpTag::IntegerLessOrEqual
+                | OpTag::IntegerBitwiseNot
+                | OpTag::IntegerBitOp
+                | OpTag::IntegerWiden
+                | OpTag::IntegerExactCast
+                | OpTag::IntegerBitwiseAnd
+                | OpTag::IntegerBitwiseOr
+                | OpTag::IntegerBitwiseXor
+                | OpTag::WrappingIntegerShiftLeft
+                | OpTag::WrappingIntegerShiftRight
+                | OpTag::ExactIntegerShiftLeft
+                | OpTag::ExactIntegerShiftRight
+                | OpTag::ExactIntegerAdd
+                | OpTag::ExactIntegerSubtract
+                | OpTag::ExactIntegerMultiply
+                | OpTag::ExactIntegerDivide
+                | OpTag::ExactIntegerRemainder
+                | OpTag::WrappingIntegerDivide
+                | OpTag::WrappingIntegerRemainder
+                | OpTag::SaturatingIntegerDivide
+                | OpTag::SaturatingIntegerRemainder
+                | OpTag::WrappingIntegerAdd
+                | OpTag::SaturatingIntegerAdd
+                | OpTag::WrappingIntegerSubtract
+                | OpTag::SaturatingIntegerSubtract
+                | OpTag::WrappingIntegerMultiply
+                | OpTag::SaturatingIntegerMultiply
+                | OpTag::TrappingInteger
+                | OpTag::AtomicAccess
+                | OpTag::AtomicFence => {}
             }
         }
     }

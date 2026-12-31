@@ -7,9 +7,74 @@ pub(super) fn retained_input_index(encoded: u32) -> Option<usize> {
     encoded.checked_sub(1).map(|index| index as usize)
 }
 
-pub(super) fn machine_candidates(
+fn body_has_borrowed_block_work(
+    type_index: &StructuralTypeIndex<'_>,
+    body: MachineBodyView<'_>,
+) -> bool {
+    match body {
+        MachineBodyView::Blocks(blocks) => blocks.iter().any(|block| {
+            block.structural_parameters.iter().any(|parameter| {
+                parameter.access == StructuralAccess::Owned
+                    && type_index.has_borrowed_storage(parameter.structural_type)
+            }) || block.operations.iter().any(|operation| {
+                operation.declared_invocation().is_some()
+                    || operation.kind.callable_invocation().is_some()
+                    || operation
+                        .result
+                        .as_structural()
+                        .is_some_and(|out| type_index.has_borrowed_storage(out.structural_type))
+            })
+        }),
+        MachineBodyView::Slab { slab, span } => {
+            slab.blocks(span)
+                .iter()
+                .enumerate()
+                .any(|(block_slot, block_row)| {
+                    slab.block_fields(span, block_slot)
+                        .structural_parameters
+                        .iter()
+                        .any(|parameter| {
+                            parameter.access == StructuralAccess::Owned
+                                && type_index.has_borrowed_storage(parameter.structural_type)
+                        })
+                        || slab.block_ops(block_row).iter().any(|operation_row| {
+                            operation_row.op_tag().is_some_and(is_invocation_op_tag)
+                                || operation_row.structural_result(slab).is_some_and(|out| {
+                                    type_index.has_borrowed_storage(out.structural_type)
+                                })
+                        })
+                })
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn machine_candidates_slab(
     analyses: &crate::ModuleAnalyses<'_>,
     machine: &terminal_psi::TerminalMachine,
+    slab: &WaveBodySlab,
+    span: MachineBodySpan,
+    prepared: &crate::descriptor_results::DescriptorMachine,
+    flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
+    analysis: &mut DescriptorAnalysis<'_>,
+    scratch: &mut MachineCandidatesScratch,
+) -> Result<Candidates, Error> {
+    machine_candidates_with(
+        analyses,
+        machine,
+        MachineBodyView::Slab { slab, span },
+        prepared,
+        flow,
+        analysis,
+        scratch,
+    )
+}
+
+pub(super) fn machine_candidates_with(
+    analyses: &crate::ModuleAnalyses<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    body: MachineBodyView<'_>,
     prepared: &crate::descriptor_results::DescriptorMachine,
     flow: &impl crate::descriptor_lifetimes::DescriptorSteps,
     analysis: &mut DescriptorAnalysis<'_>,
@@ -17,7 +82,7 @@ pub(super) fn machine_candidates(
 ) -> Result<Candidates, Error> {
     let module = analyses.module();
     let type_index = analyses.types();
-    validate_call_owners(type_index, machine, prepared)
+    validate_call_owners_with(type_index, body, prepared)
         .map_err(|detail| Error::local(machine.id, None, detail))?;
     // Pure scalar or non-borrowed-storage machines without calls cannot produce
     // any reference-end candidates or dependencies; return early before building
@@ -36,27 +101,15 @@ pub(super) fn machine_candidates(
             parameter.access == StructuralAccess::Owned
                 && type_index.has_borrowed_storage(parameter.structural_type)
         });
-        let has_borrowed_block_work = has_borrowed_param
-            || machine.blocks.iter().any(|block| {
-                block.structural_parameters.iter().any(|parameter| {
-                    parameter.access == StructuralAccess::Owned
-                        && type_index.has_borrowed_storage(parameter.structural_type)
-                }) || block.operations.iter().any(|operation| {
-                    operation.declared_invocation().is_some()
-                        || operation.kind.callable_invocation().is_some()
-                        || operation
-                            .result
-                            .as_structural()
-                            .is_some_and(|out| type_index.has_borrowed_storage(out.structural_type))
-                })
-            });
+        let has_borrowed_block_work =
+            has_borrowed_param || body_has_borrowed_block_work(type_index, body);
         if !has_borrowed_block_work {
             return Ok(Candidates::default());
         }
     }
     // Compiler-inserted cleanup must leave the original descriptors available
     // at each indexed replacement or call that can observe their contents.
-    let contents = required_contents(module, type_index, machine, prepared, analysis)?;
+    let contents = required_contents_with(module, type_index, machine, body, prepared, analysis)?;
     let needs_contents = |at: DescriptorPosition, name: &DescriptorLocation| {
         let Some((first_pos, _)) = contents.first() else {
             return false;
@@ -82,10 +135,11 @@ pub(super) fn machine_candidates(
             .any(|(_, required)| required.contains(name))
     };
     let predecessors = FlowPredecessors::new(flow);
-    let cutoff = build_dead_tail_cutoff(
+    let cutoff = build_dead_tail_cutoff_with(
         module,
         Some(type_index),
         machine,
+        body,
         flow,
         &predecessors,
         &contents,
@@ -151,10 +205,11 @@ pub(super) fn machine_candidates(
             }
         }
     }
-    for block in &machine.blocks {
-        if flow.contains_key(&(block.id, 0)) {
-            for parameter in block
-                .structural_parameters
+    for block_slot in 0..body.block_count() {
+        let block_id = body.block_id_at(block_slot);
+        if flow.contains_key(&(block_id, 0)) {
+            for parameter in body
+                .block_structural_parameters(block_slot)
                 .iter()
                 .filter(|parameter| parameter.access == StructuralAccess::Owned)
             {
@@ -180,7 +235,7 @@ pub(super) fn machine_candidates(
                         flow,
                         &predecessors,
                         Some(&cutoff),
-                        (block.id, 0),
+                        (block_id, 0),
                         &slot,
                         true,
                         needs_contents,
@@ -196,20 +251,68 @@ pub(super) fn machine_candidates(
                 }
             }
         }
-        for (position, operation) in block.operations.iter().enumerate() {
+        let operation_count = body.block_operation_count(block_slot);
+        for position in 0..operation_count {
             let birth = (
-                block.id,
+                block_id,
                 u32::try_from(position).map_err(|_| {
                     Error::local(
                         machine.id,
-                        Some(operation.id),
+                        body.operation_id_at_slot(block_slot, position),
                         "reference formation position overflows",
                     )
                 })?,
             );
-            if operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some()
-            {
+            let mut decoded_operation: Option<terminal_psi::Operation> = None;
+            let mut decoded_kind: Option<OperationKind> = None;
+            let (is_invocation, output_result, is_borrow_at, is_retained_source, is_subslice) =
+                match body {
+                    MachineBodyView::Blocks(blocks) => {
+                        let operation = &blocks[block_slot].operations[position];
+                        (
+                            operation.declared_invocation().is_some()
+                                || operation.kind.callable_invocation().is_some(),
+                            operation.result.as_structural(),
+                            matches!(operation.kind, OperationKind::BorrowAt { .. }),
+                            retained_loan_source(&operation.kind).is_some(),
+                            matches!(
+                                operation.kind,
+                                OperationKind::ByteSequenceSubslice { .. }
+                                    | OperationKind::ElementViewSubslice { .. }
+                            ),
+                        )
+                    }
+                    MachineBodyView::Slab { slab, span } => {
+                        let operation_row =
+                            &slab.block_ops(&slab.blocks(span)[block_slot])[position];
+                        let tag = operation_row.op_tag().ok_or_else(|| {
+                            Error::local(
+                                machine.id,
+                                None,
+                                "reference disposition encountered an invalid operation tag",
+                            )
+                        })?;
+                        (
+                            is_invocation_op_tag(tag),
+                            operation_row.structural_result(slab),
+                            tag == OpTag::BorrowAt,
+                            is_retained_loan_source_op_tag(tag),
+                            matches!(
+                                tag,
+                                OpTag::ByteSequenceSubslice | OpTag::ElementViewSubslice
+                            ),
+                        )
+                    }
+                };
+            if is_invocation {
+                let operation: &terminal_psi::Operation = match body {
+                    MachineBodyView::Blocks(blocks) => &blocks[block_slot].operations[position],
+                    MachineBodyView::Slab { slab, span } => {
+                        let operation_row =
+                            &slab.block_ops(&slab.blocks(span)[block_slot])[position];
+                        decoded_operation.insert(operation_row.decode_operation(slab))
+                    }
+                };
                 let call_index = crate::references::reference_completion::CallLifetimeIndex {
                     predecessors: &predecessors,
                     cutoff: Some(&cutoff),
@@ -277,23 +380,35 @@ pub(super) fn machine_candidates(
                     }
                 }
             }
-            let Some(output) = operation.result.as_structural() else {
+            let Some(output) = output_result else {
                 continue;
+            };
+            let operation_id = || match body {
+                MachineBodyView::Blocks(blocks) => blocks[block_slot].operations[position].id,
+                MachineBodyView::Slab { slab, span } => {
+                    if let Some(operation) = decoded_operation.as_ref() {
+                        operation.id
+                    } else {
+                        slab.block_ops(&slab.blocks(span)[block_slot])[position]
+                            .header(slab)
+                            .id
+                    }
+                }
             };
             let template = DescriptorSlotKind::BorrowedStorage
                 .owned_inventory_template_indexed(type_index, output.structural_type)
-                .ok_or_else(|| Error::non_finite_inventory(machine.id, Some(operation.id)))?;
+                .ok_or_else(|| Error::non_finite_inventory(machine.id, Some(operation_id())))?;
             // Forming a reference from the address of a local descriptor cell
             // retains that cell until the new reference ends, just as an
             // explicit structural borrow does. External addresses have no local owner.
             let mut native_lenders = Vec::new();
-            if matches!(operation.kind, OperationKind::BorrowAt { .. }) {
+            if is_borrow_at {
                 let after = (
                     birth.0,
                     birth.1.checked_add(1).ok_or_else(|| {
                         Error::local(
                             machine.id,
-                            Some(operation.id),
+                            Some(operation_id()),
                             "native reference formation position overflows",
                         )
                     })?,
@@ -321,8 +436,26 @@ pub(super) fn machine_candidates(
                     }
                 }
             }
-            let include_demanded =
-                retained_loan_source(&operation.kind).is_some() || !native_lenders.is_empty();
+            let retained_source: Option<&StructuralArgument> = if is_retained_source {
+                match body {
+                    MachineBodyView::Blocks(blocks) => {
+                        retained_loan_source(&blocks[block_slot].operations[position].kind)
+                    }
+                    MachineBodyView::Slab { slab, span } => {
+                        let kind = if let Some(operation) = decoded_operation.as_ref() {
+                            &operation.kind
+                        } else {
+                            let operation_row =
+                                &slab.block_ops(&slab.blocks(span)[block_slot])[position];
+                            decoded_kind.insert(operation_row.decode_kind(slab))
+                        };
+                        retained_loan_source(kind)
+                    }
+                }
+            } else {
+                None
+            };
+            let include_demanded = retained_source.is_some() || !native_lenders.is_empty();
             if include_demanded {
                 for slot_path in &template.slots {
                     let slot = DescriptorLocation {
@@ -338,10 +471,7 @@ pub(super) fn machine_candidates(
                         true,
                         needs_contents,
                     );
-                    for source in retained_loan_source(&operation.kind)
-                        .into_iter()
-                        .chain(&native_lenders)
-                    {
+                    for source in retained_source.into_iter().chain(&native_lenders) {
                         let parents = add_dependencies(
                             type_index,
                             prepared,
@@ -354,16 +484,12 @@ pub(super) fn machine_candidates(
                             &mut *dependencies,
                             &mut *live,
                         )
-                        .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
+                        .map_err(|detail| Error::local(machine.id, Some(operation_id()), detail))?;
                         // A loop in the machine need not carry this window. Only
                         // consider a fresh formation when no previous occurrence
                         // can still own a home here, even on a single arrival.
                         if source.access == StructuralAccess::SharedBorrow
-                            && matches!(
-                                operation.kind,
-                                OperationKind::ByteSequenceSubslice { .. }
-                                    | OperationKind::ElementViewSubslice { .. }
-                            )
+                            && is_subslice
                             && let [input] = parents.as_slice()
                             && !lifetime.live.contains(&birth)
                             && !lifetime
@@ -1094,8 +1220,9 @@ pub(super) fn machine_candidates(
                 .get(&location.root)
                 .copied()
                 .ok_or_else(|| {
-                    Error::at_position(
-                        machine,
+                    Error::at_position_in(
+                        machine.id,
+                        body,
                         at,
                         None,
                         ErrorKind::InvalidIdentity,
@@ -1116,8 +1243,9 @@ pub(super) fn machine_candidates(
                             }
                         })
                         .ok_or_else(|| {
-                            Error::at_position(
-                                machine,
+                            Error::at_position_in(
+                                machine.id,
+                                body,
                                 at,
                                 None,
                                 ErrorKind::InvalidIdentity,
@@ -1134,8 +1262,9 @@ pub(super) fn machine_candidates(
                     let Some(tip) =
                         crate::runtime_structural_path_tip(type_index, root_type, &resolved_seq)
                     else {
-                        return Err(Error::at_position(
-                            machine,
+                        return Err(Error::at_position_in(
+                            machine.id,
+                            body,
                             at,
                             None,
                             ErrorKind::InvalidIdentity,
@@ -1192,9 +1321,10 @@ pub(super) fn machine_candidates(
                     .map(|(_, candidate)| candidate.expect("unpruned reference end")),
             );
         } else if !release_order.emit(selected, dependencies_here, &mut candidates.releases) {
-            let fallback_operation = cyclic_birth_operation(machine, retained_inputs, selected);
-            return Err(Error::at_position(
-                machine,
+            let fallback_operation = cyclic_birth_operation_in(body, retained_inputs, selected);
+            return Err(Error::at_position_in(
+                machine.id,
+                body,
                 at,
                 fallback_operation,
                 ErrorKind::CyclicAncestry,
