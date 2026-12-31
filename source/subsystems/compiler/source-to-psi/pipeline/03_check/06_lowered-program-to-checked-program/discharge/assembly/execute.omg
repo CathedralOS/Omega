@@ -142,16 +142,9 @@ machine restore(
         image.carrier != |types|::TYPE_U64 || !((place in |plan|::Row::Parameter) || (place in |plan|::Row::Dereference) || (place in |plan|::Row::Field) || (place in |plan|::Row::Element)) ->
             |verdict|::CHECK_REFUSAL_PRECONDITION,
         _ -> {
-            let prior: |scalar|::Value = state[slot];
             forget_zero_source(state, state.length);
-            // A restore alone cannot produce the lowered branch condition.
-            // It may preserve an established ZF only if the saved flag
-            // agrees. All other arithmetic relationships have expired.
-            let common: u64 = prior.mask & image.mask & |scalar|::ZERO_FLAG;
-            state[slot] = match common != 0 && ((prior.bits ^ image.bits) & common) == 0 {
-                true -> |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), common, image.bits & common),
-                false -> |scalar|::Value { .. }
-            };
+            let mask: u64 = image.mask & |catalog|::X86_FLAGS_ARITHMETIC_MASK;
+            state[slot] = |scalar|::with_bits(|places|::unknown(|types|::TYPE_U64), mask, image.bits & mask);
             |verdict|::CHECK_REFUSAL_NONE
         }
     };

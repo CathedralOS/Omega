@@ -90,6 +90,38 @@ public machine word_type(
     }
 }
 
+// POPFQ defines the branch condition from the same input as the register event.
+public machine restore_zero_flag(
+    program: @mutable |lowered_program|::LoweredProgram,
+    block: u32,
+    frame: @mutable AsmRegisterState,
+    image: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let valid: bool8 = match {
+        image == 0 -> false,
+        frame.zf_local == 0 -> true,
+        _ -> {
+            let mask: u32 = |lowered_program|::append_inst(program, block, |lowered_program|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 64);
+            let bits: u32 = |lowered_program|::append_inst(program, block, |lowered_program|::OP_BIT_AND, |typed_table|::TYPE_U64, image, mask, 0);
+            let condition: u32 = |lowered_program|::append_inst(program, block, |lowered_program|::OP_EQ, |typed_table|::TYPE_BOOL, bits, mask, 0);
+            let stored: u32 = |lowered_program|::append_inst(
+                program,
+                block,
+                |lowered_program|::OP_STORE_LOCAL,
+                |typed_table|::TYPE_UNIT,
+                frame.zf_local,
+                condition,
+                0
+            );
+            frame.zf_initialized = stored != 0;
+            mask != 0 && bits != 0 && condition != 0 && stored != 0
+        }
+    };
+    valid
+}
+
 // A register read may project the low word. The cast is exact after masking.
 public machine register_read(
     program: @mutable |lowered_program|::LoweredProgram,
@@ -208,7 +240,7 @@ public machine assembly_source_operand_mask(
                             3u8,
                         shape == |inline_asm|::ASM_SHAPE_PORT_IN || shape == |inline_asm|::ASM_SHAPE_PORT_IN16 || shape == |inline_asm|::ASM_SHAPE_PORT_IN32 || shape == |inline_asm|::ASM_SHAPE_MSR_READ || shape == |inline_asm|::ASM_SHAPE_REGISTER_MOVE ->
                             2u8,
-                        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 -> {
+                        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC -> {
                             let form: |inline_asm|::WordForm = |inline_asm|::word_form(catalog.contract);
                             match {
                                 !form.valid -> INVALID_SOURCE_MASK,
@@ -460,10 +492,9 @@ public machine allocate_implicit_registers(
                                 match catalog.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT {
                                     true -> {
                                         let shape: u8 = catalog.contract.shape;
-                                        match shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 {
+                                        match shape == |inline_asm|::ASM_SHAPE_ARITHMETIC || shape == |inline_asm|::ASM_SHAPE_FLAGS_RESTORE {
                                             true -> {
                                                 reg_state.has_flag_producer = true;
-                                                $needs_zf = true;
                                             },
                                             false ->
                                                 match shape == |inline_asm|::ASM_SHAPE_JUMP_ZERO_FLAG {
@@ -1383,7 +1414,7 @@ machine emit_contract_instruction(
             };
             fallthrough_exit()
         },
-        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC32 -> {
+        shape == |inline_asm|::ASM_SHAPE_ARITHMETIC -> {
             emit_arithmetic_instruction(tables, resolved, block_id, local_start, contract, operands, generation, pre1, pre2, span, reg_state, program);
             fallthrough_exit()
         },
@@ -2097,7 +2128,7 @@ machine emit_hardware_instruction(
             };
             match src_val != |lowered_program|::VALUE_NONE {
                 true -> {
-                    _ = emit_register_access_inst(
+                    let written: u32 = emit_register_access_inst(
                         program,
                         block_id,
                         |typed_table|::TYPE_UNIT,
@@ -2107,6 +2138,17 @@ machine emit_hardware_instruction(
                         src_val,
                         0u32
                     );
+                    match written == 0 || !restore_zero_flag(program, block_id, reg_state, src_val) {
+                        true ->
+                            |lowered_program|::record_refusal(
+                                program,
+                                |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                                span.start as u64,
+                                span.end as u64,
+                                pre0
+                            ),
+                        false -> {}
+                    };
                 },
                 false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start as u64, span.end as u64, pre0)
             };

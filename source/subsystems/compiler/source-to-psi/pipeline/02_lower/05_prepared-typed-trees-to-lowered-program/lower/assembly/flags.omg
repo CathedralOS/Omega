@@ -52,6 +52,19 @@ machine write(
     frame.flags_image != 0 && frame.flags_mask != 0 && image != 0 && bits != 0 && first != 0 && second != 0
 }
 
+public machine restore(
+    program: @mutable |ir|::LoweredProgram,
+    block: u32,
+    frame: @|hardware|::AsmRegisterState,
+    image: u32
+) -> bool8
+    reaches |memory|::OsPageMemory
+{
+    let mask: u32 = constant(program, block, |types|::TYPE_U64, |catalog|::X86_FLAGS_ARITHMETIC_MASK);
+    let status: u32 = word(program, block, |types|::TYPE_U64, |ir|::OP_BIT_AND, image, mask);
+    write(program, block, frame, status, |catalog|::X86_FLAGS_ARITHMETIC_MASK)
+}
+
 public machine clear(
     program: @mutable |ir|::LoweredProgram,
     block: u32,

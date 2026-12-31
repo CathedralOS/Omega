@@ -4,9 +4,10 @@
 
 use arena::Handle;
 use language_core::inline_assembly::{
-    AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow, AsmInstructionShape,
-    AsmMemoryTransferKind, AsmRegisterOperation, AsmRegisterView, AsmSchedulingHintKind,
-    AsmTargetApplicability, WordOperands, WordOperation, asm_catalog_entry, scratch_register,
+    AsmAuthorityRequirement, AsmCatalogEntry, AsmFenceKind, AsmFlagsDataFlow,
+    AsmInstructionContract, AsmInstructionShape, AsmMemoryTransferKind, AsmRegisterOperation,
+    AsmRegisterView, AsmSchedulingHintKind, AsmTargetApplicability, WordOperands, WordOperation,
+    asm_catalog_entry, scratch_register,
 };
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, IntegerValue,
@@ -74,27 +75,39 @@ pub(super) fn lower_authored_assembly(
             })?;
     }
 
+    // Resolve once in source order. A transition has no instruction form.
+    // The same contracts drive flag liveness and lowering.
+    let mut contracts = Vec::with_capacity(
+        authored
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum(),
+    );
     let mut has_flag_producer = false;
     let mut has_zero_branch = false;
     let mut has_flags_snapshot = false;
-    let mut has_flags_restore = false;
     let mut has_block_clauses = !authored.requires.is_empty() || !authored.ensures.is_empty();
     for block in authored.blocks.iter() {
         if !block.requires.is_empty() || !block.ensures.is_empty() {
             has_block_clauses = true;
         }
         for instruction in block.instructions.iter() {
-            let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
-            if let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) {
+            if matches!(instruction.operands, AssemblyOperands::Expressions(_)) {
+                let spelling = instruction.mnemonic.as_str(lowerer.context.syntax);
+                let Some(AsmCatalogEntry::Contract(contract)) = asm_catalog_entry(spelling) else {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        SourceOrigin::of(instruction.source_span),
+                        format!("unsupported assembly instruction `{spelling}`"),
+                    ));
+                };
+                contracts.push(contract);
                 match contract.flags_data_flow {
                     AsmFlagsDataFlow::ArithmeticResult => has_flag_producer = true,
                     AsmFlagsDataFlow::ZeroFlagBranch => has_zero_branch = true,
                     AsmFlagsDataFlow::SnapshotToOperand => has_flags_snapshot = true,
-                    // Privilege exits also restore flags, but never resume this graph.
-                    AsmFlagsDataFlow::RestoreFromOperand => {
-                        has_flags_restore |= contract.shape == AsmInstructionShape::FlagsRestore
-                    }
-                    AsmFlagsDataFlow::None => {}
+                    AsmFlagsDataFlow::RestoreFromOperand | AsmFlagsDataFlow::None => {}
                 }
             }
         }
@@ -119,9 +132,8 @@ pub(super) fn lower_authored_assembly(
         None
     };
 
-    let materialize_flags = has_flags_snapshot
-        && !has_flags_restore
-        && (has_flag_producer || has_block_clauses || has_zero_branch);
+    let materialize_flags =
+        has_flags_snapshot && (has_flag_producer || has_block_clauses || has_zero_branch);
     let flag_slots = if materialize_flags {
         let flags = lowerer
             .scope
@@ -207,6 +219,7 @@ pub(super) fn lower_authored_assembly(
         .collect();
 
     // Each authored block occupies exactly one slot in lexical preorder.
+    let mut contracts = contracts.into_iter();
     let mut lowered_blocks = Vec::with_capacity(authored.blocks.len());
     let mut implicit_return_source: Option<SourceOrigin> = None;
     for (block_index, block) in authored.blocks.iter().enumerate() {
@@ -288,8 +301,11 @@ pub(super) fn lower_authored_assembly(
             block,
             &raw_labels,
             &register_slots,
-            zf_slot,
-            flag_slots.as_ref(),
+            &mut contracts,
+            ObservedFlags {
+                zero: zf_slot,
+                snapshot: flag_slots.as_ref(),
+            },
             &mut block_stmts,
         )?;
 
@@ -448,15 +464,24 @@ pub(super) fn lower_authored_assembly(
     Ok(())
 }
 
+struct ObservedFlags<'a> {
+    zero: Option<usize>,
+    snapshot: Option<&'a FlagSlots>,
+}
+
 fn lower_block_instructions(
     lowerer: &mut BodyLowerer<'_, '_>,
     block: &AuthoredAssemblyBlock,
     raw_labels: &[String],
     register_slots: &RegisterBank,
-    zf_slot: Option<usize>,
-    flag_slots: Option<&FlagSlots>,
+    contracts: &mut std::vec::IntoIter<AsmInstructionContract>,
+    flags: ObservedFlags<'_>,
     out: &mut Vec<Statement>,
 ) -> Checked<AssemblyGraphExit> {
+    let ObservedFlags {
+        zero: zf_slot,
+        snapshot: flag_slots,
+    } = flags;
     let mut exit = AssemblyGraphExit::Fallthrough;
     let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"));
     let u8_ty = ValueType::plain(u8_scalar);
@@ -479,10 +504,7 @@ fn lower_block_instructions(
                 "assembly instruction follows a terminating instruction",
             ));
         }
-        let mnemonic = instruction
-            .mnemonic
-            .as_str(lowerer.context.syntax)
-            .to_owned();
+        let mnemonic = instruction.mnemonic.as_str(lowerer.context.syntax);
 
         // A jump with a parsed target still emits a branch. Zero-instruction
         // transitions are carried separately by the enclosing block.
@@ -521,12 +543,9 @@ fn lower_block_instructions(
             unreachable!();
         };
 
-        let Some(AsmCatalogEntry::Contract(mut contract)) = asm_catalog_entry(&mnemonic) else {
-            return Err(Unserved::Statement(
-                "unsupported authored assembly mnemonic in side-table lowering",
-            )
-            .at_machine(lowerer.machine_id));
-        };
+        let mut contract = contracts
+            .next()
+            .expect("one resolved form per expression instruction");
 
         // Fail closed on bracketed `[...]` addressing operands anywhere.
         for &op_handle in operand_handles.iter() {
@@ -675,7 +694,7 @@ fn lower_block_instructions(
                     operand_handles.as_ref(),
                     instr_source,
                 )?;
-                validate_arithmetic_source(lowerer, right_handle, left, &mnemonic, instr_source)?;
+                validate_arithmetic_source(lowerer, right_handle, left, mnemonic, instr_source)?;
                 let bits = left.bits();
                 let carrier = word_type(bits);
                 let left_value = register_slots.read(left, instr_source);
@@ -709,10 +728,9 @@ fn lower_block_instructions(
                 // Resolve all flag inputs against the pre-write versions, even for
                 // an in-place operation or an aliased three-register destination.
                 let result = if flag_slots.is_some() || zf_slot.is_some() {
-                    let slot =
-                        lowerer
-                            .scope
-                            .push_local(carrier, None, "asm#arithmetic_result");
+                    let slot = lowerer
+                        .scope
+                        .push_local(carrier, None, "asm#arithmetic_result");
                     out.push(Statement::Bind {
                         slot,
                         value: result,
@@ -963,21 +981,66 @@ fn lower_block_instructions(
                     return Err(Unserved::Statement("missing asm#popfq register operation")
                         .at_machine(lowerer.machine_id));
                 };
+                // Restore establishes a new flag version. Capture a place once,
+                // so subsequent control and snapshots observe the same value.
+                let input = if zf_slot.is_some() || flag_slots.is_some() {
+                    let slot = lowerer.scope.push_local(u64_ty, None, "asm#restored_flags");
+                    out.push(Statement::Bind {
+                        slot,
+                        value: src_expr,
+                    });
+                    slot_expr(slot, u64_ty, instr_source)
+                } else {
+                    src_expr
+                };
                 push_register_access(
                     out,
                     operation,
-                    &[src_expr],
+                    std::slice::from_ref(&input),
                     None,
                     source_service,
                     service,
                     instr_source,
                 );
+                let masked = |mask| {
+                    strict_bin(
+                        Strict::BitwiseAnd,
+                        None,
+                        input.clone(),
+                        u64_literal(mask, instr_source),
+                        u64_ty,
+                        instr_source,
+                    )
+                };
+                if let Some(slot) = zf_slot {
+                    out.push(Statement::Bind {
+                        slot,
+                        value: strict_bin(
+                            Strict::Equal,
+                            None,
+                            masked(64),
+                            u64_literal(64, instr_source),
+                            bool_type,
+                            instr_source,
+                        ),
+                    });
+                }
+                if let Some(flags) = flag_slots {
+                    out.push(Statement::Bind {
+                        slot: flags.flags,
+                        value: masked(0x8d5),
+                    });
+                    out.push(Statement::Bind {
+                        slot: flags.flags_mask,
+                        value: u64_literal(0x8d5, instr_source),
+                    });
+                }
             }
             AsmInstructionShape::FxState(operation) => {
                 let (operand, access) = extract_borrowed_byte_array(
                     lowerer,
                     operand_handles,
-                    &mnemonic,
+                    mnemonic,
                     512,
                     "buffer loan",
                     operation.writes_operand(),
@@ -1478,7 +1541,7 @@ fn lower_block_instructions(
                 let (operand, access) = extract_borrowed_byte_array(
                     lowerer,
                     operand_handles,
-                    &mnemonic,
+                    mnemonic,
                     10,
                     "[u8; 10] descriptor borrow",
                     operation.writes_operand(),
@@ -1660,11 +1723,28 @@ fn lower_block_instructions(
                 });
                 exit = AssemblyGraphExit::PrivilegeExit;
             }
-            _ => {
-                return Err(Unserved::Statement(
-                    "unsupported authored assembly instruction in side-table lowering",
-                )
-                .at_machine(lowerer.machine_id));
+            AsmInstructionShape::InstructionSerialization(_) => {
+                return Err(reject(
+                    lowerer.machine_id,
+                    instr_source,
+                    format!("`{mnemonic}` requires a modeled instruction serialization event"),
+                ));
+            }
+            AsmInstructionShape::CacheOperation(_) => {
+                return Err(reject(
+                    lowerer.machine_id,
+                    instr_source,
+                    format!(
+                        "`{mnemonic}` requires a modeled cache effect and execution environment"
+                    ),
+                ));
+            }
+            AsmInstructionShape::DescriptorTableLoad | AsmInstructionShape::DerivedExit => {
+                return Err(reject(
+                    lowerer.machine_id,
+                    instr_source,
+                    format!("`{mnemonic}` is reserved for generated assembly"),
+                ));
             }
         }
         lowerer.assembly_target_requirement = lowerer
@@ -2332,6 +2412,31 @@ fn lower_asm_scalar_term(
                     .find(|(entry_name, _, _)| entry_name.as_ref() == name)
                 {
                     return Ok((ScalarTerm::value(value_id, scalar_type), scalar_type));
+                }
+                if let Some(view) = AsmRegisterView::from_name(name)
+                    && view.bits() == 32
+                    && let Some(&(_, value_id, ScalarType::Integer(storage))) = env
+                        .scalar_names
+                        .iter()
+                        .find(|(entry, _, _)| entry.as_ref() == view.clobber())
+                    && storage == u64_int
+                {
+                    let low_type = IntegerType::new(IntegerSign::Unsigned, 32).expect("u32");
+                    let full = ScalarTerm::value(value_id, ScalarType::Integer(storage));
+                    let low = ScalarTerm::integer_literal(
+                        storage,
+                        bignum::BigInt::from(u64::from(u32::MAX)),
+                    )
+                    .and_then(|mask| ScalarTerm::integer_bitwise_and(storage, full, mask))
+                    .and_then(|term| ScalarTerm::integer_exact_cast(storage, low_type, term))
+                    .map_err(|_| {
+                        reject(
+                            lowerer.machine_id,
+                            source,
+                            "invalid assembly register projection",
+                        )
+                    })?;
+                    return Ok((low, ScalarType::Integer(low_type)));
                 }
             }
             let const_symbol = lowerer

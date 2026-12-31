@@ -142,7 +142,10 @@ machine reserve(
                 |plan|::Row::ControlWrite { .. } -> true,
                 |plan|::Row::Clobber { .. } -> true,
                 |plan|::Row::Snapshot { .. } -> true,
-                |plan|::Row::Restore { .. } -> true,
+                |plan|::Row::Restore { .. } -> {
+                    frame.has_flag_producer = true;
+                    true
+                },
                 _ -> false
             };
             match valid && |ir|::is_ok(program) {
@@ -256,15 +259,13 @@ machine calculate(
 
 machine system_write(
     program: @mutable |ir|::LoweredProgram,
-    typed: @|typing|::TypedSyntaxSideTable,
     body: |values|::Block,
     frame: @|hardware|::AsmRegisterState,
-    source: u32,
+    value: u32,
     register: u8
 ) -> bool8
     reaches |memory|::OsPageMemory
 {
-    let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
     value != 0 && frame.service != 0 && |operations|::sysreg_is_writable(register) && |hardware|::emit_register_access_inst(
         program,
         body.id,
@@ -300,18 +301,18 @@ machine effects(
                     let image: u32 = |flags|::snapshot(program, body.id, frame);
                     |values|::store(program, typed, body, frame, destination, |types|::TYPE_U64, image)
                 },
-                |plan|::Row::Restore { source } ->
-                    system_write(program, typed, body, frame, source, |operations|::SYSREG_RFLAGS) && (frame.flags_image == 0 || |flags|::clear(
-                        program,
-                        body.id,
-                        frame
-                    )),
+                |plan|::Row::Restore { source } -> {
+                    let image: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                    system_write(program, body, frame, image, |operations|::SYSREG_RFLAGS) && |hardware|::restore_zero_flag(program, body.id, frame, image)
+                        && (frame.flags_image == 0 || |flags|::restore(program, body.id, frame, image))
+                },
                 |plan|::Row::ControlWrite { source, register } -> {
                     let code: u8 = match frame.target == |ir|::ASM_WIRE_TARGET_X86_64 && register <= |catalog|::ASM_CTRL_REG_CR4 {
                         true -> |operations|::SYSREG_CR0 + register,
                         false -> register
                     };
-                    system_write(program, typed, body, frame, source, code)
+                    let value: u32 = |values|::source(program, typed, body, frame, source, |types|::TYPE_U64);
+                    system_write(program, body, frame, value, code)
                 },
                 |plan|::Row::Clobber { view } ->
                     match (view as u64) < |registers|::ASM_SCRATCH_SLOT_COUNT {
