@@ -1796,3 +1796,521 @@ public machine test_boundary_call_symbolic_ensures_twins()
         outcome
     }
 }
+
+machine push_test_type(
+    program: @mutable |lowered_program|::LoweredProgram,
+    kind: u8,
+    data_a: u32,
+    data_b: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let raw_idx: u64 = program.types.pool.count as u64;
+    let idx: u64 = match raw_idx < 64u64 {
+        true -> 64u64,
+        false -> raw_idx
+    };
+    assert_true(|lowered_types|::ensure_type_pool_capacity(@mutable program.types.pool, idx +| 1u64));
+    write_kind(@mutable program.types.pool, idx, kind);
+    write_a(@mutable program.types.pool, idx, data_a);
+    write_b(@mutable program.types.pool, idx, data_b);
+    program.types.pool.count = ((idx +| 1u64) & 4294967295u64) as u32;
+    ((idx +| 1u64) & 4294967295u64) as u32
+
+    machine write_kind(
+        pool: @mutable |lowered_types|::TypePool,
+        slot: u64,
+        value: u8
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u8] = |lowered_types|::pool_kind_mut_slice(pool);
+        assert_true(slot < s.length);
+        s[slot] = value;
+    }
+
+    machine write_a(
+        pool: @mutable |lowered_types|::TypePool,
+        slot: u64,
+        value: u32
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lowered_types|::pool_data_a_mut_slice(pool);
+        assert_true(slot < s.length);
+        s[slot] = value;
+    }
+
+    machine write_b(
+        pool: @mutable |lowered_types|::TypePool,
+        slot: u64,
+        value: u32
+    )
+        reaches none
+        crashes? Trap
+    {
+        let s: @mutable [u32] = |lowered_types|::pool_data_b_mut_slice(pool);
+        assert_true(slot < s.length);
+        s[slot] = value;
+    }
+}
+
+// Positive + fail-closed negative twins for `OP_CASE_TEST` sibling-variant `inst_false_props`
+// (fixes `dispatch_identities_large` / 2-arm and N-arm sum `match` elimination).
+public machine test_case_test_false_prop_sibling_variants_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            let sum2_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 600u32, 0u32);
+            let sum3_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 610u32, 0u32);
+            let unreg_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 699u32, 0u32);
+
+            let c2_start: u32 = (program.case_count & 4294967295u64) as u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceCase>(
+                @mutable program.cases,
+                |lowered_program|::SourceCase {
+                    symbol: 601u32,
+                    first: 0u32,
+                    count: 0u32,
+                    explicit_identity: false,
+                    identity: 0u64,
+                    has_retired: false
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceCase>(
+                @mutable program.cases,
+                |lowered_program|::SourceCase {
+                    symbol: 602u32,
+                    first: 0u32,
+                    count: 0u32,
+                    explicit_identity: false,
+                    identity: 0u64,
+                    has_retired: false
+                }
+            ));
+            program.case_count = program.cases.length;
+            |lowered_program|::set_record_at(@mutable program, 599u64, |lowered_program|::SourceRecord::Cases { first: c2_start, count: 2u32 });
+
+            let c3_start: u32 = (program.case_count & 4294967295u64) as u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceCase>(
+                @mutable program.cases,
+                |lowered_program|::SourceCase {
+                    symbol: 611u32,
+                    first: 0u32,
+                    count: 0u32,
+                    explicit_identity: false,
+                    identity: 0u64,
+                    has_retired: false
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceCase>(
+                @mutable program.cases,
+                |lowered_program|::SourceCase {
+                    symbol: 612u32,
+                    first: 0u32,
+                    count: 0u32,
+                    explicit_identity: false,
+                    identity: 0u64,
+                    has_retired: false
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceCase>(
+                @mutable program.cases,
+                |lowered_program|::SourceCase {
+                    symbol: 613u32,
+                    first: 0u32,
+                    count: 0u32,
+                    explicit_identity: false,
+                    identity: 0u64,
+                    has_retired: false
+                }
+            ));
+            program.case_count = program.cases.length;
+            |lowered_program|::set_record_at(@mutable program, 609u64, |lowered_program|::SourceRecord::Cases { first: c3_start, count: 3u32 });
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: sum2_ty, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: sum3_ty, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: unreg_ty, is_param: true, .. }
+            ));
+            program.local_count = 3u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            let b2: u32 = |lowered_program|::append_block(@mutable program);
+            let b3: u32 = |lowered_program|::append_block(@mutable program);
+            let b4: u32 = |lowered_program|::append_block(@mutable program);
+            let b5: u32 = |lowered_program|::append_block(@mutable program);
+
+            let lx: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, sum2_ty, 1u32, 0u32, 0u64);
+            let cx: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CASE_TEST, |typed_side|::TYPE_BOOL, lx, 0u32, 601u64);
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: cx,
+                    term_target_true: b2,
+                    term_target_false: b3,
+                    ..
+                }
+            ));
+
+            let c0: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CONST_UINT, |typed_side|::TYPE_U64, 0u32, 0u32, 0u64);
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                1u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 2u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: c0,
+                    ..
+                }
+            ));
+
+            let ly: u32 = |lowered_program|::append_inst(@mutable program, b3, |lowered_program|::OP_LOAD_LOCAL, sum3_ty, 2u32, 0u32, 0u64);
+            let cy: u32 = |lowered_program|::append_inst(@mutable program, b3, |lowered_program|::OP_CASE_TEST, |typed_side|::TYPE_BOOL, ly, 0u32, 611u64);
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                2u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 3u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: cy,
+                    term_target_true: b2,
+                    term_target_false: b4,
+                    ..
+                }
+            ));
+
+            let lz: u32 = |lowered_program|::append_inst(@mutable program, b4, |lowered_program|::OP_LOAD_LOCAL, unreg_ty, 3u32, 0u32, 0u64);
+            let cz: u32 = |lowered_program|::append_inst(@mutable program, b4, |lowered_program|::OP_CASE_TEST, |typed_side|::TYPE_BOOL, lz, 0u32, 691u64);
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                3u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 5u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: cz,
+                    term_target_true: b2,
+                    term_target_false: b5,
+                    ..
+                }
+            ));
+
+            let c1: u32 = |lowered_program|::append_inst(@mutable program, b5, |lowered_program|::OP_CONST_UINT, |typed_side|::TYPE_U64, 0u32, 0u32, 0u64);
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                4u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 7u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: c1,
+                    ..
+                }
+            ));
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 650u32,
+                    spec_id: 0u32,
+                    param_start: 0u32,
+                    param_count: 3u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    entry_block: b1,
+                    block_start: 0u32,
+                    block_count: 5u32,
+                    local_start: 0u32,
+                    local_count: 3u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            // Positive 1 (2-variant sum): Block 3 entry has JUST_BRANCH_CONDITION PROP_NODE_CASE with case_id == 602.
+            assert_true(has_branch_case_fact(@program.wave_tables.body_props, rows, cx, 602u64, 0u64));
+            // Positive 2 (3-variant sum): Block 4 entry has JUST_BRANCH_CONDITION PROP_NODE_DISJUNCTION of length 2.
+            assert_true(has_branch_disj_fact(@program.wave_tables.body_props, rows, cy, 2u32, 0u64));
+            // Fail-closed negative twin (unregistered sum): Block 5 entry has NO case or disjunction branch fact.
+            assert_true(!has_branch_case_or_disj_fact(@program.wave_tables.body_props, rows, cz, 0u64));
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine has_branch_case_fact(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        block_id: u32,
+        expected_case: u64,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let hit: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let ok: bool8 = match row.available_from.kind == |lp_obl|::PT_EDGE && row.justification.kind == |lp_val|::JUST_BRANCH_CONDITION
+                        && row.justification.primary_id == (block_id as u64) && !row.justification.holds {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        plk.found && plk.node.kind == |sa|::PROP_NODE_CASE && (((plk.node.aux as u64) << 32u64) | (plk.node.b as u64)) == expected_case
+                    }
+                };
+                match ok {
+                    true -> true,
+                    false -> has_branch_case_fact(arena, rows, block_id, expected_case, cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+
+    machine has_branch_disj_fact(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        block_id: u32,
+        expected_arity: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let hit: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let ok: bool8 = match row.available_from.kind == |lp_obl|::PT_EDGE && row.justification.kind == |lp_val|::JUST_BRANCH_CONDITION
+                        && row.justification.primary_id == (block_id as u64) && !row.justification.holds {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        plk.found && plk.node.kind == |sa|::PROP_NODE_DISJUNCTION && plk.node.b == expected_arity
+                    }
+                };
+                match ok {
+                    true -> true,
+                    false -> has_branch_disj_fact(arena, rows, block_id, expected_arity, cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+
+    machine has_branch_case_or_disj_fact(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        block_id: u32,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let hit: bool8 = match cursor == rows.length {
+            true -> false,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let ok: bool8 = match row.available_from.kind == |lp_obl|::PT_EDGE && row.justification.kind == |lp_val|::JUST_BRANCH_CONDITION
+                        && row.justification.primary_id == (block_id as u64) && !row.justification.holds {
+                    false -> false,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        plk.found && (plk.node.kind == |sa|::PROP_NODE_CASE || plk.node.kind == |sa|::PROP_NODE_DISJUNCTION)
+                    }
+                };
+                match ok {
+                    true -> true,
+                    false -> has_branch_case_or_disj_fact(arena, rows, block_id, cursor + 1u64)
+                }
+            }
+        };
+        hit
+    }
+}
+
+// Positive + fail-closed negative twins for `OP_FIELD_READ` over `OP_INDEX_READ`
+// structural reads and `OP_FIELD_WRITE` over `OP_INDEX_READ` place versioning
+// (fixes `release_suppliers`: `owners[target].incoming == 0 -> 0, _ -> owners[target].incoming - 1`).
+public machine test_indexed_field_read_and_write_versioning_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+            mutable program: |lowered_program|::LoweredProgram = move program_init;
+            |lowered_program|::init_lowered_program(@mutable program);
+
+            let owner_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 700u32, 0u32);
+            let slice_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_SLICE, owner_ty, 0u32);
+            let mut_slice_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, slice_ty, |lowered_types|::REF_ACCESS_MUTABLE);
+
+            let f_start: u32 = (program.field_count & 4294967295u64) as u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                @mutable program.fields,
+                |lowered_program|::SourceField {
+                    symbol: 701u32,
+                    type_id: |typed_side|::TYPE_U64,
+                    erased: false,
+                    permits_payload_default: false,
+                    explicit_identity: false,
+                    identity: 0u64
+                }
+            ));
+            program.field_count = program.fields.length;
+            |lowered_program|::set_record_at(@mutable program, 699u64, |lowered_program|::SourceRecord::Fields { first: f_start, count: 1u32 });
+
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: mut_slice_ty, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: |typed_side|::TYPE_U64, is_param: true, .. }
+            ));
+            program.local_count = 2u32;
+
+            let b1: u32 = |lowered_program|::append_block(@mutable program);
+            let l_own1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, mut_slice_ty, 1u32, 0u32, 0u64);
+            let l_tgt1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, |typed_side|::TYPE_U64, 2u32, 0u32, 0u64);
+            let idx1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_INDEX_READ, owner_ty, l_own1, l_tgt1, 0u64);
+            let fld1: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, |typed_side|::TYPE_U64, idx1, 0u32, 0u64);
+
+            // Second read BEFORE mutation: must produce the exact same StructuralRead term!
+            let l_own2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, mut_slice_ty, 1u32, 0u32, 0u64);
+            let l_tgt2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, |typed_side|::TYPE_U64, 2u32, 0u32, 0u64);
+            let idx2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_INDEX_READ, owner_ty, l_own2, l_tgt1, 0u64);
+            let fld2: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, |typed_side|::TYPE_U64, idx2, 0u32, 0u64);
+
+            // Mutate owners[target].incoming = 0u64 -> must version owners' place!
+            let zero: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_CONST_UINT, |typed_side|::TYPE_U64, 0u32, 0u32, 0u64);
+            let l_own_w: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, mut_slice_ty, 1u32, 0u32, 0u64);
+            let idx_w: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_INDEX_READ, owner_ty, l_own_w, l_tgt1, 0u64);
+            _ = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_WRITE, |typed_side|::TYPE_U64, idx_w, zero, 0u64);
+
+            // Third read AFTER mutation (fail-closed negative twin): must get a DIFFERENT StructuralRead term!
+            let l_own3: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_LOAD_LOCAL, mut_slice_ty, 1u32, 0u32, 0u64);
+            let idx3: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_INDEX_READ, owner_ty, l_own3, l_tgt1, 0u64);
+            let fld3: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_FIELD_READ, |typed_side|::TYPE_U64, idx3, 0u32, 0u64);
+
+            assert_true(|lowered_program|::set_blocks_at(
+                @mutable program,
+                0u64,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 15u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    term_val_a: fld3,
+                    ..
+                }
+            ));
+
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 750u32,
+                    spec_id: 0u32,
+                    param_start: 0u32,
+                    param_count: 2u32,
+                    return_type: |typed_side|::TYPE_U64,
+                    entry_block: b1,
+                    block_start: 0u32,
+                    block_count: 1u32,
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+
+            let res: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 1u64);
+            assert_true(res.ok && res.machines_built == 1u32);
+
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            let sr1: u32 = find_structural_read_rhs(@program.wave_tables.body_props, rows, fld1, 0u64);
+            let sr2: u32 = find_structural_read_rhs(@program.wave_tables.body_props, rows, fld2, 0u64);
+            let sr3: u32 = find_structural_read_rhs(@program.wave_tables.body_props, rows, fld3, 0u64);
+            // Positive twin: reads before mutation share the exact same StructuralRead term.
+            assert_true(sr1 != 0u32 && sr1 == sr2);
+            // Fail-closed negative twin: read after OP_FIELD_WRITE over OP_INDEX_READ gets a distinct versioned StructuralRead term.
+            assert_true(sr3 != 0u32 && sr3 != sr1);
+
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    machine find_structural_read_rhs(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u32,
+        cursor: u64
+    ) -> u32
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u32 = match cursor == rows.length {
+            true -> 0u32,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let hit: u32 = match row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id {
+                    false -> 0u32,
+                    true -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                        match plk.found && plk.node.kind == |sa|::PROP_NODE_EQUAL {
+                            false -> 0u32,
+                            true -> {
+                                let rhs: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, plk.node.b);
+                                match rhs.found && rhs.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ {
+                                    true -> plk.node.b,
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                match hit != 0u32 {
+                    true -> hit,
+                    false -> find_structural_read_rhs(arena, rows, op_id, cursor + 1u64)
+                }
+            }
+        };
+        out
+    }
+}
