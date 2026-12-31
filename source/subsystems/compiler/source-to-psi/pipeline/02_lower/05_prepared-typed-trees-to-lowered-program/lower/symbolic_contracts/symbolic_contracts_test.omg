@@ -1327,6 +1327,7 @@ public machine test_propositions_and_catalog_clear_wave_persistence()
                                                                 ..
                                                             };
                                                             let m_res: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+                                                                "",
                                                                 @tables,
                                                                 @params,
                                                                 @clauses,
@@ -1445,6 +1446,7 @@ public machine test_propositions_and_catalog_clear_wave_persistence()
                                                                                 }
                                                                             ));
                                                                             let c_res: |props|::PropLowerResult = |props|::lower_proposition(
+                                                                                "",
                                                                                 @tables,
                                                                                 @resolved,
                                                                                 @typed,
@@ -1458,8 +1460,107 @@ public machine test_propositions_and_catalog_clear_wave_persistence()
                                                                                 @program.symbolic_catalog.contract_props,
                                                                                 c_res.prop_id
                                                                             ).node.kind == |sa|::PROP_NODE_CONTENT);
+                                                                            // A length term and both decoded bytes, not just the descriptor.
+                                                                            let slice_type: u32 = |typed_side|::intern_type(
+                                                                                @mutable typed.pool,
+                                                                                |typed_side|::TY_KIND_SLICE,
+                                                                                |typed_side|::TYPE_U8,
+                                                                                0u32,
+                                                                                0u32
+                                                                            );
+                                                                            let view_type: u32 = |typed_side|::intern_type(
+                                                                                @mutable typed.pool,
+                                                                                |typed_side|::TY_KIND_REFERENCE,
+                                                                                slice_type,
+                                                                                |typed_side|::REF_ACCESS_SHARED,
+                                                                                0u32
+                                                                            );
+                                                                            let view_symbol: u32 = register_test_symbol(
+                                                                                @mutable resolved,
+                                                                                @mutable typed,
+                                                                                @mutable prepared,
+                                                                                1u32,
+                                                                                "bytes",
+                                                                                |resolved_side|::KIND_PARAMETER,
+                                                                                5u32,
+                                                                                view_type
+                                                                            );
+                                                                            assert_true(|sc|::clause_scope_bind(
+                                                                                @mutable scope2,
+                                                                                |sc|::ClauseBindingRow {
+                                                                                    symbol_id: view_symbol,
+                                                                                    place_id: 301u32,
+                                                                                    type_id: view_type,
+                                                                                    param_position: 1u32,
+                                                                                    is_result: false,
+                                                                                    is_self: false,
+                                                                                    is_mutable: false
+                                                                                }
+                                                                            ));
+                                                                            let view: |reloc|::PageHandle = push_name_expr(
+                                                                                @mutable tables,
+                                                                                @mutable resolved,
+                                                                                @mutable typed,
+                                                                                @mutable prepared,
+                                                                                view_symbol,
+                                                                                view_type
+                                                                            );
+                                                                            let quoted: |reloc|::PageHandle = push_expr_node(
+                                                                                @mutable tables,
+                                                                                @mutable resolved,
+                                                                                @mutable typed,
+                                                                                @mutable prepared,
+                                                                                |exprs|::ExpressionNode::String { byte_start: 1u32, byte_end: 3u32 },
+                                                                                0u32,
+                                                                                view_type,
+                                                                                |prepared_side|::const_none()
+                                                                            );
+                                                                            let comparison: |reloc|::PageHandle = push_binary_expr(
+                                                                                @mutable tables,
+                                                                                @mutable resolved,
+                                                                                @mutable typed,
+                                                                                @mutable prepared,
+                                                                                view,
+                                                                                |exprs|::BinaryOperator::Equal,
+                                                                                quoted,
+                                                                                0u8,
+                                                                                |typed_side|::TYPE_BOOL
+                                                                            );
+                                                                            let equal_bytes: |props|::PropLowerResult = |props|::lower_proposition(
+                                                                                "_&|",
+                                                                                @tables,
+                                                                                @resolved,
+                                                                                @typed,
+                                                                                @prepared,
+                                                                                @mutable scope2,
+                                                                                @mutable scratch2,
+                                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                                comparison
+                                                                            );
+                                                                            assert_true(equal_bytes.ok);
+                                                                            assert_true(|sa|::symbolic_arena_get_prop(
+                                                                                @program.symbolic_catalog.contract_props,
+                                                                                equal_bytes.prop_id
+                                                                            ).node.kind == |sa|::PROP_NODE_CONJUNCTION);
+                                                                            assert_true(|sa|::symbolic_arena_get_prop(
+                                                                                @program.symbolic_catalog.contract_props,
+                                                                                equal_bytes.prop_id
+                                                                            ).node.b == 3u32);
+                                                                            let missing: |props|::PropLowerResult = |props|::lower_proposition(
+                                                                                "_&",
+                                                                                @tables,
+                                                                                @resolved,
+                                                                                @typed,
+                                                                                @prepared,
+                                                                                @mutable scope2,
+                                                                                @mutable scratch2,
+                                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                                comparison
+                                                                            );
+                                                                            assert_true(!missing.ok && missing.error_kind == |sc|::SYM_LOWER_ERR_INVALID_HANDLE);
                                                                             // Fail-closed: integer literal as proposition -> `SYM_LOWER_ERR_TYPE_MISMATCH`!
                                                                             let bad_prop: |props|::PropLowerResult = |props|::lower_proposition(
+                                                                                "",
                                                                                 @tables,
                                                                                 @resolved,
                                                                                 @typed,
@@ -2355,6 +2456,7 @@ public machine test_lower_catalog_projections_round_trip_and_twins()
                                                                 ..
                                                             };
                                                             let r_bnd: |sym_cat|::CatalogLowerOutcome = |sym_cat|::lower_machine_symbolic_contracts(
+                                                                "",
                                                                 @tables,
                                                                 @params,
                                                                 @clauses,

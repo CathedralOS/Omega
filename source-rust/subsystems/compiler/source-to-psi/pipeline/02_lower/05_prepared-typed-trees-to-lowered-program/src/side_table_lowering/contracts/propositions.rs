@@ -321,6 +321,94 @@ pub(super) fn lower_proposition(
     }
 }
 
+// A quoted sequence supplies a finite extent. Compare that extent and
+// each observed byte, using the same structural reads as indexed clauses.
+// In particular, matching lengths alone never prove matching contents.
+fn byte_literal_comparison(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    operator: BinaryOperator,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> Checked<Option<Proposition>> {
+    let expressions = &context.syntax.expressions;
+    let byte_view = |expression| {
+        let (root, path, record) = resolve_structural_place(context, scope, expression)?;
+        matches!(
+            context.records.get(record).map(|record| &record.shape),
+            Some(StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+            ))
+        )
+        .then_some((root, path))
+    };
+    let (view, bytes) = if let ExpressionNode::String(bytes) = expressions.expression(left) {
+        (right, bytes)
+    } else if let ExpressionNode::String(bytes) = expressions.expression(right) {
+        (left, bytes)
+    } else {
+        if byte_view(left).is_some() && byte_view(right).is_some() {
+            let mut error = Unserved::Expression(
+                "byte-view content comparison in contract clause requires a quoted operand",
+            )
+            .at_machine(scope.machine_id);
+            error.source_span = Some(expressions.source_span(left));
+            return Err(error);
+        }
+        return Ok(None);
+    };
+    let Some((root, path)) = byte_view(view) else {
+        return Ok(None);
+    };
+    if intrinsic_expression(context, view) == Some(IntrinsicDeclaration::Old) {
+        return Err(
+            Unserved::Expression("old byte view in a contract comparison")
+                .at_machine(scope.machine_id),
+        );
+    }
+    let index_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let byte_type = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
+    let index = |offset: usize| ScalarTerm::Integer {
+        scalar_type: index_type,
+        value: IntegerValue::Unsigned(offset as u128),
+    };
+    let mut parts = Vec::with_capacity(bytes.len() + 1);
+    parts.push(crate::canonical::equal(
+        ScalarTerm::ViewExtent {
+            root,
+            path: path.clone(),
+            scalar_type: index_type,
+        },
+        index(bytes.len()),
+        scope.machine_id,
+    )?);
+    let prefix: Vec<_> = path.into_iter().map(ScalarReadProjection::from).collect();
+    for (offset, &byte) in bytes.iter().enumerate() {
+        let mut path = Vec::with_capacity(prefix.len() + 1);
+        path.extend_from_slice(&prefix);
+        path.push(ScalarReadProjection::Index(Box::new(index(offset))));
+        parts.push(crate::canonical::equal(
+            ScalarTerm::StructuralRead {
+                version: scope.place_version,
+                root,
+                path,
+                scalar_type: ScalarType::Integer(byte_type),
+            },
+            ScalarTerm::Integer {
+                scalar_type: byte_type,
+                value: IntegerValue::Unsigned(u128::from(byte)),
+            },
+            scope.machine_id,
+        )?);
+    }
+    let equality = crate::canonical::conjunction(parts, scope.machine_id)?;
+    Ok(Some(if operator == BinaryOperator::NotEqual {
+        negate_proposition(equality)
+    } else {
+        equality
+    }))
+}
+
 pub(super) fn lower_binary_comparison(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -332,6 +420,12 @@ pub(super) fn lower_binary_comparison(
         let left_math = lower_rational_math_term(context, scope, left_expression)?;
         let right_math = lower_rational_math_term(context, scope, right_expression)?;
         return lower_rational_math_comparison(scope, operator, left_math, right_math);
+    }
+    if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+        && let Some(comparison) =
+            byte_literal_comparison(context, scope, operator, left_expression, right_expression)?
+    {
+        return Ok(comparison);
     }
     if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
         && let Some(prop) = try_lower_boundary_float_semantics_equality(

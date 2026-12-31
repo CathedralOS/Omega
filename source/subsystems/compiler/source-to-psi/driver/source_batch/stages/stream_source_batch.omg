@@ -663,6 +663,7 @@ public machine stream_compile_file(
                                                             false -> StreamResult::LowerRefused { refusal: program.refusal },
                                                             true -> {
                                                                 |symbolic_catalog_lower|::lower_machine_range_symbolic_contracts(
+                                                                    |tokens|::stream_decoded_bytes(@parsed.tokens),
                                                                     @parsed.roots.tables,
                                                                     @parsed.roots.parameters,
                                                                     @parsed.roots.clauses,
