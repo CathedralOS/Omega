@@ -376,6 +376,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "chi"
+version = "0.1.0"
+
+[[package]]
+name = "chi-admission"
+version = "0.1.0"
+dependencies = [
+ "chi",
+]
+
+[[package]]
+name = "chi-wire"
+version = "0.1.0"
+dependencies = [
+ "chi",
+ "chi-admission",
+]
+
+[[package]]
 name = "closed-predicates"
 version = "0.1.0"
 dependencies = [

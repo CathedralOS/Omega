@@ -1,0 +1,12 @@
+[package]
+name = "chi-admission"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+name = "chi_admission"
+path = "admission.rs"
+
+[dependencies]
+chi = { path = "..", features = ["compiler-admission-seal"] }
