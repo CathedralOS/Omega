@@ -89,6 +89,13 @@ public data DomainPredicateRow [copy] {
     flags: u32;
 }
 
+public data MathPredicateDefRow [copy] {
+    symbol_id: u32;
+    param_start: u32;
+    param_count: u32;
+    prop_id: u32;
+}
+
 public data MachineRankRow [copy] {
     machine_id: u32;
     component_index: u32;
@@ -209,6 +216,8 @@ public data SymbolicCatalog [linear] {
     data_invariants: |dynamic_buffer|::DynamicBuffer<DataInvariantRow>;
     domain_predicates: |dynamic_buffer|::DynamicBuffer<DomainPredicateRow>;
     machine_ranks: |dynamic_buffer|::DynamicBuffer<MachineRankRow>;
+    math_predicate_defs: |dynamic_buffer|::DynamicBuffer<MathPredicateDefRow>;
+    math_predicate_param_vals: |dynamic_buffer|::DynamicBuffer<u32>;
     math_signature: MathematicalSignatureArena;
 }
 
@@ -594,36 +603,63 @@ public machine symbolic_catalog_create(
                                             |sa|::symbolic_arena_release(move contract_props);
                                             SymbolicCatalogCreateOutcome::Failed
                                         },
-                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_ranks } -> {
-                                            let {
-                                                first as machine_spans,
-                                                second as machine_requires,
-                                                third as machine_ensures,
-                                                fourth as machine_memberships
-                                            } = move first_quad;
-                                            let {
-                                                first as boundary_contracts,
-                                                second as boundary_clauses,
-                                                third as boundary_domain_reqs,
-                                                fourth as data_invariants
-                                            } = move second_quad;
-                                            SymbolicCatalogCreateOutcome::Ok {
-                                                catalog: SymbolicCatalog {
-                                                    contract_props: move contract_props,
-                                                    machine_spans: move machine_spans,
-                                                    machine_requires: move machine_requires,
-                                                    machine_ensures: move machine_ensures,
-                                                    machine_memberships: move machine_memberships,
-                                                    boundary_contracts: move boundary_contracts,
-                                                    boundary_clauses: move boundary_clauses,
-                                                    boundary_domain_reqs: move boundary_domain_reqs,
-                                                    data_invariants: move data_invariants,
-                                                    domain_predicates: move domain_predicates,
-                                                    machine_ranks: move machine_ranks,
-                                                    math_signature: move math_signature
-                                                }
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_ranks } ->
+                                            match |dynamic_buffer|::allocate::<MathPredicateDefRow>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
+                                                    |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
+                                                    release_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>(move second_quad);
+                                                    release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                                                    math_signature_release(move math_signature);
+                                                    |sa|::symbolic_arena_release(move contract_props);
+                                                    SymbolicCatalogCreateOutcome::Failed
+                                                },
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_defs } ->
+                                                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<MathPredicateDefRow>(move math_predicate_defs);
+                                                            |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
+                                                            |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
+                                                            release_lazy_quad::<BoundaryContractRow, u32, BoundaryDomainReqRow, DataInvariantRow>(move second_quad);
+                                                            release_lazy_quad::<MachineContractSpan, ContractClauseRow, ContractClauseRow, ContractMembershipRow>(move first_quad);
+                                                            math_signature_release(move math_signature);
+                                                            |sa|::symbolic_arena_release(move contract_props);
+                                                            SymbolicCatalogCreateOutcome::Failed
+                                                        },
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as math_predicate_param_vals } -> {
+                                                            let {
+                                                                first as machine_spans,
+                                                                second as machine_requires,
+                                                                third as machine_ensures,
+                                                                fourth as machine_memberships
+                                                            } = move first_quad;
+                                                            let {
+                                                                first as boundary_contracts,
+                                                                second as boundary_clauses,
+                                                                third as boundary_domain_reqs,
+                                                                fourth as data_invariants
+                                                            } = move second_quad;
+                                                            SymbolicCatalogCreateOutcome::Ok {
+                                                                catalog: SymbolicCatalog {
+                                                                    contract_props: move contract_props,
+                                                                    machine_spans: move machine_spans,
+                                                                    machine_requires: move machine_requires,
+                                                                    machine_ensures: move machine_ensures,
+                                                                    machine_memberships: move machine_memberships,
+                                                                    boundary_contracts: move boundary_contracts,
+                                                                    boundary_clauses: move boundary_clauses,
+                                                                    boundary_domain_reqs: move boundary_domain_reqs,
+                                                                    data_invariants: move data_invariants,
+                                                                    domain_predicates: move domain_predicates,
+                                                                    machine_ranks: move machine_ranks,
+                                                                    math_predicate_defs: move math_predicate_defs,
+                                                                    math_predicate_param_vals: move math_predicate_param_vals,
+                                                                    math_signature: move math_signature
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                             }
-                                        }
                                     }
                             }
                     }
@@ -650,9 +686,13 @@ public machine symbolic_catalog_release(
         data_invariants,
         domain_predicates,
         machine_ranks,
+        math_predicate_defs,
+        math_predicate_param_vals,
         math_signature
     } = move catalog;
     math_signature_release(move math_signature);
+    |dynamic_buffer|::release::<u32>(move math_predicate_param_vals);
+    |dynamic_buffer|::release::<MathPredicateDefRow>(move math_predicate_defs);
     |dynamic_buffer|::release::<MachineRankRow>(move machine_ranks);
     |dynamic_buffer|::release::<DomainPredicateRow>(move domain_predicates);
     |dynamic_buffer|::release::<DataInvariantRow>(move data_invariants);
@@ -682,6 +722,8 @@ public machine symbolic_catalog_clear(
     |dynamic_buffer|::clear::<DataInvariantRow>(@mutable catalog.data_invariants);
     |dynamic_buffer|::clear::<DomainPredicateRow>(@mutable catalog.domain_predicates);
     |dynamic_buffer|::clear::<MachineRankRow>(@mutable catalog.machine_ranks);
+    |dynamic_buffer|::clear::<MathPredicateDefRow>(@mutable catalog.math_predicate_defs);
+    |dynamic_buffer|::clear::<u32>(@mutable catalog.math_predicate_param_vals);
     math_signature_clear(@mutable catalog.math_signature);
 }
 
@@ -735,6 +777,40 @@ public machine symbolic_catalog_push_domain_predicate(
         ) {
         true -> (count + 1u64) as u32,
         false -> 0u32
+    };
+    outcome
+}
+
+public machine symbolic_catalog_push_math_predicate_def(
+    catalog: @mutable SymbolicCatalog,
+    symbol_id: u32,
+    param_vals: @[u32],
+    prop_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = catalog.math_predicate_defs.length;
+    let pstart: u64 = catalog.math_predicate_param_vals.length;
+    let prop_ok: bool8 = symbol_id != 0u32 && prop_id != |sa|::SYMBOLIC_NONE && (prop_id as u64) <= catalog.contract_props.props.prop_nodes.length;
+    let outcome: u32 = match prop_ok && count < TABLES_HANDLE_LIMIT && pstart < TABLES_HANDLE_LIMIT && param_vals.length <= TABLES_HANDLE_LIMIT - pstart {
+        false -> 0u32,
+        true ->
+            match |dynamic_buffer|::extend_from_slice_in_place::<u32>(@mutable catalog.math_predicate_param_vals, param_vals) {
+                false -> 0u32,
+                true ->
+                    match |dynamic_buffer|::push_in_place::<MathPredicateDefRow>(
+                            @mutable catalog.math_predicate_defs,
+                            MathPredicateDefRow {
+                                symbol_id: symbol_id,
+                                param_start: pstart as u32,
+                                param_count: param_vals.length as u32,
+                                prop_id: prop_id
+                            }
+                        ) {
+                        true -> (count + 1u64) as u32,
+                        false -> 0u32
+                    }
+            }
     };
     outcome
 }

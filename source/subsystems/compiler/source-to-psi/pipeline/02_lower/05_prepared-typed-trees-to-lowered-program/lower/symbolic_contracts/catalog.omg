@@ -193,6 +193,11 @@ public machine lower_data_symbolic_invariants_with_predicates(
                                 @mutable scope,
                                 |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
                             );
+                            _ = |sc|::clause_scope_load_math_predicate_defs(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
+                            );
                             let subject_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, data_symbol, 0u32, |resolved_side|::KIND_PARAMETER);
                             let data_type: u32 = match (data_symbol as u64) <= typed.sym_types.length {
                                 true -> |typed_side|::sym_types_get(typed, (data_symbol - 1u32) as u64),
@@ -480,6 +485,11 @@ public machine lower_domain_symbolic_predicate_with_predicates(
                                     _ = |sc|::clause_scope_load_domain_predicates(
                                         @mutable scope,
                                         |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                                    );
+                                    _ = |sc|::clause_scope_load_math_predicate_defs(
+                                        @mutable scope,
+                                        |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                        |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
                                     );
                                     _ = |sc|::clause_scope_bind(
                                         @mutable scope,
@@ -824,6 +834,11 @@ public machine lower_boundary_symbolic_contract_with_predicates(
                                                     _ = |sc|::clause_scope_load_domain_predicates(
                                                         @mutable scope,
                                                         |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                                                    );
+                                                    _ = |sc|::clause_scope_load_math_predicate_defs(
+                                                        @mutable scope,
+                                                        |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                                        |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
                                                     );
                                                     _ = |sc|::clause_scope_bind_parameters(
                                                         @mutable scope,
@@ -1408,6 +1423,11 @@ public machine lower_machine_symbolic_contracts_full(
                             _ = |sc|::clause_scope_load_domain_predicates(
                                 @mutable scope,
                                 |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                            );
+                            _ = |sc|::clause_scope_load_math_predicate_defs(
+                                @mutable scope,
+                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
                             );
                             _ = |sc|::clause_scope_bind_parameters(@mutable scope, parameters, resolved, typed, machine_symbol, declaration.parameters);
                             scope.result_type_id = return_type;
@@ -3442,6 +3462,186 @@ public machine lower_math_data_declaration(
 //    lowers formal binders, return/body kernel term (`Pi* -> Id` or `Sort`),
 //    pushes entry + declaration + optional `MathLawRow`, and when `auto_license`
 //    is true classifies commutativity/associativity/distributivity into `licenses`.
+// Lower a `Root::Mathematical` `Body::Definition` predicate returning a
+// proposition sort (`Strict<0>` / `bool8`) into `catalog.contract_props` +
+// `catalog.math_predicate_defs` so cross-page callers (e.g. `|region|::no_wrap`)
+// instantiate the exact symbolic proposition without retaining source ASTs.
+public machine lower_math_predicate_definition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    definition: |syntax_math|::Definition,
+    math_symbol: u32,
+    predicates: @|dynamic_buffer|::DynamicBuffer<|lowered_program|::PredicateSummary>,
+    predicate_count: u64,
+    catalog: @mutable |sym_tables|::SymbolicCatalog
+) -> CatalogLowerOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_ok: CatalogLowerOutcome = CatalogLowerOutcome {
+        ok: true,
+        error_kind: |sc|::SYM_LOWER_OK,
+        lowered_clauses: 0u32,
+        failed_clauses: 0u32,
+        first_prop_id: 0u32
+    };
+    let sym_idx: u64 = math_symbol as u64;
+    let outcome: CatalogLowerOutcome = match {
+        math_symbol == |resolved_side|::SYMBOL_NONE || sym_idx > typed.sym_types.length || definition.type_parameters.count != 0u32 || definition.parameters.count == 0u32 ->
+            empty_ok,
+        _ -> {
+            let ret_ty: u32 = |typed_side|::sym_types_get(typed, sym_idx - 1u64);
+            let ret_kind: u8 = |typed_side|::type_kind(@typed.pool, ret_ty);
+            let is_prop_ret: bool8 = ret_kind == |typed_side|::TY_KIND_MATHEMATICAL_SORT || |sc|::is_bool_type(@typed.pool, ret_ty);
+            match definition.body {
+                |syntax_math|::Body::Definition { term } if is_prop_ret ->
+                    match |sc|::clause_scope_create() {
+                        |sc|::ClauseScopeCreateOutcome::Failed -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                        |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
+                            match |sc|::symbolic_contract_scratch_create() {
+                                |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+                                    |sc|::clause_scope_release(move scope_init);
+                                    outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                },
+                                |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } ->
+                                    match |dynamic_buffer|::allocate::<u32>(definition.parameters.count as u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |sc|::symbolic_contract_scratch_release(move scratch_init);
+                                            |sc|::clause_scope_release(move scope_init);
+                                            outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY)
+                                        },
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as pvals_init } -> {
+                                            mutable scope: |sc|::ClauseScope = move scope_init;
+                                            mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
+                                            mutable pvals: |dynamic_buffer|::DynamicBuffer<u32> = move pvals_init;
+                                            |sc|::clause_scope_reset(@mutable scope, |sc|::CLAUSE_OWNER_MACHINE_REQUIRES, math_symbol, page_generation(tables));
+                                            let pred_rows: @[|lowered_program|::PredicateSummary] = |dynamic_buffer|::as_slice::<|lowered_program|::PredicateSummary>(predicates);
+                                            let active_preds: u64 = match predicate_count <= pred_rows.length {
+                                                true -> predicate_count,
+                                                false -> pred_rows.length
+                                            };
+                                            _ = |sc|::clause_scope_load_predicate_summaries(@mutable scope, @pred_rows[0u64..active_preds]);
+                                            _ = |sc|::clause_scope_load_domain_predicates(
+                                                @mutable scope,
+                                                |dynamic_buffer|::as_slice::<|sym_tables|::DomainPredicateRow>(@catalog.domain_predicates)
+                                            );
+                                            _ = |sc|::clause_scope_load_math_predicate_defs(
+                                                @mutable scope,
+                                                |dynamic_buffer|::as_slice::<|sym_tables|::MathPredicateDefRow>(@catalog.math_predicate_defs),
+                                                |dynamic_buffer|::as_slice::<u32>(@catalog.math_predicate_param_vals)
+                                            );
+                                            let bound_ok: bool8 = bind_math_pred_params(
+                                                resolved,
+                                                typed,
+                                                math_symbol,
+                                                definition.parameters.count,
+                                                0u32,
+                                                @mutable scope,
+                                                @mutable pvals
+                                            );
+                                            let res: CatalogLowerOutcome = match !bound_ok {
+                                                true -> empty_ok,
+                                                false -> {
+                                                    let lowered: |props|::PropLowerResult = |props|::lower_proposition(
+                                                        "",
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        @mutable scope,
+                                                        @mutable scratch,
+                                                        @mutable catalog.contract_props,
+                                                        term
+                                                    );
+                                                    match lowered.ok {
+                                                        false ->
+                                                            match is_hard_lowering_error(lowered.error_kind) {
+                                                                true -> outcome_error(lowered.error_kind),
+                                                                false -> empty_ok
+                                                            },
+                                                        true -> {
+                                                            let pushed: u32 = |sym_tables|::symbolic_catalog_push_math_predicate_def(
+                                                                catalog,
+                                                                math_symbol,
+                                                                |dynamic_buffer|::as_slice::<u32>(@pvals),
+                                                                lowered.prop_id
+                                                            );
+                                                            match pushed == 0u32 {
+                                                                true -> outcome_error(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                                                false ->
+                                                                    CatalogLowerOutcome {
+                                                                        ok: true,
+                                                                        error_kind: |sc|::SYM_LOWER_OK,
+                                                                        lowered_clauses: 1u32,
+                                                                        failed_clauses: 0u32,
+                                                                        first_prop_id: lowered.prop_id
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            };
+                                            |dynamic_buffer|::release::<u32>(move pvals);
+                                            |sc|::symbolic_contract_scratch_release(move scratch);
+                                            |sc|::clause_scope_release(move scope);
+                                            res
+                                        }
+                                    }
+                            }
+                    },
+                _ -> empty_ok
+            }
+        }
+    };
+    outcome
+
+    machine bind_math_pred_params(
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        owner: u32,
+        count: u32,
+        offset: u32,
+        scope: @mutable |sc|::ClauseScope,
+        pvals: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+    ) -> bool8
+        requires offset <= count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by count - offset
+    {
+        let r: bool8 = match offset == count {
+            true -> true,
+            false -> {
+                let param_sym: u32 = |resolved_side|::find_child_by_decl_and_kind(resolved, owner, offset, |resolved_side|::KIND_PARAMETER);
+                let p_idx: u64 = param_sym as u64;
+                match param_sym == |resolved_side|::SYMBOL_NONE || p_idx > typed.sym_types.length {
+                    true -> false,
+                    false -> {
+                        let param_ty: u32 = |typed_side|::sym_types_get(typed, p_idx - 1u64);
+                        let ok: bool8 = |sc|::clause_scope_bind(
+                            scope,
+                            |sc|::ClauseBindingRow {
+                                symbol_id: param_sym,
+                                place_id: param_sym,
+                                type_id: param_ty,
+                                param_position: offset,
+                                is_result: false,
+                                is_self: false,
+                                is_mutable: false
+                            }
+                        ) && |dynamic_buffer|::push_in_place::<u32>(pvals, param_sym);
+                        match ok {
+                            false -> false,
+                            true -> bind_math_pred_params(resolved, typed, owner, count, offset + 1u32, scope, pvals)
+                        }
+                    }
+                }
+            }
+        };
+        r
+    }
+}
+
 public machine lower_math_definition(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|resolved_side|::ResolvedSyntaxSideTable,

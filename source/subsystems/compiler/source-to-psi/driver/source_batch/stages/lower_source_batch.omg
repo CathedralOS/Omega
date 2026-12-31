@@ -470,6 +470,23 @@ machine emit(
                                 |resolved_syntax_side_table|::KIND_MATHEMATICAL_DEFINITION
                             );
                             |mathematical_order|::record(@roots.tables, resolved, typed, declaration, symbol, program);
+                            match symbol != |resolved_syntax_side_table|::SYMBOL_NONE && |lowered_program|::is_ok(program) {
+                                true -> {
+                                    let math_pred_outcome: |symbolic_catalog_lower|::CatalogLowerOutcome = |symbolic_catalog_lower|::lower_math_predicate_definition(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        declaration,
+                                        symbol,
+                                        @program.predicate_summaries,
+                                        program.predicate_summary_count,
+                                        @mutable program.symbolic_catalog
+                                    );
+                                    record_symbolic_catalog_error(program, symbol, math_pred_outcome);
+                                },
+                                false -> {}
+                            };
                         },
                         |parser|::Root::Domain { .. } -> {},
                         |parser|::Root::Constant { .. } -> {},

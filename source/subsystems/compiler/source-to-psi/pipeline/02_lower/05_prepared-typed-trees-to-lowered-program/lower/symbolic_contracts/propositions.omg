@@ -3844,6 +3844,37 @@ public machine lower_proposition(
                                                     },
                                                     _ -> prop_err(|sc|::SYM_LOWER_ERR_UNSUPPORTED_EXPR)
                                                 },
+                                            |sc|::clause_scope_lookup_math_predicate_def(@$scope, callee_sym).found && call_expr.receiver.arena_index == 0u32 && !|semantics|::ack_has_waiting_acknowledgement(call_expr.operational_acknowledgement) -> {
+                                                let math_hit: |sc|::MathPredicateDefLookup = |sc|::clause_scope_lookup_math_predicate_def(@$scope, callee_sym);
+                                                let inst_res: PropLowerResult = instantiate_math_predicate_call(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    scope,
+                                                    scratch,
+                                                    arena,
+                                                    call_expr,
+                                                    math_hit.row
+                                                );
+                                                match !inst_res.ok || !|dynamic_buffer|::push_in_place::<u32>(eval_stack, inst_res.prop_id) {
+                                                    true -> prop_err(inst_res.error_kind),
+                                                    false ->
+                                                        run_prop_worklist(
+                                                            decoded,
+                                                            tables,
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            scope,
+                                                            scratch,
+                                                            arena,
+                                                            work_stack,
+                                                            eval_stack,
+                                                            fuel - 1u64
+                                                        )
+                                                }
+                                            },
                                             targets_identity || is_math_sort -> {
                                                 let head: u64 = call_expr.callee.arena_index as u64;
                                                 let id_mach_args: |reloc|::PageHandleSpan = |terms|::written_call_machine_arguments(
@@ -4347,6 +4378,94 @@ public machine lower_proposition(
             }
         };
         outcome
+    }
+}
+
+// Instantiate a pre-lowered cross-page `MathPredicateDefRow` in `arena` by
+// substituting each lowered call argument for its formal parameter symbol.
+machine instantiate_math_predicate_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+    typed: @|typed_side|::TypedSyntaxSideTable,
+    prepared: @|prepared_side|::PreparedSyntaxSideTable,
+    scope: @mutable |sc|::ClauseScope,
+    scratch: @mutable |sc|::SymbolicContractScratch,
+    arena: @mutable |sa|::SymbolicPropArena,
+    call_expr: |exprs|::TableCallExpression,
+    def_row: |sym_tables|::MathPredicateDefRow
+) -> PropLowerResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    let param_count: u64 = def_row.param_count as u64;
+    let pstart: u64 = def_row.param_start as u64;
+    let astart: u64 = (call_expr.arguments.start.arena_index as u64) -| 1u64;
+    let outcome: PropLowerResult = match {
+        call_expr.arguments.start.arena_index == 0u32 || (call_expr.arguments.count as u64) != param_count || pstart > scope.math_predicate_param_vals.length || param_count > scope.math_predicate_param_vals.length - pstart || astart > tables.expressions.expression_handles.length || param_count > tables.expressions.expression_handles.length - astart ->
+            prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+        _ -> subst_args_loop(tables, resolved, typed, prepared, scope, scratch, arena, pstart, astart, param_count, 0u64, def_row.prop_id)
+    };
+    outcome
+
+    machine subst_args_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|resolved_side|::ResolvedSyntaxSideTable,
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        prepared: @|prepared_side|::PreparedSyntaxSideTable,
+        scope: @mutable |sc|::ClauseScope,
+        scratch: @mutable |sc|::SymbolicContractScratch,
+        arena: @mutable |sa|::SymbolicPropArena,
+        pstart: u64,
+        astart: u64,
+        param_count: u64,
+        offset: u64,
+        cur_prop: u32
+    ) -> PropLowerResult
+        requires offset <= param_count
+        reaches |virtual_memory|::OsPageMemory
+        terminates by param_count - offset
+    {
+        let r: PropLowerResult = match offset == param_count {
+            true -> PropLowerResult { ok: true, error_kind: |sc|::SYM_LOWER_OK, prop_id: cur_prop },
+            false -> {
+                let p_slot: u64 = pstart +| offset;
+                let a_slot: u64 = astart +| offset;
+                let pvals: @[u32] = |dynamic_buffer|::as_slice::<u32>(@scope.math_predicate_param_vals);
+                match p_slot >= pvals.length || a_slot >= tables.expressions.expression_handles.length {
+                    true -> prop_err(|sc|::SYM_LOWER_ERR_INVALID_HANDLE),
+                    false -> {
+                        let formal_val: u32 = pvals[p_slot];
+                        let arg_h: |reloc|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, a_slot);
+                        let arg_s: |terms|::ScalarLowerResult = |terms|::lower_scalar_term(tables, resolved, typed, prepared, scope, scratch, arena, arg_h);
+                        match !arg_s.ok {
+                            true -> prop_err(arg_s.error_kind),
+                            false -> {
+                                let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                                let next_prop: u32 = subst_domain_prop_in_arena(arena, cur_prop, formal_val, arg_s.term_id, 0u64, @empty_segs[..]);
+                                match next_prop == |sa|::SYMBOLIC_NONE {
+                                    true -> prop_err(|sc|::SYM_LOWER_ERR_CAPACITY),
+                                    false ->
+                                        subst_args_loop(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            scope,
+                                            scratch,
+                                            arena,
+                                            pstart,
+                                            astart,
+                                            param_count,
+                                            offset + 1u64,
+                                            next_prop
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        r
     }
 }
 
