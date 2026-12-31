@@ -62,6 +62,8 @@ pub(in crate::selected_rewrites::vector_promotion) struct PtrOriginScratch {
     stack_by_value_places: FlatSet<PlaceId>,
     abi_transport_zero_place: StampMap<PlaceId>,
     incoming_addr_vregs: StampSet,
+    prop_edges: ScratchArena<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    worklist: ScratchArena<VirtualRegisterId>,
 }
 
 pub(super) fn push_unique_place(places: &mut Vec<PlaceId>, place: PlaceId) {
@@ -70,6 +72,7 @@ pub(super) fn push_unique_place(places: &mut Vec<PlaceId>, place: PlaceId) {
     }
 }
 
+#[cfg(test)]
 pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins(
     function: &SelectedFunction,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
@@ -223,7 +226,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
     let mut literal_interner = cleanup::LiteralContentInterner::default();
     let incoming_addr_vregs = &mut scratch.incoming_addr_vregs;
     let mut any_incoming_address = false;
-    let mut prop_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)> = Vec::new();
+    let prop_edges = scratch.prop_edges.reset();
     for block in &function.blocks {
         for inst in &block.instructions {
             // Single pass collects pointer roots and CopyI64/AddressOffset propagation edges.
@@ -427,7 +430,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn build_pointer_origins_with
 
     if !prop_edges.is_empty() && origins.len() > 0 {
         // Record initial seeds before sorting edges by source register for O(E log E) BFS.
-        let mut worklist: Vec<VirtualRegisterId> = Vec::new();
+        let worklist = scratch.worklist.reset();
         prop_edges.sort_unstable_by_key(|edge| edge.0.0);
         for &(source, _, _) in prop_edges.iter() {
             if origins.get(&source).is_some() && worklist.last().copied() != Some(source) {

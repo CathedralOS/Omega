@@ -305,6 +305,21 @@ fn commute_branch_for_swapped_compare(
     }
 }
 
+/// Post-rewrite facts gathered during the single RPO scalar statewalk so
+/// downstream early passes (`fold_boolean_branches`, `fuse_rotate_right`,
+/// `fold_constant_branches`, `slot_analysis`, `split_store_forward`) avoid
+/// rescanning the function when no candidate exists.
+#[derive(Default)]
+pub(in crate::selected_rewrites::vector_promotion) struct ScalarWalkOutcome {
+    pub(in crate::selected_rewrites::vector_promotion) mutated: bool,
+    pub(in crate::selected_rewrites::vector_promotion) touched_addr_or_mem: bool,
+    pub(in crate::selected_rewrites::vector_promotion) has_const_branch_candidate: bool,
+    pub(in crate::selected_rewrites::vector_promotion) has_rotate_candidate: bool,
+    pub(in crate::selected_rewrites::vector_promotion) has_split_store_block: bool,
+    pub(in crate::selected_rewrites::vector_promotion) boolean_branches:
+        cleanup::BooleanBranchFacts,
+}
+
 /// Grow-only per-worker scratch recycled across every `fold_scalar_immediates` call.
 pub struct ScalarImmScratch {
     order: walk::Order,
@@ -322,6 +337,8 @@ pub struct ScalarImmScratch {
     clean_bits: VregStampMap<u8>,
     masked_mod64: VregStampMap<VirtualRegisterId>,
     linear_offset: VregStampMap<(VirtualRegisterId, u64)>,
+    deferred_const_compares: ScratchArena<(VirtualRegisterId, Option<VirtualRegisterId>)>,
+    cross_block_copy_dsts: StampSet,
     numbers: ScratchArena<Entry>,
     epoch: u32,
 }
@@ -344,6 +361,8 @@ impl Default for ScalarImmScratch {
             clean_bits: VregStampMap::new(),
             masked_mod64: VregStampMap::new(),
             linear_offset: VregStampMap::new(),
+            deferred_const_compares: ScratchArena::default(),
+            cross_block_copy_dsts: StampSet::new(),
             numbers: ScratchArena::default(),
             epoch: 0,
         }
@@ -390,5 +409,5 @@ mod tests;
 #[path = "scalar_immediates/walk.rs"]
 mod walk;
 pub use ScalarImmScratch as OptScratch;
-pub(super) use walk::promote_rows;
+pub(super) use walk::promote_rows_detailed;
 pub use walk::promote_selected_slab;

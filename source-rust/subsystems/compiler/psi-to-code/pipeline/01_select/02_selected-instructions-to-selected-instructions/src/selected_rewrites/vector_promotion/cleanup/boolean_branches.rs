@@ -23,37 +23,101 @@ fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-/// Collected alongside definition counts before the first promotion.
+/// Collected alongside definition counts before the first promotion or during
+/// the early scalar RPO statewalk.
 #[derive(Default)]
 pub(in crate::selected_rewrites::vector_promotion) struct BooleanBranchFacts {
     candidate: bool,
     conditional: bool,
+    pending_compare: bool,
 }
 
 impl BooleanBranchFacts {
+    #[cfg(test)]
+    #[inline]
+    pub(in crate::selected_rewrites::vector_promotion) fn is_candidate(&self) -> bool {
+        self.candidate
+    }
+
+    #[inline]
+    pub(in crate::selected_rewrites::vector_promotion) fn observe_inst(
+        &mut self,
+        instruction: &SelectedInstruction,
+        flag_units: &[register_model::RegisterUnitId],
+    ) {
+        if self.candidate {
+            return;
+        }
+        if is_materialize_boolean(&instruction.kind) {
+            self.candidate = true;
+            return;
+        }
+        if self.pending_compare {
+            let reads_flags = instruction
+                .implicit_uses
+                .iter()
+                .any(|unit| flag_units.contains(unit));
+            if reads_flags {
+                self.pending_compare = false;
+            } else {
+                let writes_flags = instruction
+                    .implicit_defs
+                    .iter()
+                    .any(|unit| flag_units.contains(unit))
+                    || instruction
+                        .clobbers
+                        .iter()
+                        .any(|unit| flag_units.contains(unit));
+                if writes_flags || is_scalar_compare(&instruction.kind) {
+                    self.candidate = true;
+                    return;
+                }
+            }
+        }
+        if !flag_units.is_empty() && is_scalar_compare(&instruction.kind) {
+            self.pending_compare = true;
+        }
+    }
+
+    #[inline]
+    pub(in crate::selected_rewrites::vector_promotion) fn observe_terminator(
+        &mut self,
+        block: &SelectedBlock,
+        instruction: &SelectedInstruction,
+        flag_units: &[register_model::RegisterUnitId],
+    ) {
+        if matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+        ) {
+            self.conditional = true;
+        }
+        if self.pending_compare {
+            self.pending_compare = false;
+            if !self.candidate {
+                let reads_flags = instruction
+                    .implicit_uses
+                    .iter()
+                    .any(|unit| flag_units.contains(unit));
+                if !reads_flags {
+                    self.candidate = true;
+                }
+            }
+        }
+    }
+
+    #[inline]
     pub(in crate::selected_rewrites::vector_promotion) fn observe(
         &mut self,
         block: &SelectedBlock,
         index: usize,
         instruction: &SelectedInstruction,
+        flag_units: &[register_model::RegisterUnitId],
     ) {
         if index == block.instructions.len() {
-            if matches!(
-                block.terminator,
-                SelectedTerminator::ConditionalBranch { .. }
-            ) {
-                self.conditional = true;
-                self.candidate |= instruction.kind == SelectedInstructionKind::BranchIfNonZeroI64;
-            }
-        } else if !self.candidate {
-            self.candidate = is_materialize_boolean(&instruction.kind)
-                || (is_scalar_compare(&instruction.kind)
-                    && block
-                        .instructions
-                        .get(index + 1)
-                        .unwrap_or_else(|| terminator_instruction(&block.terminator))
-                        .implicit_uses
-                        .is_empty());
+            self.observe_terminator(block, instruction, flag_units);
+        } else {
+            self.observe_inst(instruction, flag_units);
         }
     }
 }
@@ -90,17 +154,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     scratch: &mut BooleanBranchScratch,
     initial: Option<BooleanBranchFacts>,
 ) -> bool {
+    let keys = environment.selected_keys();
+    let flag_units = environment
+        .constraint(keys.compare_i64)
+        .map(|row| row.implicit_defs.as_slice())
+        .unwrap_or(&[]);
     let facts = initial.unwrap_or_else(|| {
         let mut facts = BooleanBranchFacts::default();
         for block in &function.blocks {
-            for (index, instruction) in block.instructions.iter().enumerate() {
-                facts.observe(block, index, instruction);
+            for instruction in &block.instructions {
+                facts.observe_inst(instruction, flag_units);
             }
-            facts.observe(
-                block,
-                block.instructions.len(),
-                terminator_instruction(&block.terminator),
-            );
+            facts.observe_terminator(block, terminator_instruction(&block.terminator), flag_units);
         }
         facts
     });
@@ -111,11 +176,6 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
 
     let settled_blocks = &mut scratch.settled_blocks;
     let has_settlements = collect_settled_blocks_into(function, settled_blocks);
-    let keys = environment.selected_keys();
-    let flag_units = environment
-        .constraint(keys.compare_i64)
-        .map(|row| row.implicit_defs.as_slice())
-        .unwrap_or(&[]);
     let has_mem_accesses = !function.memory_accesses.is_empty();
     let mem_access_insts = &mut scratch.mem_access_insts;
     mem_access_insts.clear();
@@ -768,4 +828,121 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_boolean_branches_with
     }
 
     changed
+}
+
+#[cfg(test)]
+mod boolean_branch_facts_tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+
+    fn build_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        row: &RegisterInstructionConstraint,
+        vregs: &[VirtualRegisterId],
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: row.key,
+            operands: make_operands(row, vregs).into(),
+            implicit_uses: row.implicit_uses.as_slice().into(),
+            implicit_defs: row.implicit_defs.as_slice().into(),
+            clobbers: row.clobbers.as_slice().into(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn facts_distinguish_live_compare_across_copy_from_clobbered_dead_compare() {
+        let env = baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let flag_units = env
+            .constraint(keys.compare_i64)
+            .map(|row| row.implicit_defs.as_slice())
+            .unwrap_or(&[]);
+        assert!(!flag_units.is_empty());
+
+        let cmp_row = env.constraint(keys.compare_i64).unwrap();
+        let copy_row = env.constraint(keys.copy_i64).unwrap();
+        let branch_row = env.constraint(keys.conditional_branch).unwrap();
+        let add_row = env.constraint(keys.add_i64).unwrap();
+
+        let v0 = VirtualRegisterId(0);
+        let v1 = VirtualRegisterId(1);
+        let v2 = VirtualRegisterId(2);
+
+        let cmp_inst = build_inst(1, SelectedInstructionKind::CompareI64, cmp_row, &[v0, v1]);
+        let copy_inst = build_inst(2, SelectedInstructionKind::CopyI64, copy_row, &[v0, v2]);
+        let branch_inst = build_inst(
+            3,
+            SelectedInstructionKind::ConditionalBranchNonZero,
+            branch_row,
+            &[],
+        );
+
+        let source_block = semantic_vocabulary::BlockId::new(1).unwrap();
+        let make_succ = |block_id: u32| selected_instructions::SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: SelectedBlockId(block_id),
+            source_target: source_block,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let terminator = SelectedTerminator::ConditionalBranch {
+            instruction: branch_inst,
+            when_nonzero: make_succ(1),
+            when_zero: make_succ(2),
+        };
+        let live_block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![cmp_inst.clone(), copy_inst],
+            terminator: terminator.clone(),
+        };
+        let mut live_facts = BooleanBranchFacts::default();
+        for inst in &live_block.instructions {
+            live_facts.observe_inst(inst, flag_units);
+        }
+        live_facts.observe_terminator(
+            &live_block,
+            terminator_instruction(&live_block.terminator),
+            flag_units,
+        );
+        assert!(
+            !live_facts.is_candidate(),
+            "compare whose flags survive an intervening CopyI64 to ConditionalBranch is live, not a dead-compare candidate"
+        );
+
+        // Negative twin: intervening flag-clobbering AddI64 kills the compare before the branch.
+        let mut clobber_add = build_inst(
+            4,
+            SelectedInstructionKind::WrappingAddI64,
+            add_row,
+            &[v0, v1, v2],
+        );
+        clobber_add.clobbers = flag_units.into();
+        let dead_block = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(source_block),
+            instructions: vec![cmp_inst, clobber_add],
+            terminator,
+        };
+        let mut dead_facts = BooleanBranchFacts::default();
+        for inst in &dead_block.instructions {
+            dead_facts.observe_inst(inst, flag_units);
+        }
+        dead_facts.observe_terminator(
+            &dead_block,
+            terminator_instruction(&dead_block.terminator),
+            flag_units,
+        );
+        assert!(
+            dead_facts.is_candidate(),
+            "compare overwritten by a flag-clobbering instruction must be flagged as a candidate"
+        );
+    }
 }

@@ -25,6 +25,16 @@ pub(crate) fn promote_rows(
     non_escaping: impl Fn(LocalStorageSlotId) -> bool,
     scratch: &mut ScalarImmScratch,
 ) -> bool {
+    promote_rows_detailed(function, environment, is_multi_def, non_escaping, scratch).mutated
+}
+
+pub(in crate::selected_rewrites::vector_promotion) fn promote_rows_detailed(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    non_escaping: impl Fn(LocalStorageSlotId) -> bool,
+    scratch: &mut ScalarImmScratch,
+) -> ScalarWalkOutcome {
     fold::fold_rows(
         SlabRows { function },
         environment,
@@ -61,43 +71,11 @@ impl SlabRows<'_> {
         self.function
     }
 
-    pub(super) fn visit(
+    pub(super) fn split_block_mut(
         &mut self,
         index: usize,
-        use_count: &mut StampMap<usize>,
-        mut apply: impl FnMut(usize, &mut ScalarRow<'_>, &mut bool, &SelectedFunctionContracts),
-    ) -> bool {
-        let mut changed = false;
-        let contracts = &self.function.contracts;
-        let block = &mut self.function.blocks[index];
-        for (position, output) in block.instructions.iter_mut().enumerate() {
-            let mut row = ScalarRow {
-                id: output.id,
-                kind: output.kind,
-                constraint: None,
-                operands: &mut output.operands,
-                implicit_uses: output.implicit_uses,
-                implicit_defs: output.implicit_defs,
-                clobbers: output.clobbers,
-                provenance: &output.provenance,
-            };
-            let mut rewritten = false;
-            apply(position, &mut row, &mut rewritten, contracts);
-            for operand in row.operands.iter().filter(|operand| operand.access.reads()) {
-                *use_count.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
-            }
-            if rewritten {
-                output.kind = row.kind;
-                if let Some(key) = row.constraint {
-                    output.constraint = key;
-                }
-                output.implicit_uses = row.implicit_uses;
-                output.implicit_defs = row.implicit_defs;
-                output.clobbers = row.clobbers;
-                changed = true;
-            }
-        }
-        changed
+    ) -> (&SelectedFunctionContracts, &mut SelectedBlock) {
+        (&self.function.contracts, &mut self.function.blocks[index])
     }
 }
 
