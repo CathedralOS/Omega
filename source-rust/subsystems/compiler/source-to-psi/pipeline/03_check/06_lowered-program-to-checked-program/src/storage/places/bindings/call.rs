@@ -516,6 +516,7 @@ impl AtCall<'_, '_> {
             | Reached::ErasedTerm(_)
             | Reached::Zero(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::Case(_)
             | Reached::ExcludedCase
@@ -641,6 +642,7 @@ impl crate::Bindings for AtCall<'_, '_> {
             | Reached::ErasedTerm(_)
             | Reached::Zero(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::Case(_)
             | Reached::ExcludedCase

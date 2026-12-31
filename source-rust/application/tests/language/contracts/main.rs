@@ -70,6 +70,8 @@ mod evaluated_array_lengths;
 mod indexed_entry;
 #[path = "storage/indexed_slice_reads.rs"]
 mod indexed_slice_reads;
+#[path = "storage/packed_simd_postconditions.rs"]
+mod packed_simd_postconditions;
 #[path = "storage/placed_stable_transfers.rs"]
 mod placed_stable_transfers;
 #[path = "storage/provider_resident_transfers.rs"]

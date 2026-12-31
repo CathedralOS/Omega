@@ -392,6 +392,7 @@ impl<'a> Storage<'a> {
                                         | Reached::ErasedTerm(_)
                                         | Reached::Zero(_)
                                         | Reached::Extent(_)
+                                        | Reached::PackedLane { .. }
                                         | Reached::BytePredicate(_)
                                         | Reached::ExcludedCase
                                         | Reached::Established(_)
@@ -701,6 +702,21 @@ impl<'a> Storage<'a> {
                         ) =>
                 {
                     Reached::Extent(row.operation)
+                }
+                (Stored::Established, Asked::Contents(_))
+                    if budget.observations != Observations::WholeInput
+                        && budget.observations != Observations::None
+                        && let [Segment::FixedIndex(lane)] = beneath
+                        && matches!(
+                            self.operation(row.operation, concerns)?.kind,
+                            OperationKind::PackedIntegerUnary { .. }
+                                | OperationKind::PackedIntegerBinary { .. }
+                        ) =>
+                {
+                    Reached::PackedLane {
+                        producer: row.operation,
+                        lane: *lane,
+                    }
                 }
                 (Stored::Established, Asked::Contents(leaf))
                     if budget.observations == Observations::WholeInput

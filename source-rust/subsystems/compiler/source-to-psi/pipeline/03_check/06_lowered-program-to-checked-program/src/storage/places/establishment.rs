@@ -541,6 +541,7 @@ impl<'a> Storage<'a> {
             | Reached::InputProjection(_)
             | Reached::Cycle
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::Case(_)
             | Reached::ExcludedCase

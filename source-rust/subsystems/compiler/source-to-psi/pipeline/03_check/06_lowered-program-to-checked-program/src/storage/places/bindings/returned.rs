@@ -228,6 +228,7 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
                     | Reached::ErasedTerm(..)
                     | Reached::Zero(..)
                     | Reached::Extent(..)
+                    | Reached::PackedLane { .. }
                     | Reached::BytePredicate(..)
                     | Reached::Case(..)
                     | Reached::ExcludedCase

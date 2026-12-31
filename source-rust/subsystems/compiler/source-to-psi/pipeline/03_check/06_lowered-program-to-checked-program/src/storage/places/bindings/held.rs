@@ -123,6 +123,7 @@ impl Held<'_, '_> {
             | Reached::ErasedTerm(_)
             | Reached::Zero(_)
             | Reached::Extent(_)
+            | Reached::PackedLane { .. }
             | Reached::BytePredicate(_)
             | Reached::ExcludedCase
             | Reached::Established(_)
@@ -159,6 +160,7 @@ impl Held<'_, '_> {
                     | Reached::ErasedTerm(_)
                     | Reached::Zero(_)
                     | Reached::Extent(_)
+                    | Reached::PackedLane { .. }
                     | Reached::BytePredicate(_)
                     | Reached::Case(_)
                     | Reached::ExcludedCase
@@ -265,6 +267,41 @@ impl Held<'_, '_> {
                 .map_err(crate::Unbound::Refused)?
                 .ok_or(crate::Unbound::Unproved(
                     "the descriptor's extent has no current endpoint correspondence",
+                ));
+        }
+        if let Reached::PackedLane { producer, lane } = reached {
+            let block = match storage.block(self.block) {
+                Ok(block) => block,
+                Err(error) => {
+                    if let Some(pool) = pool {
+                        pool.recycle(budget);
+                    }
+                    return Err(crate::Unbound::Refused(error));
+                }
+            };
+            let point = self
+                .up_to
+                .min(block.operations.len())
+                .checked_sub(1)
+                .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
+                    ProgramPoint::AfterOperation(block.operations[previous].id)
+                });
+            let lane_term = storage.packed_lane_contents(
+                self.references,
+                self.tables,
+                producer,
+                lane,
+                point,
+                scalar_type,
+                &budget,
+            );
+            if let Some(pool) = pool {
+                pool.recycle(budget);
+            }
+            return lane_term
+                .map_err(crate::Unbound::Refused)?
+                .ok_or(crate::Unbound::Unproved(
+                    "the packed vector lane has no current scalar correspondence",
                 ));
         }
         if let Some(pool) = pool {

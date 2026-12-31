@@ -7,6 +7,7 @@
 
 pub(super) mod array_extents;
 pub(super) mod goal_observations;
+pub(super) mod packed_lanes;
 pub(super) mod read_observations;
 pub(super) mod read_premises;
 pub(super) mod read_selectors;
