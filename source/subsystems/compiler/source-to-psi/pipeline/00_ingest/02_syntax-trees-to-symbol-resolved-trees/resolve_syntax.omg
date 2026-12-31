@@ -3867,6 +3867,63 @@ machine record_trait_parent_edge(
     }
 }
 
+machine record_trait_refinement_edge(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    owner: u32,
+    parent: u32,
+    span: |relocation|::SyntaxSpan
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = resolved.trait_refinement_count;
+    match {
+        owner == SYMBOL_NONE || parent == SYMBOL_NONE || !|primitives|::is_ok(resolved) -> {},
+        has_refinement_edge(|dynamic_buffer|::as_slice::<|resolved_syntax_side_table|::BoundaryParent>(@resolved.trait_refinements), count, owner, parent) -> {},
+        count == 18446744073709551615u64 ->
+            |resolved_syntax_side_table|::record_capacity(
+                resolved,
+                |resolved_syntax_side_table|::CapacityTable::BoundaryParents,
+                count,
+                count +| 1,
+                span.start as u64,
+                span.end as u64,
+                parent,
+                owner
+            ),
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.trait_refinements, count + 1u64) ->
+            |resolved_syntax_side_table|::record_capacity(
+                resolved,
+                |resolved_syntax_side_table|::CapacityTable::BoundaryParents,
+                count,
+                count +| 1,
+                span.start as u64,
+                span.end as u64,
+                parent,
+                owner
+            ),
+        _ -> {
+            let mutable_tr: @mutable [|resolved_syntax_side_table|::BoundaryParent] = |dynamic_buffer|::as_mut_slice::<|resolved_syntax_side_table|::BoundaryParent>(@mutable resolved.trait_refinements);
+            mutable_tr[count] = |resolved_syntax_side_table|::BoundaryParent { child: owner, parent: parent };
+            resolved.trait_refinement_count = count + 1u64;
+        }
+    };
+
+    machine has_refinement_edge(
+        edges: @[|resolved_syntax_side_table|::BoundaryParent],
+        end: u64,
+        owner: u32,
+        parent: u32
+    ) -> bool8
+        terminates by end
+    {
+        transition {
+            end == 0u64 || end > edges.length -> false,
+            edges[end - 1u64].child == owner && edges[end - 1u64].parent == parent -> true,
+            _ -> has_refinement_edge(edges, end - 1u64, owner, parent)
+        }
+    }
+}
+
 machine lookup_trait_parent_target(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3908,6 +3965,7 @@ public machine index_trait_parent_edges(
         true -> {
             let refined: u32 = lookup_trait_parent_target(source, tables, declaration.refines, resolved);
             record_trait_parent_edge(resolved, owner, refined, declaration.name.source_span.span);
+            record_trait_refinement_edge(resolved, owner, refined, declaration.name.source_span.span);
         },
         false -> {}
     };
@@ -3973,6 +4031,7 @@ public machine resolve_trait_parameters(
                         resolved
                     );
                     record_trait_parent_edge(resolved, owner, refined_parent, declaration.name.source_span.span);
+                    record_trait_refinement_edge(resolved, owner, refined_parent, declaration.name.source_span.span);
                     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
                     work_stack_release(move stack);
                 },

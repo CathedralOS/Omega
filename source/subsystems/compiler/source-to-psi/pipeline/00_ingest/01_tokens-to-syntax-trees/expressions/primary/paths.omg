@@ -73,7 +73,14 @@ public machine parse_path_handle_span(
             mutable item_cursor: |input|::ParserCursor = start;
             item_cursor.pos = (start_position + 4u64) as u32;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, item_cursor);
-            match |input|::cursor_code(stream, rest) != SEPARATOR {
+            let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position);
+            let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 1u64);
+            let close_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 2u64);
+            let sep_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 3u64);
+            let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 4u64);
+            let contiguous: bool8 = pipe_span.end == alias_span.start && alias_span.end == close_span.start && close_span.end == sep_span.start
+                && sep_span.end == item_span.start;
+            match |input|::cursor_code(stream, rest) != SEPARATOR && contiguous {
                 false -> parse_path_handle_span_general(source, stream, start, generation, table, requested),
                 true -> {
                     let qual_slot: u64 = table.qualifier_count;
@@ -81,9 +88,6 @@ public machine parse_path_handle_span(
                     match |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) {
                         false -> PathResult::Full,
                         true -> {
-                            let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position);
-                            let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 1u64);
-                            let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_position + 4u64);
                             |values|::expr_qualifiers_set(
                                 table,
                                 qual_slot,

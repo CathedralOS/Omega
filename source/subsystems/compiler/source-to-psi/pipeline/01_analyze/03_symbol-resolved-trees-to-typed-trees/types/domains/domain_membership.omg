@@ -92,7 +92,16 @@ machine late_membership_domain(
                 let item: |resolved_syntax_side_table|::MembershipDomain = domains[remaining - 1];
                 let symbol_id: u32 = item.symbol;
                 let declared_carrier: u32 = |type_declarations|::get_sym_type(typed, symbol_id);
-                let subject_carrier: u32 = unwrap_domain_carrier(resolved, @typed.pool, subject);
+                let subject_layout: u32 = |typed_syntax_side_table|::layout_argument(
+                    resolved,
+                    @typed.pool,
+                    subject,
+                    |resolved_syntax_side_table|::LAYOUT_STORAGE
+                );
+                let subject_carrier: u32 = match subject_layout != |typed_syntax_side_table|::TYPE_NONE {
+                    true -> subject_layout,
+                    false -> subject
+                };
                 let carrier_ok: bool8 = declared_carrier == subject || declared_carrier == subject_carrier || |typed_syntax_side_table|::generic_carrier_matches(
                     @typed.pool,
                     declared_carrier,

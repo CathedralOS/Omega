@@ -342,7 +342,29 @@ public machine test_content_sums_require_two_proof_integers_and_the_selected_mac
     crashes? Trap
 {
     mutable typed: |typed_side|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
-    |typed_side|::init_typed_side_table(@mutable typed);
+    run_content_sums(@mutable typed, 0u64);
+    |typed_side|::typed_syntax_side_table_release(move typed);
+}
+
+machine run_content_sums(
+    typed: @mutable |typed_side|::TypedSyntaxSideTable,
+    remaining_steps: u64
+)
+    terminates by remaining_steps
+    crashes? Trap
+{
+    transition remaining_steps > 0 {
+        true -> run_content_sums(typed, remaining_steps - 1),
+        false -> check_content_sums(typed)
+    }
+}
+
+machine check_content_sums(
+    typed: @mutable |typed_side|::TypedSyntaxSideTable
+)
+    crashes? Trap
+{
+    |typed_side|::init_typed_side_table(typed);
     let integer: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
     let sum: |expressions|::TableBinaryExpression = |expressions|::TableBinaryExpression {
         operator: |expressions|::BinaryOperator::Add,
@@ -354,18 +376,17 @@ public machine test_content_sums_require_two_proof_integers_and_the_selected_mac
         policy: |numeric|::ARITH_EXACT,
         ..
     };
-    |test_helpers|::require_true(!|embeddings|::sum(@typed, sum, integer, integer));
+    |test_helpers|::require_true(!|embeddings|::sum(typed, sum, integer, integer));
     typed.projection.machine_symbol = 7;
     typed.projection.embed = 11;
-    |test_helpers|::require_true(|embeddings|::selected(@typed, 11));
-    |test_helpers|::require_true(!|embeddings|::selected(@typed, 12));
-    |test_helpers|::require_true(|embeddings|::sum(@typed, sum, integer, integer));
-    |test_helpers|::require_true(!|embeddings|::sum(@typed, difference, integer, integer));
-    |test_helpers|::require_true(!|embeddings|::sum(@typed, sum, integer, |typed_side|::TYPE_U64));
-    |test_helpers|::require_true(!|embeddings|::sum(@typed, sum, |typed_side|::TYPE_U64, |typed_side|::TYPE_U64));
-    |typed_side|::init_typed_side_table(@mutable typed);
-    |test_helpers|::require_true(!|embeddings|::selected(@typed, 11));
-    |typed_side|::typed_syntax_side_table_release(move typed);
+    |test_helpers|::require_true(|embeddings|::selected(typed, 11));
+    |test_helpers|::require_true(!|embeddings|::selected(typed, 12));
+    |test_helpers|::require_true(|embeddings|::sum(typed, sum, integer, integer));
+    |test_helpers|::require_true(!|embeddings|::sum(typed, difference, integer, integer));
+    |test_helpers|::require_true(!|embeddings|::sum(typed, sum, integer, |typed_side|::TYPE_U64));
+    |test_helpers|::require_true(!|embeddings|::sum(typed, sum, |typed_side|::TYPE_U64, |typed_side|::TYPE_U64));
+    |typed_side|::init_typed_side_table(typed);
+    |test_helpers|::require_true(!|embeddings|::selected(typed, 11));
 }
 
 public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
@@ -940,6 +961,7 @@ machine check_call(
     mutable typed: |typed_side|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
     mutable output: |type_batch|::TypedBatch = |test_helpers|::open_typed_batch();
     resolve_foundation(bytes, count, @mutable symbols, @mutable pages, @mutable bindings[..], @mutable first);
+    |test_helpers|::require_true(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
     |test_helpers|::expect_type_with_entry(entry, @pages_entry.roots, @first, bytes, @pages, @bindings[..], @mutable symbols, @mutable typed, @mutable output);
     mutable prepared: |prepared_table|::PreparedSyntaxSideTable = |test_helpers|::open_prepared_side_table();
     mutable states: |preparation|::PreparedBatch = |test_helpers|::open_prepared_batch();
@@ -1139,12 +1161,12 @@ public machine test_installed_stream_declarations_keep_their_authority()
     |test_helpers|::require_true(read > 0);
     |test_helpers|::require_true(write > 0);
     |test_helpers|::require_true(read != write);
-    |test_helpers|::require_true(read <= typed.boundary_owner.length);
-    |test_helpers|::require_true(write <= typed.boundary_owner.length);
     |test_helpers|::require_true(symbols.primitives.read_byte.service != 0);
     |test_helpers|::require_true(symbols.primitives.write_byte.service != 0);
     |test_helpers|::require_true(symbols.primitives.read_byte.service != symbols.primitives.write_byte.service);
     |test_helpers|::expect_type_with_entry(entry, @pages_entry.roots, @first, bytes, @pages, @bindings[..], @mutable symbols, @mutable typed, @mutable output);
+    |test_helpers|::require_true(read <= typed.boundary_owner.length);
+    |test_helpers|::require_true(write <= typed.boundary_owner.length);
     |test_helpers|::require_true(|typed_side|::boundary_owner_get(@typed, read - 1) == symbols.primitives.read_byte.service);
     |test_helpers|::require_true(|typed_side|::boundary_owner_get(@typed, write - 1) == symbols.primitives.write_byte.service);
     |type_batch|::release_batch(move output);
