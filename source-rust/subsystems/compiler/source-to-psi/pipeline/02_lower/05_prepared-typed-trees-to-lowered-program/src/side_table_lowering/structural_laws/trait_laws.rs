@@ -433,9 +433,57 @@ pub(super) fn append_abstract_trait_law(
     owner: u32,
     id: MachineId,
 ) -> Checked<()> {
+    let mut in_progress = Vec::new();
+    append_abstract_trait_law_inner(
+        context,
+        sources,
+        signature,
+        machine,
+        owner,
+        id,
+        &mut in_progress,
+    )
+}
+
+fn append_abstract_trait_law_inner(
+    context: &SideTableContext<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    signature: &mut MathematicalSignature,
+    machine: &Machine,
+    owner: u32,
+    id: MachineId,
+    in_progress: &mut Vec<u32>,
+) -> Checked<()> {
     if find_existing_law_statement(signature, owner).is_some() {
         return Ok(());
     }
+    let invalid = || Unserved::Contract("unsupported generic algebraic law").at_machine(id);
+    if in_progress.contains(&owner) {
+        return Err(invalid());
+    }
+    in_progress.push(owner);
+    let result = append_abstract_trait_law_body(
+        context,
+        sources,
+        signature,
+        machine,
+        owner,
+        id,
+        in_progress,
+    );
+    in_progress.pop();
+    result
+}
+
+fn append_abstract_trait_law_body(
+    context: &SideTableContext<'_>,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    signature: &mut MathematicalSignature,
+    machine: &Machine,
+    owner: u32,
+    id: MachineId,
+    in_progress: &mut Vec<u32>,
+) -> Checked<()> {
     let invalid = || Unserved::Contract("unsupported generic algebraic law").at_machine(id);
     let info = abstract_trait_law_info(context, machine).ok_or_else(invalid)?;
     let syntax = context.syntax;
@@ -845,12 +893,7 @@ pub(super) fn append_abstract_trait_law(
                     .flatten()
             })
             .ok_or_else(invalid)?;
-        let helper_handle = SymbolHandle::from_parts(helper_sym.raw(), 1);
-        let helper_previously_proved = signature
-            .laws
-            .iter()
-            .any(|law| law.machine == helper_handle && matches!(law.proof, LawProof::Direct(_)));
-        if helper_sym.raw() == owner || !helper_previously_proved {
+        if helper_sym.raw() == owner || in_progress.contains(&helper_sym.raw()) {
             return Err(invalid());
         }
         let helper_item = context
@@ -859,6 +902,28 @@ pub(super) fn append_abstract_trait_law(
         let Item::Machine(helper_machine) = syntax.items.item(helper_item) else {
             return Err(invalid());
         };
+        let helper_handle = SymbolHandle::from_parts(helper_sym.raw(), 1);
+        let mut helper_previously_proved = signature
+            .laws
+            .iter()
+            .any(|law| law.machine == helper_handle && matches!(law.proof, LawProof::Direct(_)));
+        if !helper_previously_proved {
+            append_abstract_trait_law_inner(
+                context,
+                sources,
+                signature,
+                helper_machine,
+                helper_sym.raw(),
+                id,
+                in_progress,
+            )?;
+            helper_previously_proved = signature.laws.iter().any(|law| {
+                law.machine == helper_handle && matches!(law.proof, LawProof::Direct(_))
+            });
+        }
+        if !helper_previously_proved {
+            return Err(invalid());
+        }
         let helper_info = abstract_trait_law_info(context, helper_machine).ok_or_else(invalid)?;
         let helper_type_params = syntax.items.type_parameters(helper_machine.type_parameters);
         if call.machine_arguments.len() != helper_type_params.len() {
