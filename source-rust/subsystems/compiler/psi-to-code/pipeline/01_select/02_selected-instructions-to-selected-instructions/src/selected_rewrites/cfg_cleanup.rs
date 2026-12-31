@@ -1145,8 +1145,71 @@ pub(crate) fn merge_single_predecessor_blocks_with_scratch(
                     )
                 };
 
-                let b2_instructions = std::mem::take(&mut function.blocks[b2_idx].instructions);
+                let mut b2_instructions = std::mem::take(&mut function.blocks[b2_idx].instructions);
                 let mut b2_terminator = function.blocks[b2_idx].terminator.clone();
+                let mut b1_jump_prov = b1_jump_prov;
+                let b2_is_conditional_branch = matches!(
+                    b2_terminator,
+                    SelectedTerminator::ConditionalBranch { .. }
+                        | SelectedTerminator::ConditionalBranchZero { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchI64GreaterOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64LessOrEqual { .. }
+                        | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+                );
+                // Keep merged jump obligations off conditional-branch terminators
+                // whenever a surviving non-flag-setter host instruction exists (mirroring
+                // DCE provenance transfer), so downstream `if_convert` is not blocked
+                // from converting inlined scalar diamonds.
+                if b2_is_conditional_branch && b1_jump_prov.has_any_obligations() {
+                    let has_foreign = function.blocks[b1_idx]
+                        .instructions
+                        .iter()
+                        .chain(b2_instructions.iter())
+                        .any(|inst| {
+                            matches!(
+                                inst.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                            )
+                        });
+                    let is_safe_host = |inst: &SelectedInstruction| {
+                        !inst.kind.is_call_or_barrier()
+                            && !matches!(
+                                inst.kind,
+                                SelectedInstructionKind::NormalizedForeignCall { .. }
+                                    | SelectedInstructionKind::FrameAddress { .. }
+                            )
+                            && !inst.kind.is_pure_flag_setter()
+                    };
+                    if !has_foreign
+                        && let Some(host) = function.blocks[b1_idx]
+                            .instructions
+                            .iter_mut()
+                            .rev()
+                            .find(|inst| is_safe_host(inst))
+                            .or_else(|| {
+                                b2_instructions
+                                    .iter_mut()
+                                    .rev()
+                                    .find(|inst| is_safe_host(inst))
+                            })
+                    {
+                        for obl in b1_jump_prov.obligations_slice().iter().copied() {
+                            if !host.provenance.obligations_slice().contains(&obl) {
+                                host.provenance.push_obligation(obl);
+                            }
+                        }
+                        if !b1_jump_prov.inlined_obligations().is_empty() {
+                            host.provenance.extend_inlined_obligations(
+                                b1_jump_prov.inlined_obligations().iter().copied(),
+                            );
+                        }
+                        b1_jump_prov.clear_obligations();
+                        b1_jump_prov.clear_inlined_obligations();
+                    }
+                }
                 if !b1_jump_prov.is_empty() || !b1_edge_work.is_empty() {
                     let tp = match &mut b2_terminator {
                         SelectedTerminator::Return { instruction, .. }

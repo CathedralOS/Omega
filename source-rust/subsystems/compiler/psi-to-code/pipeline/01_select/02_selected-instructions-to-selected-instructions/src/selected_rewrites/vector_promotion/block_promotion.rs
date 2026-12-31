@@ -2049,7 +2049,7 @@ pub(super) fn promote_function(
             environment,
             keys,
         );
-        for _ in 0..6 {
+        for _ in 0..16 {
             if !if_convert::if_convert_diamonds_in(
                 function,
                 environment,
@@ -2506,7 +2506,7 @@ pub(super) fn promote_function(
             && function.blocks.len() >= 3
             && (op_mask & OP_COND_BRANCH) != 0
         {
-            for _ in 0..6 {
+            for _ in 0..16 {
                 if !if_convert::if_convert_diamonds_in(
                     function,
                     environment,

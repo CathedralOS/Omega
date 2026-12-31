@@ -1112,8 +1112,8 @@ impl PureCseScratch {
             }
         }
         apply_vreg_slot_substitutions(function, &scratch.work.vregs);
-        flush_merged_terminator_provenance_slots(function, &mut scratch.work.blocks);
         let accesses_changed = remove_deleted_instructions(function, &scratch.work.deleted);
+        flush_merged_terminator_provenance_slots(function, &mut scratch.work.blocks);
         indexes.invalidate_after_mutation(accesses_changed);
 
         // Clean up any pure `MaterializeI64` instructions that became dead after

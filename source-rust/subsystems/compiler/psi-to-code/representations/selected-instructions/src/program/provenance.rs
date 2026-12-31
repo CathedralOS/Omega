@@ -765,6 +765,14 @@ impl SelectedInstructionProvenance {
             self.compact();
         }
     }
+    pub fn clear_inlined_obligations(&mut self) {
+        if !self.inlined_obligations().is_empty() {
+            if let ProvenanceStorage::Inlined(metadata) = self.storage_mut() {
+                metadata.inlined_obligations.clear();
+            }
+            self.compact();
+        }
+    }
     pub fn take_work(&mut self) -> Vec<WorkSettlement> {
         if !self.has_work() {
             return Vec::new();

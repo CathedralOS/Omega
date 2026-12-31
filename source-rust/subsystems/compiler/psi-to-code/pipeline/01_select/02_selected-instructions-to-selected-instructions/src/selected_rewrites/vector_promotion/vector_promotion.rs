@@ -906,7 +906,7 @@ pub(crate) fn normalize_baseline_addressing_one(
                 environment,
                 keys,
             );
-            for _ in 0..4 {
+            for _ in 0..16 {
                 let ranges = selected_value_ranges.as_deref();
                 if !if_convert::if_convert_diamonds_in(
                     function,

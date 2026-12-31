@@ -2464,6 +2464,8 @@ fn run_dce_and_copy_prop(
                                         && provenance.has_any_obligations())
                             } else {
                                 !can_transfer_edges_to_term
+                                    || (is_conditional_branch_term
+                                        && provenance.has_any_obligations())
                             }
                         });
                         let host_index = if wants_host {
@@ -2494,19 +2496,32 @@ fn run_dce_and_copy_prop(
                         };
                         let to_term = scratch.to_term.reset();
                         let to_host = scratch.to_host.reset();
-                        for p in transferred_provs.drain(..) {
+                        for mut p in transferred_provs.drain(..) {
                             // Keep dead-instruction obligations off conditional-branch terminators
                             // whenever a surviving host instruction exists in the block, so
                             // downstream `if_convert` is not blocked from converting diamonds.
                             let prefer_host = is_conditional_branch_term
                                 && p.has_any_obligations()
                                 && host_index.is_some();
-                            let term_ok = if p.edges_slice().is_empty() {
-                                can_transfer_to_term && !prefer_host
-                            } else {
-                                can_transfer_edges_to_term
-                            };
-                            if term_ok {
+                            if p.edges_slice().is_empty() {
+                                if can_transfer_to_term && !prefer_host {
+                                    to_term.push(p);
+                                } else {
+                                    to_host.push(p);
+                                }
+                            } else if can_transfer_edges_to_term {
+                                if prefer_host {
+                                    let mut host_obligations =
+                                        SelectedInstructionProvenance::default();
+                                    host_obligations
+                                        .extend_obligations(p.obligations_slice().iter().copied());
+                                    host_obligations.extend_inlined_obligations(
+                                        p.inlined_obligations().iter().copied(),
+                                    );
+                                    p.clear_obligations();
+                                    p.clear_inlined_obligations();
+                                    to_host.push(host_obligations);
+                                }
                                 to_term.push(p);
                             } else {
                                 to_host.push(p);

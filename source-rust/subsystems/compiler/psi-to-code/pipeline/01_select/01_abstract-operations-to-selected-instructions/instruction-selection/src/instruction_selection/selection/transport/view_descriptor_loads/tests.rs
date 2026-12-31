@@ -2477,6 +2477,128 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
 }
 
 #[test]
+fn reuse_pure_expressions_keeps_obligations_off_conditional_branch_when_host_survives() {
+    use selected_instructions::{
+        SelectedInstructionKind, SelectedTerminator, terminator_instruction,
+        terminator_instruction_mut,
+    };
+    use semantic_vocabulary::{MachineId, ObligationId};
+
+    let build_cond_fn = || {
+        let vregs = vec![
+            vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+            ),
+            res_vreg(2, 0, 3),
+            res_vreg(3, 1, 4),
+            res_vreg(4, 2, 5),
+        ];
+        let instructions = vec![
+            VIEW.wrap_add(0, 0, 1, 2),
+            VIEW.wrap_add(1, 0, 1, 3),
+            VIEW.wrap_add(2, 2, 3, 4),
+            VIEW.with_operands(
+                3,
+                SelectedInstructionKind::CompareI64Zero,
+                vec![use_op(0, 4)],
+            ),
+        ];
+        let mut function = make_view_function(instructions, vregs, Vec::new(), 4);
+        // `make_view_function` appends a return-register copy; pop it so `CompareI64Zero`
+        // immediately precedes the conditional branch terminator.
+        function.blocks[0].instructions.truncate(4);
+        let ret_term = function.blocks[0].terminator.clone();
+        function.blocks[0].terminator = SelectedTerminator::ConditionalBranchZero {
+            instruction: VIEW.with_operands(
+                4,
+                SelectedInstructionKind::ConditionalBranchZero,
+                vec![],
+            ),
+            when_zero: semantic_successor(SelectedBlockId(1), 2),
+            when_nonzero: semantic_successor(SelectedBlockId(1), 3),
+        };
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: Vec::new(),
+            terminator: ret_term,
+        });
+        function
+    };
+
+    // 1. Positive: CSE'd instruction carrying an inlined obligation transfers the
+    //    obligation to the surviving non-flag-setter host rather than the conditional
+    //    branch terminator, keeping the branch eligible for downstream `if_convert`.
+    let inlined_origin = (MachineId::new(4).unwrap(), ObligationId::new(11).unwrap());
+    let mut hosted_fn = build_cond_fn();
+    hosted_fn.blocks[0].instructions[1]
+        .provenance
+        .push_inlined_obligation(inlined_origin.0, inlined_origin.1);
+    let mut cfg = None;
+    assert!(super::pure_cse::reuse_pure_expressions(
+        &mut hosted_fn,
+        8,
+        &mut cfg,
+        &mut super::CleanupIndexPool::default(),
+        &[]
+    ));
+    let term = terminator_instruction(&hosted_fn.blocks[0].terminator);
+    assert!(
+        !term.provenance.has_any_obligations(),
+        "CSE must keep deleted instruction obligations off conditional branch terminators"
+    );
+    assert_eq!(hosted_fn.blocks[0].instructions.len(), 3);
+    assert_eq!(
+        hosted_fn.blocks[0].instructions[1]
+            .provenance
+            .inlined_obligations(),
+        &[inlined_origin],
+        "surviving non-flag-setter instruction should host the transferred inlined obligation"
+    );
+    assert!(
+        !hosted_fn.blocks[0].instructions[2]
+            .provenance
+            .has_any_obligations(),
+        "flag-setting compare should remain obligation-free when a non-flag-setter host exists"
+    );
+
+    // 2. Negative twin: when the conditional branch already owned an obligation before CSE,
+    //    its existing obligation stays on the branch terminator rather than being moved.
+    let pre_existing = (MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
+    let mut owned_term_fn = build_cond_fn();
+    owned_term_fn.blocks[0].instructions[1]
+        .provenance
+        .push_inlined_obligation(inlined_origin.0, inlined_origin.1);
+    terminator_instruction_mut(&mut owned_term_fn.blocks[0].terminator)
+        .provenance
+        .push_inlined_obligation(pre_existing.0, pre_existing.1);
+    let mut cfg = None;
+    assert!(super::pure_cse::reuse_pure_expressions(
+        &mut owned_term_fn,
+        8,
+        &mut cfg,
+        &mut super::CleanupIndexPool::default(),
+        &[]
+    ));
+    let owned_term = terminator_instruction(&owned_term_fn.blocks[0].terminator);
+    assert_eq!(
+        owned_term.provenance.inlined_obligations(),
+        &[pre_existing, inlined_origin]
+    );
+}
+
+#[test]
 fn local_slot_forwarding_and_dse_guard_obligation_roles_and_inlined_obligations() {
     use optimization_core::AcceptedObligationFactIdentity;
     use selected_instructions::{
