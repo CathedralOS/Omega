@@ -7,6 +7,9 @@
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -41,11 +44,6 @@ data ClauseSpan [copy] {
     start: u64;
     end: u64;
     rows: u64;
-}
-
-data CaseEntry [copy] {
-    case_id: u64;
-    bare: bool8;
 }
 
 public data FixedScalar [copy] {
@@ -519,26 +517,6 @@ machine write_u32_entries(
     outcome
 }
 
-machine copy_spans_sequential(
-    source: @[u8],
-    spans: @[ClauseSpan],
-    offset: u64,
-    count: u64,
-    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
-) -> bool8
-    requires offset <= count
-    reaches |virtual_memory|::OsPageMemory
-    terminates by count - offset
-{
-    let outcome: bool8 = match {
-        offset == count -> true,
-        offset >= spans.length -> false,
-        !append_slice_range(destination, source, spans[offset].start, spans[offset].end) -> false,
-        _ -> copy_spans_sequential(source, spans, offset + 1u64, count, destination)
-    };
-    outcome
-}
-
 // Relocate one case disjunct: either a 1-row bare CaseMembership or a
 // (K + 1)-row Conjunction whose trailing K u32 child indices are shifted by
 // `base_row`.
@@ -617,506 +595,585 @@ machine find_case_offset(
     }
 }
 
-public machine publish_sum_group(
+data DecodedFieldSym [copy] {
+    found: bool8;
+    field_symbol: u32;
+}
+
+data DecodedU64Lit [copy] {
+    found: bool8;
+    value: u64;
+}
+
+machine find_field_offset_by_sym(
+    fields: @[|lowered_ir|::SourceField],
+    target_symbol: u32,
+    offset: u64
+) -> u64
+    requires offset <= fields.length
+    terminates by fields.length - offset
+{
+    transition {
+        offset == fields.length -> fields.length,
+        fields[offset].symbol == target_symbol -> offset,
+        _ -> find_field_offset_by_sym(fields, target_symbol, offset + 1u64)
+    }
+}
+
+machine decode_self_field_sym(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> DecodedFieldSym {
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: DecodedFieldSym = match lk.found && lk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD {
+        false -> DecodedFieldSym { .. },
+        true -> {
+            let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, lk.node.a);
+            match clk.found && clk.row.span_len == 1u32 {
+                false -> DecodedFieldSym { .. },
+                true -> {
+                    let seg: |sa|::PathSegmentLookup = |sa|::symbolic_arena_path_segment_at(arena, clk.row.span_start, clk.row.span_len, 0u32);
+                    match seg.found && seg.row.kind == |st|::PATH_SEG_FIELD && seg.row.payload <= 4294967295u64 {
+                        true -> DecodedFieldSym { found: true, field_symbol: seg.row.payload as u32 },
+                        false -> DecodedFieldSym { .. }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine decode_nonneg_u64_lit(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> DecodedU64Lit {
+    let lk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: DecodedU64Lit = match lk.found && lk.node.kind == |st|::SCALAR_KIND_INTEGER && lk.node.flags == 0u16 {
+        true -> DecodedU64Lit {
+                found: true,
+                value: (lk.node.b as u64) | ((lk.node.aux as u64) << 32u64)
+            },
+        false -> DecodedU64Lit { .. }
+    };
+    outcome
+}
+
+machine encode_scalar_rel_atom(
+    arena: @|sa|::SymbolicPropArena,
+    fields: @[|lowered_ir|::SourceField],
+    input: @|canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    case_id: u64,
+    prop_kind: u8,
+    lhs_id: u32,
+    rhs_id: u32,
+    clause_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    clause_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lf: DecodedFieldSym = decode_self_field_sym(arena, lhs_id);
+    let rf: DecodedFieldSym = decode_self_field_sym(arena, rhs_id);
+    let ll: DecodedU64Lit = decode_nonneg_u64_lit(arena, lhs_id);
+    let rl: DecodedU64Lit = decode_nonneg_u64_lit(arena, rhs_id);
+    let outcome: bool8 = match {
+        lf.found && rf.found -> {
+            let lo: u64 = find_field_offset_by_sym(fields, lf.field_symbol, 0u64);
+            let ro: u64 = find_field_offset_by_sym(fields, rf.field_symbol, 0u64);
+            let lslot: u64 = spec.first_field +| lo;
+            let rslot: u64 = spec.first_field +| ro;
+            match lo >= spec.field_count || ro >= spec.field_count || lo == ro || lslot >= input.structural_field_count || rslot >= input.structural_field_count
+                    || lslot >= input.structural_fields.length || rslot >= input.structural_fields.length {
+                true -> false,
+                false -> {
+                    let f1: |canonical_publish|::PublishedStructuralField = input.structural_fields[lslot];
+                    let f2: |canonical_publish|::PublishedStructuralField = input.structural_fields[rslot];
+                    let s1: FixedScalar = field_fixed_scalar(f1.field_type, lslot, base_field_slot, field_scalars);
+                    let s2: FixedScalar = field_fixed_scalar(f2.field_type, rslot, base_field_slot, field_scalars);
+                    let start: u64 = clause_bytes.length;
+                    match same_fixed_scalar(s1, s2) {
+                        false -> false,
+                        true ->
+                            match prop_kind {
+                                |sa|::PROP_NODE_EQUAL ->
+                                    write_equal_fields_atom(clause_bytes, case_id, f1.id, f2.id, s1) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    ),
+                                |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                    write_ordered_fields_atom(clause_bytes, case_id, f1.id, f2.id, s1) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    ),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        },
+        lf.found && rl.found -> {
+            let fo: u64 = find_field_offset_by_sym(fields, lf.field_symbol, 0u64);
+            let fslot: u64 = spec.first_field +| fo;
+            match fo >= spec.field_count || fslot >= input.structural_field_count || fslot >= input.structural_fields.length {
+                true -> false,
+                false -> {
+                    let f1: |canonical_publish|::PublishedStructuralField = input.structural_fields[fslot];
+                    let s1: FixedScalar = field_fixed_scalar(f1.field_type, fslot, base_field_slot, field_scalars);
+                    match !s1.valid {
+                        true -> false,
+                        false ->
+                            match prop_kind {
+                                |sa|::PROP_NODE_EQUAL -> {
+                                    let s_lo: u64 = clause_bytes.length;
+                                    let ok_lo: bool8 = write_bound_atom(clause_bytes, case_id, f1.id, s1, true, false, rl.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: s_lo, end: clause_bytes.length, rows: 1u64 }
+                                    );
+                                    let s_hi: u64 = clause_bytes.length;
+                                    ok_lo && write_bound_atom(clause_bytes, case_id, f1.id, s1, false, false, rl.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: s_hi, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                |sa|::PROP_NODE_LESS_THAN -> {
+                                    let start: u64 = clause_bytes.length;
+                                    write_bound_atom(clause_bytes, case_id, f1.id, s1, false, true, rl.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                    let start: u64 = clause_bytes.length;
+                                    write_bound_atom(clause_bytes, case_id, f1.id, s1, false, false, rl.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        },
+        ll.found && rf.found -> {
+            let fo: u64 = find_field_offset_by_sym(fields, rf.field_symbol, 0u64);
+            let fslot: u64 = spec.first_field +| fo;
+            match fo >= spec.field_count || fslot >= input.structural_field_count || fslot >= input.structural_fields.length {
+                true -> false,
+                false -> {
+                    let f1: |canonical_publish|::PublishedStructuralField = input.structural_fields[fslot];
+                    let s1: FixedScalar = field_fixed_scalar(f1.field_type, fslot, base_field_slot, field_scalars);
+                    match !s1.valid {
+                        true -> false,
+                        false ->
+                            match prop_kind {
+                                |sa|::PROP_NODE_EQUAL -> {
+                                    let s_lo: u64 = clause_bytes.length;
+                                    let ok_lo: bool8 = write_bound_atom(clause_bytes, case_id, f1.id, s1, true, false, ll.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: s_lo, end: clause_bytes.length, rows: 1u64 }
+                                    );
+                                    let s_hi: u64 = clause_bytes.length;
+                                    ok_lo && write_bound_atom(clause_bytes, case_id, f1.id, s1, false, false, ll.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: s_hi, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                |sa|::PROP_NODE_LESS_THAN -> {
+                                    let start: u64 = clause_bytes.length;
+                                    write_bound_atom(clause_bytes, case_id, f1.id, s1, true, true, ll.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                    let start: u64 = clause_bytes.length;
+                                    write_bound_atom(clause_bytes, case_id, f1.id, s1, true, false, ll.value) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                        clause_spans,
+                                        ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
+                                    )
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        },
+        _ -> false
+    };
+    outcome
+}
+
+data AltUpperArm [copy] {
+    ok: bool8;
+    field_id: u64;
+    scalar: FixedScalar;
+    max_val: u64;
+}
+
+machine decode_alt_upper_arm(
+    arena: @|sa|::SymbolicPropArena,
+    fields: @[|lowered_ir|::SourceField],
+    input: @|canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    prop_id: u32
+) -> AltUpperArm {
+    let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
+    let outcome: AltUpperArm = match plk.found && plk.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
+        false -> AltUpperArm { .. },
+        true -> {
+            let lf: DecodedFieldSym = decode_self_field_sym(arena, plk.node.a);
+            let rl: DecodedU64Lit = decode_nonneg_u64_lit(arena, plk.node.b);
+            match lf.found && rl.found {
+                false -> AltUpperArm { .. },
+                true -> {
+                    let fo: u64 = find_field_offset_by_sym(fields, lf.field_symbol, 0u64);
+                    let fslot: u64 = spec.first_field +| fo;
+                    match fo >= spec.field_count || fslot >= input.structural_field_count || fslot >= input.structural_fields.length {
+                        true -> AltUpperArm { .. },
+                        false -> {
+                            let f1: |canonical_publish|::PublishedStructuralField = input.structural_fields[fslot];
+                            let s1: FixedScalar = field_fixed_scalar(f1.field_type, fslot, base_field_slot, field_scalars);
+                            match s1.valid && s1.sub_tag != INT_WIRE_SIGNED {
+                                true -> AltUpperArm { ok: true, field_id: f1.id, scalar: s1, max_val: rl.value },
+                                false -> AltUpperArm { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine walk_record_prop_clauses(
+    arena: @|sa|::SymbolicPropArena,
+    fields: @[|lowered_ir|::SourceField],
+    input: @|canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    prop_id: u32,
+    depth: u64,
+    clause_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    clause_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable stack: [u32; 64];
+    stack[0u64] = prop_id;
+    let max_steps: u64 = match depth == 0u64 {
+        true -> 0u64,
+        false -> 64u64
+    };
+    let outcome: bool8 = match prop_id == |sa|::SYMBOLIC_NONE || max_steps == 0u64 {
+        true -> false,
+        false -> walk_stack(arena, fields, input, spec, base_field_slot, field_scalars, @mutable stack[..], 1u64, max_steps, clause_bytes, clause_spans)
+    };
+    outcome
+
+    machine push_conj_reverse(
+        arena: @|sa|::SymbolicPropArena,
+        parent_node: |sa|::PropositionNode,
+        remaining: u32,
+        stack: @mutable [u32],
+        sp: u64
+    ) -> u64
+        requires sp <= stack.length
+        terminates by remaining
+    {
+        let out: u64 = match remaining == 0u32 {
+            true -> sp,
+            false -> {
+                let idx: u32 = remaining - 1u32;
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, idx);
+                match !m.found || sp >= stack.length {
+                    true -> stack.length +| 1u64,
+                    false -> {
+                        stack[sp] = m.handle;
+                        push_conj_reverse(arena, parent_node, idx, stack, sp + 1u64)
+                    }
+                }
+            }
+        };
+        out
+    }
+
+    machine walk_stack(
+        arena: @|sa|::SymbolicPropArena,
+        fields: @[|lowered_ir|::SourceField],
+        input: @|canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        base_field_slot: u64,
+        field_scalars: @[FixedScalar],
+        stack: @mutable [u32],
+        sp: u64,
+        steps: u64,
+        clause_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        clause_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+    ) -> bool8
+        requires sp <= stack.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by steps
+    {
+        let empty: bool8 = sp == 0u64;
+        let out_of_steps: bool8 = !empty && steps == 0u64;
+        let top_idx: u64 = sp -| 1u64;
+        let cur: u32 = match empty || out_of_steps {
+            true -> 0u32,
+            false -> stack[top_idx]
+        };
+        let plk: |sa|::PropNodeLookup = match empty || out_of_steps || cur == |sa|::SYMBOLIC_NONE {
+            true -> |sa|::PropNodeLookup { .. },
+            false -> |sa|::symbolic_arena_get_prop(arena, cur)
+        };
+        let is_conj: bool8 = !empty && !out_of_steps && plk.found && plk.node.kind == |sa|::PROP_NODE_CONJUNCTION;
+        let pushed_sp: u64 = match is_conj {
+            true -> push_conj_reverse(arena, plk.node, plk.node.b, stack, top_idx),
+            false -> top_idx
+        };
+        let step_ok: bool8 = match {
+            empty -> true,
+            out_of_steps || !plk.found -> false,
+            is_conj -> pushed_sp <= stack.length,
+            _ ->
+                match plk.node.kind {
+                    |sa|::PROP_NODE_TRUTH -> true,
+                    |sa|::PROP_NODE_DISJUNCTION ->
+                        match plk.node.b == 2u32 {
+                            false -> false,
+                            true -> {
+                                let m0: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, plk.node, 0u32);
+                                let m1: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, plk.node, 1u32);
+                                let a0: AltUpperArm = match m0.found {
+                                    true -> decode_alt_upper_arm(arena, fields, input, spec, base_field_slot, field_scalars, m0.handle),
+                                    false -> AltUpperArm { .. }
+                                };
+                                let a1: AltUpperArm = match m1.found {
+                                    true -> decode_alt_upper_arm(arena, fields, input, spec, base_field_slot, field_scalars, m1.handle),
+                                    false -> AltUpperArm { .. }
+                                };
+                                match a0.ok && a1.ok {
+                                    false -> false,
+                                    true -> {
+                                        let start: u64 = clause_bytes.length;
+                                        let ok_alt: bool8 = write_bound_atom(clause_bytes, 0u64, a0.field_id, a0.scalar, false, false, a0.max_val)
+                                            && write_bound_atom(clause_bytes, 0u64, a1.field_id, a1.scalar, false, false, a1.max_val) && append_u8(
+                                            clause_bytes,
+                                            PROP_DISJUNCTION
+                                        ) && append_u32_le(clause_bytes, 2u32) && append_u32_le(clause_bytes, 0u32) && append_u32_le(clause_bytes, 1u32);
+                                        ok_alt && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                            clause_spans,
+                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 3u64 }
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    |sa|::PROP_NODE_EQUAL ->
+                        encode_scalar_rel_atom(
+                            arena,
+                            fields,
+                            input,
+                            spec,
+                            base_field_slot,
+                            field_scalars,
+                            0u64,
+                            plk.node.kind,
+                            plk.node.a,
+                            plk.node.b,
+                            clause_bytes,
+                            clause_spans
+                        ),
+                    |sa|::PROP_NODE_LESS_THAN ->
+                        encode_scalar_rel_atom(
+                            arena,
+                            fields,
+                            input,
+                            spec,
+                            base_field_slot,
+                            field_scalars,
+                            0u64,
+                            plk.node.kind,
+                            plk.node.a,
+                            plk.node.b,
+                            clause_bytes,
+                            clause_spans
+                        ),
+                    |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                        encode_scalar_rel_atom(
+                            arena,
+                            fields,
+                            input,
+                            spec,
+                            base_field_slot,
+                            field_scalars,
+                            0u64,
+                            plk.node.kind,
+                            plk.node.a,
+                            plk.node.b,
+                            clause_bytes,
+                            clause_spans
+                        ),
+                    _ -> false
+                }
+        };
+        let next_sp: u64 = match step_ok && pushed_sp <= stack.length {
+            true -> pushed_sp,
+            false -> 0u64
+        };
+        transition {
+            empty -> true,
+            !step_ok -> false,
+            _ -> walk_stack(arena, fields, input, spec, base_field_slot, field_scalars, stack, next_sp, steps - 1u64, clause_bytes, clause_spans)
+        }
+    }
+}
+
+machine sum_span_rows(
+    spans: @[ClauseSpan],
+    offset: u64,
+    count: u64,
+    acc: u64
+) -> u64
+    requires offset <= count && count <= spans.length
+    terminates by count - offset
+{
+    let out: u64 = match offset == count {
+        true -> acc,
+        false -> sum_span_rows(spans, offset + 1u64, count, acc +| spans[offset].rows)
+    };
+    out
+}
+
+public machine publish_sum_group_with_fields(
     program: @|lowered_ir|::LoweredProgram,
     owner: u32,
+    fields: @[|lowered_ir|::SourceField],
     cases: @[|lowered_ir|::SourceCase],
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     base_field_slot: u64,
     field_scalars: @[FixedScalar],
-    group_start: u64,
-    group_length: u64
+    _group_start: u64,
+    _group_length: u64
 ) -> PublishStatus
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PublishStatus = match group_length == 0u64 || spec.id == 0u64 {
+    let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+    let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || cases.length == 0u64 {
         true -> PublishStatus::Ready,
         false ->
-            match |dynamic_buffer|::allocate::<CaseEntry>(8u64) {
+            match |dynamic_buffer|::allocate::<u8>(128u64) {
                 |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as case_buf } -> {
-                    mutable case_entries: |dynamic_buffer|::DynamicBuffer<CaseEntry> = move case_buf;
-                    let collected: bool8 = collect_sum_cases(program, owner, cases, input, spec, group_start, 0u64, group_length, @mutable case_entries);
-                    let status: PublishStatus = match collected && case_entries.length > 0u64 {
-                        false -> PublishStatus::Ready,
-                        true ->
-                            encode_sum_disjunction(
-                                program,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as db } -> {
+                    mutable disj_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move db;
+                    let status: PublishStatus = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as ds } -> {
+                            mutable disj_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move ds;
+                            let collected: bool8 = collect_sum_invariants(
+                                @program.symbolic_catalog.contract_props,
+                                invariants,
+                                owner,
+                                fields,
                                 cases,
-                                input,
+                                @$input,
                                 spec,
                                 base_field_slot,
                                 field_scalars,
-                                group_start,
-                                group_length,
-                                |dynamic_buffer|::as_slice::<CaseEntry>(@case_entries)
-                            )
+                                0u64,
+                                @mutable disj_bytes,
+                                @mutable disj_spans
+                            );
+                            let push_st: PublishStatus = match !collected || disj_spans.length == 0u64 || disj_spans.length > U32_MAX_U64 {
+                                true -> PublishStatus::Ready,
+                                false ->
+                                    encode_sum_disjunct_list(
+                                        input,
+                                        spec.id,
+                                        |dynamic_buffer|::as_slice::<u8>(@disj_bytes),
+                                        |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable disj_spans)
+                                    )
+                            };
+                            |dynamic_buffer|::release::<ClauseSpan>(move disj_spans);
+                            push_st
+                        }
                     };
-                    |dynamic_buffer|::release::<CaseEntry>(move case_entries);
+                    |dynamic_buffer|::release::<u8>(move disj_bytes);
                     status
                 }
             }
     };
     outcome
 
-    machine find_case_entry(
-        entries: @[CaseEntry],
-        case_id: u64,
-        offset: u64
-    ) -> u64
-        requires offset <= entries.length
-        terminates by entries.length - offset
-    {
-        transition {
-            offset == entries.length -> entries.length,
-            entries[offset].case_id == case_id -> offset,
-            _ -> find_case_entry(entries, case_id, offset + 1u64)
-        }
-    }
-
-    machine collect_sum_cases(
-        program: @|lowered_ir|::LoweredProgram,
-        owner: u32,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base: u64,
-        offset: u64,
-        count: u64,
-        out_cases: @mutable |dynamic_buffer|::DynamicBuffer<CaseEntry>
-    ) -> bool8
-        requires offset <= count
+    machine encode_sum_disjunct_list(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        type_id: u64,
+        source: @[u8],
+        spans: @mutable [ClauseSpan]
+    ) -> PublishStatus
         reaches |virtual_memory|::OsPageMemory
-        terminates by count - offset
     {
-        let outcome: bool8 = match offset == count {
-            true -> true,
-            false -> {
-                let slot: u64 = base +| offset;
-                match slot >= program.field_bound_count || slot >= program.field_bounds.length {
-                    true -> false,
-                    false -> {
-                        let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, slot);
-                        let case_offset: u64 = find_case_offset(cases, row.sufficient_case, 0u64);
-                        let case_slot: u64 = spec.first_case +| case_offset;
-                        match row.owner != owner || row.sufficient_case == 0u32 || row.alternative != 0u32 || row.multiple != 0u64 || case_offset >= cases.length
-                                || case_slot >= input.structural_case_count || case_slot >= input.structural_cases.length {
-                            true -> false,
-                            false -> {
-                                let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
-                                let existing: u64 = find_case_entry(|dynamic_buffer|::as_slice::<CaseEntry>(out_cases), published_case.id, 0u64);
-                                let recorded: bool8 = match existing < out_cases.length {
-                                    true -> {
-                                        match row.depth == 0u64 {
-                                            true -> {
-                                                let entries_mut: @mutable [CaseEntry] = |dynamic_buffer|::as_mut_slice::<CaseEntry>(out_cases);
-                                                match existing < entries_mut.length {
-                                                    true -> {
-                                                        entries_mut[existing].bare = true;
-                                                    },
-                                                    false -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        };
-                                        true
-                                    },
-                                    false ->
-                                        |dynamic_buffer|::push_in_place::<CaseEntry>(
-                                            out_cases,
-                                            CaseEntry { case_id: published_case.id, bare: row.depth == 0u64 }
-                                        )
-                                };
-                                match recorded {
-                                    true -> collect_sum_cases(program, owner, cases, input, spec, base, offset + 1u64, count, out_cases),
-                                    false -> false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        let span_count: u64 = spans.length;
+        let unique: u64 = sort_and_dedup_spans(source, spans, span_count);
+        let body_rows: u64 = match unique <= spans.length {
+            true -> sum_span_rows(@$spans, 0u64, unique, 0u64),
+            false -> 0u64
         };
-        outcome
-    }
-
-    machine append_case_atoms(
-        program: @|lowered_ir|::LoweredProgram,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base_field_slot: u64,
-        field_scalars: @[FixedScalar],
-        case_id: u64,
-        base: u64,
-        offset: u64,
-        count: u64,
-        atom_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        atom_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
-    ) -> bool8
-        requires offset <= count
-        reaches |virtual_memory|::OsPageMemory
-        terminates by count - offset
-    {
-        let outcome: bool8 = match offset == count {
-            true -> true,
-            false -> {
-                let slot: u64 = base +| offset;
-                match slot >= program.field_bound_count || slot >= program.field_bounds.length {
-                    true -> false,
-                    false -> {
-                        let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, slot);
-                        let case_offset: u64 = find_case_offset(cases, row.sufficient_case, 0u64);
-                        let case_slot: u64 = spec.first_case +| case_offset;
-                        match case_offset >= cases.length || case_slot >= input.structural_case_count || case_slot >= input.structural_cases.length {
-                            true -> false,
-                            false -> {
-                                let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
-                                match {
-                                    published_case.id != case_id || row.depth == 0u64 ->
-                                        append_case_atoms(
-                                            program,
-                                            cases,
-                                            input,
-                                            spec,
-                                            base_field_slot,
-                                            field_scalars,
-                                            case_id,
-                                            base,
-                                            offset + 1u64,
-                                            count,
-                                            atom_bytes,
-                                            atom_spans
-                                        ),
-                                    row.depth != 1u64 -> false,
-                                    _ -> {
-                                        let field_offset: u64 = row.offsets[0] as u64;
-                                        let field_slot: u64 = published_case.first_field +| field_offset;
-                                        match field_offset >= published_case.field_count || field_slot >= input.structural_field_count || field_slot >= input.structural_fields.length {
-                                            true -> false,
-                                            false -> {
-                                                let first_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[field_slot];
-                                                let first_scalar: FixedScalar = field_fixed_scalar(
-                                                    first_field.field_type,
-                                                    field_slot,
-                                                    base_field_slot,
-                                                    field_scalars
-                                                );
-                                                let ok_row: bool8 = match {
-                                                    !first_scalar.valid -> false,
-                                                    row.equal_field != 0u64 && row.ordered_field == 0u64 -> {
-                                                        let other_offset: u64 = row.equal_field - 1u64;
-                                                        let other_slot: u64 = published_case.first_field +| other_offset;
-                                                        match other_offset == field_offset || other_offset >= published_case.field_count || other_slot >= input.structural_field_count
-                                                                || other_slot >= input.structural_fields.length {
-                                                            true -> false,
-                                                            false -> {
-                                                                let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[other_slot];
-                                                                let second_scalar: FixedScalar = field_fixed_scalar(
-                                                                    second_field.field_type,
-                                                                    other_slot,
-                                                                    base_field_slot,
-                                                                    field_scalars
-                                                                );
-                                                                let atom_start: u64 = atom_bytes.length;
-                                                                same_fixed_scalar(first_scalar, second_scalar) && write_equal_fields_atom(
-                                                                    atom_bytes,
-                                                                    case_id,
-                                                                    first_field.id,
-                                                                    second_field.id,
-                                                                    first_scalar
-                                                                ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                    atom_spans,
-                                                                    ClauseSpan { start: atom_start, end: atom_bytes.length, rows: 1u64 }
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                    row.ordered_field != 0u64 && row.ordered_field <= 65535u64 && row.equal_field == 0u64 -> {
-                                                        let other_offset: u64 = row.ordered_field - 1u64;
-                                                        let other_slot: u64 = published_case.first_field +| other_offset;
-                                                        match other_offset == field_offset || other_offset >= published_case.field_count || other_slot >= input.structural_field_count
-                                                                || other_slot >= input.structural_fields.length {
-                                                            true -> false,
-                                                            false -> {
-                                                                let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[other_slot];
-                                                                let second_scalar: FixedScalar = field_fixed_scalar(
-                                                                    second_field.field_type,
-                                                                    other_slot,
-                                                                    base_field_slot,
-                                                                    field_scalars
-                                                                );
-                                                                let atom_start: u64 = atom_bytes.length;
-                                                                same_fixed_scalar(first_scalar, second_scalar) && write_ordered_fields_atom(
-                                                                    atom_bytes,
-                                                                    case_id,
-                                                                    first_field.id,
-                                                                    second_field.id,
-                                                                    first_scalar
-                                                                ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                    atom_spans,
-                                                                    ClauseSpan { start: atom_start, end: atom_bytes.length, rows: 1u64 }
-                                                                )
-                                                            }
-                                                        }
-                                                    },
-                                                    row.equal_field != 0u64 || row.ordered_field != 0u64 || row.endpoint_negative || (!row.lower && !row.upper) ->
-                                                        false,
-                                                    _ -> {
-                                                        let ok_lower: bool8 = match row.lower {
-                                                            false -> true,
-                                                            true -> {
-                                                                let atom_start: u64 = atom_bytes.length;
-                                                                write_bound_atom(
-                                                                    atom_bytes,
-                                                                    case_id,
-                                                                    first_field.id,
-                                                                    first_scalar,
-                                                                    true,
-                                                                    row.strict,
-                                                                    row.endpoint
-                                                                ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                    atom_spans,
-                                                                    ClauseSpan { start: atom_start, end: atom_bytes.length, rows: 1u64 }
-                                                                )
-                                                            }
-                                                        };
-                                                        ok_lower && match row.upper {
-                                                            false -> true,
-                                                            true -> {
-                                                                let atom_start: u64 = atom_bytes.length;
-                                                                write_bound_atom(
-                                                                    atom_bytes,
-                                                                    case_id,
-                                                                    first_field.id,
-                                                                    first_scalar,
-                                                                    false,
-                                                                    row.strict,
-                                                                    row.endpoint
-                                                                ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                    atom_spans,
-                                                                    ClauseSpan { start: atom_start, end: atom_bytes.length, rows: 1u64 }
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                };
-                                                match ok_row {
-                                                    true ->
-                                                        append_case_atoms(
-                                                            program,
-                                                            cases,
-                                                            input,
-                                                            spec,
-                                                            base_field_slot,
-                                                            field_scalars,
-                                                            case_id,
-                                                            base,
-                                                            offset + 1u64,
-                                                            count,
-                                                            atom_bytes,
-                                                            atom_spans
-                                                        ),
-                                                    false -> false
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine encode_one_case(
-        program: @|lowered_ir|::LoweredProgram,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base_field_slot: u64,
-        field_scalars: @[FixedScalar],
-        entry: CaseEntry,
-        group_start: u64,
-        group_length: u64,
-        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        out_rows: @mutable u64
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: bool8 = match entry.bare {
-            true -> {
-                $out_rows = 1u64;
-                write_case_membership(disj_bytes, entry.case_id)
-            },
+        let outcome: PublishStatus = match unique == 0u64 || unique > spans.length || unique > U32_MAX_U64 || body_rows > U32_MAX_U64 {
+            true -> PublishStatus::Ready,
             false ->
-                match |dynamic_buffer|::allocate::<u8>(128u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
-                        mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
-                        let ok: bool8 = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
-                            |dynamic_buffer|::CreateOutcome::Failed -> false,
-                            |dynamic_buffer|::CreateOutcome::Ok { buffer as sp } -> {
-                                mutable atom_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move sp;
-                                let mem_start: u64 = atom_bytes.length;
-                                let mem_ok: bool8 = write_case_membership(@mutable atom_bytes, entry.case_id);
-                                let span_ok: bool8 = match mem_ok {
-                                    true ->
-                                        |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                            @mutable atom_spans,
-                                            ClauseSpan { start: mem_start, end: atom_bytes.length, rows: 1u64 }
-                                        ),
-                                    false -> false
+                match |dynamic_buffer|::allocate::<u8>(source.length +| 64u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
+                        mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
+                        let final_status: PublishStatus = match |dynamic_buffer|::allocate::<u32>(unique) {
+                            |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
+                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ri } -> {
+                                mutable root_indices: |dynamic_buffer|::DynamicBuffer<u32> = move ri;
+                                let total_rows: u64 = match unique == 1u64 {
+                                    true -> body_rows,
+                                    false -> body_rows +| 1u64
                                 };
-                                let built: bool8 = match span_ok {
-                                    true ->
-                                        append_case_atoms(
-                                            program,
-                                            cases,
-                                            input,
-                                            spec,
-                                            base_field_slot,
-                                            field_scalars,
-                                            entry.case_id,
-                                            group_start,
+                                let assembled: bool8 = match total_rows > U32_MAX_U64 {
+                                    true -> false,
+                                    false ->
+                                        append_u32_le(@mutable final_bytes, 1u32) && append_u32_le(@mutable final_bytes, total_rows as u32) && assemble_sum_disjuncts(
+                                            source,
+                                            @$spans,
                                             0u64,
-                                            group_length,
-                                            @mutable atom_bytes,
-                                            @mutable atom_spans
-                                        ),
-                                    false -> false
-                                };
-                                let written: bool8 = match built {
-                                    false -> false,
-                                    true -> {
-                                        let atom_count: u64 = atom_spans.length;
-                                        let unique: u64 = sort_and_dedup_spans(
-                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                            |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable atom_spans),
-                                            atom_count
-                                        );
-                                        match {
-                                            unique == 0u64 || unique > U32_MAX_U64 - 1u64 -> false,
-                                            unique == 1u64 -> {
-                                                $out_rows = 1u64;
-                                                copy_spans_sequential(
-                                                    |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                    |dynamic_buffer|::as_slice::<ClauseSpan>(@atom_spans),
-                                                    0u64,
-                                                    1u64,
-                                                    disj_bytes
-                                                )
-                                            },
-                                            _ -> {
-                                                $out_rows = unique + 1u64;
-                                                let copied: bool8 = copy_spans_sequential(
-                                                    |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                    |dynamic_buffer|::as_slice::<ClauseSpan>(@atom_spans),
-                                                    0u64,
-                                                    unique,
-                                                    disj_bytes
-                                                );
-                                                match copied {
-                                                    true ->
-                                                        append_u8(disj_bytes, PROP_CONJUNCTION) && append_u32_le(disj_bytes, unique as u32) && write_relocated_indices(
-                                                            disj_bytes,
-                                                            0u64,
-                                                            0u64,
-                                                            unique
-                                                        ),
-                                                    false -> false
-                                                }
-                                            }
+                                            unique,
+                                            0u64,
+                                            @mutable root_indices,
+                                            @mutable final_bytes
+                                        ) && match unique == 1u64 {
+                                            true -> true,
+                                            false ->
+                                                append_u8(@mutable final_bytes, PROP_DISJUNCTION) && append_u32_le(@mutable final_bytes, unique as u32)
+                                                    && write_u32_entries(@mutable final_bytes, |dynamic_buffer|::as_slice::<u32>(@root_indices), 0u64, unique)
                                         }
-                                    }
                                 };
-                                |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
-                                written
+                                let push_result: PublishStatus = match assembled {
+                                    true -> push_framed_list(input, type_id, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
+                                    false -> PublishStatus::Ready
+                                };
+                                |dynamic_buffer|::release::<u32>(move root_indices);
+                                push_result
                             }
                         };
-                        |dynamic_buffer|::release::<u8>(move atom_bytes);
-                        ok
+                        |dynamic_buffer|::release::<u8>(move final_bytes);
+                        final_status
                     }
                 }
         };
         outcome
-    }
-
-    machine build_all_cases(
-        program: @|lowered_ir|::LoweredProgram,
-        cases: @[|lowered_ir|::SourceCase],
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base_field_slot: u64,
-        field_scalars: @[FixedScalar],
-        entries: @[CaseEntry],
-        group_start: u64,
-        group_length: u64,
-        offset: u64,
-        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
-    ) -> bool8
-        requires offset <= entries.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by entries.length - offset
-    {
-        let outcome: bool8 = match offset == entries.length {
-            true -> true,
-            false -> {
-                let start: u64 = disj_bytes.length;
-                mutable row_count: u64 = 0u64;
-                match encode_one_case(
-                        program,
-                        cases,
-                        input,
-                        spec,
-                        base_field_slot,
-                        field_scalars,
-                        entries[offset],
-                        group_start,
-                        group_length,
-                        disj_bytes,
-                        @mutable row_count
-                    ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(disj_spans, ClauseSpan { start: start, end: disj_bytes.length, rows: row_count }) {
-                    true ->
-                        build_all_cases(
-                            program,
-                            cases,
-                            input,
-                            spec,
-                            base_field_slot,
-                            field_scalars,
-                            entries,
-                            group_start,
-                            group_length,
-                            offset + 1u64,
-                            disj_bytes,
-                            disj_spans
-                        ),
-                    false -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine sum_span_rows(
-        spans: @[ClauseSpan],
-        offset: u64,
-        count: u64,
-        accumulator: u64
-    ) -> u64
-        requires offset <= count
-        terminates by count - offset
-    {
-        transition offset == count || offset >= spans.length {
-            true -> accumulator,
-            false -> sum_span_rows(spans, offset + 1u64, count, accumulator +| spans[offset].rows)
-        }
     }
 
     machine assemble_sum_disjuncts(
@@ -1128,19 +1185,18 @@ public machine publish_sum_group(
         roots: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
     ) -> bool8
-        requires offset <= count
+        requires offset <= count && count <= spans.length
         reaches |virtual_memory|::OsPageMemory
         terminates by count - offset
     {
-        let outcome: bool8 = match {
-            offset == count -> true,
-            offset >= spans.length -> false,
-            _ -> {
+        let outcome: bool8 = match offset == count {
+            true -> true,
+            false -> {
                 let span: ClauseSpan = spans[offset];
                 match span.rows == 0u64 || next_row > U32_MAX_U64 || span.rows > U32_MAX_U64 - next_row {
                     true -> false,
                     false -> {
-                        let root_index: u32 = (next_row + span.rows - 1u64) as u32;
+                        let root_index: u32 = ((next_row + span.rows) - 1u64) as u32;
                         match copy_disjunct_relocated(source, span, next_row, destination) && |dynamic_buffer|::push_in_place::<u32>(roots, root_index) {
                             true -> assemble_sum_disjuncts(source, spans, offset + 1u64, count, next_row + span.rows, roots, destination),
                             false -> false
@@ -1152,144 +1208,439 @@ public machine publish_sum_group(
         outcome
     }
 
-    machine encode_sum_disjunction(
-        program: @|lowered_ir|::LoweredProgram,
+    machine resolve_published_case_id(
         cases: @[|lowered_ir|::SourceCase],
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        input: @|canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        case_symbol: u32
+    ) -> u64 {
+        let off: u64 = find_case_offset(cases, case_symbol, 0u64);
+        let cslot: u64 = spec.first_case +| off;
+        transition off < cases.length && cslot < input.structural_case_count && cslot < input.structural_cases.length {
+            true -> input.structural_cases[cslot].id,
+            false -> 0u64
+        }
+    }
+
+    machine emit_sum_arm(
+        arena: @|sa|::SymbolicPropArena,
+        fields: @[|lowered_ir|::SourceField],
+        cases: @[|lowered_ir|::SourceCase],
+        input: @|canonical_publish|::CanonicalPublishInput,
         spec: @|canonical_publish|::PublishedStructuralTypeSpec,
         base_field_slot: u64,
         field_scalars: @[FixedScalar],
-        group_start: u64,
-        group_length: u64,
-        entries: @[CaseEntry]
-    ) -> PublishStatus
+        arm_prop_id: u32,
+        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: PublishStatus = match |dynamic_buffer|::allocate::<u8>(256u64) {
-            |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-            |dynamic_buffer|::CreateOutcome::Ok { buffer as db } -> {
-                mutable disj_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move db;
-                let status: PublishStatus = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ds } -> {
-                        mutable disj_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move ds;
-                        let built: bool8 = build_all_cases(
-                            program,
+        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, arm_prop_id);
+        let outcome: bool8 = match !plk.found {
+            true -> false,
+            false ->
+                match plk.node.kind {
+                    |sa|::PROP_NODE_CASE -> {
+                        let cid: u64 = resolve_published_case_id(cases, input, spec, plk.node.b);
+                        let start: u64 = disj_bytes.length;
+                        cid != 0u64 && write_case_membership(disj_bytes, cid) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                            disj_spans,
+                            ClauseSpan { start: start, end: disj_bytes.length, rows: 1u64 }
+                        )
+                    },
+                    |sa|::PROP_NODE_CONJUNCTION -> {
+                        let cid: u64 = find_case_id_in_conj(arena, cases, input, spec, plk.node, plk.node.b, 0u32);
+                        match cid == 0u64 {
+                            true -> false,
+                            false ->
+                                match |dynamic_buffer|::allocate::<u8>(64u64) {
+                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
+                                        mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
+                                        let ok: bool8 = match |dynamic_buffer|::allocate::<ClauseSpan>(8u64) {
+                                            |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as as_buf } -> {
+                                                mutable atom_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move as_buf;
+                                                let ok_atoms: bool8 = collect_conj_case_atoms(
+                                                    arena,
+                                                    fields,
+                                                    input,
+                                                    spec,
+                                                    base_field_slot,
+                                                    field_scalars,
+                                                    cid,
+                                                    plk.node,
+                                                    plk.node.b,
+                                                    0u32,
+                                                    @mutable atom_bytes,
+                                                    @mutable atom_spans
+                                                );
+                                                let emitted: bool8 = match !ok_atoms {
+                                                    true -> false,
+                                                    false -> {
+                                                        let start: u64 = disj_bytes.length;
+                                                        let ab_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@atom_bytes);
+                                                        let atom_span_count: u64 = atom_spans.length;
+                                                        let unique: u64 = sort_and_dedup_spans(
+                                                            ab_ro,
+                                                            |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable atom_spans),
+                                                            atom_span_count
+                                                        );
+                                                        let sp_ro: @[ClauseSpan] = |dynamic_buffer|::as_slice::<ClauseSpan>(@atom_spans);
+                                                        let ok_d: bool8 = match unique == 0u64 {
+                                                            true -> write_case_membership(disj_bytes, cid),
+                                                            false ->
+                                                                unique <= sp_ro.length && unique <= U32_MAX_U64 - 1u64 && write_case_membership(disj_bytes, cid)
+                                                                    && copy_spans_raw(ab_ro, sp_ro, 0u64, unique, disj_bytes) && append_u8(
+                                                                    disj_bytes,
+                                                                    PROP_CONJUNCTION
+                                                                ) && append_u32_le(disj_bytes, (unique +| 1u64) as u32) && write_sequential_indices(
+                                                                    disj_bytes,
+                                                                    0u64,
+                                                                    unique +| 1u64
+                                                                )
+                                                        };
+                                                        let rows: u64 = match unique == 0u64 {
+                                                            true -> 1u64,
+                                                            false -> unique +| 2u64
+                                                        };
+                                                        ok_d && |dynamic_buffer|::push_in_place::<ClauseSpan>(
+                                                            disj_spans,
+                                                            ClauseSpan { start: start, end: disj_bytes.length, rows: rows }
+                                                        )
+                                                    }
+                                                };
+                                                |dynamic_buffer|::release::<ClauseSpan>(move atom_spans);
+                                                emitted
+                                            }
+                                        };
+                                        |dynamic_buffer|::release::<u8>(move atom_bytes);
+                                        ok
+                                    }
+                                }
+                        }
+                    },
+                    _ -> false
+                }
+        };
+        outcome
+
+        machine find_case_id_in_conj(
+            arena: @|sa|::SymbolicPropArena,
+            cases: @[|lowered_ir|::SourceCase],
+            input: @|canonical_publish|::CanonicalPublishInput,
+            spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+            parent_node: |sa|::PropositionNode,
+            list_len: u32,
+            offset: u32
+        ) -> u64
+            requires offset <= list_len
+            terminates by list_len - offset
+        {
+            let out: u64 = match offset == list_len {
+                true -> 0u64,
+                false -> {
+                    let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, offset);
+                    let mlk: |sa|::PropNodeLookup = match m.found {
+                        true -> |sa|::symbolic_arena_get_prop(arena, m.handle),
+                        false -> |sa|::PropNodeLookup { .. }
+                    };
+                    match mlk.found && mlk.node.kind == |sa|::PROP_NODE_CASE {
+                        true -> resolve_published_case_id(cases, input, spec, mlk.node.b),
+                        false -> find_case_id_in_conj(arena, cases, input, spec, parent_node, list_len, offset + 1u32)
+                    }
+                }
+            };
+            out
+        }
+
+        machine collect_conj_case_atoms(
+            arena: @|sa|::SymbolicPropArena,
+            fields: @[|lowered_ir|::SourceField],
+            input: @|canonical_publish|::CanonicalPublishInput,
+            spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+            base_field_slot: u64,
+            field_scalars: @[FixedScalar],
+            cid: u64,
+            parent_node: |sa|::PropositionNode,
+            list_len: u32,
+            offset: u32,
+            atom_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            atom_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+        ) -> bool8
+            requires offset <= list_len
+            reaches |virtual_memory|::OsPageMemory
+            terminates by list_len - offset
+        {
+            let out: bool8 = match offset == list_len {
+                true -> true,
+                false -> {
+                    let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, offset);
+                    let mlk: |sa|::PropNodeLookup = match m.found {
+                        true -> |sa|::symbolic_arena_get_prop(arena, m.handle),
+                        false -> |sa|::PropNodeLookup { .. }
+                    };
+                    let step_ok: bool8 = match !mlk.found {
+                        true -> false,
+                        false ->
+                            match mlk.node.kind {
+                                |sa|::PROP_NODE_CASE -> true,
+                                |sa|::PROP_NODE_TRUTH -> true,
+                                |sa|::PROP_NODE_EQUAL ->
+                                    encode_scalar_rel_atom(
+                                        arena,
+                                        fields,
+                                        input,
+                                        spec,
+                                        base_field_slot,
+                                        field_scalars,
+                                        cid,
+                                        mlk.node.kind,
+                                        mlk.node.a,
+                                        mlk.node.b,
+                                        atom_bytes,
+                                        atom_spans
+                                    ),
+                                |sa|::PROP_NODE_LESS_THAN ->
+                                    encode_scalar_rel_atom(
+                                        arena,
+                                        fields,
+                                        input,
+                                        spec,
+                                        base_field_slot,
+                                        field_scalars,
+                                        cid,
+                                        mlk.node.kind,
+                                        mlk.node.a,
+                                        mlk.node.b,
+                                        atom_bytes,
+                                        atom_spans
+                                    ),
+                                |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                    encode_scalar_rel_atom(
+                                        arena,
+                                        fields,
+                                        input,
+                                        spec,
+                                        base_field_slot,
+                                        field_scalars,
+                                        cid,
+                                        mlk.node.kind,
+                                        mlk.node.a,
+                                        mlk.node.b,
+                                        atom_bytes,
+                                        atom_spans
+                                    ),
+                                _ -> false
+                            }
+                    };
+                    match step_ok {
+                        true ->
+                            collect_conj_case_atoms(
+                                arena,
+                                fields,
+                                input,
+                                spec,
+                                base_field_slot,
+                                field_scalars,
+                                cid,
+                                parent_node,
+                                list_len,
+                                offset + 1u32,
+                                atom_bytes,
+                                atom_spans
+                            ),
+                        false -> false
+                    }
+                }
+            };
+            out
+        }
+
+        machine copy_spans_raw(
+            source: @[u8],
+            spans: @[ClauseSpan],
+            offset: u64,
+            count: u64,
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+        ) -> bool8
+            requires offset <= count && count <= spans.length
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - offset
+        {
+            let out: bool8 = match offset == count {
+                true -> true,
+                false -> {
+                    let sp: ClauseSpan = spans[offset];
+                    match sp.start <= sp.end && sp.end <= source.length && append_slice_range(destination, source, sp.start, sp.end) {
+                        true -> copy_spans_raw(source, spans, offset + 1u64, count, destination),
+                        false -> false
+                    }
+                }
+            };
+            out
+        }
+
+        machine write_sequential_indices(
+            destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+            cursor: u64,
+            count: u64
+        ) -> bool8
+            requires cursor <= count
+            reaches |virtual_memory|::OsPageMemory
+            terminates by count - cursor
+        {
+            let out: bool8 = match cursor == count {
+                true -> true,
+                false ->
+                    match cursor <= U32_MAX_U64 && append_u32_le(destination, cursor as u32) {
+                        true -> write_sequential_indices(destination, cursor + 1u64, count),
+                        false -> false
+                    }
+            };
+            out
+        }
+    }
+
+    machine walk_sum_disj(
+        arena: @|sa|::SymbolicPropArena,
+        fields: @[|lowered_ir|::SourceField],
+        cases: @[|lowered_ir|::SourceCase],
+        input: @|canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        base_field_slot: u64,
+        field_scalars: @[FixedScalar],
+        parent_node: |sa|::PropositionNode,
+        list_len: u32,
+        offset: u32,
+        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+    ) -> bool8
+        requires offset <= list_len
+        reaches |virtual_memory|::OsPageMemory
+        terminates by list_len - offset
+    {
+        let out: bool8 = match offset == list_len {
+            true -> true,
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, offset);
+                match m.found && emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, m.handle, disj_bytes, disj_spans) {
+                    true ->
+                        walk_sum_disj(
+                            arena,
+                            fields,
                             cases,
                             input,
                             spec,
                             base_field_slot,
                             field_scalars,
-                            entries,
-                            group_start,
-                            group_length,
-                            0u64,
-                            @mutable disj_bytes,
-                            @mutable disj_spans
-                        );
-                        let inner_status: PublishStatus = match !built {
-                            true -> PublishStatus::Ready,
-                            false -> {
-                                let span_count: u64 = disj_spans.length;
-                                let unique: u64 = sort_and_dedup_spans(
-                                    |dynamic_buffer|::as_slice::<u8>(@disj_bytes),
-                                    |dynamic_buffer|::as_mut_slice::<ClauseSpan>(@mutable disj_spans),
-                                    span_count
-                                );
-                                let body_rows: u64 = sum_span_rows(|dynamic_buffer|::as_slice::<ClauseSpan>(@disj_spans), 0u64, unique, 0u64);
-                                let total_rows: u64 = match unique == 1u64 {
-                                    true -> body_rows,
-                                    false -> body_rows +| 1u64
-                                };
-                                match unique == 0u64 || unique > U32_MAX_U64 || total_rows == 0u64 || total_rows > U32_MAX_U64 {
-                                    true -> PublishStatus::Ready,
-                                    false ->
-                                        match |dynamic_buffer|::allocate::<u8>(256u64) {
-                                            |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
-                                                mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
-                                                let final_status: PublishStatus = match |dynamic_buffer|::allocate::<u32>(8u64) {
-                                                    |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as rb } -> {
-                                                        mutable root_indices: |dynamic_buffer|::DynamicBuffer<u32> = move rb;
-                                                        let hdr0: bool8 = append_u32_le(@mutable final_bytes, 1u32);
-                                                        let hdr1: bool8 = match hdr0 {
-                                                            true -> append_u32_le(@mutable final_bytes, total_rows as u32),
-                                                            false -> false
-                                                        };
-                                                        let body_ok: bool8 = match hdr1 {
-                                                            true ->
-                                                                assemble_sum_disjuncts(
-                                                                    |dynamic_buffer|::as_slice::<u8>(@disj_bytes),
-                                                                    |dynamic_buffer|::as_slice::<ClauseSpan>(@disj_spans),
-                                                                    0u64,
-                                                                    unique,
-                                                                    0u64,
-                                                                    @mutable root_indices,
-                                                                    @mutable final_bytes
-                                                                ),
-                                                            false -> false
-                                                        };
-                                                        let assembled: bool8 = match {
-                                                            !body_ok -> false,
-                                                            unique == 1u64 -> true,
-                                                            _ -> {
-                                                                let tag_ok: bool8 = append_u8(@mutable final_bytes, PROP_DISJUNCTION);
-                                                                let cnt_ok: bool8 = match tag_ok {
-                                                                    true -> append_u32_le(@mutable final_bytes, unique as u32),
-                                                                    false -> false
-                                                                };
-                                                                match cnt_ok {
-                                                                    true ->
-                                                                        write_u32_entries(
-                                                                            @mutable final_bytes,
-                                                                            |dynamic_buffer|::as_slice::<u32>(@root_indices),
-                                                                            0u64,
-                                                                            unique
-                                                                        ),
-                                                                    false -> false
-                                                                }
-                                                            }
-                                                        };
-                                                        let push_result: PublishStatus = match assembled {
-                                                            true -> push_framed_list(input, spec.id, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
-                                                            false -> PublishStatus::Ready
-                                                        };
-                                                        |dynamic_buffer|::release::<u32>(move root_indices);
-                                                        push_result
-                                                    }
-                                                };
-                                                |dynamic_buffer|::release::<u8>(move final_bytes);
-                                                final_status
-                                            }
-                                        }
-                                }
-                            }
-                        };
-                        |dynamic_buffer|::release::<ClauseSpan>(move disj_spans);
-                        inner_status
-                    }
-                };
-                |dynamic_buffer|::release::<u8>(move disj_bytes);
-                status
+                            parent_node,
+                            list_len,
+                            offset + 1u32,
+                            disj_bytes,
+                            disj_spans
+                        ),
+                    false -> false
+                }
             }
         };
-        outcome
+        out
+    }
+
+    machine collect_sum_invariants(
+        arena: @|sa|::SymbolicPropArena,
+        invariants: @[|sym_tables|::DataInvariantRow],
+        owner: u32,
+        fields: @[|lowered_ir|::SourceField],
+        cases: @[|lowered_ir|::SourceCase],
+        input: @|canonical_publish|::CanonicalPublishInput,
+        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+        base_field_slot: u64,
+        field_scalars: @[FixedScalar],
+        cursor: u64,
+        disj_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        disj_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
+    ) -> bool8
+        requires cursor <= invariants.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by invariants.length - cursor
+    {
+        let out: bool8 = match cursor == invariants.length {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DataInvariantRow = invariants[cursor];
+                match row.type_id != owner {
+                    true ->
+                        collect_sum_invariants(
+                            arena,
+                            invariants,
+                            owner,
+                            fields,
+                            cases,
+                            input,
+                            spec,
+                            base_field_slot,
+                            field_scalars,
+                            cursor + 1u64,
+                            disj_bytes,
+                            disj_spans
+                        ),
+                    false -> {
+                        let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.prop_id);
+                        let step_ok: bool8 = match !plk.found {
+                            true -> false,
+                            false ->
+                                match plk.node.kind == |sa|::PROP_NODE_DISJUNCTION {
+                                    true ->
+                                        walk_sum_disj(
+                                            arena,
+                                            fields,
+                                            cases,
+                                            input,
+                                            spec,
+                                            base_field_slot,
+                                            field_scalars,
+                                            plk.node,
+                                            plk.node.b,
+                                            0u32,
+                                            disj_bytes,
+                                            disj_spans
+                                        ),
+                                    false ->
+                                        emit_sum_arm(arena, fields, cases, input, spec, base_field_slot, field_scalars, row.prop_id, disj_bytes, disj_spans)
+                                }
+                        };
+                        match step_ok {
+                            true ->
+                                collect_sum_invariants(
+                                    arena,
+                                    invariants,
+                                    owner,
+                                    fields,
+                                    cases,
+                                    input,
+                                    spec,
+                                    base_field_slot,
+                                    field_scalars,
+                                    cursor + 1u64,
+                                    disj_bytes,
+                                    disj_spans
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        };
+        out
     }
 }
 
-// =========================================================================
-// Record declaration requirements:
-//   - constant field bounds (`self.f >= lo`, `self.f <= hi`, strict or inclusive)
-//   - field-to-field equality (`self.a == self.b`) and ordering (`self.a <= self.b`)
-//   - disjunctive field upper bounds (`ScalarGuard::Alternative`: `self.a <= k1 || self.b <= k2`)
-// Fails closed without emitting partial clauses if any row for `owner` falls
-// outside this scalar fragment.
-// =========================================================================
-
-public machine publish_record_requirements(
+public machine publish_record_requirements_with_fields(
     program: @|lowered_ir|::LoweredProgram,
     owner: u32,
+    fields: @[|lowered_ir|::SourceField],
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @|canonical_publish|::PublishedStructuralTypeSpec,
     base_field_slot: u64,
@@ -1297,7 +1648,8 @@ public machine publish_record_requirements(
 ) -> PublishStatus
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PublishStatus = match program.field_bound_count == 0u64 || spec.id == 0u64 || spec.field_count == 0u64 {
+    let invariants: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
+    let outcome: PublishStatus = match invariants.length == 0u64 || spec.id == 0u64 || spec.field_count == 0u64 {
         true -> PublishStatus::Ready,
         false ->
             match |dynamic_buffer|::allocate::<u8>(128u64) {
@@ -1308,10 +1660,12 @@ public machine publish_record_requirements(
                         |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
                         |dynamic_buffer|::CreateOutcome::Ok { buffer as cs } -> {
                             mutable clause_spans: |dynamic_buffer|::DynamicBuffer<ClauseSpan> = move cs;
-                            let collected: bool8 = collect_record_clauses(
-                                program,
+                            let collected: bool8 = collect_record_invariants(
+                                @program.symbolic_catalog.contract_props,
+                                invariants,
                                 owner,
-                                input,
+                                fields,
+                                @$input,
                                 spec,
                                 base_field_slot,
                                 field_scalars,
@@ -1340,339 +1694,165 @@ public machine publish_record_requirements(
     };
     outcome
 
-    machine append_record_alternative(
-        program: @|lowered_ir|::LoweredProgram,
-        input: @|canonical_publish|::CanonicalPublishInput,
-        spec: @|canonical_publish|::PublishedStructuralTypeSpec,
-        base_field_slot: u64,
-        field_scalars: @[FixedScalar],
-        guard_one_based: u32,
-        clause_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
-        clause_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
-    ) -> bool8
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let guard_slot: u64 = (guard_one_based as u64) -| 1u64;
-        let outcome: bool8 = match guard_one_based == 0u32 || guard_slot >= program.guards.length {
-            true -> false,
-            false -> {
-                let guard: |lowered_ir|::EntryGuard = |lowered_ir|::guards_at(program, guard_slot);
-                match guard.predicate {
-                    |lowered_ir|::ScalarGuard::Alternative { start as arm_start, count as arm_count } ->
-                        match |lowered_ir|::alternative_ceilings(program, arm_start, arm_count) {
-                            |lowered_ir|::AlternativeCeilings::Other -> false,
-                            |lowered_ir|::AlternativeCeilings::Pair { first, first_max, second, second_max } -> {
-                                let first_offset: u64 = (first.field as u64) -| 1u64;
-                                let second_offset: u64 = (second.field as u64) -| 1u64;
-                                let first_slot: u64 = spec.first_field +| first_offset;
-                                let second_slot: u64 = spec.first_field +| second_offset;
-                                match first.field == 0u32 || second.field == 0u32 || first.local != 0u32 || second.local != 0u32 || first_offset >= spec.field_count
-                                        || second_offset >= spec.field_count || first_slot >= input.structural_field_count || first_slot >= input.structural_fields.length
-                                        || second_slot >= input.structural_field_count || second_slot >= input.structural_fields.length {
-                                    true -> false,
-                                    false -> {
-                                        let first_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[first_slot];
-                                        let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[second_slot];
-                                        let first_scalar: FixedScalar = field_fixed_scalar(first_field.field_type, first_slot, base_field_slot, field_scalars);
-                                        let second_scalar: FixedScalar = field_fixed_scalar(
-                                            second_field.field_type,
-                                            second_slot,
-                                            base_field_slot,
-                                            field_scalars
-                                        );
-                                        match !first_scalar.valid || !second_scalar.valid {
-                                            true -> false,
-                                            false ->
-                                                match |dynamic_buffer|::allocate::<u8>(128u64) {
-                                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab } -> {
-                                                        mutable atom_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move ab;
-                                                        mutable pair: [ClauseSpan; 2];
-                                                        let s0: u64 = atom_bytes.length;
-                                                        let ok0: bool8 = write_bound_atom(
-                                                            @mutable atom_bytes,
-                                                            0u64,
-                                                            first_field.id,
-                                                            first_scalar,
-                                                            false,
-                                                            false,
-                                                            first_max
-                                                        );
-                                                        pair[0] = ClauseSpan { start: s0, end: atom_bytes.length, rows: 1u64 };
-                                                        let s1: u64 = atom_bytes.length;
-                                                        let ok1: bool8 = match ok0 {
-                                                            true ->
-                                                                write_bound_atom(
-                                                                    @mutable atom_bytes,
-                                                                    0u64,
-                                                                    second_field.id,
-                                                                    second_scalar,
-                                                                    false,
-                                                                    false,
-                                                                    second_max
-                                                                ),
-                                                            false -> false
-                                                        };
-                                                        pair[1] = ClauseSpan { start: s1, end: atom_bytes.length, rows: 1u64 };
-                                                        let emitted: bool8 = match !ok1 {
-                                                            true -> false,
-                                                            false -> {
-                                                                let unique: u64 = sort_and_dedup_spans(
-                                                                    |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                                    @mutable pair[..],
-                                                                    2u64
-                                                                );
-                                                                let start: u64 = clause_bytes.length;
-                                                                match {
-                                                                    unique == 1u64 -> {
-                                                                        let copied: bool8 = copy_spans_sequential(
-                                                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                                            @pair[..],
-                                                                            0u64,
-                                                                            1u64,
-                                                                            clause_bytes
-                                                                        );
-                                                                        match copied {
-                                                                            true ->
-                                                                                |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                                    clause_spans,
-                                                                                    ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                                                ),
-                                                                            false -> false
-                                                                        }
-                                                                    },
-                                                                    unique == 2u64 -> {
-                                                                        let copied: bool8 = copy_spans_sequential(
-                                                                            |dynamic_buffer|::as_slice::<u8>(@atom_bytes),
-                                                                            @pair[..],
-                                                                            0u64,
-                                                                            2u64,
-                                                                            clause_bytes
-                                                                        );
-                                                                        match copied {
-                                                                            true ->
-                                                                                append_u8(clause_bytes, PROP_DISJUNCTION) && append_u32_le(clause_bytes, 2u32)
-                                                                                    && append_u32_le(clause_bytes, 0u32) && append_u32_le(clause_bytes, 1u32)
-                                                                                    && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                                                    clause_spans,
-                                                                                    ClauseSpan { start: start, end: clause_bytes.length, rows: 3u64 }
-                                                                                ),
-                                                                            false -> false
-                                                                        }
-                                                                    },
-                                                                    _ -> false
-                                                                }
-                                                            }
-                                                        };
-                                                        |dynamic_buffer|::release::<u8>(move atom_bytes);
-                                                        emitted
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                    _ -> false
-                }
-            }
-        };
-        outcome
-    }
-
-    machine collect_record_clauses(
-        program: @|lowered_ir|::LoweredProgram,
+    machine collect_record_invariants(
+        arena: @|sa|::SymbolicPropArena,
+        invariants: @[|sym_tables|::DataInvariantRow],
         owner: u32,
+        fields: @[|lowered_ir|::SourceField],
         input: @|canonical_publish|::CanonicalPublishInput,
         spec: @|canonical_publish|::PublishedStructuralTypeSpec,
         base_field_slot: u64,
         field_scalars: @[FixedScalar],
-        index: u64,
+        cursor: u64,
         clause_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
         clause_spans: @mutable |dynamic_buffer|::DynamicBuffer<ClauseSpan>
     ) -> bool8
-        requires index <= program.field_bound_count
+        requires cursor <= invariants.length
         reaches |virtual_memory|::OsPageMemory
-        terminates by program.field_bound_count - index
+        terminates by invariants.length - cursor
     {
-        let outcome: bool8 = match {
-            index == program.field_bound_count -> true,
-            index >= program.field_bounds.length -> false,
-            _ -> {
-                let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, index);
-                match row.owner != owner {
-                    true -> collect_record_clauses(program, owner, input, spec, base_field_slot, field_scalars, index + 1u64, clause_bytes, clause_spans),
-                    false -> {
-                        let ok_row: bool8 = match {
-                            row.sufficient_case != 0u32 || row.multiple != 0u64 -> false,
-                            row.alternative != 0u32 ->
-                                append_record_alternative(program, input, spec, base_field_slot, field_scalars, row.alternative, clause_bytes, clause_spans),
-                            row.depth != 1u64 -> false,
-                            _ -> {
-                                let field_offset: u64 = row.offsets[0] as u64;
-                                let field_slot: u64 = spec.first_field +| field_offset;
-                                match field_offset >= spec.field_count || field_slot >= input.structural_field_count || field_slot >= input.structural_fields.length {
-                                    true -> false,
-                                    false -> {
-                                        let first_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[field_slot];
-                                        let first_scalar: FixedScalar = field_fixed_scalar(first_field.field_type, field_slot, base_field_slot, field_scalars);
-                                        match {
-                                            !first_scalar.valid -> false,
-                                            row.equal_field != 0u64 && row.ordered_field == 0u64 -> {
-                                                let other_offset: u64 = row.equal_field - 1u64;
-                                                let other_slot: u64 = spec.first_field +| other_offset;
-                                                match other_offset == field_offset || other_offset >= spec.field_count || other_slot >= input.structural_field_count
-                                                        || other_slot >= input.structural_fields.length {
-                                                    true -> false,
-                                                    false -> {
-                                                        let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[other_slot];
-                                                        let second_scalar: FixedScalar = field_fixed_scalar(
-                                                            second_field.field_type,
-                                                            other_slot,
-                                                            base_field_slot,
-                                                            field_scalars
-                                                        );
-                                                        let start: u64 = clause_bytes.length;
-                                                        same_fixed_scalar(first_scalar, second_scalar) && write_equal_fields_atom(
-                                                            clause_bytes,
-                                                            0u64,
-                                                            first_field.id,
-                                                            second_field.id,
-                                                            first_scalar
-                                                        ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                            clause_spans,
-                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            row.ordered_field != 0u64 && row.ordered_field <= 65535u64 && row.equal_field == 0u64 -> {
-                                                let other_offset: u64 = row.ordered_field - 1u64;
-                                                let other_slot: u64 = spec.first_field +| other_offset;
-                                                match other_offset == field_offset || other_offset >= spec.field_count || other_slot >= input.structural_field_count
-                                                        || other_slot >= input.structural_fields.length {
-                                                    true -> false,
-                                                    false -> {
-                                                        let second_field: |canonical_publish|::PublishedStructuralField = input.structural_fields[other_slot];
-                                                        let second_scalar: FixedScalar = field_fixed_scalar(
-                                                            second_field.field_type,
-                                                            other_slot,
-                                                            base_field_slot,
-                                                            field_scalars
-                                                        );
-                                                        let start: u64 = clause_bytes.length;
-                                                        same_fixed_scalar(first_scalar, second_scalar) && write_ordered_fields_atom(
-                                                            clause_bytes,
-                                                            0u64,
-                                                            first_field.id,
-                                                            second_field.id,
-                                                            first_scalar
-                                                        ) && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                            clause_spans,
-                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            row.equal_field != 0u64 || row.ordered_field != 0u64 || row.endpoint_negative || (!row.lower && !row.upper) -> false,
-                                            _ -> {
-                                                let ok_lower: bool8 = match row.lower {
-                                                    false -> true,
-                                                    true -> {
-                                                        let start: u64 = clause_bytes.length;
-                                                        write_bound_atom(clause_bytes, 0u64, first_field.id, first_scalar, true, row.strict, row.endpoint)
-                                                            && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                            clause_spans,
-                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                        )
-                                                    }
-                                                };
-                                                ok_lower && match row.upper {
-                                                    false -> true,
-                                                    true -> {
-                                                        let start: u64 = clause_bytes.length;
-                                                        write_bound_atom(clause_bytes, 0u64, first_field.id, first_scalar, false, row.strict, row.endpoint)
-                                                            && |dynamic_buffer|::push_in_place::<ClauseSpan>(
-                                                            clause_spans,
-                                                            ClauseSpan { start: start, end: clause_bytes.length, rows: 1u64 }
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        };
-                        match ok_row {
-                            true ->
-                                collect_record_clauses(program, owner, input, spec, base_field_slot, field_scalars, index + 1u64, clause_bytes, clause_spans),
-                            false -> false
-                        }
-                    }
-                }
-            }
-        };
-        outcome
-    }
-
-    machine append_record_clauses(
-        source: @[u8],
-        spans: @[ClauseSpan],
-        offset: u64,
-        destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
-    ) -> bool8
-        requires offset <= spans.length
-        reaches |virtual_memory|::OsPageMemory
-        terminates by spans.length - offset
-    {
-        let outcome: bool8 = match offset == spans.length {
+        let out: bool8 = match cursor == invariants.length {
             true -> true,
             false -> {
-                let span: ClauseSpan = spans[offset];
-                match span.rows == 0u64 || span.rows > U32_MAX_U64 || !append_u32_le(destination, span.rows as u32) || !append_slice_range(
-                        destination,
-                        source,
-                        span.start,
-                        span.end
-                    ) {
-                    true -> false,
-                    false -> append_record_clauses(source, spans, offset + 1u64, destination)
+                let row: |sym_tables|::DataInvariantRow = invariants[cursor];
+                match row.type_id != owner {
+                    true ->
+                        collect_record_invariants(
+                            arena,
+                            invariants,
+                            owner,
+                            fields,
+                            input,
+                            spec,
+                            base_field_slot,
+                            field_scalars,
+                            cursor + 1u64,
+                            clause_bytes,
+                            clause_spans
+                        ),
+                    false ->
+                        match walk_record_prop_clauses(
+                                arena,
+                                fields,
+                                input,
+                                spec,
+                                base_field_slot,
+                                field_scalars,
+                                row.prop_id,
+                                16u64,
+                                clause_bytes,
+                                clause_spans
+                            ) {
+                            true ->
+                                collect_record_invariants(
+                                    arena,
+                                    invariants,
+                                    owner,
+                                    fields,
+                                    input,
+                                    spec,
+                                    base_field_slot,
+                                    field_scalars,
+                                    cursor + 1u64,
+                                    clause_bytes,
+                                    clause_spans
+                                ),
+                            false -> false
+                        }
                 }
             }
         };
-        outcome
+        out
     }
+}
 
-    machine encode_record_list(
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
-        owner: u64,
-        clause_bytes: @[u8],
-        clause_spans: @[ClauseSpan]
-    ) -> PublishStatus
-        reaches |virtual_memory|::OsPageMemory
-    {
-        let outcome: PublishStatus = match clause_spans.length > U32_MAX_U64 {
-            true -> PublishStatus::Ready,
-            false ->
-                match |dynamic_buffer|::allocate::<u8>(128u64) {
-                    |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
-                    |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
-                        mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
-                        let hdr_ok: bool8 = append_u32_le(@mutable final_bytes, clause_spans.length as u32);
-                        let clauses_ok: bool8 = match hdr_ok {
-                            true -> append_record_clauses(clause_bytes, clause_spans, 0u64, @mutable final_bytes),
-                            false -> false
-                        };
-                        let status: PublishStatus = match clauses_ok {
-                            true -> push_framed_list(input, owner, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
-                            false -> PublishStatus::Ready
-                        };
-                        |dynamic_buffer|::release::<u8>(move final_bytes);
-                        status
-                    }
+machine append_record_clauses(
+    source: @[u8],
+    spans: @[ClauseSpan],
+    offset: u64,
+    destination: @mutable |dynamic_buffer|::DynamicBuffer<u8>
+) -> bool8
+    requires offset <= spans.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by spans.length - offset
+{
+    let outcome: bool8 = match offset == spans.length {
+        true -> true,
+        false -> {
+            let span: ClauseSpan = spans[offset];
+            match span.rows == 0u64 || span.rows > U32_MAX_U64 || !append_u32_le(destination, span.rows as u32) || !append_slice_range(
+                    destination,
+                    source,
+                    span.start,
+                    span.end
+                ) {
+                true -> false,
+                false -> append_record_clauses(source, spans, offset + 1u64, destination)
+            }
+        }
+    };
+    outcome
+}
+
+machine encode_record_list(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    owner: u64,
+    clause_bytes: @[u8],
+    clause_spans: @[ClauseSpan]
+) -> PublishStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: PublishStatus = match clause_spans.length > U32_MAX_U64 {
+        true -> PublishStatus::Ready,
+        false ->
+            match |dynamic_buffer|::allocate::<u8>(128u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> PublishStatus::Full,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as fb } -> {
+                    mutable final_bytes: |dynamic_buffer|::DynamicBuffer<u8> = move fb;
+                    let hdr_ok: bool8 = append_u32_le(@mutable final_bytes, clause_spans.length as u32);
+                    let clauses_ok: bool8 = match hdr_ok {
+                        true -> append_record_clauses(clause_bytes, clause_spans, 0u64, @mutable final_bytes),
+                        false -> false
+                    };
+                    let status: PublishStatus = match clauses_ok {
+                        true -> push_framed_list(input, owner, |dynamic_buffer|::as_slice::<u8>(@final_bytes)),
+                        false -> PublishStatus::Ready
+                    };
+                    |dynamic_buffer|::release::<u8>(move final_bytes);
+                    status
                 }
-        };
-        outcome
-    }
+            }
+    };
+    outcome
+}
+
+public machine publish_sum_group(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32,
+    cases: @[|lowered_ir|::SourceCase],
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar],
+    group_start: u64,
+    group_length: u64
+) -> PublishStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_fields: [|lowered_ir|::SourceField; 0] = [];
+    publish_sum_group_with_fields(program, owner, @empty_fields[..], cases, input, spec, base_field_slot, field_scalars, group_start, group_length)
+}
+
+public machine publish_record_requirements(
+    program: @|lowered_ir|::LoweredProgram,
+    owner: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    spec: @|canonical_publish|::PublishedStructuralTypeSpec,
+    base_field_slot: u64,
+    field_scalars: @[FixedScalar]
+) -> PublishStatus
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_fields: [|lowered_ir|::SourceField; 0] = [];
+    publish_record_requirements_with_fields(program, owner, @empty_fields[..], input, spec, base_field_slot, field_scalars)
 }

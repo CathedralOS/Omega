@@ -1,5 +1,6 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -554,25 +555,35 @@ machine bound_detail(
                     local_bound_detail(workspace, |ir|::machines_at(program, owner - 1), instruction, formal, argument, output),
                 !argument.known || argument.minimum != argument.maximum -> 0,
                 instruction.op != |ir|::OP_CONST_UINT && instruction.op != |ir|::OP_CONST_INT -> 0,
-                _ ->
-                    match |ir|::local_entry_range_at(program, formal - 1u64) {
-                        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                _ -> {
+                    let projected: |sym_tables|::ProjectedInterval = param_entry_interval_from_catalog(program, formal - 1u64);
+                    match projected.valid && !projected.unsatisfiable && (projected.has_minimum || projected.has_maximum) {
+                        true -> {
                             let value: i128 = argument.minimum;
                             let comparison: u8 = match {
-                                value < minimum -> local.minimum_op,
-                                value > maximum -> local.maximum_op,
-                                _ -> 0
+                                projected.has_minimum && value < projected.minimum ->
+                                    match local.minimum_op != |ir|::OP_NONE {
+                                        true -> local.minimum_op,
+                                        false -> |ir|::OP_GE
+                                    },
+                                projected.has_maximum && value > projected.maximum ->
+                                    match local.maximum_op != |ir|::OP_NONE {
+                                        true -> local.maximum_op,
+                                        false -> |ir|::OP_LE
+                                    },
+                                _ -> 0u8
                             };
                             let endpoint: i128 = match comparison {
-                                |ir|::OP_LT -> maximum +% 1,
-                                |ir|::OP_GT -> minimum -% 1,
-                                |ir|::OP_LE -> maximum,
-                                _ -> minimum
+                                |ir|::OP_LT -> projected.maximum +% 1,
+                                |ir|::OP_GT -> projected.minimum -% 1,
+                                |ir|::OP_LE -> projected.maximum,
+                                _ -> projected.minimum
                             };
                             format_bound(output, symbol_text(@workspace.resolved, local.sym_id), comparison, value, endpoint)
                         },
-                        _ -> 0
+                        false -> 0
                     }
+                }
             }
         }
     };
@@ -581,6 +592,47 @@ machine bound_detail(
 
 // The refusal identifies both operands. Render only a direct integer
 // load from the caller. A collection range constrains its length.
+machine find_owner_machine_id_for_param_local(
+    program: @|ir|::LoweredProgram,
+    local_slot: u64,
+    cursor: u64
+) -> u32
+    requires cursor <= program.machines.length
+    terminates by program.machines.length - cursor
+{
+    let outcome: u32 = match cursor == program.machines.length || cursor >= (program.machine_count as u64) {
+        true -> 0u32,
+        false -> {
+            let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, cursor);
+            let p_start: u64 = machine_row.param_start as u64;
+            let p_count: u64 = machine_row.param_count as u64;
+            match local_slot >= p_start && local_slot - p_start < p_count {
+                true -> ((cursor +| 1u64) & 4294967295u64) as u32,
+                false -> find_owner_machine_id_for_param_local(program, local_slot, cursor + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine param_entry_interval_from_catalog(
+    program: @|ir|::LoweredProgram,
+    local_slot: u64
+) -> |sym_tables|::ProjectedInterval {
+    let outcome: |sym_tables|::ProjectedInterval = match local_slot >= program.locals.length || local_slot >= (program.local_count as u64) {
+        true -> |sym_tables|::ProjectedInterval { .. },
+        false -> {
+            let local_row: |ir|::LoweredLocal = |ir|::locals_at(program, local_slot);
+            let machine_id: u32 = find_owner_machine_id_for_param_local(program, local_slot, 0u64);
+            match machine_id == 0u32 || local_row.sym_id == 0u32 {
+                true -> |sym_tables|::ProjectedInterval { .. },
+                false -> |sym_tables|::machine_entry_interval(@program.symbolic_catalog, machine_id, local_row.sym_id)
+            }
+        }
+    };
+    outcome
+}
+
 machine local_bound_detail(
     workspace: @|frontend|::Stage06Workspace,
     caller: |ir|::LoweredMachine,
@@ -606,16 +658,35 @@ machine local_bound_detail(
             match {
                 operand.type_id != instruction.type_id || parameter.type_id != instruction.type_id -> 0,
                 argument.length == 0 || name.length == 0 || output.length < 512 || argument.length +| name.length >(output.length - 512) / 2 -> 0,
-                _ ->
-                    match |ir|::local_entry_range_at(program, formal - 1) {
-                        |ir|::EntryRange::Bounded { minimum, maximum } ->
+                _ -> {
+                    let projected: |sym_tables|::ProjectedInterval = param_entry_interval_from_catalog(program, formal - 1u64);
+                    match projected.valid && !projected.unsatisfiable && (projected.has_minimum || projected.has_maximum) {
+                        true -> {
+                            let min_op: u8 = match projected.has_minimum {
+                                false -> |ir|::OP_NONE,
+                                true ->
+                                    match parameter.minimum_op != |ir|::OP_NONE {
+                                        true -> parameter.minimum_op,
+                                        false -> |ir|::OP_GE
+                                    }
+                            };
+                            let max_op: u8 = match projected.has_maximum {
+                                false -> |ir|::OP_NONE,
+                                true ->
+                                    match parameter.maximum_op != |ir|::OP_NONE {
+                                        true -> parameter.maximum_op,
+                                        false -> |ir|::OP_LE
+                                    }
+                            };
                             match {
-                                parameter.minimum_op == |ir|::OP_NONE && interval.known && interval.maximum <= maximum -> 0,
-                                parameter.maximum_op == |ir|::OP_NONE && interval.known && interval.minimum >= minimum -> 0,
-                                _ -> render(output, argument, name, parameter.minimum_op, parameter.maximum_op, minimum, maximum)
-                            },
-                        _ -> 0
+                                min_op == |ir|::OP_NONE && interval.known && interval.maximum <= projected.maximum -> 0,
+                                max_op == |ir|::OP_NONE && interval.known && interval.minimum >= projected.minimum -> 0,
+                                _ -> render(output, argument, name, min_op, max_op, projected.minimum, projected.maximum)
+                            }
+                        },
+                        false -> 0
                     }
+                }
             }
         }
     };

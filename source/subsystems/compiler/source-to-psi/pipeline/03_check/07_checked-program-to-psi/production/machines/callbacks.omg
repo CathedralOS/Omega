@@ -3,6 +3,7 @@
 // full signature and requires a runtime callable contract.
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -221,24 +222,17 @@ machine accepts_target(
         machine_id == 0 || machine_id > program.machines.length -> false,
         !closed -> true,
         |lowered_program|::service_row_count(@program.reach, machine_id - 1) != 0 -> false,
-        _ -> no_crashes(program, machine_id, program.crash_route_count)
+        _ -> {
+            mutable scratch: [|sym_tables|::ProjectedCrashGuard; 4];
+            let res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_crash_guards(
+                @program.symbolic_catalog,
+                (machine_id & 4294967295u64) as u32,
+                @mutable scratch[..]
+            );
+            res.total_matching == 0u64
+        }
     };
     outcome
-
-    machine no_crashes(
-        program: @|lowered_program|::LoweredProgram,
-        machine_id: u64,
-        remaining: u64
-    ) -> bool8
-        terminates by remaining
-    {
-        let outcome: bool8 = match {
-            remaining == 0 -> true,
-            remaining > program.crash_routes.length || |lowered_program|::crash_routes_at(program, remaining - 1).machine_id as u64 == machine_id -> false,
-            _ -> no_crashes(program, machine_id, remaining - 1)
-        };
-        outcome
-    }
 }
 
 data SourceResolution [copy] {
@@ -723,13 +717,14 @@ machine bound_matches_target(
                     false,
                 !|lowered_program|::locals_at(program, position).is_param || |lowered_program|::local_entry_multiple_at(program, position) != 0 -> false,
                 _ -> {
-                    let range: |lowered_program|::EntryRange = |lowered_program|::local_entry_range_at(program, position);
+                    let param_sym: u32 = |lowered_program|::locals_at(program, position).sym_id;
+                    let entry_iv: |sym_tables|::ProjectedInterval = |sym_tables|::machine_entry_interval(@program.symbolic_catalog, target as u32, param_sym);
+                    let entry_unrestricted: bool8 = !entry_iv.valid || (!entry_iv.has_minimum && !entry_iv.has_maximum && !entry_iv.has_residual
+                        && !entry_iv.unsatisfiable);
                     match |lowered_program|::callable_bound_at(program, scope - 1u64) {
-                        |lowered_program|::CallableBound::Input { maximum } ->
-                            |lowered_program|::guarantee_at(program, target -1) in |lowered_program|::ScalarGuarantee::Precondition && exact(range, maximum),
+                        |lowered_program|::CallableBound::Input { maximum } -> exact_entry_interval(entry_iv, maximum),
                         |lowered_program|::CallableBound::Output { maximum } ->
-                            |lowered_program|::guarantee_at(program, target -1) in |lowered_program|::ScalarGuarantee::Relation && range in |lowered_program|::EntryRange::Unrestricted
-                                && exact(|lowered_program|::result_range_at(program, target -1), maximum),
+                            entry_unrestricted && exact_result_upper(@program.symbolic_catalog, target as u32, maximum),
                         _ -> false
                     }
                 }
@@ -738,13 +733,45 @@ machine bound_matches_target(
     };
     outcome
 
-    machine exact(
-        range: |lowered_program|::EntryRange,
+    machine exact_entry_interval(
+        iv: |sym_tables|::ProjectedInterval,
         limit: u64
     ) -> bool8 {
-        transition range {
-            |lowered_program|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
-            _ -> false
+        iv.valid && !iv.has_residual && !iv.unsatisfiable && (!iv.has_minimum || iv.minimum == 0i128) && iv.has_maximum && iv.maximum == (limit as i128)
+    }
+
+    machine exact_result_upper(
+        catalog: @|sym_tables|::SymbolicCatalog,
+        machine_id: u32,
+        limit: u64
+    ) -> bool8 {
+        mutable props: [|sym_tables|::ProjectedWireProp; 16];
+        let res: |sym_tables|::CatalogProjectionResult = |sym_tables|::machine_ensures_wire_props(catalog, machine_id, @mutable props[..]);
+        res.ok && !res.truncated && res.written <= 16u64 && scan_result_upper(@props[..], res.written, 0u64, limit as i128)
+
+        machine scan_result_upper(
+            props: @[|sym_tables|::ProjectedWireProp],
+            count: u64,
+            cursor: u64,
+            limit: i128
+        ) -> bool8
+            requires cursor <= count && count <= props.length
+            terminates by count - cursor
+        {
+            let matched: bool8 = match cursor == count {
+                true -> false,
+                false -> {
+                    let p: |sym_tables|::ProjectedWireProp = props[cursor];
+                    let direct_le: bool8 = p.left_kind == |sym_tables|::CATALOG_SUBJECT_VALUE && p.left_id == 2147483640u64 && p.right_kind == |sym_tables|::CATALOG_SUBJECT_LITERAL
+                        && ((p.relation_tag == |sym_tables|::CATALOG_WIRE_REL_LESS_OR_EQUAL && p.right_literal == limit) || (p.relation_tag == |sym_tables|::CATALOG_WIRE_REL_LESS_THAN
+                        && p.right_literal == limit +% 1i128) || (p.relation_tag == |sym_tables|::CATALOG_WIRE_REL_EQUAL && p.right_literal == limit));
+                    match direct_le {
+                        true -> true,
+                        false -> scan_result_upper(props, count, cursor + 1u64, limit)
+                    }
+                }
+            };
+            matched
         }
     }
 }

@@ -3,6 +3,8 @@
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use production/storage_types.omg as storage;
@@ -52,8 +54,7 @@ public machine receiver_type(
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
                 row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
                     |types|::TYPE_NONE,
-                |lowered_program|::residual_requires_at(program, index) || !(|lowered_program|::local_entry_range_at(program, parameter) in |lowered_program|::EntryRange::Unrestricted) ->
-                    |types|::TYPE_NONE,
+                !build_entry_has_no_requires(@program.symbolic_catalog, machine_id) -> |types|::TYPE_NONE,
                 |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
                     |types|::TYPE_NONE,
                 argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,
@@ -106,4 +107,35 @@ public machine matches_parameter(
         }
     };
     outcome
+}
+
+machine build_entry_has_no_requires(
+    catalog: @|sym_tables|::SymbolicCatalog,
+    machine_id: u32
+) -> bool8 {
+    let span_res: |sym_tables|::MachineContractSpanLookup = |sym_tables|::machine_contract_span_lookup(catalog, machine_id);
+    let rows: @[|sym_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|sym_tables|::ContractClauseRow>(@catalog.machine_requires);
+    let start: u64 = span_res.span.requires_start as u64;
+    let count: u64 = span_res.span.requires_len as u64;
+    let outcome: bool8 = match !span_res.found {
+        true -> true,
+        false -> span_res.span.membership_len == 0u32 && start <= rows.length && count <= rows.length - start && all_crash_guards(rows, start, count, 0u64)
+    };
+    outcome
+
+    machine all_crash_guards(
+        rows: @[|sym_tables|::ContractClauseRow],
+        start: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires start <= rows.length && count <= rows.length - start && offset <= count
+        terminates by count - offset
+    {
+        transition {
+            offset == count -> true,
+            (rows[start + offset].flags & |sym_tables|::CATALOG_CLAUSE_FLAG_CRASH_GUARD) == 0u32 -> false,
+            _ -> all_crash_guards(rows, start, count, offset + 1u64)
+        }
+    }
 }

@@ -3,6 +3,7 @@
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
@@ -2264,45 +2265,45 @@ machine aggregate(
     outcome
 }
 
-machine index_field_bounds(
+machine index_data_invariants(
     program: @|lowered_ir|::LoweredProgram,
     symbols: u64,
     bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
 ) -> bool8 {
+    let rows: @[|sym_tables|::DataInvariantRow] = |dynamic_buffer|::as_slice::<|sym_tables|::DataInvariantRow>(@program.symbolic_catalog.data_invariants);
     let outcome: bool8 = match |dynamic_buffer|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
         false -> false,
-        true -> scan_owner_rows(program, |dynamic_buffer|::as_mut_slice::<BoundIndex>(bounds), 0u64)
+        true -> scan_owner_rows(rows, |dynamic_buffer|::as_mut_slice::<BoundIndex>(bounds), 0u64)
     };
     outcome
 
     machine scan_owner_rows(
-        program: @|lowered_ir|::LoweredProgram,
+        rows: @[|sym_tables|::DataInvariantRow],
         bounds: @mutable [BoundIndex],
         index: u64
     ) -> bool8
-        requires index <= program.field_bound_count
-        terminates by program.field_bound_count - index
+        requires index <= rows.length
+        terminates by rows.length - index
     {
-        let outcome: bool8 = match {
-            index == program.field_bound_count -> true,
-            index >= program.field_bounds.length -> false,
-            _ -> {
-                let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, index);
-                let key: u64 = (row.owner as u64) -| 1u64;
-                match row.owner == 0u32 || key >= bounds.length {
-                    true -> false,
-                    false -> {
-                        bounds[key].total = bounds[key].total +| 1u64;
-                        match bounds[key].count == 0u64 && row.case_group_count != 0u64 {
+        let outcome: bool8 = match index == rows.length {
+            true -> true,
+            false -> {
+                let row: |sym_tables|::DataInvariantRow = rows[index];
+                let key: u64 = (row.type_id as u64) -| 1u64;
+                match row.type_id != 0u32 && key < bounds.length {
+                    true -> {
+                        match bounds[key].total == 0u64 {
                             true -> {
                                 bounds[key].first = index;
-                                bounds[key].count = row.case_group_count;
                             },
                             false -> {}
                         };
-                        scan_owner_rows(program, bounds, index + 1u64)
-                    }
-                }
+                        bounds[key].total = bounds[key].total +| 1u64;
+                        bounds[key].count = bounds[key].total;
+                    },
+                    false -> {}
+                };
+                scan_owner_rows(rows, bounds, index + 1u64)
             }
         };
         outcome
@@ -2350,8 +2351,8 @@ machine publish_sum_requirements(
     bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
 ) -> Declaration {
     let outcome: Declaration = match {
-        program.field_bound_count == 0u64 -> Declaration::Ready { id: spec.id },
-        bounds.length == 0u64 && !index_field_bounds(program, symbols, bounds) -> Declaration::Full,
+        program.symbolic_catalog.data_invariants.length == 0u64 -> Declaration::Ready { id: spec.id },
+        bounds.length == 0u64 && !index_data_invariants(program, symbols, bounds) -> Declaration::Full,
         _ -> {
             let indexed: @[BoundIndex] = |dynamic_buffer|::as_slice::<BoundIndex>(bounds);
             let slot: u64 = (owner as u64) -| 1u64;
@@ -2374,9 +2375,10 @@ machine publish_sum_requirements(
                                 0u64,
                                 |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
                             );
-                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group(
+                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_sum_group_with_fields(
                                 program,
                                 owner,
+                                fields,
                                 cases,
                                 input,
                                 spec,
@@ -2414,8 +2416,8 @@ machine publish_record_type_requirements(
     bounds: @mutable |dynamic_buffer|::DynamicBuffer<BoundIndex>
 ) -> Declaration {
     let outcome: Declaration = match {
-        program.field_bound_count == 0u64 -> Declaration::Ready { id: spec.id },
-        bounds.length == 0u64 && !index_field_bounds(program, symbols, bounds) -> Declaration::Full,
+        program.symbolic_catalog.data_invariants.length == 0u64 -> Declaration::Ready { id: spec.id },
+        bounds.length == 0u64 && !index_data_invariants(program, symbols, bounds) -> Declaration::Full,
         _ -> {
             let indexed: @[BoundIndex] = |dynamic_buffer|::as_slice::<BoundIndex>(bounds);
             let slot: u64 = (owner as u64) -| 1u64;
@@ -2434,9 +2436,10 @@ machine publish_record_type_requirements(
                                 0u64,
                                 |dynamic_buffer|::as_mut_slice::<|type_requirements|::FixedScalar>(@mutable scalar_buf)
                             );
-                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements(
+                            let status: |type_requirements|::PublishStatus = |type_requirements|::publish_record_requirements_with_fields(
                                 program,
                                 owner,
+                                fields,
                                 input,
                                 spec,
                                 base_field_slot,

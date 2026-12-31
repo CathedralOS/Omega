@@ -1913,6 +1913,37 @@ public machine test_exact_arithmetic_on_copied_fields()
     |envelope_test_helpers|::verify_stage06_ok_and_refused(@accepted_sources[..], |checked_verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, @overflow_refused[..]);
 }
 
+machine tamper_first_machine_ensures_rel(
+    catalog: @mutable |symbolic_tables|::SymbolicCatalog,
+    prop_kind: u8,
+    literal: u64
+)
+    crashes? Trap
+{
+    let rows_ro: @[|symbolic_tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|symbolic_tables|::ContractClauseRow>(@catalog.machine_ensures);
+    |test_helpers|::require_true(rows_ro.length > 0u64);
+    let old_row: |symbolic_tables|::ContractClauseRow = rows_ro[0u64];
+    let plk: |symbolic_arena|::PropNodeLookup = |symbolic_arena|::symbolic_arena_get_prop(@catalog.contract_props, old_row.prop_id);
+    |test_helpers|::require_true(plk.found);
+    let rlk: |symbolic_arena|::ScalarNodeLookup = |symbolic_arena|::symbolic_arena_get_scalar(@catalog.contract_props, plk.node.b);
+    |test_helpers|::require_true(rlk.found);
+    let new_lit: u32 = |symbolic_arena|::symbolic_arena_intern_scalar_int(@mutable catalog.contract_props, rlk.node.a, literal, false);
+    |test_helpers|::require_true(new_lit != |symbolic_arena|::SYMBOLIC_NONE);
+    let new_prop: u32 = |symbolic_arena|::symbolic_arena_intern_scalar_relation(@mutable catalog.contract_props, prop_kind, plk.node.a, new_lit);
+    |test_helpers|::require_true(new_prop != |symbolic_arena|::SYMBOLIC_NONE);
+    let rows_mut: @mutable [|symbolic_tables|::ContractClauseRow] = |dynamic_buffer|::as_mut_slice::<|symbolic_tables|::ContractClauseRow>(@mutable catalog.machine_ensures);
+    match rows_mut.length > 0u64 {
+        true -> {
+            mutable updated: |symbolic_tables|::ContractClauseRow = rows_mut[0u64];
+            updated.prop_id = new_prop;
+            rows_mut[0u64] = updated;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
 public machine test_checked_literal_result_publication()
     satisfies ParameterBoundsTests::run
     crashes? Trap
@@ -1956,14 +1987,10 @@ public machine test_checked_literal_result_publication()
         _ = |lowered_ir|::set_insts_at(@mutable workspace.lowered, 0u64, inst0_mut);
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
 
-        // The retained comparison must describe the checked result interval.
+        // Tampering the canonical ensures proposition to a false bound must be rejected.
         inst0_mut.imm_u64 = 68;
         _ = |lowered_ir|::set_insts_at(@mutable workspace.lowered, 0u64, inst0_mut);
-        _ = |lowered_ir|::set_guarantee(
-            @mutable workspace.lowered,
-            0u64,
-            |lowered_ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 70 }
-        );
+        tamper_first_machine_ensures_rel(@mutable workspace.lowered.symbolic_catalog, |symbolic_arena|::PROP_NODE_LESS_THAN, 68u64);
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
 
         // These bounds give Stage 06 the same interval but make distinct promises.
@@ -1978,15 +2005,32 @@ public machine test_checked_literal_result_publication()
         // Do not discard the premise that made a bound provable.
         |envelope_test_helpers|::expect_stage06_case(
             @mutable workspace,
-            "machine pick(x: u64) -> u64 requires x < 69u64 ensures result < 69u64 { x } machine main() { let n: u64 = pick(68u64); }",
+            "machine pick(x: u64) -> u64 requires x < 69u64 ensures result <= 68u64 { x } machine main() { let n: u64 = pick(68u64); }",
             |checked_verdict|::CHECK_REFUSAL_NONE
         );
         _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, output, @mutable bytes[..]);
         |verify|::verify_parameter_result_bound(@output.publication, 68);
+        |envelope_test_helpers|::expect_stage06_case(
+            @mutable workspace,
+            "machine pick(x: u64) -> u64 requires x < 69u64 ensures result < 69u64 { x } machine main() { let n: u64 = pick(68u64); }",
+            |checked_verdict|::CHECK_REFUSAL_NONE
+        );
+        _ = |envelope_test_helpers|::expect_application_published_ok("main", 2, @workspace, output, @mutable bytes[..]);
+        |test_helpers|::require_true(output.publication.input.state.contract_require_count == 1);
+        |test_helpers|::require_true(output.publication.input.state.contract_ensure_count == 1);
 
         // Remove just the premise. The same verdict no longer justifies
         // returning an unrestricted parameter under this result bound.
-        |lowered_ir|::set_local_entry_range(@mutable workspace.lowered, 0u64, |lowered_ir|::EntryRange::Unrestricted);
+        workspace.lowered.symbolic_catalog.machine_requires.length = 0u64;
+        let spans_mut: @mutable [|symbolic_tables|::MachineContractSpan] = |dynamic_buffer|::as_mut_slice::<|symbolic_tables|::MachineContractSpan>(@mutable workspace.lowered.symbolic_catalog.machine_spans);
+        match spans_mut.length > 0u64 {
+            true -> {
+                mutable sp0: |symbolic_tables|::MachineContractSpan = spans_mut[0u64];
+                sp0.requires_len = 0u32;
+                spans_mut[0u64] = sp0;
+            },
+            false -> {}
+        };
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
 
         // Both the lowering and publication workspaces must forget the previous clause.
@@ -2139,12 +2183,7 @@ public machine test_literal_result_equality()
 
         // Four would still prove <= 5. A consistent clause and interval
         // cannot establish equality to five without a matching witness.
-        _ = |lowered_ir|::set_guarantee(
-            @mutable workspace.lowered,
-            0u64,
-            |lowered_ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 5 }
-        );
-        _ = |lowered_ir|::set_result_range(@mutable workspace.lowered, 0u64, |lowered_ir|::EntryRange::Bounded { minimum: 5, maximum: 5 });
+        tamper_first_machine_ensures_rel(@mutable workspace.lowered.symbolic_catalog, |symbolic_arena|::PROP_NODE_EQUAL, 5u64);
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
         |envelope_test_helpers|::expect_stage06_case(
             @mutable workspace,
@@ -2198,22 +2237,12 @@ public machine test_returned_parameter_carrier_bounds()
         |test_helpers|::require_true(high.written > 0);
 
         // Returning any u8 cannot establish equality to the maximum.
-        _ = |lowered_ir|::set_guarantee(
-            @mutable workspace.lowered,
-            0u64,
-            |lowered_ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 255 }
-        );
-        _ = |lowered_ir|::set_result_range(@mutable workspace.lowered, 0u64, |lowered_ir|::EntryRange::Bounded { minimum: 255, maximum: 255 });
+        tamper_first_machine_ensures_rel(@mutable workspace.lowered.symbolic_catalog, |symbolic_arena|::PROP_NODE_EQUAL, 255u64);
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
 
         // Keep the clause and its interval consistent while excluding the
         // maximum. Publication must independently reject this stronger promise.
-        _ = |lowered_ir|::set_guarantee(
-            @mutable workspace.lowered,
-            0u64,
-            |lowered_ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 255 }
-        );
-        _ = |lowered_ir|::set_result_range(@mutable workspace.lowered, 0u64, |lowered_ir|::EntryRange::Bounded { minimum: 0, maximum: 254 });
+        tamper_first_machine_ensures_rel(@mutable workspace.lowered.symbolic_catalog, |symbolic_arena|::PROP_NODE_LESS_THAN, 255u64);
         |envelope_test_helpers|::expect_application_rejected("main", 2, @workspace, output, @mutable bytes[..]);
         |envelope_test_helpers|::expect_stage06_case(
             @mutable workspace,
