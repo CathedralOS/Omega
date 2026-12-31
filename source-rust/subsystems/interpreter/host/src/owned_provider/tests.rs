@@ -1262,3 +1262,68 @@ fn end_to_end_load_provider_positive_and_fail_closed_twins() {
             .is_err()
     );
 }
+
+#[test]
+fn provider_loader_registry_enforces_code_placement_wx_and_quarantines_incomplete_drain() {
+    use crate::executable_installation::HostExecutableInstallationError;
+    use access_admission::{CodePlacementPhase, RetirementCompletionFacts, WriteXorExecuteMode};
+
+    let boundary = BoundaryMachineId::new(71).unwrap();
+    let image_a = b"PROVIDER-EXEC-IMAGE-A";
+    let desc_a = b"PROVIDER-EXEC-DESC-A";
+    let image_b = b"PROVIDER-EXEC-IMAGE-B";
+    let desc_b = b"PROVIDER-EXEC-DESC-B";
+
+    let registry = ProviderLoaderRegistry::new();
+    let mut convention_cand = make_valid_candidate(boundary, image_a, desc_a, 910, 1, 701);
+    convention_cand.policy_input.request.wx_mode = WX_CONVENTION_ONLY;
+    registry.register_candidate(convention_cand);
+    registry.register_candidate(make_valid_candidate(boundary, image_b, desc_b, 910, 1, 702));
+
+    let slot_a = registry.load_provider(boundary, image_a, desc_a).unwrap();
+    assert!(matches!(
+        registry.placement_phase(slot_a.era_pin),
+        Some(CodePlacementPhase::Installed {
+            wx_mode: WriteXorExecuteMode::ConventionOnly,
+            ..
+        })
+    ));
+    assert_eq!(registry.retire(slot_a.era_pin), PROVIDER_CUSTODY_OK);
+    assert_eq!(
+        registry.placement_phase(slot_a.era_pin),
+        Some(CodePlacementPhase::Writable)
+    );
+
+    let slot_b = registry.load_provider(boundary, image_b, desc_b).unwrap();
+    assert_eq!(
+        registry.begin_borrow(slot_b.era_pin, false),
+        PROVIDER_CUSTODY_OK
+    );
+    let err = registry
+        .retire_placement_with_facts(
+            slot_b.era_pin,
+            RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            },
+        )
+        .expect_err("live borrow pin must quarantine placement on retirement");
+    assert_eq!(
+        err,
+        HostExecutableInstallationError::QuarantinedOnIncompleteDrain
+    );
+    assert!(matches!(
+        registry.placement_phase(slot_b.era_pin),
+        Some(CodePlacementPhase::Quarantined { .. })
+    ));
+    assert_eq!(
+        registry.begin_borrow(slot_b.era_pin, false),
+        PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT
+    );
+    assert_eq!(
+        registry.retire(slot_b.era_pin),
+        PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT
+    );
+}

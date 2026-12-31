@@ -11,6 +11,10 @@
 //    loans with `PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN` before checking
 //    established custody and receiver receipt (matching `fixed_image.omg`).
 
+use access_admission::WriteXorExecuteMode;
+
+use crate::executable_installation::wx_mode_from_policy_tag;
+
 pub const SEALED_INTRINSIC_OWNED_PROVIDER_TAG: u8 = 15;
 
 pub const WX_HARDWARE_ENFORCED: u8 = 0;
@@ -155,7 +159,10 @@ pub fn validate_load_provider_admission(
         PROVIDER_LOAD_ERR_TARGET_MISMATCH
     } else if request.placement_phase != PLACEMENT_INSTALLED_RX {
         PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE
-    } else if request.wx_mode != WX_HARDWARE_ENFORCED && request.wx_mode != WX_CONVENTION_ONLY {
+    } else if matches!(
+        wx_mode_from_policy_tag(request.wx_mode),
+        WriteXorExecuteMode::Unsupported
+    ) {
         PROVIDER_LOAD_ERR_WX_UNSUPPORTED
     } else if request.installed_era_pin == 0 {
         PROVIDER_LOAD_ERR_MISSING_ERA_PIN

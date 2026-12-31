@@ -7,6 +7,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use access_admission::{
+    CodePlacementPhase, InstallationAudience, InstallationProviderReport,
+    RetirementCompletionFacts, executable_placement_id,
+};
+use access_vocabulary::extent_contracts::ExtentQualificationId;
 use semantic_vocabulary::{
     BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue,
     ScalarType, StructuralTypeId,
@@ -22,15 +27,21 @@ use terminal_psi::{
     StructuralTypeDeclaration, StructuralTypeShape,
 };
 
+use crate::executable_installation::{
+    HostExecutableInstallationError, HostExecutableInstallationRequest, HostExecutableReceiverGate,
+    admit_host_executable_artifact, wx_mode_from_policy_tag,
+};
+
 use super::policy::{
     OwnedProviderCarrierCheck, OwnedProviderCustodyState, PROVIDER_CARRIER_OK,
-    PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN, PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED,
-    PROVIDER_CUSTODY_OK, PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN,
-    PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH, PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH,
-    PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT, PROVIDER_LOAD_OK, PROVIDER_OP_GET_BORROW,
-    PROVIDER_OP_REPLACE_OVERWRITE, PROVIDER_OP_RETIRE_ERA, ProviderLoadPolicyInput,
-    compute_provider_bytes_digest, validate_load_provider_policy, validate_owned_provider_carrier,
-    validate_owned_provider_custody_op,
+    PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT, PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+    PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED, PROVIDER_CUSTODY_OK,
+    PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN, PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH,
+    PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE, PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH,
+    PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT, PROVIDER_LOAD_ERR_WX_UNSUPPORTED, PROVIDER_LOAD_OK,
+    PROVIDER_OP_GET_BORROW, PROVIDER_OP_REPLACE_OVERWRITE, PROVIDER_OP_RETIRE_ERA,
+    ProviderLoadPolicyInput, compute_provider_bytes_digest, validate_load_provider_policy,
+    validate_owned_provider_carrier, validate_owned_provider_custody_op,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,9 +81,14 @@ pub struct ProviderReplaceOutcome {
     pub exported_machine_id: u64,
 }
 
+struct InstalledProviderEntry {
+    slot: OwnedProviderSlot,
+    placement: Option<HostExecutableReceiverGate>,
+}
+
 struct ProviderLoaderState {
     candidates: Vec<OwnedProviderCandidate>,
-    slots: Vec<OwnedProviderSlot>,
+    slots: Vec<InstalledProviderEntry>,
     next_era_pin: u64,
 }
 
@@ -107,7 +123,16 @@ impl ProviderLoaderRegistry {
     pub fn slot_by_era_pin(&self, era_pin: u64) -> Option<OwnedProviderSlot> {
         let state = self.state.borrow();
         let index = find_slot_index(&state.slots, era_pin)?;
-        Some(state.slots[index])
+        Some(state.slots[index].slot)
+    }
+
+    pub fn placement_phase(&self, era_pin: u64) -> Option<CodePlacementPhase> {
+        let state = self.state.borrow();
+        let index = find_slot_index(&state.slots, era_pin)?;
+        state.slots[index]
+            .placement
+            .as_ref()
+            .map(|gate| gate.phase().clone())
     }
 
     pub fn load_provider(
@@ -133,7 +158,13 @@ impl ProviderLoaderRegistry {
         if admission_status != PROVIDER_LOAD_OK {
             return Err(admission_status);
         }
-        install_admitted_slot(&mut state, candidate).ok_or(PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT)
+        install_admitted_slot(
+            &mut state,
+            candidate,
+            image_bytes,
+            description_digest,
+            InstallationAudience::DormantOrLocal,
+        )
     }
 
     pub fn begin_borrow(&self, era_pin: u64, extract_callable: bool) -> u8 {
@@ -141,14 +172,26 @@ impl ProviderLoaderRegistry {
         let Some(slot_index) = find_slot_index(&state.slots, era_pin) else {
             return PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN;
         };
+        if state.slots[slot_index]
+            .placement
+            .as_ref()
+            .is_some_and(HostExecutableReceiverGate::is_quarantined)
+        {
+            return PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT;
+        }
         let status = validate_owned_provider_custody_op(
-            slot_custody_state(state.slots[slot_index], PROVIDER_LOAD_OK),
+            slot_custody_state(state.slots[slot_index].slot, PROVIDER_LOAD_OK),
             PROVIDER_OP_GET_BORROW,
         );
         if status != PROVIDER_CUSTODY_OK {
             return status;
         }
-        let slot = &mut state.slots[slot_index];
+        if let Some(gate) = state.slots[slot_index].placement.as_mut()
+            && gate.pin_entry().is_err()
+        {
+            return PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN;
+        }
+        let slot = &mut state.slots[slot_index].slot;
         if extract_callable {
             slot.active_extracted_callable_loans =
                 slot.active_extracted_callable_loans.saturating_add(1);
@@ -163,20 +206,24 @@ impl ProviderLoaderRegistry {
         let Some(slot_index) = find_slot_index(&state.slots, era_pin) else {
             return false;
         };
-        let slot = &mut state.slots[slot_index];
-        if extracted_callable {
-            if slot.active_extracted_callable_loans == 0 {
-                return false;
+        let entry = &mut state.slots[slot_index];
+        let decremented = if extracted_callable {
+            if entry.slot.active_extracted_callable_loans == 0 {
+                false
+            } else {
+                entry.slot.active_extracted_callable_loans -= 1;
+                true
             }
-            slot.active_extracted_callable_loans -= 1;
-            true
+        } else if entry.slot.active_borrow_loans == 0 {
+            false
         } else {
-            if slot.active_borrow_loans == 0 {
-                return false;
-            }
-            slot.active_borrow_loans -= 1;
+            entry.slot.active_borrow_loans -= 1;
             true
+        };
+        if decremented && let Some(gate) = entry.placement.as_mut() {
+            let _ = gate.unpin_entry();
         }
+        decremented
     }
 
     pub fn replace(
@@ -190,7 +237,14 @@ impl ProviderLoaderRegistry {
         let Some(old_slot_index) = find_slot_index(&state.slots, current_era_pin) else {
             return rejected_replace(PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
         };
-        let current_slot = state.slots[old_slot_index];
+        if state.slots[old_slot_index]
+            .placement
+            .as_ref()
+            .is_some_and(HostExecutableReceiverGate::is_quarantined)
+        {
+            return rejected_replace(PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+        }
+        let current_slot = state.slots[old_slot_index].slot;
         let pre_check = validate_owned_provider_custody_op(
             slot_custody_state(current_slot, PROVIDER_LOAD_OK),
             PROVIDER_OP_REPLACE_OVERWRITE,
@@ -225,10 +279,28 @@ impl ProviderLoaderRegistry {
         if replace_check != PROVIDER_CUSTODY_OK {
             return rejected_replace(replace_check);
         }
-        let Some(installed) = install_admitted_slot(&mut state, candidate) else {
+        let Ok(installed) = install_admitted_slot(
+            &mut state,
+            candidate,
+            image_bytes,
+            description_digest,
+            InstallationAudience::ActiveExecutorReplacement,
+        ) else {
             return rejected_replace(PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
         };
-        state.slots[old_slot_index].retired = true;
+        if let Some(gate) = state.slots[old_slot_index].placement.take() {
+            let retired_gate = match gate.retire(RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            }) {
+                Ok(retired) => retired,
+                Err((quarantined, _)) => quarantined,
+            };
+            state.slots[old_slot_index].placement = Some(retired_gate);
+        }
+        state.slots[old_slot_index].slot.retired = true;
         ProviderReplaceOutcome {
             status: PROVIDER_CUSTODY_OK,
             new_era_pin: installed.era_pin,
@@ -241,15 +313,67 @@ impl ProviderLoaderRegistry {
         let Some(slot_index) = find_slot_index(&state.slots, era_pin) else {
             return PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN;
         };
+        if state.slots[slot_index]
+            .placement
+            .as_ref()
+            .is_some_and(HostExecutableReceiverGate::is_quarantined)
+        {
+            return PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT;
+        }
         let status = validate_owned_provider_custody_op(
-            slot_custody_state(state.slots[slot_index], PROVIDER_LOAD_OK),
+            slot_custody_state(state.slots[slot_index].slot, PROVIDER_LOAD_OK),
             PROVIDER_OP_RETIRE_ERA,
         );
         if status != PROVIDER_CUSTODY_OK {
             return status;
         }
-        state.slots[slot_index].retired = true;
+        if let Some(gate) = state.slots[slot_index].placement.take() {
+            match gate.retire(RetirementCompletionFacts {
+                quiescent: true,
+                execute_removed: true,
+                write_restored: true,
+                provider_completed: true,
+            }) {
+                Ok(retired) => {
+                    state.slots[slot_index].placement = Some(retired);
+                }
+                Err((quarantined, _)) => {
+                    state.slots[slot_index].placement = Some(quarantined);
+                    return PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT;
+                }
+            }
+        }
+        state.slots[slot_index].slot.retired = true;
         PROVIDER_CUSTODY_OK
+    }
+
+    /// Attempt to retire an installed provider's `CodePlacement` using explicit
+    /// provider completion facts. Incomplete drains or active borrows/pins
+    /// transition the placement to `Quarantined` without reclaiming address
+    /// space.
+    pub fn retire_placement_with_facts(
+        &self,
+        era_pin: u64,
+        facts: RetirementCompletionFacts,
+    ) -> Result<(), HostExecutableInstallationError> {
+        let mut state = self.state.borrow_mut();
+        let Some(slot_index) = find_slot_index(&state.slots, era_pin) else {
+            return Err(HostExecutableInstallationError::InvalidPhaseTransition);
+        };
+        let Some(gate) = state.slots[slot_index].placement.take() else {
+            return Err(HostExecutableInstallationError::InvalidPhaseTransition);
+        };
+        match gate.retire(facts) {
+            Ok(retired) => {
+                state.slots[slot_index].placement = Some(retired);
+                state.slots[slot_index].slot.retired = true;
+                Ok(())
+            }
+            Err((quarantined, error)) => {
+                state.slots[slot_index].placement = Some(quarantined);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -261,11 +385,11 @@ const fn rejected_replace(status: u8) -> ProviderReplaceOutcome {
     }
 }
 
-fn find_slot_index(slots: &[OwnedProviderSlot], era_pin: u64) -> Option<usize> {
+fn find_slot_index(slots: &[InstalledProviderEntry], era_pin: u64) -> Option<usize> {
     if era_pin == 0 {
         return None;
     }
-    slots.iter().position(|slot| slot.era_pin == era_pin)
+    slots.iter().position(|entry| entry.slot.era_pin == era_pin)
 }
 
 fn find_unique_candidate(
@@ -315,12 +439,68 @@ fn admit_candidate(candidate: OwnedProviderCandidate) -> u8 {
 fn install_admitted_slot(
     state: &mut ProviderLoaderState,
     candidate: OwnedProviderCandidate,
-) -> Option<OwnedProviderSlot> {
+    image_bytes: &[u8],
+    description_digest: [u8; 32],
+    audience: InstallationAudience,
+) -> Result<OwnedProviderSlot, u8> {
     let era_pin = state.next_era_pin;
     if era_pin == 0 {
-        return None;
+        return Err(PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT);
     }
-    let next_era_pin = era_pin.checked_add(1)?;
+    let next_era_pin = era_pin
+        .checked_add(1)
+        .ok_or(PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT)?;
+    let qualification_id = ExtentQualificationId::from_normalized_identity(era_pin)
+        .map_err(|_| PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT)?;
+    let placement_id =
+        executable_placement_id(era_pin).map_err(|_| PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT)?;
+    let admitted = admit_host_executable_artifact(
+        qualification_id,
+        image_bytes,
+        description_digest,
+        0,
+        placement_id,
+    )
+    .map_err(|_| PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH)?;
+    let wx_mode = wx_mode_from_policy_tag(candidate.policy_input.request.wx_mode);
+    let placement = HostExecutableReceiverGate::install_from_admitted_bytes(
+        HostExecutableInstallationRequest {
+            placement_id,
+            capacity_bytes: image_bytes.len() as u64,
+            provider_report: InstallationProviderReport {
+                wx_mode,
+                audience,
+                local_installation_complete: true,
+                visibility_complete: true,
+                replacement_quiescence_proved: true,
+            },
+        },
+        &admitted,
+        image_bytes,
+        image_bytes,
+    )
+    .map_err(|error| match error {
+        HostExecutableInstallationError::UnsupportedWriteXorExecute => {
+            PROVIDER_LOAD_ERR_WX_UNSUPPORTED
+        }
+        HostExecutableInstallationError::FinalBytesDigestMismatch
+        | HostExecutableInstallationError::EmptyArtifactBytes
+        | HostExecutableInstallationError::ZeroEvidenceDigest
+        | HostExecutableInstallationError::EmptyMaterializedBytes => {
+            PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH
+        }
+        HostExecutableInstallationError::ZeroCapacity
+        | HostExecutableInstallationError::MutatedArtifact
+        | HostExecutableInstallationError::PlacementMismatch
+        | HostExecutableInstallationError::FootprintExceedsCapacity
+        | HostExecutableInstallationError::InvalidPhaseTransition
+        | HostExecutableInstallationError::MissingAudienceVisibilityOrQuiescence
+        | HostExecutableInstallationError::QuarantinedOnIncompleteDrain
+        | HostExecutableInstallationError::PlacementQuarantined
+        | HostExecutableInstallationError::NoActiveEntryPins => {
+            PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE
+        }
+    })?;
     let slot = OwnedProviderSlot {
         era_pin,
         boundary_id: candidate.boundary_id,
@@ -333,9 +513,12 @@ fn install_admitted_slot(
         active_extracted_callable_loans: 0,
         retired: false,
     };
-    state.slots.push(slot);
+    state.slots.push(InstalledProviderEntry {
+        slot,
+        placement: Some(placement),
+    });
     state.next_era_pin = next_era_pin;
-    Some(slot)
+    Ok(slot)
 }
 
 fn slot_custody_state(
