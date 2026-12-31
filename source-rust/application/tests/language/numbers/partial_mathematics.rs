@@ -774,3 +774,52 @@ public let nat_induction<Carrier: |proof|::Type<0>>(
         "{report}"
     );
 }
+
+#[test]
+fn generic_data_constructor_arguments_infer_expected_domain_and_refuse_mismatches() {
+    const SOURCE_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Items<Element> {
+    case Nil;
+    case Cons(head: Element, tail: Items<Element>);
+}
+
+public let items_predicate_induction<Element: |proof|::Type<0>>(
+    Property: Items<Element> -> |proof|::Strict<0>,
+    base_case: Property(Items::Nil),
+    step_case:
+        (head: Element) -> (tail: Items<Element>) ->
+        Property(tail) ->
+        Property(Items::Cons { head: head, tail: tail }),
+    xs: Items<Element>
+): Property(xs) =
+    match xs {
+        Items::Nil -> base_case,
+        Items::Cons { head, tail } ->
+            step_case(
+                head,
+                tail,
+                items_predicate_induction::<Element>(Property, base_case, step_case, tail)
+            )
+    };
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE_PASS, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative twin: pass `Items::Nil` instead of `tail` to `step_case`.
+    let source_fail = SOURCE_PASS.replacen(
+        "step_case(\n                head,\n                tail,",
+        "step_case(\n                head,\n                Items::Nil,",
+        1,
+    );
+    let (output, report) = invoke(&source_fail, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical declaration `items_predicate_induction` is not well formed")
+            && report.contains("ArgumentTypeMismatch"),
+        "{report}"
+    );
+}
