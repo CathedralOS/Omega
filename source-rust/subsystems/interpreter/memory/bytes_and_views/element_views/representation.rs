@@ -1149,7 +1149,8 @@ fn scalar_width(scalar: ClosedScalarType) -> Result<usize, TerminalInterpretErro
         }
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(4),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(8),
-        ClosedScalarType::BooleanBits(_)
+        ClosedScalarType::UnsizedBoolean
+        | ClosedScalarType::BooleanBits(_)
         | ClosedScalarType::Integer(_)
         | ClosedScalarType::Callable(_) => Err(malformed()),
     }
@@ -1190,7 +1191,8 @@ fn encode_scalar(
     let value = match scalar {
         TerminalScalarValue::Integer { value, .. } => ScalarViewValue::Integer(value),
         TerminalScalarValue::IeeeFloat(value) => ScalarViewValue::IeeeFloat(value),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::Callable { .. }
         | TerminalScalarValue::HostAddress { .. }

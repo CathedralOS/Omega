@@ -193,7 +193,7 @@ fn scalar_result_normalization_kind(
         return Some(Kind::CopyI64);
     }
     match scalar_type {
-        ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => None,
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => {
             Some(Kind::Float32ToBits)
         }

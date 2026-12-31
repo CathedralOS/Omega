@@ -585,6 +585,7 @@ impl<'a> StructuralLayouts<'a> {
                     let element = ClosedScalarType::try_from(scalar).ok()?;
                     let leaf = self.shape(current).ok()?;
                     let max_element_bytes = match element {
+                        ClosedScalarType::UnsizedBoolean => return None,
                         ClosedScalarType::Integer(int)
                             if int.carrier() == semantic_vocabulary::IntegerCarrier::Fixed =>
                         {
@@ -1510,6 +1511,10 @@ fn scalar_field_shape(
         StructuralFieldType::Atomic(ScalarType::Callable(_)) => {
             Err(TerminalLayoutError::UnknownStructuralType(owner))
         }
+        StructuralFieldType::Scalar(ScalarType::UnsizedBoolean)
+        | StructuralFieldType::Atomic(ScalarType::UnsizedBoolean) => {
+            Err(TerminalLayoutError::UnknownStructuralType(owner))
+        }
         StructuralFieldType::Scalar(ScalarType::BooleanBits(width)) => Ok(ValueShape::integer(
             u32::from(width.bytes()),
             width.bytes().next_power_of_two().min(16),
@@ -1600,6 +1605,9 @@ pub fn scalar_shape(scalar: ScalarType) -> Result<ValueShape, TerminalLayoutErro
         .map_err(|_| TerminalLayoutError::UnclosedScalarType(scalar))?;
     Ok(match closed {
         ClosedScalarType::Callable(_) => ValueShape::integer(8, 8),
+        ClosedScalarType::UnsizedBoolean => {
+            return Err(TerminalLayoutError::UnclosedScalarType(scalar));
+        }
         ClosedScalarType::BooleanBits(width) => ValueShape::boolean(width),
         ClosedScalarType::Integer(integer) => ValueShape::standalone_integer(integer),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => ValueShape::float(4),

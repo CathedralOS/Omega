@@ -224,6 +224,7 @@ fn scalar_size_align_capped(
     alignment_cap: u64,
 ) -> (u64, u64) {
     match scalar {
+        ScalarType::UnsizedBoolean => (0, 1),
         ScalarType::BooleanBits(width) => {
             let bytes = u64::from(width.bytes());
             (bytes, bytes.next_power_of_two().min(alignment_cap))
@@ -414,6 +415,7 @@ fn record_field_offsets(
 
 fn zero_scalar_for_type(scalar: ScalarType) -> Result<TerminalScalarValue, TerminalInterpretError> {
     match scalar {
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => Err(malformed()),
         ScalarType::BooleanBits(width) => Ok(TerminalScalarValue::BooleanBits(false, width)),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
             Ok(TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0)))
@@ -428,7 +430,6 @@ fn zero_scalar_for_type(scalar: ScalarType) -> Result<TerminalScalarValue, Termi
                 IntegerSign::Unsigned => IntegerValue::Unsigned(0),
             },
         }),
-        ScalarType::Callable(_) => Err(malformed()),
     }
 }
 
@@ -492,7 +493,8 @@ fn encode_scalar_bytes(
             let copy_len = len.min(8);
             output[..copy_len].copy_from_slice(&le[..copy_len]);
         }
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::Callable { .. }
@@ -512,6 +514,7 @@ fn decode_scalar_bytes(
     }
     let slice = &bytes[..scalar_size as usize];
     match scalar {
+        ScalarType::UnsizedBoolean => Err(malformed()),
         ScalarType::BooleanBits(width) => {
             let (last, prefix) = slice.split_last().ok_or_else(malformed)?;
             let mask = u8::MAX >> ((8 - width.bits() % 8) % 8);

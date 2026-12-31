@@ -405,10 +405,10 @@ impl crate::Bindings for AtJoin<'_, '_> {
                 path: path.to_vec(),
                 format,
             },
-            ScalarType::Callable(_) => {
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
                 return Err(crate::Unbound::Refused(self.inputs.storage.foreign(
                     self.inputs.concerns,
-                    "an opaque callable value is not a mathematical clause term",
+                    "a non-storable scalar is not a mathematical field term",
                 )));
             }
         })

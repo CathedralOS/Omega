@@ -452,7 +452,7 @@ pub fn substitute_callback_ensures(
                         path,
                         format,
                     },
-                    ScalarType::Callable(_) => {
+                    ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
                         return Err("callback relation cannot observe a callable field");
                     }
                 });

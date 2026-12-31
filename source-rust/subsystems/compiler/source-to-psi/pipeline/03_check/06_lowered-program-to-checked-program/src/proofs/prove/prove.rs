@@ -332,14 +332,18 @@ fn covered<F: Fn(ValueId) -> bool, W: Fn(ValueId) -> bool>(
         Proposition::Implication { conclusion, .. } => covered(conclusion, fixed, width),
         Proposition::Equal(left, right) if byte_predicate_goal(left, right) => true,
         Proposition::Equal(left, right)
-            if matches!(left.scalar_type(), ScalarType::BooleanBits(_))
-                && matches!(right.scalar_type(), ScalarType::BooleanBits(_))
-                && matches!(
-                    (left, right),
-                    (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
-                        | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
-                ) =>
+            if matches!(
+                left.scalar_type(),
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+            ) && matches!(
+                right.scalar_type(),
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+            ) && matches!(
+                (left, right),
+                (ScalarTerm::Value { .. }, ScalarTerm::Boolean(_))
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Value { .. })
+                    | (ScalarTerm::Boolean(_), ScalarTerm::Boolean(_))
+            ) =>
         {
             true
         }
@@ -1129,7 +1133,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
         Proposition::Equal(
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::BooleanBits(_),
+                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
             },
             ScalarTerm::Boolean(value),
         )
@@ -1137,7 +1141,7 @@ fn boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, bool)> {
             ScalarTerm::Boolean(value),
             ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::BooleanBits(_),
+                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
             },
         ) => Some((*id, *value)),
         Proposition::Truth
@@ -1179,7 +1183,55 @@ fn reserve_cases(available: &mut usize, exhausted: &mut bool, count: usize) -> O
     Some(std::mem::replace(available, remaining))
 }
 
-fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bool)> + '_ {
+fn typed_boolean_value_literal(proposition: &Proposition) -> Option<(ValueId, ScalarType, bool)> {
+    match proposition {
+        Proposition::Equal(
+            ScalarTerm::Value {
+                id,
+                scalar_type: scalar_type @ (ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)),
+            },
+            ScalarTerm::Boolean(value),
+        )
+        | Proposition::Equal(
+            ScalarTerm::Boolean(value),
+            ScalarTerm::Value {
+                id,
+                scalar_type: scalar_type @ (ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)),
+            },
+        ) => Some((*id, *scalar_type, *value)),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Conjunction(_)
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
+    }
+}
+
+fn boolean_tests(
+    alternative: &Proposition,
+) -> impl Iterator<Item = (ValueId, ScalarType, bool)> + '_ {
     let terms = match alternative {
         Proposition::Conjunction(parts) => parts.as_slice(),
         term @ Proposition::Truth
@@ -1213,9 +1265,8 @@ fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bo
         Proposition::Implication {
             premise,
             conclusion,
-        } if matches!(**conclusion, Proposition::Falsehood) => {
-            boolean_value_literal(premise).map(|(id, value)| (id, !value))
-        }
+        } if matches!(**conclusion, Proposition::Falsehood) => typed_boolean_value_literal(premise)
+            .map(|(id, scalar_type, value)| (id, scalar_type, !value)),
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
@@ -1242,7 +1293,7 @@ fn boolean_tests(alternative: &Proposition) -> impl Iterator<Item = (ValueId, bo
         | Proposition::Boxed(_)
         | Proposition::Universal { .. }
         | Proposition::PortWritten { .. }
-        | Proposition::ModelSpecificWritten { .. } => boolean_value_literal(term),
+        | Proposition::ModelSpecificWritten { .. } => typed_boolean_value_literal(term),
     })
 }
 
@@ -2372,8 +2423,8 @@ impl<'a> Prover<'a> {
                 continue;
             };
             let tags = if let [left, right] = arms.as_slice()
-                && let Some((id, first)) = boolean_tests(left).next()
-                && boolean_tests(right).any(|test| test == (id, !first))
+                && let Some((id, scalar_type, first)) = boolean_tests(left).next()
+                && boolean_tests(right).any(|test| test == (id, scalar_type, !first))
             {
                 Some((id, first))
             } else {

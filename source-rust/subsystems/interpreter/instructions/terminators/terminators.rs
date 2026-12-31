@@ -231,7 +231,7 @@ impl TerminalExecution<'_> {
             .values
             .get(condition)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(*condition))?;
-        let TerminalScalarValue::BooleanBits(condition, _) = *condition else {
+        let Some(condition) = condition.boolean_value() else {
             return Err(malformed());
         };
         let successor = if condition { when_true } else { when_false };

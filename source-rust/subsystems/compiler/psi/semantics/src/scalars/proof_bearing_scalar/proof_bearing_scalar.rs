@@ -384,9 +384,10 @@ fn require_integer_type(
 ) -> Result<IntegerType, OperationSemanticError> {
     match scalar_type {
         ScalarType::Integer(integer_type) => Ok(integer_type),
-        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
-            Err(OperationSemanticError::OperandShapeMismatch(tag))
-        }
+        ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => Err(OperationSemanticError::OperandShapeMismatch(tag)),
     }
 }
 

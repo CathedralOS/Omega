@@ -583,6 +583,38 @@ impl<'input> SideTableTyper<'input> {
                         value_type,
                         message,
                     );
+                } else if cast.form == language_core::cast_form::CastForm::Value
+                    && cast.target_type.is_valid()
+                    && let (Some(source_type), Some(destination_type)) = (value_type, target_type)
+                    && source_type != TypeId::NEVER
+                    && !self.is_generic_parameter_type(source_type)
+                    && !self.is_generic_parameter_type(destination_type)
+                {
+                    let source_is_bool = self.is_boolean_carrier(source_type);
+                    let destination_is_bool = self.is_boolean_carrier(destination_type);
+                    if destination_is_bool && !source_is_bool {
+                        self.record_diagnostic(
+                            TypeRefusalKind::InvalidCast,
+                            span,
+                            Some(destination_type),
+                            Some(source_type),
+                            "only Boolean carriers convert with `as bool` or `as bool<WIDTH>`"
+                                .to_owned(),
+                        );
+                    } else if source_type == TypeId::BOOL
+                        && !destination_is_bool
+                        && !Self::is_intrinsic_truth(self.ast.expressions.expression(cast.value))
+                        && self.last_builtin_truth_comparison != Some(cast.value)
+                    {
+                        self.record_diagnostic(
+                            TypeRefusalKind::InvalidCast,
+                            span,
+                            Some(destination_type),
+                            Some(source_type),
+                            "unsized `bool` converts only to another Boolean carrier, not to an integer or non-Boolean type"
+                                .to_owned(),
+                        );
+                    }
                 }
                 target_type
             }

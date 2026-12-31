@@ -570,10 +570,7 @@ pub(crate) fn build(
                 builder.branch_compare_inverted = false;
                 builder.static_branch_result = None;
                 let (_, input, _, scalar_type) = builder.resolve(base).ok_or_else(invalid)?;
-                if !matches!(
-                    scalar_type,
-                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-                ) {
+                if !scalar_type.is_boolean() {
                     return Err(invalid());
                 }
                 // `MaterializeBoolean*` reads CPU flags without modifying them on
@@ -1215,10 +1212,7 @@ pub(crate) fn plan_branch_with_uses<'a>(
         edge.bindings.iter().any(|binding| {
             is_required(binding.parameter)
                 && binding.argument == *condition
-                && !matches!(
-                    binding.scalar_type,
-                    semantic_vocabulary::ScalarType::BooleanBits(_)
-                )
+                && !binding.scalar_type.is_boolean()
         }) || edge.structural_bindings.iter().any(|binding| {
             binding
                 .indices
@@ -1274,10 +1268,7 @@ pub(crate) fn plan_branch_with_uses<'a>(
             {
                 (None, None, false)
             } else if let Some(operand) = row.boolean_not_operand()
-                && matches!(
-                    result.scalar_type,
-                    semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-                )
+                && result.scalar_type.is_boolean()
             {
                 (Some(operand), None, true)
             } else if let Some(

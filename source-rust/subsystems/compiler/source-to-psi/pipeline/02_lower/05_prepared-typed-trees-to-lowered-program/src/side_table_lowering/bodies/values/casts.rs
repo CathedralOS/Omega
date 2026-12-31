@@ -590,10 +590,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         };
-        if operand.result.and_then(ValueType::scalar)
+        let operand_scalar = operand.result.and_then(ValueType::scalar);
+        let operand_is_byte_bool = operand_scalar
             == Some(ScalarType::BooleanBits(
                 semantic_vocabulary::BooleanWidth::BYTE,
-            ))
+            ));
+        let operand_is_fresh_unsized_truth = operand_scalar == Some(ScalarType::UnsizedBoolean)
+            && matches!(
+                self.context.syntax.expressions.expression(cast.value),
+                syntax_trees::expression::ExpressionNode::Boolean(_)
+                    | syntax_trees::expression::ExpressionNode::Membership(_)
+                    | syntax_trees::expression::ExpressionNode::Unary(
+                        syntax_trees::expression::TableUnaryExpression {
+                            operator: syntax_trees::expression::UnaryOperator::LogicalNot,
+                            ..
+                        }
+                    )
+                    | syntax_trees::expression::ExpressionNode::Binary(
+                        syntax_trees::expression::TableBinaryExpression {
+                            operator: syntax_trees::expression::BinaryOperator::And
+                                | syntax_trees::expression::BinaryOperator::Or
+                                | syntax_trees::expression::BinaryOperator::Equal
+                                | syntax_trees::expression::BinaryOperator::NotEqual
+                                | syntax_trees::expression::BinaryOperator::Less
+                                | syntax_trees::expression::BinaryOperator::LessOrEqual
+                                | syntax_trees::expression::BinaryOperator::Greater
+                                | syntax_trees::expression::BinaryOperator::GreaterOrEqual,
+                            ..
+                        }
+                    )
+            );
+        if (operand_is_byte_bool || operand_is_fresh_unsized_truth)
             && matches!(
                 target_type.and_then(ValueType::scalar),
                 Some(ScalarType::Integer(_))

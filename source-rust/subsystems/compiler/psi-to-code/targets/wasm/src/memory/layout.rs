@@ -119,6 +119,7 @@ impl WasmLayouts {
 
     pub fn scalar_size_align(&self, scalar: ScalarType) -> (u64, u64) {
         match scalar {
+            ScalarType::UnsizedBoolean => (0, 1),
             ScalarType::BooleanBits(width) => {
                 let bytes = u64::from(width.bytes()).next_power_of_two();
                 (bytes, bytes.min(8))

@@ -434,7 +434,9 @@ pub(crate) fn lower_element_observation_with_lengths(
                 element_byte_offset,
             },
         ),
-        ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => return Err(invalid()),
+        ScalarType::UnsizedBoolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+            return Err(invalid());
+        }
     };
     insert_value(values, result.value, known)?;
     provenance.push(psi_operation);

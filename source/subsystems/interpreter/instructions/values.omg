@@ -71,14 +71,16 @@ public machine bool_val_from_type(
     carrier: |places|::ScalarTypeWire,
     truth: bool8
 ) -> ScalarVal {
-    let width: u16 = |places|::boolean_width(carrier);
     let bits: u64 = match truth {
         true -> 1u64,
         false -> 0u64
     };
-    transition width == 0 {
-        true -> zero_val(),
-        false -> ScalarVal { tag: VAL_BOOL, width_bits: width, lo: bits, .. }
+    let unsized: bool8 = |places|::is_unsized_boolean(carrier);
+    let width: u16 = |places|::boolean_width(carrier);
+    transition {
+        unsized -> ScalarVal { tag: VAL_BOOL, width_bits: 0u16, lo: bits, .. },
+        width == 0 -> zero_val(),
+        _ -> ScalarVal { tag: VAL_BOOL, width_bits: width, lo: bits, .. }
     }
 }
 
@@ -218,6 +220,7 @@ public machine is_supported_scalar_type(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
+        ty.tag == |places|::SCALAR_UNSIZED_BOOLEAN -> |places|::is_unsized_boolean(ty),
         ty.tag == |places|::SCALAR_BOOLEAN_BITS -> |places|::boolean_width(ty) != 0u16,
         ty.tag == |places|::SCALAR_INTEGER -> is_supported_int_carrier(ty.sub_tag, ty.width_bits) || is_wide_only_int_carrier(ty.sub_tag, ty.width_bits),
         ty.tag == |places|::SCALAR_IEEE_FLOAT -> ty.sub_tag == 1u8 || ty.sub_tag == 2u8,
@@ -245,6 +248,7 @@ public machine scalar_matches_type(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
     let outcome: bool8 = match {
+        ty.tag == |places|::SCALAR_UNSIZED_BOOLEAN -> value.tag == VAL_BOOL && value.width_bits == 0u16 && |places|::is_unsized_boolean(ty),
         ty.tag == |places|::SCALAR_BOOLEAN_BITS -> {
             let bit_width: u16 = |places|::boolean_width(ty);
             value.tag == VAL_BOOL && bit_width != 0u16 && value.width_bits == bit_width
@@ -1499,7 +1503,7 @@ public machine scalar_rep_view(
     value: ScalarVal,
     res_ty: |places|::ScalarTypeWire
 ) -> ArithResult {
-    let outcome: ArithResult = match value.tag == VAL_WIDE_INT {
+    let outcome: ArithResult = match value.tag == VAL_WIDE_INT || (value.tag == VAL_BOOL && value.width_bits == 0u16) {
         true -> ArithResult { status: ARITH_ERR, val: zero_val() },
         false ->
             match res_ty.tag {

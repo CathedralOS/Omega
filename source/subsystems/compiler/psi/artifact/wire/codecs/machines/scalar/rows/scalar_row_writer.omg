@@ -20,6 +20,13 @@ public machine scalar_type_to_wire(
                 contract_id: scalar_type.contract_id,
                 ..
             },
+        scalar_type.tag == |places|::SCALAR_UNSIZED_BOOLEAN ->
+            |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_UNSIZED_BOOLEAN,
+                sub_tag: 0u8,
+                width_bits: 0u16,
+                contract_id: 0u64
+            },
         scalar_type.tag == |places|::SCALAR_BOOLEAN_BITS ->
             |places|::ScalarTypeWire {
                 tag: scalar_type.tag,

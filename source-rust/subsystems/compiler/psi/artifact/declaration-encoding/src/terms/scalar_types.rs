@@ -12,6 +12,9 @@ use crate::wire::{Reader, Writer};
 #[inline]
 pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Result<(), CodecError> {
     match scalar_type {
+        ScalarType::UnsizedBoolean => {
+            writer.u8(6);
+        }
         ScalarType::BooleanBits(width) => {
             writer.u8(5);
             writer.u16(width.bits());
@@ -170,6 +173,7 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
             ScalarType::boolean_storage_type(u64::from(width))
                 .ok_or(CodecError::InvalidTag("BooleanWidth", 5))?
         }
+        6 => ScalarType::UnsizedBoolean,
         tag => return Err(CodecError::InvalidTag("ScalarType", tag)),
     })
 }

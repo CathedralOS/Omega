@@ -137,6 +137,7 @@ impl ValueShape {
     pub fn for_closed_scalar(scalar_type: ClosedScalarType) -> Option<Self> {
         match scalar_type {
             ClosedScalarType::Callable(_) => Some(Self::integer(8, 8)),
+            ClosedScalarType::UnsizedBoolean => None,
             ClosedScalarType::BooleanBits(width) => Some(Self::boolean(width)),
             ClosedScalarType::IeeeFloat(format) => Some(Self::float(format.byte_size())),
             ClosedScalarType::Integer(integer) => Self::for_closed_integer(integer),
@@ -146,10 +147,14 @@ impl ValueShape {
     /// Physical parameter and result of an ordinary Omega call. A fixed integer
     /// fitting a register travels in the smallest supported whole-word carrier;
     /// a multiword fixed integer (`65..=4096` bits) travels as `ceil(N / 64)`
-    /// 64-bit limbs (8-byte aligned). Memory layouts and foreign calling
-    /// policies select their own shapes.
+    /// 64-bit limbs (8-byte aligned). Unsized `bool` uses a private internal
+    /// truth register without exposing a storage or foreign ABI layout. Memory
+    /// layouts and foreign calling policies select their own shapes.
     pub fn for_internal_scalar(scalar: impl Into<ScalarType>) -> Option<Self> {
         let closed = ClosedScalarType::try_from(scalar.into()).ok()?;
+        if closed == ClosedScalarType::UnsizedBoolean {
+            return Some(Self::integer(1, 1));
+        }
         if let ClosedScalarType::Integer(integer) = closed
             && integer.carrier() == semantic_vocabulary::IntegerCarrier::Fixed
         {

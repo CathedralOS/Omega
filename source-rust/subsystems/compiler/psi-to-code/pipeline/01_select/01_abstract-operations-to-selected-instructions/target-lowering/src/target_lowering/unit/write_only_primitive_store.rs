@@ -219,6 +219,7 @@ pub(crate) fn lower_write_only_primitive_store(
                     }
                 }
             }
+            ScalarType::UnsizedBoolean => return Err(invalid()),
             scalar_type @ ScalarType::BooleanBits(_)
             | scalar_type @ ScalarType::IeeeFloat(_)
             | scalar_type @ ScalarType::Callable(_) => {
@@ -247,6 +248,7 @@ pub(crate) fn lower_write_only_primitive_store(
                     TargetUnitScalarArgumentSource::Home(*home)
                 } else {
                     match scalar_type {
+                        ScalarType::UnsizedBoolean => return Err(invalid()),
                         ScalarType::BooleanBits(_) => {
                             let (defining_operation, immediate, declared) = boolean_constants
                                 .get(&value.value)

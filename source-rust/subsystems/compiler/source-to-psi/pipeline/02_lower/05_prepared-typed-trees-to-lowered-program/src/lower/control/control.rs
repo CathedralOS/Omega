@@ -1068,10 +1068,17 @@ impl Lowering<'_> {
 
     /// Builds the fact `condition == taken` for a branch edge.
     fn decision(&self, condition: ValueId, taken: bool) -> Checked<Proposition> {
+        let scalar_type = self
+            .tables
+            .values
+            .get(condition)
+            .map(|row| row.scalar_type)
+            .filter(|scalar| scalar.is_boolean())
+            .ok_or_else(|| self.internal("branch condition has no Boolean carrier"))?;
         canonical::equal(
             ScalarTerm::Value {
                 id: condition,
-                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                scalar_type,
             },
             ScalarTerm::Boolean(taken),
             self.id,
@@ -1648,14 +1655,15 @@ impl Lowering<'_> {
         let Some(row) = self.tables.values.get(condition) else {
             return Err(self.internal("final dispatch test has no value"));
         };
-        if row.rigid.is_some() || !matches!(row.scalar_type, ScalarType::BooleanBits(_)) {
+        if row.rigid.is_some() || !row.scalar_type.is_boolean() {
             return Err(self.internal("a final dispatch guard without a Boolean result"));
         }
+        let scalar_type = row.scalar_type;
         let qualification = self.declared_qualification(condition)?;
         let formal = ValueId::new(1).expect("first scalar formal");
         self.establish_predicates(
             condition,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            scalar_type,
             qualification,
             &[self.decision(formal, true)?],
             &[],
@@ -2166,9 +2174,7 @@ impl Lowering<'_> {
         let Some(row) = self.tables.values.get(operand) else {
             return Err(self.internal("missing logical operand"));
         };
-        if !matches!(row.scalar_type, ScalarType::BooleanBits(_))
-            || !matches!(carrier, ScalarType::BooleanBits(_))
-        {
+        if !row.scalar_type.is_boolean() || !carrier.is_boolean() {
             return Err(self.internal("logical operation requires Boolean carriers"));
         }
         if row.scalar_type == carrier {
@@ -2193,6 +2199,43 @@ impl Lowering<'_> {
             return Err(self.internal("logical result produced no value"));
         };
         Ok(result)
+    }
+
+    /// Lowers a fresh plain Boolean expression (`Boolean`, `Not`, `ShortCircuit`,
+    /// or scalar comparison) directly at `carrier` so short-circuit joins preserve
+    /// exact operand identities without inserting double-negation wrappers.
+    pub(super) fn scalar_fresh_boolean_as(
+        &mut self,
+        expression: &Expression,
+        carrier: ScalarType,
+    ) -> Evaluation<ValueId> {
+        let is_plain_boolean = expression.result.is_some_and(|ty| {
+            ty.scalar()
+                .is_some_and(|scalar| scalar.is_boolean() && ty == ValueType::plain(scalar))
+        });
+        let is_fresh_boolean = match &expression.kind {
+            ExpressionKind::Boolean(_)
+            | ExpressionKind::Not(_)
+            | ExpressionKind::ShortCircuit { .. }
+            | ExpressionKind::IsCase { .. }
+            | ExpressionKind::ByteSequencePredicate { .. }
+            | ExpressionKind::CpuSupports(_) => true,
+            ExpressionKind::Strict {
+                operation,
+                policy: None,
+                ..
+            } => operation.is_comparison(),
+            _ => false,
+        };
+        if is_plain_boolean
+            && expression.result != Some(ValueType::plain(carrier))
+            && is_fresh_boolean
+        {
+            let mut relabeled = expression.clone();
+            relabeled.result = Some(ValueType::plain(carrier));
+            return self.scalar(&relabeled);
+        }
+        self.scalar(expression)
     }
 
     /// Lowers a chain of `and` or `or` into one join block. Short-circuit
@@ -2228,14 +2271,39 @@ impl Lowering<'_> {
         self.parameter(join, result, carrier)?;
         let mut arrivals = ShortCircuitArrivals::new(self, join, conjunction);
         let last = loop {
-            let short = self.logical_result(decided, carrier, decision_source)?;
+            let short = if self
+                .tables
+                .values
+                .get(decided)
+                .is_some_and(|row| row.scalar_type == carrier)
+            {
+                decided
+            } else {
+                let operation = self.operation_identity(decision_source);
+                let Value::Scalar(constant) = self.emit(
+                    operation,
+                    Some(carrier),
+                    terminal_psi::OperationKind::BooleanConstant {
+                        value: !conjunction,
+                    },
+                )?
+                else {
+                    return Err(self.internal("short-circuit constant produced no value"));
+                };
+                constant
+            };
             arrivals.branch(self, decided, evaluate_right, Some(short), decision_source)?;
             self.enter(evaluate_right);
             // A non-returning operand ends only the continuing path.
-            let Reached::Value(value) = self.scalar(operand)? else {
+            let next = operands.next();
+            let Reached::Value(value) = (if next.is_none() {
+                self.scalar_fresh_boolean_as(operand, carrier)?
+            } else {
+                self.scalar(operand)?
+            }) else {
                 break None;
             };
-            let Some(next) = operands.next() else {
+            let Some(next) = next else {
                 break Some(self.logical_result(value, carrier, operand.source)?);
             };
             decided = value;

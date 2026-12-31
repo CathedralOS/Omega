@@ -1585,6 +1585,7 @@ fn admit_copy_kind(
         (
             SelectedInstructionKind::CopyI64 | SelectedInstructionKind::CopyFloat64,
             ScalarType::Callable(_)
+            | ScalarType::UnsizedBoolean
             | ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
             | ScalarType::IeeeFloat(_),
         ) => true,

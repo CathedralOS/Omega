@@ -589,7 +589,8 @@ impl TerminalEffectHandler for AllocationImport {
                 semantic_vocabulary::ScalarType::Integer(int) if int.is_address() => {
                     int.bits().unwrap_or(64)
                 }
-                semantic_vocabulary::ScalarType::BooleanBits(_)
+                semantic_vocabulary::ScalarType::UnsizedBoolean
+                | semantic_vocabulary::ScalarType::BooleanBits(_)
                 | semantic_vocabulary::ScalarType::Integer(_)
                 | semantic_vocabulary::ScalarType::IeeeFloat(_)
                 | semantic_vocabulary::ScalarType::Callable(_) => 64,

@@ -46,7 +46,8 @@ pub(crate) fn host_address_ordering(
             scalar_type,
             value: IntegerValue::Unsigned(0),
         } if scalar_type.is_address() => Some((scalar_type, None)),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)
@@ -154,7 +155,8 @@ impl TerminalExecution<'_> {
         match self.scalar_value(operand)? {
             TerminalScalarValue::Integer { scalar_type, value } => Ok((scalar_type, value)),
             TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
-            TerminalScalarValue::BooleanBits(_, _)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::Callable { .. }
@@ -329,10 +331,13 @@ impl TerminalExecution<'_> {
         &self,
         operation: &terminal_psi::Operation,
     ) -> Result<(), TerminalInterpretError> {
-        if !matches!(
-            operation.result.scalar().ok_or_else(malformed)?.scalar_type,
-            ScalarType::BooleanBits(_)
-        ) {
+        if !operation
+            .result
+            .scalar()
+            .ok_or_else(malformed)?
+            .scalar_type
+            .is_boolean()
+        {
             return Err(malformed());
         }
         Ok(())
@@ -372,11 +377,12 @@ impl TerminalExecution<'_> {
         value: TerminalScalarValue,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         let result = operation.result.scalar().ok_or_else(malformed)?;
-        let value = match (value, result.scalar_type) {
-            (TerminalScalarValue::BooleanBits(truth, _), ScalarType::BooleanBits(width)) => {
+        let value = match (value.boolean_value(), result.scalar_type) {
+            (Some(truth), ScalarType::UnsizedBoolean) => TerminalScalarValue::UnsizedBoolean(truth),
+            (Some(truth), ScalarType::BooleanBits(width)) => {
                 TerminalScalarValue::BooleanBits(truth, width)
             }
-            (value, _) => value,
+            _ => value,
         };
         self.values.insert(result.id, value)?;
         Ok(OperationFlow::Advance)
@@ -491,7 +497,8 @@ pub(super) fn wide_operand(operand: &TerminalScalarValue) -> Cow<'_, bignum::Big
             Cow::Owned(IntegerType::big_from_compact(*value))
         }
         TerminalScalarValue::WideInteger { value, .. } => Cow::Borrowed(value),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::Callable { .. }
         | TerminalScalarValue::HostAddress { .. }
@@ -780,7 +787,8 @@ pub(crate) fn try_integer_cast(
         }
         TerminalScalarValue::WideInteger { scalar_type, value } => (*scalar_type, value.as_ref()),
         TerminalScalarValue::HostAddress { .. } => return Err(host_address_mixed()),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::Callable { .. }
         | TerminalScalarValue::UndeterminedNaN(_) => return Err(malformed()),
@@ -814,7 +822,8 @@ fn integer_bit_operation(
             scalar_type: operand_type,
             value,
         } if *operand_type == scalar_type => u128::from(value.to_u64().ok_or_else(malformed)?),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)

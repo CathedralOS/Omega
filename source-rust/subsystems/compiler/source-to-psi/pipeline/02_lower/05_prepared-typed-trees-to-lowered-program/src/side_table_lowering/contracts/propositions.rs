@@ -281,7 +281,7 @@ pub(super) fn lower_proposition(
                     semantic_vocabulary::BooleanWidth::BYTE,
                 )),
             )?;
-            if scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
+            if scalar_type.is_boolean() {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -309,7 +309,7 @@ pub(super) fn lower_proposition(
                     semantic_vocabulary::BooleanWidth::BYTE,
                 )),
             )?;
-            if scalar_type == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) {
+            if scalar_type.is_boolean() {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -2057,7 +2057,7 @@ pub(super) fn scalar_field_term(
             path,
             format,
         },
-        ScalarType::Callable(_) => ScalarTerm::BooleanField {
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => ScalarTerm::BooleanField {
             version,
             root,
             path,

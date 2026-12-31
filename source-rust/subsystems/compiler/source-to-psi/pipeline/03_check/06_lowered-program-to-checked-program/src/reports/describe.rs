@@ -1523,6 +1523,7 @@ pub(crate) fn counterexample(
 /// Formats a scalar type using Omega's source syntax.
 fn primitive(scalar_type: ScalarType) -> String {
     match scalar_type {
+        ScalarType::UnsizedBoolean => String::from("bool"),
         ScalarType::BooleanBits(width) => format!("bool{}", width.bits()),
         ScalarType::IeeeFloat(_) => String::from("float"),
         ScalarType::Callable(contract) => format!("machine contract {}", contract.get()),

@@ -387,3 +387,53 @@ public machine test_integer_values_admits_and_valid_endpoints()
     assert_ok(!|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: bad_tag_t, minimum: u_zero, maximum: u_ten }));
     assert_ok(!|integer_values|::valid_endpoints(|integer_values|::IntegerRange { integer_type: bad_sub_high_t, minimum: u_zero, maximum: u_ten }));
 }
+
+public machine test_unsized_boolean_wire_encoding_roundtrip_and_refusals()
+    satisfies IntCrashTests::run
+    crashes? Trap
+{
+    let unsized: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_UNSIZED_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 0u16,
+        contract_id: 0u64
+    };
+    let sized_byte: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_BOOLEAN_BITS,
+        sub_tag: 0u8,
+        width_bits: 8u16,
+        contract_id: 0u64
+    };
+    assert_ok(|places|::is_unsized_boolean(unsized));
+    assert_ok(|places|::is_boolean(unsized));
+    assert_ok(|places|::boolean_width(unsized) == 0u16);
+    assert_ok(!|places|::is_unsized_boolean(sized_byte));
+    assert_ok(|places|::is_boolean(sized_byte));
+    assert_ok(|places|::boolean_width(sized_byte) == 8u16);
+
+    mutable buffer: [u8; 16] = zero_value::<[u8; 16]>();
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    assert_ok(|places|::encode_scalar_type_wire(@mutable writer, @mutable buffer[..], unsized) == |err|::CODEC_OK);
+    assert_ok(writer.offset == 1u64);
+    assert_ok(buffer[0] == |places|::SCALAR_UNSIZED_BOOLEAN);
+
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
+    let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @buffer[..1]);
+    assert_ok(decoded.status == |err|::CODEC_OK);
+    assert_ok(reader.offset == 1u64);
+    assert_ok(decoded.value.tag == |places|::SCALAR_UNSIZED_BOOLEAN);
+    assert_ok(decoded.value.width_bits == 0u16);
+
+    // Negative twin: malformed unsized boolean wire with non-zero width fails closed on encode,
+    // and integer value admission refuses unsized boolean.
+    let malformed_unsized: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_UNSIZED_BOOLEAN,
+        sub_tag: 0u8,
+        width_bits: 8u16,
+        contract_id: 0u64
+    };
+    mutable bad_writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    assert_ok(|places|::encode_scalar_type_wire(@mutable bad_writer, @mutable buffer[..], malformed_unsized) != |err|::CODEC_OK);
+    let zero_val: |integer_values|::IntegerValue = |integer_values|::IntegerValue { sign_tag: 2u8, low: 0u64, high: 0u64 };
+    assert_ok(!|integer_values|::admits(unsized, zero_val));
+}

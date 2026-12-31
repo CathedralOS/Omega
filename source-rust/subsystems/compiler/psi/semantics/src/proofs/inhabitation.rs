@@ -199,7 +199,7 @@ pub fn known_scalar_literal_with(
     .ok()?;
     closed.validate().ok()?;
     match closed.scalar_type() {
-        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => {
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
             Some(ScalarTerm::Boolean(closed.boolean_value()?))
         }
         ScalarType::Integer(integer) if integer.bits().is_some() => {
@@ -219,7 +219,7 @@ pub fn known_scalar_literal_with(
 fn compact_literal((ty, value): (ScalarType, IntegerValue)) -> Option<ScalarTerm> {
     match (ty, value) {
         (
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
             IntegerValue::Unsigned(value @ 0..=1),
         ) => Some(ScalarTerm::Boolean(value != 0)),
         (ScalarType::Integer(integer), value) => ScalarTerm::integer(integer, value).ok(),

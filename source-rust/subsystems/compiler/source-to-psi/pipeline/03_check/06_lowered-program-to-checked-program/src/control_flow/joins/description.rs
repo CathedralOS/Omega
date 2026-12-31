@@ -741,7 +741,7 @@ pub(super) fn describe(
                 && matches!(
                     proposition,
                     Proposition::Equal(subject @ ScalarTerm::Value { .. }, definition)
-                        if (matches!(subject.scalar_type(), ScalarType::BooleanBits(_) | ScalarType::Integer(_))
+                        if (matches!(subject.scalar_type(), ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::Integer(_))
                             || matches!(definition, ScalarTerm::IeeeFloatLiteral(_))
                             // A float read back from storage is the stored
                             // value's exact bits, so it may take that name.
@@ -841,7 +841,9 @@ pub(super) fn describe(
                     || !available_value(lowered, tables, dominating_bindings, join.id, *value))
                     && (matches!(
                         subject.scalar_type(),
-                        ScalarType::BooleanBits(_) | ScalarType::Integer(_)
+                        ScalarType::UnsizedBoolean
+                            | ScalarType::BooleanBits(_)
+                            | ScalarType::Integer(_)
                     ) || entry_content(definition)) =>
             {
                 equations.push(proposition)
@@ -987,7 +989,7 @@ pub(super) fn describe(
     });
     let boolean_join = non_loop_head
         && join.parameters.len() == 1
-        && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
+        && matches!(join.parameters[0].scalar_type, ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_))
         && join.structural_parameters.is_empty()
         && snapshot_bindings.is_empty()
         && entry_reads.is_empty()
@@ -1066,24 +1068,30 @@ pub(super) fn describe(
                     || part.any_value_id(|value| {
                         fixed_values.binary_search(&value).is_err()
                             && tables.values.get(value).is_some_and(|row| {
-                                matches!(row.scalar_type, ScalarType::BooleanBits(_))
-                                    && matches!(row.origin, ValueOrigin::BlockParameter { .. })
+                                matches!(
+                                    row.scalar_type,
+                                    ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+                                ) && matches!(row.origin, ValueOrigin::BlockParameter { .. })
                             })
                             && available_value(lowered, tables, dominating_bindings, join.id, value)
                     }))
         };
         let has_dominating_bool_value = |prop: &Proposition| {
             prop.any_value_id(|value| {
-                tables
-                    .values
-                    .get(value)
-                    .is_some_and(|row| matches!(row.scalar_type, ScalarType::BooleanBits(_)))
-                    && available_value(lowered, tables, dominating_bindings, join.id, value)
+                tables.values.get(value).is_some_and(|row| {
+                    matches!(
+                        row.scalar_type,
+                        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+                    )
+                }) && available_value(lowered, tables, dominating_bindings, join.id, value)
             })
         };
         let dominating_boolean_arg = non_loop_head
             && join.parameters.len() == 1
-            && matches!(join.parameters[0].scalar_type, ScalarType::BooleanBits(_))
+            && matches!(
+                join.parameters[0].scalar_type,
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+            )
             && arguments.first().is_some_and(|&arg| {
                 available_value(lowered, tables, dominating_bindings, join.id, arg)
             });
@@ -1127,8 +1135,10 @@ pub(super) fn describe(
             }) || part.any_value_id(|value| {
                 value != arg
                     && tables.values.get(value).is_some_and(|row| {
-                        matches!(row.scalar_type, ScalarType::BooleanBits(_))
-                            && matches!(row.origin, ValueOrigin::BlockParameter { .. })
+                        matches!(
+                            row.scalar_type,
+                            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+                        ) && matches!(row.origin, ValueOrigin::BlockParameter { .. })
                     })
                     && available_value(lowered, tables, dominating_bindings, join.id, value)
             })
@@ -1147,7 +1157,10 @@ pub(super) fn describe(
                 inv_block.and_then(|blk| lowered.blocks.get(super::scope::block_position(blk)));
             let inv_is_bool_join = inv_block_ref.is_some_and(|b| {
                 b.parameters.len() == 1
-                    && matches!(b.parameters[0].scalar_type, ScalarType::BooleanBits(_))
+                    && matches!(
+                        b.parameters[0].scalar_type,
+                        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_)
+                    )
             });
             let arg_is_inv_param = inv_block_ref.is_some_and(|b| {
                 b.parameters
@@ -1423,10 +1436,12 @@ pub(super) fn describe(
             Proposition::Equal(
                 ScalarTerm::Value {
                     id: result_id,
-                    scalar_type: ScalarType::BooleanBits(result_width),
+                    scalar_type: result_scalar_type,
                 },
                 meaning,
-            ) if matches!(justification, Justification::CalleeGuarantee { .. }) => {
+            ) if result_scalar_type.is_boolean()
+                && matches!(justification, Justification::CalleeGuarantee { .. }) =>
+            {
                 if in_scope_indexed(
                     lowered,
                     tables,
@@ -1444,12 +1459,13 @@ pub(super) fn describe(
                         if let Proposition::Equal(
                             ScalarTerm::Value {
                                 id: subject_id,
-                                scalar_type: ScalarType::BooleanBits(width),
+                                scalar_type,
                             },
                             literal @ ScalarTerm::Boolean(_),
                         ) = known
+                            && scalar_type.is_boolean()
                         {
-                            rows.push(((*subject_id, *width), literal));
+                            rows.push(((*subject_id, *scalar_type), literal));
                         }
                     }
                     // Preserve the first decision for each typed subject.
@@ -1458,7 +1474,9 @@ pub(super) fn describe(
                     rows
                 });
                 let Some(decided) = bools
-                    .binary_search_by_key(&(*result_id, *result_width), |&(subject, _)| subject)
+                    .binary_search_by_key(&(*result_id, *result_scalar_type), |&(subject, _)| {
+                        subject
+                    })
                     .ok()
                     .map(|position| bools[position].1)
                 else {

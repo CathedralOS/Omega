@@ -182,7 +182,7 @@ fn join_definition(
             if matches!(view, FactView::Truth)
                 || matches!(view, FactView::Equal(left, right) if left == right
                     && matches!(facts.scalar_view(left)?, ScalarTermView::Value(_,
-                        semantic_vocabulary::ScalarType::BooleanBits(_) | semantic_vocabulary::ScalarType::Integer(_))))
+                        semantic_vocabulary::ScalarType::UnsizedBoolean | semantic_vocabulary::ScalarType::BooleanBits(_) | semantic_vocabulary::ScalarType::Integer(_))))
             {
                 continue;
             }
@@ -205,7 +205,8 @@ fn join_definition(
         if !subject.path().is_empty()
             || !matches!(
                 tables.values.get(parameter)?.scalar_type,
-                semantic_vocabulary::ScalarType::BooleanBits(_)
+                semantic_vocabulary::ScalarType::UnsizedBoolean
+                    | semantic_vocabulary::ScalarType::BooleanBits(_)
             )
         {
             return None;
@@ -254,7 +255,8 @@ fn join_definition(
         let (subject, literal) = facts.view(guard)?.equality()?;
         let ScalarTermView::Value(
             value,
-            semantic_vocabulary::ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            semantic_vocabulary::ScalarType::UnsizedBoolean
+            | semantic_vocabulary::ScalarType::BooleanBits(_),
         ) = facts.scalar_view(subject)?
         else {
             return None;
@@ -262,12 +264,8 @@ fn join_definition(
         let ScalarTermView::Boolean(polarity) = facts.scalar_view(literal)? else {
             return None;
         };
-        (value != parameter
-            && tables.values.get(value)?.scalar_type
-                == semantic_vocabulary::ScalarType::BooleanBits(
-                    semantic_vocabulary::BooleanWidth::BYTE,
-                ))
-        .then_some((value, polarity))
+        (value != parameter && tables.values.get(value)?.scalar_type.is_boolean())
+            .then_some((value, polarity))
     };
     let &[other] = rest else { return None };
     let (value, polarity) = boolean_guard(first_guard)?;

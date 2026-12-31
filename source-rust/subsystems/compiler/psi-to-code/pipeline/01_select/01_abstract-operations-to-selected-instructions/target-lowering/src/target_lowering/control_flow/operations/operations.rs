@@ -1430,7 +1430,8 @@ pub(crate) fn lower_operation<'a>(
         }
         abstract_operations::AbstractOperation::IntegerConstant {
             scalar_type:
-                semantic_vocabulary::ScalarType::BooleanBits(_)
+                semantic_vocabulary::ScalarType::UnsizedBoolean
+                | semantic_vocabulary::ScalarType::BooleanBits(_)
                 | semantic_vocabulary::ScalarType::IeeeFloat(_)
                 | semantic_vocabulary::ScalarType::Callable(_),
             ..

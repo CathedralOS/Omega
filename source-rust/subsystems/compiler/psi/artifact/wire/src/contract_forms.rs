@@ -537,8 +537,9 @@ impl<S: RestatedSources> terminal_semantics::substitution::clauses::ClauseBindin
                 path,
                 format,
             },
-            semantic_vocabulary::ScalarType::Callable(_) => {
-                return Err("a callable field has no scalar contract term");
+            semantic_vocabulary::ScalarType::UnsizedBoolean
+            | semantic_vocabulary::ScalarType::Callable(_) => {
+                return Err("a non-storable field has no scalar contract term");
             }
         })
     }

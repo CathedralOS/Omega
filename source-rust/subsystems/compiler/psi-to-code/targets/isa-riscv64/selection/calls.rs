@@ -141,7 +141,8 @@ impl Selector<'_> {
                     }
                 }
             }
-            ClosedScalarType::BooleanBits(_)
+            ClosedScalarType::UnsizedBoolean
+            | ClosedScalarType::BooleanBits(_)
             | ClosedScalarType::Integer(_)
             | ClosedScalarType::Callable(_) => {
                 let register = match scalar_location(&parameter.placement)? {
@@ -354,7 +355,8 @@ impl Selector<'_> {
                 ClosedScalarType::IeeeFloat(_) => {
                     self.float_copy(FixedFloat(FA0), Value(*value));
                 }
-                ClosedScalarType::BooleanBits(_)
+                ClosedScalarType::UnsizedBoolean
+                | ClosedScalarType::BooleanBits(_)
                 | ClosedScalarType::Integer(_)
                 | ClosedScalarType::Callable(_) => {
                     self.outgoing_scalar(Fixed(A0), Value(*value), *scalar_type);
@@ -517,7 +519,8 @@ impl Selector<'_> {
                                 }
                             }
                         }
-                        ClosedScalarType::BooleanBits(_)
+                        ClosedScalarType::UnsizedBoolean
+                        | ClosedScalarType::BooleanBits(_)
                         | ClosedScalarType::Integer(_)
                         | ClosedScalarType::Callable(_) => match scalar_location(assigned)? {
                             ScalarLocation::IntRegister(number) => {
@@ -584,7 +587,8 @@ impl Selector<'_> {
                     }
                     self.float_copy(Value(result.value), FixedFloat(FA0));
                 }
-                ClosedScalarType::BooleanBits(_)
+                ClosedScalarType::UnsizedBoolean
+                | ClosedScalarType::BooleanBits(_)
                 | ClosedScalarType::Integer(_)
                 | ClosedScalarType::Callable(_) => {
                     if !matches!(scalar_location(placement)?, ScalarLocation::IntRegister(A0)) {

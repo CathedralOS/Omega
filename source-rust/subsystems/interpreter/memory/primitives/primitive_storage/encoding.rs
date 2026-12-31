@@ -917,6 +917,7 @@ pub(crate) fn encoded_bit_width(stored: ScalarType) -> Option<u16> {
         ScalarType::Integer(integer) if !integer.is_address() => {
             integer.bits().filter(|bits| *bits <= 128)
         }
+        ScalarType::UnsizedBoolean => None,
         ScalarType::BooleanBits(width) => (width.bits() <= 128).then_some(width.bits()),
         ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
             reference_storage_byte_width(stored).map(|bytes| u16::from(bytes) * 8)
@@ -939,6 +940,7 @@ pub(crate) fn encode(
         TerminalScalarValue::UndeterminedNaN(_) => {
             return Err(crate::boundary::errors::undetermined_nan_bits());
         }
+        TerminalScalarValue::UnsizedBoolean(_) => return Err(malformed()),
         TerminalScalarValue::BooleanBits(value, _) => u128::from(value),
         TerminalScalarValue::Integer {
             value: IntegerValue::Unsigned(value),
@@ -1005,6 +1007,7 @@ pub(crate) fn decode(
             )
             .ok_or_else(malformed)?,
         },
+        ScalarType::UnsizedBoolean => return Err(malformed()),
         ScalarType::BooleanBits(width) => {
             let storage_bits = usize::from(width.bytes()) * 8;
             if storage_bits < 128 && bits >> storage_bits != 0 {

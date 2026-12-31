@@ -10,7 +10,7 @@ use crate::target_lowering::structural_layout::{
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractOperation;
 use legalized_operations::structural_inputs::structural_reference_input::descriptor_source_geometry_at;
-use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
+use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use target_operations::TargetUnitOperation;
 use target_operations::{
     TargetControlCasePayload, TargetControlCaseSuccessor, TargetControlTerminator,
@@ -65,7 +65,7 @@ pub(crate) fn observe(
         .position(|candidate| candidate.id == *case)
         .and_then(|ordinal| layout.case_selector(ordinal))
         .ok_or_else(invalid)?;
-    if !matches!(result.scalar_type, ScalarType::BooleanBits(_)) {
+    if !result.scalar_type.is_boolean() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let indices = super::scalar_sources::runtime_indices(
@@ -388,7 +388,8 @@ pub(crate) fn lower(
                         {
                             Some(calling_conventions::ValueShape::field_integer(integer))
                         }
-                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+                        | semantic_vocabulary::ClosedScalarType::BooleanBits(_)
                         | semantic_vocabulary::ClosedScalarType::Integer(_)
                         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_)
                         | semantic_vocabulary::ClosedScalarType::Callable(_) => None,

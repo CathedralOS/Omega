@@ -181,6 +181,9 @@ pub fn encode_scalar_type(bytes: &mut Vec<u8>, scalar_type: semantic_vocabulary:
             bytes.push(3);
             crate::codec_bytes::push_encoded(bytes, contract.get().to_le_bytes());
         }
+        semantic_vocabulary::ScalarType::UnsizedBoolean => {
+            bytes.push(5);
+        }
         semantic_vocabulary::ScalarType::BooleanBits(width) => {
             bytes.push(4);
             bytes.extend_from_slice(&width.bits().to_le_bytes());

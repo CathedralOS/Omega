@@ -24,7 +24,7 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunctionResult, AbstractOperation, AbstractParameter};
 use calling_conventions::{CallingPolicy, evaluate_call_plan};
 use semantic_vocabulary::BoundaryMachineId;
-use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
+use semantic_vocabulary::{PlaceId, StructuralTypeId};
 use target_operations::{BoundarySettlementBinding, TargetStructuralReturnSource};
 use target_operations::{TargetBooleanExpression, TargetScalarExpression};
 use target_operations::{TargetControlSuccessor, TargetControlTerminator};
@@ -837,8 +837,7 @@ pub(crate) fn lower_terminator(
                 .iter()
                 .enumerate()
                 .find(|(_, parameter)| {
-                    parameter.value == *condition
-                        && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
+                    parameter.value == *condition && parameter.scalar_type.is_boolean()
                 }) {
                 TargetBooleanExpression::Parameter {
                     source_value: *condition,
@@ -858,11 +857,11 @@ pub(crate) fn lower_terminator(
                     value: *value,
                 }
             } else if let Some(home) = live.scalar_homes.get(condition)
-                && matches!(home.scalar_type, ScalarType::BooleanBits(_))
+                && home.scalar_type.is_boolean()
             {
                 TargetBooleanExpression::ScalarHome(*home)
             } else if let Some(parameter) = live.scalar_block_parameters.get(condition)
-                && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
+                && parameter.scalar_type.is_boolean()
             {
                 TargetBooleanExpression::BlockParameter(*parameter)
             } else {

@@ -313,7 +313,7 @@ fn unclosed_nested_argument_lists_are_refused_without_exponential_rereading() {
 }
 
 #[test]
-fn plain_boolean_reports_storage_choices_at_the_type() {
+fn plain_boolean_parses_in_type_positions() {
     for source in [
         "machine f(flag: bool) {}",
         "machine f() -> bool { true }",
@@ -325,10 +325,11 @@ fn plain_boolean_reports_storage_choices_at_the_type() {
         "machine f() { let flag: bool = false; }",
         "machine f() { let flag: bool8 = true as bool; }",
     ] {
-        assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "bool");
-        assert_eq!(
-            parse_error(source).message.as_ref(),
-            "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
+        let tokens = Lexer::new(source).tokenize().expect("tokenize");
+        let result = parse_syntax_trees(&tokens);
+        assert!(
+            result.is_ok(),
+            "expected bare `bool` to parse cleanly in `{source}`, got {result:?}"
         );
     }
 }

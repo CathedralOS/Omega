@@ -609,7 +609,10 @@ pub(super) fn available_value(
             }
             _ => false,
         },
-        Some((ValueOrigin::Operation(operation), ScalarType::BooleanBits(_))) => {
+        Some((
+            ValueOrigin::Operation(operation),
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
+        )) => {
             let point = ProgramPoint::AfterOperation(operation);
             dominates(point)
                 && dominating_bindings
@@ -637,7 +640,7 @@ pub(super) fn available_value(
                 after: Some(operation),
                 ..
             },
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
         ))
         | Some((
             ValueOrigin::Operation(operation),

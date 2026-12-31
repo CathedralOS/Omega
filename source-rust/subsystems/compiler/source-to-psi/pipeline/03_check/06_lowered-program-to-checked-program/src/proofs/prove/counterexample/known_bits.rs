@@ -269,7 +269,7 @@ impl<'a> KnownBitTable<'a> {
     // Filling unknown bits proposes a candidate only for replaying a match arm.
     fn literal(&self, id: ValueId, fill: Option<bool>) -> Option<ScalarTerm> {
         match self.types.scalar_type(id)? {
-            ScalarType::BooleanBits(_) => self
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => self
                 .bools
                 .get(id)
                 .and_then(|slot| *slot)
@@ -854,7 +854,7 @@ fn propagate_equalities(
         for (subject, expression) in [(left, right), (right, left)] {
             if let ScalarTerm::Value {
                 id,
-                scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
             } = subject
                 && let Some(ScalarTerm::Boolean(bool_value)) =
                     known_scalar_literal_with(expression, |value_id| table.full_constant(value_id))
@@ -1094,7 +1094,7 @@ fn boolean_input_equality(
     for (subject, literal) in [(left, right), (right, left)] {
         if let ScalarTerm::Value {
             id,
-            scalar_type: ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+            scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
         } = subject
             && let ScalarTerm::Boolean(bool_value) = literal
             && values.is_scalar_input(*id)

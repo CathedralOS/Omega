@@ -27,7 +27,7 @@ use terminal_psi::TerminalMachine;
 use super::{LoweredAffineLocal, StructuralLiteral};
 use crate::abstract_lowering::operations::LoweringError;
 use crate::abstract_lowering::operations::structural_result;
-use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, ScalarType};
+use semantic_vocabulary::{IntegerSign, IntegerType, OperationId};
 
 fn unsigned_scalar(
     operation: &terminal_psi::Operation,

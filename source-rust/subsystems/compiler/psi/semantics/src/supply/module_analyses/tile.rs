@@ -497,7 +497,10 @@ impl BlockSuccessors for (&WaveBodySlab, &[BlockRow]) {
 
 fn scalar_value_decls_valid(decls: &[ValueDeclaration]) -> bool {
     decls.iter().all(|param| match param.scalar_type {
-        ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
+        ScalarType::Integer(_)
+        | ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_)
+        | ScalarType::IeeeFloat(_) => true,
         ScalarType::Callable(_) => false,
     }) && decls.windows(2).all(|pair| pair[0].id < pair[1].id)
 }
@@ -622,7 +625,7 @@ impl MachineTileScratch {
             && machine
                 .parameters
                 .iter()
-                .any(|parameter| matches!(parameter.scalar_type, ScalarType::BooleanBits(_)));
+                .any(|parameter| parameter.scalar_type.is_boolean());
         let premises = machine
             .parameters
             .iter()

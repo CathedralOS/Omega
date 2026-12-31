@@ -312,7 +312,7 @@ pub fn lift_scalar_predicate_to_primitive_place(
             path: Vec::new(),
             format,
         },
-        ScalarType::Callable(_) => {
+        ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
             return Err("callable scalar domain cannot be lifted to primitive storage");
         }
     };

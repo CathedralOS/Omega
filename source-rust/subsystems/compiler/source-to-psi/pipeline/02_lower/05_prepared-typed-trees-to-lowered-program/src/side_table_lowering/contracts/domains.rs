@@ -84,7 +84,19 @@ pub(in super::super) fn scalar_type_to_type_id(
     scalar_type: ScalarType,
 ) -> Option<TypeId> {
     match scalar_type {
-        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) => Some(TypeId::BOOL),
+        ScalarType::UnsizedBoolean => Some(TypeId::BOOL),
+        ScalarType::BooleanBits(width) => {
+            let want_bits = u64::from(width.bits());
+            for raw in 1..=context.typed.type_pool.len() as u32 {
+                if let Some(tid) = TypeId::new(raw)
+                    && let Some(row) = context.typed.type_pool.row(tid)
+                    && row.boolean_width() == Some(want_bits)
+                {
+                    return Some(tid);
+                }
+            }
+            None
+        }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(TypeId::F32),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(TypeId::F64),
         ScalarType::Integer(int_ty) => {
@@ -250,7 +262,7 @@ fn bind_value_parameters_to_record_fields(
                 path,
                 width,
             },
-            ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+            ScalarType::UnsizedBoolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
                 continue;
             }
         };
@@ -348,9 +360,10 @@ pub(in super::super) fn applied_record_predicate(
                 raw_arguments[param_position] = 0;
             }
             (TypeParameterKind::Const { type_reference }, CanonicalGenericArg::ConstBool(flag)) => {
-                let Some(boolean_type @ ScalarType::BooleanBits(_)) = context
+                let Some(boolean_type) = context
                     .type_reference_type(*type_reference)
                     .and_then(|ty| scalar_type_from_type_id(context, ty))
+                    .filter(|scalar| scalar.is_boolean())
                 else {
                     return Err(super::super::access::unsupported(machine));
                 };

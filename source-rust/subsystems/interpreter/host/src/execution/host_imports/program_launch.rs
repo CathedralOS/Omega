@@ -1719,7 +1719,8 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                         value,
                         semantic_vocabulary::BooleanWidth::BYTE,
                     ) => value,
-                    TerminalScalarValue::BooleanBits(_, _)
+                    TerminalScalarValue::UnsizedBoolean(_)
+                    | TerminalScalarValue::BooleanBits(_, _)
                     | TerminalScalarValue::Integer { .. }
                     | TerminalScalarValue::WideInteger { .. }
                     | TerminalScalarValue::HostAddress { .. }

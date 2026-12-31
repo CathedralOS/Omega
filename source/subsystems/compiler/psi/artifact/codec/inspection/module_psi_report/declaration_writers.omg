@@ -96,6 +96,7 @@ machine write_scalar_type(
     scalar: |places|::ScalarTypeWire
 ) {
     match scalar.tag {
+        |places|::SCALAR_UNSIZED_BOOLEAN -> |format_primitives|::write_slice(cursor, output_bytes, "UnsizedBoolean"),
         |places|::SCALAR_BOOLEAN_BITS -> {
             |format_primitives|::write_slice(cursor, output_bytes, "BooleanBits(BooleanWidth(");
             |format_primitives|::write_u64(cursor, output_bytes, scalar.width_bits as u64);

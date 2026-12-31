@@ -35,7 +35,9 @@ pub(in crate::side_table_lowering) fn resolve_side_table_numeric_intrinsic(
                 .map(NumericType::Integer),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(NumericType::F32),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(NumericType::F64),
-            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => None,
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {
+                None
+            }
         }
     };
 
@@ -48,7 +50,9 @@ pub(in crate::side_table_lowering) fn resolve_side_table_numeric_intrinsic(
         let signature = meaning.signature()?;
         let result = match &boundary.result {
             terminal_psi::BoundaryMachineResult::Scalar(qualified) => match qualified.scalar_type {
-                ScalarType::BooleanBits(_) => Some(NumericResult::Boolean),
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+                    Some(NumericResult::Boolean)
+                }
                 other => scalar_to_numeric(other).map(NumericResult::Primitive),
             },
             terminal_psi::BoundaryMachineResult::Structural(_) => Some(NumericResult::FloatClass),

@@ -367,10 +367,10 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
     let scalar_type_of = |value_id| machine_scalar_type(machine, scalar_index, value_id);
     match &operation.kind {
         OperationKind::CpuSupports { .. } => {
-            if operation.result.scalar().map(|result| result.scalar_type)
-                != Some(semantic_vocabulary::ScalarType::BooleanBits(
-                    semantic_vocabulary::BooleanWidth::BYTE,
-                ))
+            if !operation
+                .result
+                .scalar()
+                .is_some_and(|result| result.scalar_type.is_boolean())
             {
                 return malformed("CPU feature query must produce a Boolean scalar");
             }

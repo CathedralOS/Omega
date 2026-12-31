@@ -285,6 +285,6 @@ fn primitive_output_storage(
     match scalar {
         Some(ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_)) => true,
         Some(ScalarType::Integer(integer)) => !integer.is_address(),
-        Some(ScalarType::Callable(_)) | None => false,
+        Some(ScalarType::UnsizedBoolean | ScalarType::Callable(_)) | None => false,
     }
 }

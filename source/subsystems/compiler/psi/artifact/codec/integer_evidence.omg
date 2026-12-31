@@ -3303,8 +3303,9 @@ public machine encode_scalar_contract_prop(
             }
         },
         |scalar|::is_boolean(prop.carrier) && prop.relation_tag == SCALAR_PROP_EQUAL -> {
+            let unsized: bool8 = |scalar|::is_unsized_boolean(prop.carrier);
             let width: u16 = contract_boolean_width(prop.carrier);
-            match width == 0u16 || prop.left_value_id == 0u64 || prop.right_value_id != 0u64 || prop.right_literal < 0i128 || prop.right_literal > 1i128 {
+            match (!unsized && width == 0u16) || prop.left_value_id == 0u64 || prop.right_value_id != 0u64 || prop.right_literal < 0i128 || prop.right_literal > 1i128 {
                 true -> false,
                 false -> {
                     writer.carrier = prop.carrier;
@@ -3313,8 +3314,13 @@ public machine encode_scalar_contract_prop(
                     count(writer, 1u32);
                     tag(writer, 1u8);
                     word(writer, prop.left_value_id);
-                    tag(writer, |places|::SCALAR_BOOLEAN_BITS);
-                    short(writer, width);
+                    match unsized {
+                        true -> tag(writer, |places|::SCALAR_UNSIZED_BOOLEAN),
+                        false -> {
+                            tag(writer, |places|::SCALAR_BOOLEAN_BITS);
+                            short(writer, width);
+                        }
+                    };
                     count(writer, 1u32);
                     tag(writer, 2u8);
                     tag(writer, prop.right_literal as u8);

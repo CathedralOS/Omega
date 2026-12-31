@@ -2153,6 +2153,7 @@ fn reject_scalar_width(
                 None => prefix.to_owned(),
             }
         }
+        Some(ScalarType::UnsizedBoolean) => "bool".to_owned(),
         Some(ScalarType::BooleanBits(width)) => format!("bool{}", width.bits()),
         Some(ScalarType::IeeeFloat(fmt)) => format!("{fmt:?}"),
         Some(ScalarType::Callable(_)) => "callable".to_owned(),

@@ -1353,23 +1353,19 @@ impl<'a> Prover<'a> {
                 if opposite.len() > 1 && !opposite.is_sorted() {
                     opposite.sort_unstable();
                 }
-                if let Some(id) = boolean_tests(left).find_map(|(id, polarity)| {
-                    if opposite.binary_search(&(id, !polarity)).is_err() {
-                        return None;
-                    }
-                    let subject = ScalarTerm::value(
-                        id,
-                        ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                    );
-                    (!self.fixed_boolean(&subject)).then_some(id)
-                }) {
-                    return self.split_boolean(
-                        ScalarTerm::value(
-                            id,
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                        ),
-                        goal,
-                    );
+                if let Some((id, scalar_type)) =
+                    boolean_tests(left).find_map(|(id, scalar_type, polarity)| {
+                        if opposite
+                            .binary_search(&(id, scalar_type, !polarity))
+                            .is_err()
+                        {
+                            return None;
+                        }
+                        let subject = ScalarTerm::value(id, scalar_type);
+                        (!self.fixed_boolean(&subject)).then_some((id, scalar_type))
+                    })
+                {
+                    return self.split_boolean(ScalarTerm::value(id, scalar_type), goal);
                 }
             }
         }
@@ -2315,7 +2311,7 @@ impl<'a> Prover<'a> {
                             | ScalarTerm::SaturatingIntegerMultiply { .. }
                             | ScalarTerm::ByteSequencePredicate { .. }
                             | ScalarTerm::IeeeFloatBits { .. } => {
-                                if matches!(*subject_type, ScalarType::BooleanBits(_))
+                                if subject_type.is_boolean()
                                     && let Some(eq_idx) = existing
                                     && self.facts[self.equations[eq_idx]].axiom.is_none()
                                     && crate::known::is_branch_fact(
@@ -2509,7 +2505,9 @@ impl<'a> Prover<'a> {
                         match left.scalar_type() {
                             ScalarType::Integer(_) => tail_has_integer_rel = true,
                             ScalarType::IeeeFloat(_) => tail_has_float = true,
-                            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {}
+                            ScalarType::UnsizedBoolean
+                            | ScalarType::BooleanBits(_)
+                            | ScalarType::Callable(_) => {}
                         }
                     }
                     Proposition::LessOrEqual(left, _) => {

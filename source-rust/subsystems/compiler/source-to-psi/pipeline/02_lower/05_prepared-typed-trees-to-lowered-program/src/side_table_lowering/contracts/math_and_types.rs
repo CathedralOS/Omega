@@ -1000,9 +1000,8 @@ pub(super) fn try_lower_boolean_equality_proposition(
         matches!(
             context.syntax.expressions.expression(operand),
             ExpressionNode::Call(_)
-        ) && infer_operand_scalar_hint(context, scope, operand).is_some_and(|scalar| {
-            scalar != ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-        })
+        ) && infer_operand_scalar_hint(context, scope, operand)
+            .is_some_and(|scalar| !scalar.is_boolean())
     }) {
         return Ok(None);
     }
@@ -1010,16 +1009,10 @@ pub(super) fn try_lower_boolean_equality_proposition(
     let right_is_prop = is_proposition_like_expr(context, right);
     let left_is_bool = !left_is_prop
         && left_bool.is_none()
-        && infer_operand_scalar_hint(context, scope, left)
-            == Some(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ));
+        && infer_operand_scalar_hint(context, scope, left).is_some_and(ScalarType::is_boolean);
     let right_is_bool = !right_is_prop
         && right_bool.is_none()
-        && infer_operand_scalar_hint(context, scope, right)
-            == Some(ScalarType::BooleanBits(
-                semantic_vocabulary::BooleanWidth::BYTE,
-            ));
+        && infer_operand_scalar_hint(context, scope, right).is_some_and(ScalarType::is_boolean);
     if (left_is_prop && (right_is_prop || right_is_bool)) || (right_is_prop && left_is_bool) {
         let first = lower_proposition(context, scope, left)?;
         let second = lower_proposition(context, scope, right)?;

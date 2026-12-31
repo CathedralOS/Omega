@@ -528,6 +528,9 @@ impl Selector<'_> {
         value_type: ClosedScalarType,
     ) {
         match value_type {
+            ClosedScalarType::UnsizedBoolean => {
+                unreachable!("unsized bool has no memory storage layout")
+            }
             ClosedScalarType::BooleanBits(width) => {
                 self.unary(
                     Operation::Load(scalar_load_access(width.bits(), false), offset),
@@ -577,6 +580,9 @@ impl Selector<'_> {
         value_type: ClosedScalarType,
     ) {
         match value_type {
+            ClosedScalarType::UnsizedBoolean => {
+                unreachable!("unsized bool has no memory storage layout")
+            }
             ClosedScalarType::BooleanBits(width) => {
                 self.emit(
                     Operation::Store(scalar_store_access(width.bits()), offset),

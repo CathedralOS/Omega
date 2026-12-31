@@ -129,6 +129,11 @@ impl Lowering<'_> {
             ScalarType::IeeeFloat(format) => {
                 Ok(ScalarTerm::ieee_float_field_path(root, path, format))
             }
+            ScalarType::UnsizedBoolean => Err(crate::refuse(
+                self.id,
+                Construct::Machine,
+                crate::Unserved::Expression("erased reference to an unsized bool field"),
+            )),
             ScalarType::Callable(_) => Err(crate::refuse(
                 self.id,
                 Construct::Machine,

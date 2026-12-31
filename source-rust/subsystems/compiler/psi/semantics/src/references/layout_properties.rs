@@ -597,7 +597,7 @@ fn closed_standalone_scalar_geometry(scalar: ScalarType) -> Option<StorageGeomet
             byte_size: 8,
             byte_alignment: 8,
         }),
-        ScalarType::Integer(_) | ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -617,7 +617,7 @@ fn closed_field_scalar_geometry(scalar: ScalarType) -> Option<StorageGeometry> {
             byte_size: 8,
             byte_alignment: 8,
         }),
-        ScalarType::Integer(_) | ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 

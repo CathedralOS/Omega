@@ -601,19 +601,17 @@ impl<'artifact> TerminalExecution<'artifact> {
                         cond_slot,
                         when_true,
                         when_false,
-                    } => {
-                        if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
-                            self.values.get_dense(*cond_slot)
-                        {
-                            Some(if *cond {
+                    } => self
+                        .values
+                        .get_dense(*cond_slot)
+                        .and_then(TerminalScalarValue::boolean_value)
+                        .map(|cond| {
+                            if cond {
                                 (when_true, block_idx * 2)
                             } else {
                                 (when_false, block_idx * 2 + 1)
-                            })
-                        } else {
-                            None
-                        }
-                    }
+                            }
+                        }),
                     crate::instructions::vm::CompiledTerminator::FastReturnUnit { .. }
                     | crate::instructions::vm::CompiledTerminator::FastReturnScalar { .. }
                     | crate::instructions::vm::CompiledTerminator::FastReturnStructural {
@@ -990,10 +988,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                 when_true,
                 when_false,
             } => {
-                if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
-                    self.values.get_dense(*cond_slot)
+                if let Some(cond) = self
+                    .values
+                    .get_dense(*cond_slot)
+                    .and_then(TerminalScalarValue::boolean_value)
                 {
-                    let selected = if *cond { when_true } else { when_false };
+                    let selected = if cond { when_true } else { when_false };
                     fast_target = Some(selected.target_block_idx);
                     self.try_execute_fast_edge(selected, pools, meter)?
                 } else {

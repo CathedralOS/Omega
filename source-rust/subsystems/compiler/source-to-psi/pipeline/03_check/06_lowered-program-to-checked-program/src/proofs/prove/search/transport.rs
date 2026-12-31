@@ -977,14 +977,11 @@ impl<'a> Prover<'a> {
     /// instead of a literal equation. If the kernel decides its premise, the
     /// implication establishes the result even when the requested bit differs.
     pub(crate) fn establishes_opposite_boolean(&mut self, goal: &Proposition) -> bool {
-        let Some((value, wanted)) = boolean_value_literal(goal) else {
+        let Some((value, scalar_type, wanted)) = typed_boolean_value_literal(goal) else {
             return false;
         };
         let opposite = Proposition::Equal(
-            ScalarTerm::value(
-                value,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            ),
+            ScalarTerm::value(value, scalar_type),
             ScalarTerm::Boolean(!wanted),
         );
         self.exact_fact(&opposite).is_some()

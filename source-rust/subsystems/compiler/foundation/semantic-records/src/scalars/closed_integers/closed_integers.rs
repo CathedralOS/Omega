@@ -184,6 +184,7 @@ impl std::hash::Hash for ClosedIntegerType {
 /// A view of a scalar after width closure, with no independent type identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ClosedScalarType {
+    UnsizedBoolean,
     BooleanBits(crate::BooleanWidth),
     Integer(ClosedIntegerType),
     IeeeFloat(IeeeFloatFormat),
@@ -195,6 +196,7 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 
     fn try_from(scalar: ScalarType) -> Result<Self, Self::Error> {
         Ok(match scalar {
+            ScalarType::UnsizedBoolean => Self::UnsizedBoolean,
             ScalarType::BooleanBits(width) => Self::BooleanBits(width),
             ScalarType::Integer(integer) => Self::Integer(integer.try_into()?),
             ScalarType::IeeeFloat(format) => Self::IeeeFloat(format),
@@ -204,15 +206,36 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 }
 
 impl ClosedScalarType {
+    pub const fn is_boolean(self) -> bool {
+        matches!(self, Self::UnsizedBoolean | Self::BooleanBits(_))
+    }
+
+    pub const fn is_unsized_boolean(self) -> bool {
+        matches!(self, Self::UnsizedBoolean)
+    }
+
+    pub const fn boolean_width(self) -> Option<crate::BooleanWidth> {
+        match self {
+            Self::BooleanBits(width) => Some(width),
+            Self::UnsizedBoolean | Self::Integer(_) | Self::IeeeFloat(_) | Self::Callable(_) => {
+                None
+            }
+        }
+    }
+
     pub const fn as_integer(self) -> Option<ClosedIntegerType> {
         match self {
             Self::Integer(integer) => Some(integer),
-            Self::BooleanBits(_) | Self::IeeeFloat(_) | Self::Callable(_) => None,
+            Self::UnsizedBoolean
+            | Self::BooleanBits(_)
+            | Self::IeeeFloat(_)
+            | Self::Callable(_) => None,
         }
     }
 
     pub fn as_checking(self) -> ScalarType {
         match self {
+            Self::UnsizedBoolean => ScalarType::UnsizedBoolean,
             Self::BooleanBits(width) => ScalarType::BooleanBits(width),
             Self::Integer(integer) => ScalarType::Integer(integer.as_checking()),
             Self::IeeeFloat(format) => ScalarType::IeeeFloat(format),

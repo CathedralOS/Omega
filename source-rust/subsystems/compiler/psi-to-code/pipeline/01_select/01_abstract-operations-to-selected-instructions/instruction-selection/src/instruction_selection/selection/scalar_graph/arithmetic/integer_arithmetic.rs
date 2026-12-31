@@ -367,10 +367,7 @@ impl<'a> ImmediateConstants<'a> {
                     continue;
                 };
                 if fixed_integer_word(result.scalar_type).is_none()
-                    && !matches!(
-                        result.scalar_type,
-                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-                    )
+                    && !result.scalar_type.is_boolean()
                 {
                     continue;
                 }
@@ -837,10 +834,8 @@ fn match_compare_immediate<'a>(
         return None;
     };
     let result = instruction.result?;
-    if !matches!(
-        result.scalar_type,
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-    ) || operand_type != right_operand_type
+    if !result.scalar_type.is_boolean()
+        || operand_type != right_operand_type
         || super::boolean_value::comparison_signedness(operand_type, predicate).is_none()
     {
         return None;
@@ -1552,11 +1547,7 @@ pub(crate) fn emit(
     )]
     Ok(match op_kind {
         NativeOpKind::Constant(ref value) => {
-            if matches!(
-                scalar_type,
-                semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-            ) && !matches!(value, IntegerValue::Unsigned(0 | 1))
-            {
+            if scalar_type.is_boolean() && !matches!(value, IntegerValue::Unsigned(0 | 1)) {
                 return Err(invalid());
             }
             if matches!(
@@ -1853,7 +1844,9 @@ pub(crate) fn emit(
                 raw
             } else {
                 let limited = super::super::ValueSequence {
-                    comparison_width: semantic_vocabulary::BooleanWidth::BYTE,
+                    comparison_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                     state: builder,
                     value: result.value,
                     site: result.definition_site,
@@ -2269,7 +2262,9 @@ pub(crate) fn emit(
             let count_integer = fixed_integer_word(count_type).ok_or_else(invalid)?;
             if proof.is_none() && value_integer.bits() < 64 {
                 count_register = super::super::ValueSequence {
-                    comparison_width: semantic_vocabulary::BooleanWidth::BYTE,
+                    comparison_type: semantic_vocabulary::ClosedScalarType::BooleanBits(
+                        semantic_vocabulary::BooleanWidth::BYTE,
+                    ),
                     state: builder,
                     value: *count,
                     site: count_site,

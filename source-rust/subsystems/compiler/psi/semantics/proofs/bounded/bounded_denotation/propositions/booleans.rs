@@ -49,7 +49,7 @@ impl Denotation {
                 relation
             } else if matches!(
                 current_scalar.scalar_type(),
-                ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_)
+                ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_)
             ) && let Some(read) = self.data_payload_read(current_scalar)?
             {
                 read

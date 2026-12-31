@@ -749,6 +749,7 @@ fn compute_known_zero_extended_bytes_into(
             .virtual_registers
             .iter()
             .map(|vreg| match vreg.scalar_type {
+                ScalarType::UnsizedBoolean => 1,
                 ScalarType::BooleanBits(width) => u8::try_from(width.bytes()).unwrap_or(8),
                 ScalarType::Integer(int) if int.sign() == IntegerSign::Unsigned => match int.bits()
                 {

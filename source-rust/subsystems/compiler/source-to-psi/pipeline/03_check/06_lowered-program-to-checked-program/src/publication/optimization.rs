@@ -264,13 +264,15 @@ fn is_unqualified_boolean_scalar(
     value_qualifications: &IdTable<ValueId, Option<ScalarQualificationSetId>>,
     value: ValueId,
 ) -> bool {
-    tables.values.get(value).is_some_and(|row| {
-        row.rigid.is_none() && matches!(row.scalar_type, ScalarType::BooleanBits(_))
-    }) && value_qualifications
+    tables
+        .values
         .get(value)
-        .copied()
-        .flatten()
-        .is_some_and(|set| set == ScalarQualificationSetId::ZERO)
+        .is_some_and(|row| row.rigid.is_none() && row.scalar_type.is_boolean())
+        && value_qualifications
+            .get(value)
+            .copied()
+            .flatten()
+            .is_some_and(|set| set == ScalarQualificationSetId::ZERO)
 }
 
 /// Build a dense lookup of verified unqualified Boolean inversion edges (`!x`
@@ -623,7 +625,9 @@ fn is_plain_computational_scalar(tables: &MachineTables, value: ValueId) -> bool
         row.rigid.is_none()
             && match row.scalar_type {
                 ScalarType::Integer(integer) => !integer.is_address(),
-                ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
+                ScalarType::UnsizedBoolean
+                | ScalarType::BooleanBits(_)
+                | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Callable(_) => false,
             }
     })
@@ -3515,7 +3519,7 @@ fn classify_changes_detailed(
                 (&new.kind, result.scalar_type),
                 (
                     OperationKind::BooleanConstant { .. },
-                    ScalarType::BooleanBits(_)
+                    ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                 )
             ) || matches!(
                 (&new.kind, result.scalar_type),

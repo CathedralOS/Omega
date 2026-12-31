@@ -936,7 +936,8 @@ impl Qualifications {
                         };
                         use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerWidth};
                         let atom = match carrier {
-                            semantic_vocabulary::ScalarType::BooleanBits(_) => {
+                            semantic_vocabulary::ScalarType::UnsizedBoolean
+                            | semantic_vocabulary::ScalarType::BooleanBits(_) => {
                                 Some(BuiltinTypeAtom::Bool)
                             }
                             semantic_vocabulary::ScalarType::Integer(integer) => {

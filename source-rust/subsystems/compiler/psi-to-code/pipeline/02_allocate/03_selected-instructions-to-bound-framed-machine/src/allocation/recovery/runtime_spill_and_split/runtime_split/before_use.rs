@@ -32,7 +32,9 @@ impl ValidatedRuntimeSplit {
             ScalarType::Integer(integer) => {
                 !integer.is_address() && matches!(integer.bits(), Some(1..=64))
             }
-            ScalarType::BooleanBits(_) | ScalarType::Callable(_) => false,
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::Callable(_) => {
+                false
+            }
         };
         if !supported {
             return Err(RuntimeSplitError::UnsupportedValue);

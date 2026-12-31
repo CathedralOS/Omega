@@ -159,6 +159,9 @@ pub fn emit_scalar_load(
     // Wasm alignment hints.
     let mem0 = MemArg { align: 0, offset };
     match scalar {
+        ScalarType::UnsizedBoolean => {
+            output_instructions.push(Instruction::Unreachable);
+        }
         ScalarType::BooleanBits(width) => {
             match width.bytes().next_power_of_two() {
                 1 => output_instructions.push(Instruction::I32Load8U(mem0)),
@@ -232,6 +235,9 @@ pub fn emit_scalar_store(
     // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     match scalar {
+        ScalarType::UnsizedBoolean => {
+            output_instructions.push(Instruction::Unreachable);
+        }
         ScalarType::BooleanBits(width) => match width.bytes().next_power_of_two() {
             1 => output_instructions.push(Instruction::I32Store8(mem0)),
             2 => output_instructions.push(Instruction::I32Store16(mem0)),

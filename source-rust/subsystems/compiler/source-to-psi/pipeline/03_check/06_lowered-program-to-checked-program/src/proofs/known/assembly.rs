@@ -416,9 +416,7 @@ impl<'source> Known<'source> {
                         // extents keep transparent scalar values while repeated
                         // reads and `StructuralRead` join facts still unify.
                         ScalarTerm::StructuralRead { .. } => {
-                            if subject.scalar_type()
-                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                            {
+                            if subject.scalar_type().is_boolean() {
                                 true
                             } else {
                                 if fact.axiom.is_some()
@@ -470,8 +468,7 @@ impl<'source> Known<'source> {
                         | ScalarTerm::SaturatingIntegerMultiply { .. }
                         | ScalarTerm::ByteSequencePredicate { .. }
                         | ScalarTerm::IeeeFloatBits { .. } => {
-                            subject.scalar_type()
-                                == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
+                            subject.scalar_type().is_boolean()
                                 || (fact.axiom.is_some()
                                     && matches!(subject.scalar_type(), ScalarType::Integer(_)))
                         }
@@ -541,8 +538,7 @@ impl<'source> Known<'source> {
                 if let Proposition::Equal(
                     ScalarTerm::Value {
                         id,
-                        scalar_type:
-                            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                        scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                     },
                     ScalarTerm::Boolean(value),
                 ) = fact.proposition()
@@ -578,8 +574,7 @@ impl<'source> Known<'source> {
                     && let Proposition::Equal(
                         ScalarTerm::Value {
                             id,
-                            scalar_type:
-                                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                            scalar_type: ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_),
                         },
                         ScalarTerm::Boolean(expected),
                     ) = premise.as_ref()

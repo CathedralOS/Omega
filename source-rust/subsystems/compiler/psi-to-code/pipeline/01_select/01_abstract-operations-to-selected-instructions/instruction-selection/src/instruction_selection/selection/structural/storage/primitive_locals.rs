@@ -733,7 +733,8 @@ fn constant_lane_extract(
         }
         semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | semantic_vocabulary::ClosedScalarType::IeeeFloat(_) => false,
-        semantic_vocabulary::ClosedScalarType::Callable(_) => return None,
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+        | semantic_vocabulary::ClosedScalarType::Callable(_) => return None,
     };
     Some(ConstantLaneExtract {
         kind: SelectedInstructionKind::PackedLaneToGpr {

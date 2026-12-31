@@ -227,10 +227,12 @@ fn encode_int_scalar(
         }
         (
             ScalarType::Integer(_)
+            | ScalarType::UnsizedBoolean
             | ScalarType::BooleanBits(_)
             | ScalarType::IeeeFloat(_)
             | ScalarType::Callable(_),
             ClosedScalarType::Integer(_)
+            | ClosedScalarType::UnsizedBoolean
             | ClosedScalarType::BooleanBits(_)
             | ClosedScalarType::IeeeFloat(_)
             | ClosedScalarType::Callable(_),
@@ -258,11 +260,13 @@ fn encode_bool_scalar(
             })
         }
         (
-            ScalarType::BooleanBits(_)
+            ScalarType::UnsizedBoolean
+            | ScalarType::BooleanBits(_)
             | ScalarType::Integer(_)
             | ScalarType::IeeeFloat(_)
             | ScalarType::Callable(_),
-            ClosedScalarType::BooleanBits(_)
+            ClosedScalarType::UnsizedBoolean
+            | ClosedScalarType::BooleanBits(_)
             | ClosedScalarType::Integer(_)
             | ClosedScalarType::IeeeFloat(_)
             | ClosedScalarType::Callable(_),
@@ -1271,7 +1275,8 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
                         .map_err(|_| format!("{context} unsigned integer exceeds u64")),
                 }
             }
-            TerminalScalarValue::BooleanBits(_, _)
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::UndeterminedNaN(_)
             | TerminalScalarValue::Callable { .. }
@@ -1325,7 +1330,8 @@ impl<'a, 'instance, 'artifact> DirectReader<'a, 'instance, 'artifact> {
         let field = find_field(self.program, fields, name, context)?;
         match self.observe_scalar(fields, field, payload, context)? {
             TerminalScalarValue::BooleanBits(value, _) => Ok(value),
-            TerminalScalarValue::Integer { .. }
+            TerminalScalarValue::UnsizedBoolean(_)
+            | TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::UndeterminedNaN(_)
             | TerminalScalarValue::Callable { .. }

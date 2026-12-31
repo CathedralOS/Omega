@@ -686,8 +686,8 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
                 path,
                 format,
             },
-            ScalarType::Callable(_) => {
-                return Err("a structural domain predicate observes a callable field");
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
+                return Err("a structural domain predicate observes a non-storable field");
             }
         })
     }

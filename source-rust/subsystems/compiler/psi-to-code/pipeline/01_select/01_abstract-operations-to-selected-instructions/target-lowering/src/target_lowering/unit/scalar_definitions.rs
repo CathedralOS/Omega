@@ -190,7 +190,7 @@ pub(crate) fn lower_boolean_constant(
     provenance: &mut crate::target_lowering::control_flow::row::ProvenanceBuilder,
 ) -> Result<(), LoweringError> {
     if nonreturning_boundary
-        || !matches!(result_type, ScalarType::BooleanBits(_))
+        || !result_type.is_boolean()
         || boolean_constants
             .insert(result, (psi_operation, value, result_type))
             .is_some()

@@ -2120,7 +2120,10 @@ pub(super) fn collect_record_identity_propositions(
                     return Ok(false);
                 }
             }
-            ValueType::Scalar(ScalarType::Callable(_) | ScalarType::BooleanBits(_), _) => {
+            ValueType::Scalar(
+                ScalarType::UnsizedBoolean | ScalarType::Callable(_) | ScalarType::BooleanBits(_),
+                _,
+            ) => {
                 return Ok(false);
             }
         }

@@ -110,9 +110,7 @@ fn atomic_from_term(term: &ScalarTerm) -> Option<AtomicScalar> {
 
 #[inline]
 pub(in super::super) fn scalar_types_compatible(actual: ScalarType, expected: ScalarType) -> bool {
-    actual == expected
-        || (matches!(actual, ScalarType::BooleanBits(_))
-            && matches!(expected, ScalarType::BooleanBits(_)))
+    actual == expected || (actual.is_boolean() && expected.is_boolean())
 }
 
 pub(in super::super) trait ScalarLookup {

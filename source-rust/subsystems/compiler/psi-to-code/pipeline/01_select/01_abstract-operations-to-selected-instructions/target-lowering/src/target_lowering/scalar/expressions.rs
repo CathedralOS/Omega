@@ -38,6 +38,7 @@ pub(crate) fn scalar_shape(
     }
     let bytes = match scalar_type {
         semantic_vocabulary::ClosedScalarType::Callable(_) => 8,
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean => 1,
         semantic_vocabulary::ClosedScalarType::BooleanBits(width) => width.bytes(),
         semantic_vocabulary::ClosedScalarType::Integer(integer_type) => {
             integer_type.bits().div_ceil(8)
@@ -169,8 +170,8 @@ pub(crate) fn negate_boolean(
 }
 
 pub(crate) fn equal_boolean(
-    (left_id, left_width, left): (ValueId, BooleanWidth, KnownScalar),
-    (right_id, right_width, right): (ValueId, BooleanWidth, KnownScalar),
+    (left_id, left_width, left): (ValueId, Option<BooleanWidth>, KnownScalar),
+    (right_id, right_width, right): (ValueId, Option<BooleanWidth>, KnownScalar),
     psi_operation: OperationId,
     result: ValueId,
     allow_scalar_cleanup: bool,
@@ -448,10 +449,14 @@ mod tests {
         let unfolded_eq_true = equal_boolean(
             (
                 left_id,
-                width,
+                Some(width),
                 KnownScalar::BooleanRuntime(runtime_bool.clone()),
             ),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(true),
+            ),
             operation,
             result_id,
             false,
@@ -460,16 +465,20 @@ mod tests {
         assert!(matches!(
             unfolded_eq_true,
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal {
-                left_width, right_width: BooleanWidth::BYTE, ..
-            }) if left_width == width
+                left_width, right_width: Some(BooleanWidth::BYTE), ..
+            }) if left_width == Some(width)
         ));
         let folded_eq_true = equal_boolean(
             (
                 left_id,
-                BooleanWidth::BYTE,
+                Some(BooleanWidth::BYTE),
                 KnownScalar::BooleanRuntime(runtime_bool.clone()),
             ),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(true),
+            ),
             operation,
             result_id,
             true,
@@ -483,10 +492,14 @@ mod tests {
         let unfolded_eq_false = equal_boolean(
             (
                 left_id,
-                BooleanWidth::BYTE,
+                Some(BooleanWidth::BYTE),
                 KnownScalar::BooleanRuntime(runtime_bool.clone()),
             ),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(false),
+            ),
             operation,
             result_id,
             false,
@@ -499,10 +512,14 @@ mod tests {
         let folded_eq_false = equal_boolean(
             (
                 left_id,
-                BooleanWidth::BYTE,
+                Some(BooleanWidth::BYTE),
                 KnownScalar::BooleanRuntime(runtime_bool),
             ),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(false),
+            ),
             operation,
             result_id,
             true,
@@ -514,8 +531,16 @@ mod tests {
         ));
 
         let unfolded_const_eq = equal_boolean(
-            (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
+            (
+                left_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(true),
+            ),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(false),
+            ),
             operation,
             result_id,
             false,
@@ -526,8 +551,16 @@ mod tests {
             KnownScalar::BooleanRuntime(TargetBooleanExpression::Equal { .. })
         ));
         let folded_const_eq = equal_boolean(
-            (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
-            (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(false)),
+            (
+                left_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(true),
+            ),
+            (
+                right_id,
+                Some(BooleanWidth::BYTE),
+                KnownScalar::Boolean(false),
+            ),
             operation,
             result_id,
             true,
@@ -606,8 +639,8 @@ mod tests {
         };
         assert!(matches!(
             equal_boolean(
-                (left_id, BooleanWidth::BYTE, int_scalar.clone()),
-                (right_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
+                (left_id, Some(BooleanWidth::BYTE), int_scalar.clone()),
+                (right_id, Some(BooleanWidth::BYTE), KnownScalar::Boolean(true)),
                 operation,
                 result_id,
                 true,
@@ -616,8 +649,8 @@ mod tests {
         ));
         assert!(matches!(
             equal_boolean(
-                (left_id, BooleanWidth::BYTE, KnownScalar::Boolean(true)),
-                (right_id, BooleanWidth::BYTE, int_scalar),
+                (left_id, Some(BooleanWidth::BYTE), KnownScalar::Boolean(true)),
+                (right_id, Some(BooleanWidth::BYTE), int_scalar),
                 operation,
                 result_id,
                 true,

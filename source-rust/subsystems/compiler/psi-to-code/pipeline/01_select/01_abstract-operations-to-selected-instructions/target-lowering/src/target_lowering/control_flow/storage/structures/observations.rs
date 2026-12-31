@@ -471,10 +471,14 @@ pub(crate) fn lower<'a>(
                 else {
                     return Err(LoweringError::ValueTypeMismatch(value));
                 };
-                let ScalarType::BooleanBits(width) =
-                    super::scalar_sources::source(value, function, live)?.scalar_type()
-                else {
-                    return Err(LoweringError::ValueTypeMismatch(value));
+                let width = match super::scalar_sources::source(value, function, live)?
+                    .scalar_type()
+                {
+                    ScalarType::UnsizedBoolean => None,
+                    ScalarType::BooleanBits(width) => Some(width),
+                    ScalarType::Integer(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                        return Err(LoweringError::ValueTypeMismatch(value));
+                    }
                 };
                 Ok((value, width, KnownScalar::BooleanRuntime(expression)))
             };
@@ -665,7 +669,10 @@ pub(crate) fn lower<'a>(
         shape,
     };
     match scalar_type {
-        ScalarType::Callable(_) | ScalarType::IeeeFloat(_) | ScalarType::BooleanBits(_) => {
+        ScalarType::Callable(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_) => {
             live.scalar_homes.insert(result, home);
         }
         ScalarType::Integer(_) => {
@@ -732,7 +739,7 @@ impl<'a> ScalarValues<'a> {
             return Some(inserted_value.clone());
         }
         if let Some(parameter) = self.live.scalar_block_parameters.get(value)
-            && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
+            && parameter.scalar_type.is_boolean()
             && parameter.value == *value
         {
             return Some(KnownScalar::BooleanRuntime(
@@ -740,7 +747,7 @@ impl<'a> ScalarValues<'a> {
             ));
         }
         if let Some(home) = self.live.scalar_homes.get(value)
-            && matches!(home.scalar_type, ScalarType::BooleanBits(_))
+            && home.scalar_type.is_boolean()
         {
             return Some(KnownScalar::BooleanRuntime(
                 TargetBooleanExpression::ScalarHome(*home),
@@ -802,9 +809,7 @@ impl<'a> ScalarValues<'a> {
             });
         }
         for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-            if parameter.value == *value
-                && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
-            {
+            if parameter.value == *value && parameter.scalar_type.is_boolean() {
                 let location = scalar_parameter_location(
                     &AbstractParameter {
                         value: parameter.value,

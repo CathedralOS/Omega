@@ -809,8 +809,8 @@ impl crate::Bindings for Named<'_> {
                 path: path.to_vec(),
                 format,
             }),
-            ScalarType::Callable(_) => {
-                Err(self.foreign("an opaque callable value is not a mathematical clause term"))
+            ScalarType::UnsizedBoolean | ScalarType::Callable(_) => {
+                Err(self.foreign("a non-storable scalar is not a mathematical field term"))
             }
         }
     }

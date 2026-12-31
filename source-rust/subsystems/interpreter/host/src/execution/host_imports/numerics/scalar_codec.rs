@@ -45,7 +45,9 @@ fn closed_scalar_extent(scalar: ClosedScalarType) -> Result<usize, TerminalEffec
         ClosedScalarType::BooleanBits(width) if width.bits() <= 128 => {
             Ok(usize::from(width.bytes()))
         }
-        ClosedScalarType::BooleanBits(_) => Err(invalid_operands()),
+        ClosedScalarType::UnsizedBoolean | ClosedScalarType::BooleanBits(_) => {
+            Err(invalid_operands())
+        }
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(4),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(8),
         ClosedScalarType::Integer(integer)

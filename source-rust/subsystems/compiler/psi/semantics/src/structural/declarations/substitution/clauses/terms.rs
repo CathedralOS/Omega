@@ -319,8 +319,7 @@ pub(super) fn equal_observations(alternatives: &[Proposition]) -> Option<Proposi
         };
         match (left, right) {
             (value, ScalarTerm::Boolean(true)) | (ScalarTerm::Boolean(true), value)
-                if value.scalar_type()
-                    == ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE) =>
+                if value.scalar_type().is_boolean() =>
             {
                 Some(value)
             }

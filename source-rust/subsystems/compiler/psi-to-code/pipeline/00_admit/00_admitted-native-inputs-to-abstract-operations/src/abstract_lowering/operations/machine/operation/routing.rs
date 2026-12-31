@@ -6,10 +6,10 @@ use abstract_operations::AbstractOperation;
 use terminal_psi::{OperationKind, TerminalMachine};
 
 use super::{
-    LoweredAffineLocal, ScalarType, StructuralLiteral, arithmetic, boolean, borrowed_windows,
-    calls, effects, ieee_float, integer_bitwise, integer_constants_and_relations,
-    integer_conversion, shifts, structural_establishment, structural_leaf_copy, structural_result,
-    structural_scalar_fields, trapping_integer, unsigned_scalar,
+    LoweredAffineLocal, StructuralLiteral, arithmetic, boolean, borrowed_windows, calls, effects,
+    ieee_float, integer_bitwise, integer_constants_and_relations, integer_conversion, shifts,
+    structural_establishment, structural_leaf_copy, structural_result, structural_scalar_fields,
+    trapping_integer, unsigned_scalar,
 };
 use crate::abstract_lowering::operations::LoweringError;
 
@@ -295,7 +295,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+                .filter(|result| result.scalar_type.is_boolean())
                 .ok_or(LoweringError::InvalidStructuralCaseMembership(operation.id))?;
             Ok(AbstractOperation::StructuralCaseMembership {
                 psi_operation: operation.id,
@@ -351,7 +351,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+                .filter(|result| result.scalar_type.is_boolean())
                 .ok_or(LoweringError::InvalidByteSequencePredicate(operation.id))?;
             Ok(AbstractOperation::ByteSequencePredicate {
                 psi_operation: operation.id,
@@ -364,7 +364,7 @@ pub(super) fn lower(
             let result = operation
                 .result
                 .scalar()
-                .filter(|result| matches!(result.scalar_type, ScalarType::BooleanBits(_)))
+                .filter(|result| result.scalar_type.is_boolean())
                 .ok_or(LoweringError::InvalidByteSequenceEqual(operation.id))?;
             Ok(AbstractOperation::ByteSequenceEqual {
                 psi_operation: operation.id,

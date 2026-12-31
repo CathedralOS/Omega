@@ -113,7 +113,8 @@ machine is_fixed_integer_wire(
 machine is_observable_scalar_wire(
     scalar_type_wire: |places|::ScalarTypeWire
 ) -> bool8 {
-    scalar_type_wire.tag == |places|::SCALAR_BOOLEAN_BITS || scalar_type_wire.tag == |places|::SCALAR_IEEE_FLOAT || is_fixed_integer_wire(scalar_type_wire)
+    scalar_type_wire.tag == |places|::SCALAR_UNSIZED_BOOLEAN || scalar_type_wire.tag == |places|::SCALAR_BOOLEAN_BITS || scalar_type_wire.tag == |places|::SCALAR_IEEE_FLOAT
+        || is_fixed_integer_wire(scalar_type_wire)
 }
 
 machine is_i32_wire(

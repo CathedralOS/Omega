@@ -2528,10 +2528,48 @@ machine emit_scalar_cast(
                     |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(source_type));
                 },
                 false -> {
+                    let is_boolean_cast: bool8 = |scalar_body|::is_boolean(source_type) && |scalar_body|::is_boolean(result_scalar_type);
                     let can_widen: bool8 = |scalar_body|::fixed_integer(source_type) && |scalar_body|::fixed_integer(result_scalar_type) && source_type.width < result_scalar_type.width
                         && (!source_type.signed || result_scalar_type.signed);
-                    match !can_widen {
-                        true -> {
+                    match {
+                        is_boolean_cast -> {
+                            let target_slot: u64 = workspace.input.op_count;
+                            match workspace.input.ops.length < 2u64 || target_slot > workspace.input.ops.length - 2u64 {
+                                true -> {
+                                    state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
+                                },
+                                false -> {
+                                    let inverted_op_id: u64 = state.next_op_id;
+                                    let inverted_value_id: u64 = state.next_value_id;
+                                    workspace.input.ops[target_slot] = |scalar_body|::ScalarOperation {
+                                        id: inverted_op_id,
+                                        result: |scalar_body|::ScalarValue { id: inverted_value_id, scalar_type: result_scalar_type },
+                                        kind: |scalar_body|::BOOLEAN_NOT,
+                                        constant: 0u64,
+                                        left: source_value,
+                                        right: 0u64,
+                                        ..
+                                    };
+                                    advance_op_and_value(state, true, true);
+                                    let restored_op_id: u64 = state.next_op_id;
+                                    let restored_value_id: u64 = state.next_value_id;
+                                    workspace.input.ops[target_slot + 1u64] = |scalar_body|::ScalarOperation {
+                                        id: restored_op_id,
+                                        result: |scalar_body|::ScalarValue { id: restored_value_id, scalar_type: result_scalar_type },
+                                        kind: |scalar_body|::BOOLEAN_NOT,
+                                        constant: 0u64,
+                                        left: inverted_value_id,
+                                        right: 0u64,
+                                        ..
+                                    };
+                                    workspace.input.op_count = target_slot + 2u64;
+                                    |arenas_mod|::set_val_remap(arenas, inst_slot, restored_value_id);
+                                    |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
+                                    advance_op_and_value(state, true, true);
+                                }
+                            }
+                        },
+                        !can_widen -> {
                             let current: |block_state|::MachineBlockState = $state;
                             let next: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
                                 typed,
@@ -2547,7 +2585,7 @@ machine emit_scalar_cast(
                             );
                             apply_next_state(state, next);
                         },
-                        false -> {
+                        _ -> {
                             let target_slot: u64 = workspace.input.op_count;
                             match target_slot >= workspace.input.ops.length {
                                 true -> {

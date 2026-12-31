@@ -58,6 +58,7 @@ impl ScalarStorageCodec {
     /// fallible boundary above; a rigid width never supplies byte geometry.
     pub fn from_closed_scalar(scalar: ClosedScalarType) -> Option<Self> {
         match scalar {
+            ClosedScalarType::UnsizedBoolean => None,
             ClosedScalarType::Callable(contract) => Some(Self::Callable { contract }),
             ClosedScalarType::BooleanBits(width) => {
                 (width.bits() <= 64).then_some(Self::BooleanBits(width))

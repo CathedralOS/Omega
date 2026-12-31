@@ -1706,7 +1706,10 @@ impl IntegerMathTerm {
             ScalarTerm::Integer { value, .. } => Self::literal(value),
             term @ (ScalarTerm::Value {
                 scalar_type:
-                    ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_),
+                    ScalarType::UnsizedBoolean
+                    | ScalarType::BooleanBits(_)
+                    | ScalarType::IeeeFloat(_)
+                    | ScalarType::Callable(_),
                 ..
             }
             | ScalarTerm::DeclarationApplication { .. }

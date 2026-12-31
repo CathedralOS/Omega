@@ -104,12 +104,14 @@ impl Lowering<'_> {
         let continuation = SourceOrigin::Unpositioned(Unpositioned::DispatchContinuation);
         let mut tests = logical_operands(guard, required);
         let mut test = tests.next().expect("a guard has at least one operand");
-        let first = continuing!(self.scalar(test));
-        let mut condition = self.logical_result(
-            first,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            test.source,
-        )?;
+        let mut condition = continuing!(self.scalar(test));
+        let join_carrier = self
+            .tables
+            .values
+            .get(condition)
+            .map(|row| row.scalar_type)
+            .filter(|scalar| scalar.is_boolean())
+            .unwrap_or(ScalarType::UnsizedBoolean);
         let decided_in = self.current()?;
         let mut next = tests.next();
         let destination_source = |more| {
@@ -125,17 +127,13 @@ impl Lowering<'_> {
         let rest = self.block(if select_join { source } else { continuation });
         let joined = if next.is_some() {
             let value = self.value(
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
+                join_carrier,
                 ValueOrigin::BlockParameter {
                     block: rest,
                     position: 0,
                 },
             );
-            self.parameter(
-                rest,
-                value,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-            )?;
+            self.parameter(rest, value, join_carrier)?;
             Some(value)
         } else {
             None
@@ -145,28 +143,41 @@ impl Lowering<'_> {
         let path_len = self.path.len();
         let mut arrivals = ShortCircuitArrivals::new(self, rest, required);
         let ended = loop {
-            arrivals.branch(
-                self,
-                condition,
-                destination,
-                joined.map(|_| condition),
-                test.source,
-            )?;
+            let short_argument = match joined {
+                Some(_) => {
+                    if self
+                        .tables
+                        .values
+                        .get(condition)
+                        .is_some_and(|row| row.scalar_type == join_carrier)
+                    {
+                        Some(condition)
+                    } else {
+                        let operation = self.operation_identity(test.source);
+                        let Value::Scalar(constant) = self.emit(
+                            operation,
+                            Some(join_carrier),
+                            terminal_psi::OperationKind::BooleanConstant { value: !required },
+                        )?
+                        else {
+                            return Err(self.internal("condition-chain constant produced no value"));
+                        };
+                        Some(constant)
+                    }
+                }
+                None => None,
+            };
+            arrivals.branch(self, condition, destination, short_argument, test.source)?;
             self.path.push(self.decision(condition, required)?);
             let Some(next_test) = next else {
                 break None;
             };
             self.enter(destination);
             test = next_test;
-            let value = match self.scalar(test)? {
+            condition = match self.scalar_fresh_boolean_as(test, join_carrier)? {
                 Reached::Value(value) => value,
                 Reached::Ended(origin) => break Some(origin),
             };
-            condition = self.logical_result(
-                value,
-                ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
-                test.source,
-            )?;
             next = tests.next();
             destination = self.block(destination_source(next.is_some()));
         };

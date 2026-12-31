@@ -937,7 +937,10 @@ fn scalar_bit_width(value_type: ScalarType) -> Option<u16> {
         ScalarType::Integer(integer_type) => (!integer_type.is_address())
             .then(|| integer_type.bits())
             .flatten(),
-        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => None,
+        ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => None,
     }
 }
 

@@ -21,6 +21,7 @@ pub use operation_operands::place_facts::{
 
 fn scalar_layout(scalar: ScalarType) -> (u32, u16) {
     match scalar {
+        ScalarType::UnsizedBoolean => (1, 1),
         ScalarType::BooleanBits(width) => {
             let bytes = (width.bits().div_ceil(8) as u32)
                 .next_power_of_two()

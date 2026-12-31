@@ -42,6 +42,7 @@ public const SCALAR_INTEGER: u8 = 2u8;
 public const SCALAR_IEEE_FLOAT: u8 = 3u8;
 public const SCALAR_CALLABLE: u8 = 4u8;
 public const SCALAR_BOOLEAN_BITS: u8 = 5u8;
+public const SCALAR_UNSIZED_BOOLEAN: u8 = 6u8;
 
 public const FLOAT_BINARY32: u8 = 1u8;
 public const FLOAT_BINARY64: u8 = 2u8;
@@ -240,12 +241,30 @@ public machine boolean_width(
     }
 }
 
+public machine is_unsized_boolean(
+    scalar: ScalarTypeWire
+) -> bool8 {
+    scalar.tag == SCALAR_UNSIZED_BOOLEAN && scalar.sub_tag == 0 && scalar.width_bits == 0 && scalar.contract_id == 0
+}
+
+public machine is_boolean(
+    scalar: ScalarTypeWire
+) -> bool8 {
+    is_unsized_boolean(scalar) || boolean_width(scalar) != 0
+}
+
 public machine encode_scalar_type_wire(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     scalar: ScalarTypeWire
 ) -> u8 {
     let outcome: u8 = match scalar.tag {
+        6u8 ->
+            match {
+                !is_unsized_boolean(scalar) -> |err|::CODEC_ERR_INVALID_TAG,
+                writer.offset >= buffer.length -> |err|::CODEC_ERR_UNEXPECTED_END,
+                _ -> |wire|::write_u8(writer, buffer, SCALAR_UNSIZED_BOOLEAN)
+            },
         5u8 -> {
             match {
                 boolean_width(scalar) == 0 -> |err|::CODEC_ERR_INVALID_TAG,
@@ -314,6 +333,10 @@ public machine decode_scalar_type_wire(
         true -> ReadScalarTypeResult { status: rtag.status, value: zero },
         false ->
             match rtag.value {
+                6u8 -> ReadScalarTypeResult {
+                        status: |err|::CODEC_OK,
+                        value: ScalarTypeWire { tag: SCALAR_UNSIZED_BOOLEAN, .. }
+                    },
                 5u8 -> {
                     let width: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
                     match {

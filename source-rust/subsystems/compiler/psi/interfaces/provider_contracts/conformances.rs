@@ -209,6 +209,9 @@ fn write_callable_result_bytes(
             bytes[1..9].copy_from_slice(&identity.get().to_le_bytes());
             sink(&bytes);
         }
+        ClosedConformanceCallableResult::Scalar(ScalarType::UnsizedBoolean) => {
+            sink(&[2, 6]);
+        }
         ClosedConformanceCallableResult::Scalar(ScalarType::BooleanBits(width)) => {
             let [low, high] = width.bits().to_le_bytes();
             sink(&[2, 5, low, high]);

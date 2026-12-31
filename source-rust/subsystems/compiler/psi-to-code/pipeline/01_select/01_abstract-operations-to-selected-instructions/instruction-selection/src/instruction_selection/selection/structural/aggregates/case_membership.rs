@@ -31,10 +31,7 @@ pub(crate) fn observe(
         return Err(invalid());
     };
     let result = row.result.ok_or_else(|| invalid())?;
-    if !matches!(
-        result.scalar_type,
-        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
-    ) {
+    if !result.scalar_type.is_boolean() {
         return Err(invalid());
     }
     let width = u32::from(*tag_byte_size);

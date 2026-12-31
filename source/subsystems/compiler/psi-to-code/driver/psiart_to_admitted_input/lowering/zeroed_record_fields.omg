@@ -451,7 +451,7 @@ machine field_geometry(
     scalar: |body|::ScalarType
 ) -> |abi|::ValueShape {
     let bits: u16 = match {
-        |body|::is_boolean(scalar) && scalar.width <= 64u16 -> scalar.width,
+        |body|::is_sized_boolean(scalar) && scalar.width <= 64u16 -> scalar.width,
         |body|::is_float(scalar) -> scalar.width,
         scalar.tag == |body|::unsigned_type(64).tag && scalar.width <= 64 -> scalar.width,
         _ -> 0u16

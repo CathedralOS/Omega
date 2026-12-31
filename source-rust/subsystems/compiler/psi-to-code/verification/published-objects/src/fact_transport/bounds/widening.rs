@@ -47,7 +47,10 @@ fn widening(row: NativeRow<'_>) -> Option<(ValueId, ValueId, ClosedScalarType)> 
 fn is_narrow_or_boolean_entry_scalar(scalar_type: ScalarType) -> bool {
     match scalar_type {
         ScalarType::Integer(integer_type) => !matches!(integer_type.bits(), Some(64)),
-        ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => true,
+        ScalarType::UnsizedBoolean
+        | ScalarType::BooleanBits(_)
+        | ScalarType::IeeeFloat(_)
+        | ScalarType::Callable(_) => true,
     }
 }
 
@@ -78,7 +81,7 @@ fn instruction_strictly_normalizes_narrow_scalar(
         return false;
     }
     match source_register.scalar_type {
-        ScalarType::BooleanBits(_) => {
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
             matches!(instruction.kind, SelectedInstructionKind::ZeroExtendU8)
                 || matches!(
                     instruction.kind,

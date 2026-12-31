@@ -1171,7 +1171,8 @@ fn host_address_value(value: TerminalScalarValue) -> Result<u64, TerminalEffectR
         TerminalScalarValue::Integer { scalar_type, .. } if carrier(scalar_type) => Err(rejection(
             "native import argument is not an address the host returned",
         )),
-        TerminalScalarValue::BooleanBits(_, _)
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::IeeeFloat(_)

@@ -3250,7 +3250,8 @@ machine scalar_spelling(
     scalar_type: |scalar|::ScalarType
 ) {
     match {
-        |scalar|::is_boolean(scalar_type) -> {
+        |scalar|::is_unsized_boolean(scalar_type) -> |identity|::append(output, writer, "bool"),
+        |scalar|::is_sized_boolean(scalar_type) -> {
             |identity|::append(output, writer, "bool");
             |identity|::decimal(output, writer, scalar_type.width as u64);
         },

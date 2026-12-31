@@ -808,7 +808,8 @@ impl<'a> NativeRows<'a> {
 #[inline]
 fn is_ranged_scalar_type(scalar_type: semantic_vocabulary::ClosedScalarType) -> bool {
     match scalar_type {
-        semantic_vocabulary::ClosedScalarType::BooleanBits(
+        semantic_vocabulary::ClosedScalarType::UnsizedBoolean
+        | semantic_vocabulary::ClosedScalarType::BooleanBits(
             semantic_vocabulary::BooleanWidth::BYTE,
         ) => true,
         semantic_vocabulary::ClosedScalarType::Integer(integer) => {

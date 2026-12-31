@@ -478,6 +478,9 @@ fn hash_scalar_type(hash: &mut crate::digest_encoder::DomainDigestEncoder, scala
             hash.byte(4);
             hash.raw(&contract.get().to_le_bytes());
         }
+        ScalarType::UnsizedBoolean => {
+            hash.byte(6);
+        }
         ScalarType::BooleanBits(width) => {
             hash.byte(5);
             for byte in width.bits().to_le_bytes() {

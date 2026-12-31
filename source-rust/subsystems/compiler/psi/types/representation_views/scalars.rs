@@ -195,6 +195,7 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
             }
         }
         ScalarType::Callable(_) => Some(8),
+        ScalarType::UnsizedBoolean => None,
         ScalarType::BooleanBits(width) => {
             if width.bits() > 0 && width.bits() <= 128 {
                 Some(width.bytes() as u8)

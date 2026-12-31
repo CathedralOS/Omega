@@ -47,6 +47,9 @@ fn mix_integer_type(hash: &mut u64, int_type: IntegerType) {
 #[inline]
 fn mix_scalar_type(hash: &mut u64, scalar_type: ScalarType) {
     match scalar_type {
+        ScalarType::UnsizedBoolean => {
+            mix_u8(hash, 5);
+        }
         ScalarType::BooleanBits(width) => {
             mix_u8(hash, 1);
             mix_u64(hash, u64::from(width.bits()));

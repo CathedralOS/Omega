@@ -275,9 +275,9 @@ pub(crate) fn scalar_view_value(
     use crate::boundary::errors::{host_address_mixed, malformed, undetermined_nan_bits};
     use terminal_semantics::ScalarViewValue;
     match value {
-        TerminalScalarValue::Callable { .. } | TerminalScalarValue::WideInteger { .. } => {
-            Err(malformed())
-        }
+        TerminalScalarValue::UnsizedBoolean(_)
+        | TerminalScalarValue::Callable { .. }
+        | TerminalScalarValue::WideInteger { .. } => Err(malformed()),
         TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
         TerminalScalarValue::BooleanBits(value, width) => {
             Ok(ScalarViewValue::BooleanBits(*value, *width))

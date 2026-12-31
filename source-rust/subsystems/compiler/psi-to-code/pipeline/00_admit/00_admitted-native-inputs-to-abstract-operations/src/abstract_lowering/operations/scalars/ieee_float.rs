@@ -39,7 +39,7 @@ pub(crate) fn lower(
             let Some(ScalarType::IeeeFloat(format)) = value_types.get(left).copied() else {
                 return Err(invalid());
             };
-            if !matches!(result.scalar_type, ScalarType::BooleanBits(_))
+            if !result.scalar_type.is_boolean()
                 || value_types.get(right) != Some(&ScalarType::IeeeFloat(format))
             {
                 return Err(invalid());

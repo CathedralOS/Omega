@@ -428,9 +428,7 @@ impl<'a> Propagation<'a> {
                 landing_obligation: None,
             } => match self.read(block, operand) {
                 Fact::Unseen => Fact::Unseen,
-                Fact::Boolean(value) if matches!(result_type, ScalarType::BooleanBits(_)) => {
-                    Fact::Boolean(value)
-                }
+                Fact::Boolean(value) if result_type.is_boolean() => Fact::Boolean(value),
                 Fact::Integer(value)
                     if result_type.as_integer().is_some()
                         && self.integer_type(operand) == result_type.as_integer() =>
@@ -1253,7 +1251,9 @@ pub(super) fn propagate_constants_lazy(
 
 pub(super) fn zero_constant(scalar_type: ScalarType) -> Option<OperationKind> {
     match scalar_type {
-        ScalarType::BooleanBits(_) => Some(OperationKind::BooleanConstant { value: false }),
+        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => {
+            Some(OperationKind::BooleanConstant { value: false })
+        }
         ScalarType::Integer(integer) => Some(OperationKind::IntegerConstant {
             value: match integer.sign() {
                 IntegerSign::Signed => IntegerValue::Signed(0),

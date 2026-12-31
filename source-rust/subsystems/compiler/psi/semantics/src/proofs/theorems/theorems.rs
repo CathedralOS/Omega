@@ -115,8 +115,7 @@ pub fn contract_subjects(
         }
         if !matches!(
             formal.scalar_type,
-            ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE)
-                | ScalarType::IeeeFloat(_)
+            ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_)
         ) && !matches!(formal.scalar_type, ScalarType::Integer(integer) if integer.bits().is_some())
         {
             return Err("logical contract needs a closed-width integer, float or Boolean subject");
