@@ -411,7 +411,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     TerminalIdentityIndex,
                     &terminal_psi::CallingPolicyInstance,
                     Vec<CallingSignatureId>,
-                    super::TerminalCallingPolicyAdmission,
+                    build_model::admission::AdmittedCompilerEvaluation,
                 )>,
             )> = Vec::new();
             for (index, signatures) in grouped {
@@ -490,7 +490,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                     let request_slices: Vec<(
                         TerminalIdentityIndex,
                         &[CallingSignatureId],
-                        &super::TerminalCallingPolicyAdmission,
+                        &build_model::admission::AdmittedCompilerEvaluation,
                     )> = entries
                         .iter()
                         .map(|(_, _, instance, signatures, admission)| {

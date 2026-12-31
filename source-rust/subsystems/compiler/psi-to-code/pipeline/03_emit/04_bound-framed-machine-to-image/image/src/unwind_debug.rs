@@ -218,25 +218,18 @@ impl UnwindTable {
 
     /// Look up the unwind entry covering `code_offset` in O(log N) when sorted.
     pub fn lookup_code_offset(&self, code_offset: u32) -> Option<UnwindEntry> {
-        if self.is_empty() {
+        if self.is_empty() || !self.sorted {
             return None;
         }
-        if self.sorted {
-            let position = self
-                .code_starts
-                .partition_point(|&start| start <= code_offset);
-            let entry_index = position.checked_sub(1)?;
-            let start = self.code_starts[entry_index];
-            let length = self.code_lengths[entry_index];
-            (code_offset - start < length)
-                .then(|| self.get(entry_index))
-                .flatten()
-        } else {
-            self.iter().find(|entry| {
-                code_offset >= entry.code_start
-                    && code_offset - entry.code_start < entry.code_length
-            })
-        }
+        let position = self
+            .code_starts
+            .partition_point(|&start| start <= code_offset);
+        let entry_index = position.checked_sub(1)?;
+        let start = self.code_starts[entry_index];
+        let length = self.code_lengths[entry_index];
+        (code_offset - start < length)
+            .then(|| self.get(entry_index))
+            .flatten()
     }
 }
 
@@ -332,20 +325,14 @@ impl LineMapTable {
     /// Look up the latest entry with `entry.code_offset <= code_offset` in O(log N)
     /// when sorted.
     pub fn lookup_code_offset(&self, code_offset: u32) -> Option<LineMapEntry> {
-        if self.is_empty() {
+        if self.is_empty() || !self.sorted {
             return None;
         }
-        if self.sorted {
-            let position = self
-                .code_offsets
-                .partition_point(|&offset| offset <= code_offset);
-            let entry_index = position.checked_sub(1)?;
-            self.get(entry_index)
-        } else {
-            self.iter()
-                .filter(|entry| entry.code_offset <= code_offset)
-                .max_by_key(|entry| entry.code_offset)
-        }
+        let position = self
+            .code_offsets
+            .partition_point(|&offset| offset <= code_offset);
+        let entry_index = position.checked_sub(1)?;
+        self.get(entry_index)
     }
 }
 
@@ -426,6 +413,7 @@ mod tests {
         });
         assert!(table.is_dirty());
         assert!(!table.is_sorted());
+        assert!(table.lookup_code_offset(0x110).is_none());
         table.ensure_sorted_by_code_start();
         assert!(table.is_sorted());
         assert_eq!(table.lookup_code_offset(0x110).unwrap().frame_bytes, 32);

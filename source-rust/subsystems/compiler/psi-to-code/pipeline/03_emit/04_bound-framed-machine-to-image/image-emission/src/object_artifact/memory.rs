@@ -58,8 +58,8 @@ impl ObjectArtifact {
                     let mut edges = Vec::new();
                     sites.for_each_in_range(range_start, range_end, |row| {
                         match row.attribution.site {
-                            machine_code::SemanticCodeSite::Operation(id) => operations.push(id),
-                            machine_code::SemanticCodeSite::Edge(id) => edges.push(id),
+                            machine_code::PsiProvenance::Operation(id) => operations.push(id),
+                            machine_code::PsiProvenance::Edge(id) => edges.push(id),
                         }
                     });
                     blocks.push(BlockMemory {
@@ -231,7 +231,7 @@ fn find_function_memory_index(rows: &[FunctionMemory], machine: MachineId) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use machine_code::{SemanticCodeAttribution, SemanticCodeSite};
+    use machine_code::{PsiProvenance, SemanticCodeAttribution};
     use semantic_vocabulary::OperationId;
 
     fn make_attr(
@@ -246,7 +246,7 @@ mod tests {
                 operation_ordinal: 0,
                 code_offset: offset,
                 byte_count,
-                site: SemanticCodeSite::Operation(OperationId::new(op).unwrap()),
+                site: PsiProvenance::Operation(OperationId::new(op).unwrap()),
             },
             text_offset: offset,
         }
@@ -280,7 +280,7 @@ mod tests {
         assert!(matches!(direct, AttributionSites::Direct(_)));
         let mut ops = Vec::new();
         direct.for_each_in_range((machine_1, 0), (machine_1, 12), |row| {
-            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+            if let PsiProvenance::Operation(id) = row.attribution.site {
                 ops.push(id.get());
             }
         });
@@ -296,7 +296,7 @@ mod tests {
         assert!(matches!(indexed, AttributionSites::Sorted(_)));
         let mut ops_unsorted = Vec::new();
         indexed.for_each_in_range((machine_1, 0), (machine_1, 12), |row| {
-            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+            if let PsiProvenance::Operation(id) = row.attribution.site {
                 ops_unsorted.push(id.get());
             }
         });
@@ -304,7 +304,7 @@ mod tests {
 
         let mut ops_m2 = Vec::new();
         indexed.for_each_in_range((machine_2, 0), (machine_2, 4), |row| {
-            if let SemanticCodeSite::Operation(id) = row.attribution.site {
+            if let PsiProvenance::Operation(id) = row.attribution.site {
                 ops_m2.push(id.get());
             }
         });

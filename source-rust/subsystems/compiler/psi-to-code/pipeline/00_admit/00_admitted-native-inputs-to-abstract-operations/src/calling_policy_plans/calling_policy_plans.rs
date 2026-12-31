@@ -59,8 +59,6 @@ use build_model::accounting::EvaluationInvocationAccount;
 use terminal_codec::CanonicalTerminalArtifact;
 use terminal_psi::TargetMachineCallable;
 
-pub type TerminalCallingPolicyAdmission = build_model::admission::AdmittedCompilerEvaluation;
-
 pub struct TerminalCallingPolicyInvocation<'input> {
     pub artifact: &'input CanonicalTerminalArtifact,
     /// The artifact's callable projection for the admission's providers,
@@ -70,7 +68,7 @@ pub struct TerminalCallingPolicyInvocation<'input> {
     pub target: target::TargetProfile,
     pub signature: &'input CallingPolicySignature,
     pub account: EvaluationInvocationAccount,
-    pub admission: TerminalCallingPolicyAdmission,
+    pub admission: build_model::admission::AdmittedCompilerEvaluation,
 }
 
 pub(super) mod scalar_completion {

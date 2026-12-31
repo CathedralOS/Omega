@@ -28,7 +28,7 @@ use machine_code::exit_requirements::{
 use machine_code::fragment_origins::FragmentOrigins;
 use machine_code::{ResolvedMachineLayout, ResolvedSelectedFormRow};
 use machine_code::{
-    WholeFunctionEntryAssumption, WholeFunctionExitEvidence, WholeFunctionExitLayoutCustody,
+    SelectedLayoutRules, WholeFunctionEntryAssumption, WholeFunctionExitEvidence,
     WholeFunctionExitPolicy, WholeFunctionFrameDisposition, WholeFunctionHardeningPolicy,
     WholeFunctionReturnEvidence, WholeFunctionReturnMechanism,
 };
@@ -215,7 +215,7 @@ pub(super) struct FunctionExitLayout<'a> {
     pub layout: &'a std::sync::Arc<machine_code::ResolvedMachineLayout>,
     pub frame: &'a std::sync::Arc<machine_code::TargetFrameLayoutPlan>,
     pub protocol: &'a std::sync::Arc<machine_code::TargetFrameProtocolEncodingPlan>,
-    pub custody: machine_code::WholeFunctionExitLayoutCustody,
+    pub custody: machine_code::SelectedLayoutRules,
 }
 
 pub(super) fn function_exits(

@@ -7,8 +7,8 @@ use super::{
     validate,
 };
 use machine_code::{
-    InternalMachineCallResolutionKind, InternalMachineCallResolutionState,
-    PlacedInternalMachineCallResolution,
+    InternalMachineCallResolutionState, PlacedInternalMachineCallResolution,
+    SelectedFormInternalMachineFixupKind,
 };
 use selected_instructions::{SelectedBlockId, SelectedInstructionId};
 use semantic_vocabulary::{MachineId, OperationId};
@@ -20,9 +20,9 @@ fn call(architecture: Architecture) -> PlacedInternalMachineCallResolution {
     let next = opcode + if x86 { 5 } else { 4 };
     PlacedInternalMachineCallResolution {
         kind: if x86 {
-            InternalMachineCallResolutionKind::X86Relative32FromNextInstructionToInternalMachineV1
+            SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1
         } else {
-            InternalMachineCallResolutionKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
+            SelectedFormInternalMachineFixupKind::Aarch64BranchLinkImmediate26FromInstructionToInternalMachineV1
         },
         state: InternalMachineCallResolutionState::ResolvedInSectionV1,
         caller: MachineId::new(1).unwrap(),
@@ -208,10 +208,10 @@ fn sibling_tail_call_edges_use_zero_caller_live_bytes_without_contains_call() {
         let mut tail = call(architecture);
         tail.kind = match architecture {
             Architecture::X86_64 => {
-                InternalMachineCallResolutionKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
+                SelectedFormInternalMachineFixupKind::X86JumpRelative32FromNextInstructionToInternalMachineV1
             }
             Architecture::Aarch64 => {
-                InternalMachineCallResolutionKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
+                SelectedFormInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
             }
             Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
         };

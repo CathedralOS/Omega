@@ -86,11 +86,16 @@ pub(super) fn collect_from(
     pending.push(entry);
     pending.extend(callable_invocations.roots.iter().copied());
     let protocols = &source.protocol;
-    let protocols_sorted = protocols.functions.is_sorted_by_key(|frame| frame.machine);
-    let frames_sorted = source
-        .frame
-        .functions
-        .is_sorted_by_key(|frame| frame.machine);
+    if !crate::order::strictly_increasing(&protocols.functions, |frame| frame.machine) {
+        return Err(Error::Mismatch(
+            "entry frame protocols are not strictly sorted by machine",
+        ));
+    }
+    if !crate::order::strictly_increasing(&source.frame.functions, |frame| frame.machine) {
+        return Err(Error::Mismatch(
+            "entry frame layouts are not strictly sorted by machine",
+        ));
+    }
     let mut foreign_call_plans = None;
     let mut frame_floating_control = false;
     let mut opaque_control = false;
@@ -105,19 +110,14 @@ pub(super) fn collect_from(
         let origin = origins.function(machine).ok_or(Error::Mismatch(
             "interrupt callee lacks physical CPU origins",
         ))?;
-        let frame = find_machine_entry(&protocols.functions, protocols_sorted, machine, |frame| {
-            frame.machine
-        })
-        .ok_or(Error::Mismatch(
-            "entry callee lacks its actual frame protocol",
-        ))?;
-        let frame_layout =
-            find_machine_entry(&source.frame.functions, frames_sorted, machine, |frame| {
-                frame.machine
-            })
+        let frame = find_machine_entry(&protocols.functions, machine, |frame| frame.machine)
             .ok_or(Error::Mismatch(
-                "entry callee lacks its actual frame layout",
+                "entry callee lacks its actual frame protocol",
             ))?;
+        let frame_layout =
+            find_machine_entry(&source.frame.functions, machine, |frame| frame.machine).ok_or(
+                Error::Mismatch("entry callee lacks its actual frame layout"),
+            )?;
         for restore in &frame_layout.unwind.restores {
             let view = model
                 .view(restore.view)
@@ -532,25 +532,17 @@ fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffect
 }
 
 // Dense 1-based `MachineId`s usually live at `id - 1`; probe that slot first before falling
-// back to binary search (sorted tables) or linear scan.
-fn find_machine_entry<T>(
-    rows: &[T],
-    sorted: bool,
-    machine: MachineId,
-    key: fn(&T) -> MachineId,
-) -> Option<&T> {
+// back to binary search over strictly sorted tables.
+fn find_machine_entry<T>(rows: &[T], machine: MachineId, key: fn(&T) -> MachineId) -> Option<&T> {
     if let Some(slot) = usize::try_from(machine.get().saturating_sub(1)).ok()
         && let Some(row) = rows.get(slot)
         && key(row) == machine
     {
         return Some(row);
     }
-    if sorted {
-        let start = rows.partition_point(|row| key(row) < machine);
-        rows.get(start).filter(|row| key(row) == machine)
-    } else {
-        rows.iter().find(|row| key(row) == machine)
-    }
+    rows.binary_search_by_key(&machine, key)
+        .ok()
+        .map(|position| &rows[position])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

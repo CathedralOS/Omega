@@ -686,11 +686,17 @@ mod incoming_calls {
             source: &AbstractOperationPlan,
             targeted: &TargetOperationPlan,
             graph: &[DescriptorMachine],
-        ) -> Self {
+        ) -> Result<Self, &'static str> {
+            if !source
+                .functions
+                .windows(2)
+                .all(|pair| pair[0].machine < pair[1].machine)
+            {
+                return Err("abstract functions are not strictly sorted by machine");
+            }
             let mut rows = Vec::new();
             let mut source_sites: Option<SourceSites<'_>> = None;
             let mut caller_invocations = CallerInvocationIndex::new();
-            let source_sorted = source.functions.is_sorted_by_key(|body| body.machine);
             for caller in &targeted.functions {
                 caller_invocations.reset();
                 let mut cached_caller: Option<Option<&DescriptorMachine>> = None;
@@ -894,7 +900,7 @@ mod incoming_calls {
                                 if site.arguments.len() != arguments.len() || site.arguments.iter().zip(arguments.iter()).any(|(source, target)| source.place != target.place || *source.path != *target.path || source.access != target.access) {
                                     return Err("no-normal source and target argument transport disagree");
                                 }
-                                entry(source, source_sorted, caller_graph, *callee, site)
+                                entry(source, caller_graph, *callee, site)
                             });
                             rows.push(IncomingCall {
                                 caller: caller.machine,
@@ -926,7 +932,7 @@ mod incoming_calls {
                                 {
                                     return Err("external completion differs from its selected source binding");
                                 }
-                                entry(source, source_sorted, caller_graph, *callee, site)
+                                entry(source, caller_graph, *callee, site)
                             });
                             rows.push(IncomingCall {
                                 caller: caller.machine,
@@ -954,7 +960,7 @@ mod incoming_calls {
             if !rows.is_sorted_by_key(|row| (row.callee, row.caller, row.site)) {
                 rows.sort_unstable_by_key(|row| (row.callee, row.caller, row.site));
             }
-            Self { rows }
+            Ok(Self { rows })
         }
         pub(super) fn range(&self, callee: MachineId) -> std::ops::Range<usize> {
             let start = self.rows.partition_point(|row| row.callee < callee);
@@ -1081,23 +1087,16 @@ mod incoming_calls {
     }
     fn entry(
         source: &AbstractOperationPlan,
-        source_sorted: bool,
         caller: Option<&DescriptorMachine>,
         callee: MachineId,
         site: &SourceSite<'_>,
     ) -> Result<Inputs, &'static str> {
-        let declaration = if source_sorted {
-            let start = source
-                .functions
-                .partition_point(|body| body.machine < callee);
-            source
-                .functions
-                .get(start)
-                .filter(|body| body.machine == callee)
-        } else {
-            source.functions.iter().find(|body| body.machine == callee)
-        }
-        .ok_or("terminal callee has no abstract declaration")?;
+        let declaration = source
+            .functions
+            .binary_search_by_key(&callee, |body| body.machine)
+            .ok()
+            .map(|index| &source.functions[index])
+            .ok_or("terminal callee has no abstract declaration")?;
         if site.arguments.len() != declaration.structural_parameters.len() {
             return Err("terminal source and callee argument arity disagree");
         }
@@ -1305,7 +1304,6 @@ pub(crate) struct BackingGeometry<'a> {
     abstracted: &'a AbstractOperationPlan, // Stage 02 abstract program supplying source places and types.
     selected: &'a post_allocation_machine::PostAllocationMachineProgram, // Allocated local storage slots to check against.
     graph: &'a [DescriptorMachine], // Completed reference-origin graph (including resolved boundary calls).
-    places_sorted: bool, // True when every `DescriptorMachine::places` is sorted by `PlaceId`.
     resident_views: Option<Vec<&'a terminal_psi::TerminalAccessViewPlan>>, // Lazy carrier-sorted index when >4 views.
     producer_machine: Option<MachineId>, // Machine currently cached in `producer_entries`.
     producer_entries: Vec<(
@@ -1417,24 +1415,12 @@ fn source_operation_position(
 
 fn find_unique_abstract_function(
     functions: &[abstract_operations::AbstractFunction],
-    sorted: bool,
     machine: MachineId,
 ) -> Option<&abstract_operations::AbstractFunction> {
-    if sorted {
-        let start = functions.partition_point(|row| row.machine < machine);
-        functions
-            .get(start)
-            .filter(|row| row.machine == machine)
-            .filter(|_| {
-                functions
-                    .get(start + 1)
-                    .is_none_or(|next| next.machine != machine)
-            })
-    } else {
-        let mut candidates = functions.iter().filter(|row| row.machine == machine);
-        let declaration = candidates.next()?;
-        candidates.next().is_none().then_some(declaration)
-    }
+    functions
+        .binary_search_by_key(&machine, |row| row.machine)
+        .ok()
+        .map(|index| &functions[index])
 }
 
 pub(crate) fn record_selected_formation_calls(
@@ -1446,8 +1432,14 @@ pub(crate) fn record_selected_formation_calls(
         DescriptorInvocationOwner, DescriptorMachineSignature, DescriptorSlotKind,
         machine_invocation_for_signature,
     };
-    let graph_sorted = graph.is_sorted_by_key(|row| row.id);
-    let abstracted_sorted = abstracted.functions.is_sorted_by_key(|row| row.machine);
+    if !graph.windows(2).all(|pair| pair[0].id < pair[1].id)
+        || !abstracted
+            .functions
+            .windows(2)
+            .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        return None;
+    }
     let mut known_owners: Vec<DescriptorInvocationOwner> = Vec::new();
     for (fn_index, function) in targeted.functions.iter().enumerate() {
         let mut cached_caller_index: Option<usize> = None;
@@ -1474,14 +1466,10 @@ pub(crate) fn record_selected_formation_calls(
                         .is_some_and(|row| row.id == function.machine)
                     {
                         fn_index
-                    } else if graph_sorted {
-                        let start = graph.partition_point(|row| row.id < function.machine);
-                        graph
-                            .get(start)
-                            .is_some_and(|row| row.id == function.machine)
-                            .then_some(start)?
                     } else {
-                        graph.iter().position(|row| row.id == function.machine)?
+                        graph
+                            .binary_search_by_key(&function.machine, |row| row.id)
+                            .ok()?
                     };
                     cached_caller_index = Some(index);
                     index
@@ -1508,20 +1496,7 @@ pub(crate) fn record_selected_formation_calls(
                         .get(fn_index)
                         .filter(|row| row.machine == function.machine)
                         .or_else(|| {
-                            if abstracted_sorted {
-                                let start = abstracted
-                                    .functions
-                                    .partition_point(|row| row.machine < function.machine);
-                                abstracted
-                                    .functions
-                                    .get(start)
-                                    .filter(|row| row.machine == function.machine)
-                            } else {
-                                abstracted
-                                    .functions
-                                    .iter()
-                                    .find(|row| row.machine == function.machine)
-                            }
+                            find_unique_abstract_function(&abstracted.functions, function.machine)
                         })?;
                     cached_source = Some(source);
                     source
@@ -1548,8 +1523,7 @@ pub(crate) fn record_selected_formation_calls(
             else {
                 continue;
             };
-            let declaration =
-                find_unique_abstract_function(&abstracted.functions, abstracted_sorted, *callee)?;
+            let declaration = find_unique_abstract_function(&abstracted.functions, *callee)?;
             if scalars.len() != declaration.parameters.len()
                 || scalars.len() != targeted_scalars.len()
             {
@@ -1643,24 +1617,29 @@ impl<'a> BackingGeometry<'a> {
         selected: &'a post_allocation_machine::PostAllocationMachineProgram,
         targeted: &'a target_operations::TargetOperationPlan,
         graph: &'a [DescriptorMachine],
-    ) -> Self {
-        let places_sorted = graph
-            .iter()
-            .all(|machine| machine.places.is_sorted_by_key(|row| row.place));
-        Self {
+    ) -> Result<Self, &'static str> {
+        if !graph.iter().all(|machine| {
+            machine
+                .places
+                .windows(2)
+                .all(|pair| pair[0].place < pair[1].place)
+        }) {
+            return Err("reference-origin graph places are not strictly sorted by place");
+        }
+        let incoming = incoming_calls::IncomingCalls::new(abstracted, targeted, graph)?;
+        Ok(Self {
             abstracted,
             selected,
             graph,
-            places_sorted,
             resident_views: None,
             producer_machine: None,
             producer_entries: Vec::new(),
-            incoming: incoming_calls::IncomingCalls::new(abstracted, targeted, graph),
+            incoming,
             analysis: DescriptorAnalysis::with_reference_slots(
                 abstracted.structural_types.as_slice(),
                 graph,
             ),
-        }
+        })
     }
 
     fn unique_resident_view(
@@ -1828,16 +1807,12 @@ impl<'a> BackingGeometry<'a> {
         };
         let current = descriptor_machine(self.graph, machine)
             .ok_or("backing machine is absent from the reference-origin graph")?;
-        let place_row = if self.places_sorted {
-            current
-                .places
-                .binary_search_by_key(&source, |row| row.place)
-                .ok()
-                .map(|index| &current.places[index])
-        } else {
-            current.places.iter().find(|row| row.place == source)
-        }
-        .ok_or("backing place is absent from the reference-origin graph")?;
+        let place_row = current
+            .places
+            .binary_search_by_key(&source, |row| row.place)
+            .ok()
+            .map(|index| &current.places[index])
+            .ok_or("backing place is absent from the reference-origin graph")?;
         let definition = &place_row.definition;
         if matches!(definition, DescriptorDefinition::Parameter { access, .. }
             if incoming_contents || *access != StructuralAccess::Owned)

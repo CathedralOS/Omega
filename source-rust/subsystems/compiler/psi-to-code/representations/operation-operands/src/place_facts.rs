@@ -208,17 +208,13 @@ impl InlinedProvenanceOrigins {
         if values.is_empty() {
             return (owner_machine, value);
         }
-        let found = if values.is_sorted_by_key(|row| row.value) {
-            values
-                .binary_search_by_key(&value, |row| row.value)
-                .ok()
-                .map(|index| values[index])
-        } else {
-            values.iter().find(|row| row.value == value).copied()
-        };
-        found.map_or((owner_machine, value), |row| {
-            (row.origin_machine, row.origin_value)
-        })
+        match values.binary_search_by_key(&value, |row| row.value) {
+            Ok(index) => {
+                let row = values[index];
+                (row.origin_machine, row.origin_value)
+            }
+            Err(_) => (owner_machine, value),
+        }
     }
 
     fn data_mut(&mut self) -> &mut InlinedProvenanceOriginsData {

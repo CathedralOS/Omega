@@ -56,14 +56,14 @@ pub use memory::{
 pub use normalized_foreign_call::{
     Aarch64CallbackAddressMaterialization, Aarch64CallbackMaterializationDestination,
     Aarch64NormalizedForeignCallFixup, Aarch64NormalizedForeignCallFixupKind,
-    Aarch64NormalizedForeignCallFixupState, Aarch64NormalizedForeignCallTemplateError,
+    Aarch64NormalizedForeignCallFixupState,
     encode_aarch64_selected_normalized_foreign_call_template,
     validate_aarch64_selected_normalized_foreign_call_template,
 };
 pub use scalar_call::{
     Aarch64ScalarCallFixup, Aarch64ScalarCallFixupKind, Aarch64ScalarCallFixupState,
-    Aarch64ScalarCallTemplateError, encode_aarch64_selected_dynamic_call_template,
-    encode_aarch64_selected_scalar_call_template, validate_aarch64_selected_scalar_call_template,
+    encode_aarch64_selected_dynamic_call_template, encode_aarch64_selected_scalar_call_template,
+    validate_aarch64_selected_scalar_call_template,
 };
 pub use selected_forms::{
     AARCH64_BYTE_LITERAL_ADDRESS_PAGE_FIELD_OFFSET,

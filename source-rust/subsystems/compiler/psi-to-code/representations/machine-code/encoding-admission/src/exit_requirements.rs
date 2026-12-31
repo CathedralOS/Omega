@@ -357,13 +357,10 @@ fn lookup_virtual_register(
     {
         return Some(register);
     }
-    if registers.len() > 4 && registers.is_sorted_by_key(|register| register.id) {
-        return registers
-            .binary_search_by_key(&id, |register| register.id)
-            .ok()
-            .map(|register_position| &registers[register_position]);
-    }
-    registers.iter().find(|register| register.id == id)
+    registers
+        .binary_search_by_key(&id, |register| register.id)
+        .ok()
+        .map(|register_position| &registers[register_position])
 }
 
 pub fn scalar_return_view(

@@ -1,6 +1,6 @@
 // Target boundary realizations and normalized foreign, component, table, and system-call bindings.
 
-use crate::{TargetStructuralArgument, TargetUnitScalarCallArgument};
+use crate::TargetUnitScalarCallArgument;
 use calling_conventions::BoundaryEntryPlan;
 use semantic_vocabulary::{OperationId, ServiceId};
 
@@ -912,8 +912,6 @@ impl ForeignCallOperands<'_> {
 mod operand_tests;
 
 pub type NormalizedForeignScalarArgument = TargetUnitScalarCallArgument;
-
-pub type NormalizedForeignStructuralArgument = TargetStructuralArgument;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundarySettlementRealization {

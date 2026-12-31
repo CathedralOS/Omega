@@ -4,10 +4,9 @@
 use crate::{
     BoundaryByteSequenceArgument, BoundaryExecutionBinding, BoundaryRealization,
     BoundaryScalarArgument, ExternalExecutionBinding, NormalizedForeignCallBinding,
-    NormalizedForeignScalarArgument, NormalizedForeignStructuralArgument, TargetBoundaryResult,
-    TargetStructuralArgument, TargetStructuralHomeRequirement, TargetUnitScalarArgumentSource,
-    TargetUnitScalarCallArgument, TargetUnitScalarHomeRequirement,
-    TargetUnitWriteOnlyPrimitiveStoreSource,
+    NormalizedForeignScalarArgument, TargetBoundaryResult, TargetStructuralArgument,
+    TargetStructuralHomeRequirement, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
+    TargetUnitScalarHomeRequirement, TargetUnitWriteOnlyPrimitiveStoreSource,
 };
 use crate::{
     NativeCallOrigin, TargetFloatResultPolicy, TargetInstallationCall, TargetStructuralRuntimeIndex,
@@ -572,7 +571,7 @@ pub enum TargetUnitOperation {
         provider_execution: ExternalExecutionBinding,
         binding: std::sync::Arc<NormalizedForeignCallBinding>,
         scalar_arguments: std::sync::Arc<[NormalizedForeignScalarArgument]>,
-        structural_arguments: std::sync::Arc<[NormalizedForeignStructuralArgument]>,
+        structural_arguments: std::sync::Arc<[TargetStructuralArgument]>,
         result: TargetBoundaryResult,
         descriptor_input: Option<crate::DescriptorInputGuard>,
     },

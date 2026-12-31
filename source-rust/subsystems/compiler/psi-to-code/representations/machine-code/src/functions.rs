@@ -7,7 +7,7 @@
 // (`WholeFunctionCrashEvidence`) terminate execution under the target ABI's
 // entry assumption and frame disposition (`WholeFunctionFrameDisposition`).
 // Recording this contract alongside its upstream layout custody
-// (`WholeFunctionExitLayoutCustody`) lets fragment and text-section admission
+// (`SelectedLayoutRules`) lets fragment and text-section admission
 // verify return/epilogue correspondence without re-running frame layout synthesis.
 
 // We hold direct handles to the upstream machine plan, resolved layout, frame
@@ -57,8 +57,6 @@ pub enum WholeFunctionFrameDisposition {
 pub enum WholeFunctionHardeningPolicy {
     NoAdditionalEntryExitHardeningV1,
 }
-
-pub type WholeFunctionExitLayoutCustody = crate::layout::relaxation_policy::SelectedLayoutRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WholeFunctionEntryAssumption {
@@ -148,7 +146,7 @@ pub struct WholeFunctionExitContract {
     pub physical_register_model: register_model::PhysicalRegisterModelIdentity,
     pub pre_layout: SelectedFormEncodingHandle,
     pub resolved_layout: Arc<ResolvedMachineLayout>,
-    pub layout_custody: WholeFunctionExitLayoutCustody,
+    pub layout_custody: crate::layout::relaxation_policy::SelectedLayoutRules,
     pub target: NativeTarget,
     pub policy: WholeFunctionExitPolicy,
     pub frame: WholeFunctionFrameDisposition,

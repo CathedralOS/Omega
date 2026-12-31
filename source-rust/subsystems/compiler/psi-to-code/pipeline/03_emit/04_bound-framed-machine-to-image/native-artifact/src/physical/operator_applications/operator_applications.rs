@@ -261,8 +261,7 @@ fn derive_integer_comparison_span(
         .semantic_code_attribution_for_ordinal(function.machine, occurrence.operation_ordinal())
         .iter()
         .filter(|row| {
-            row.attribution.site
-                == machine_code::SemanticCodeSite::Operation(occurrence.operation())
+            row.attribution.site == machine_code::PsiProvenance::Operation(occurrence.operation())
                 && function
                     .text_offset
                     .checked_add(row.attribution.code_offset)

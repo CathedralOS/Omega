@@ -217,7 +217,7 @@ pub(crate) fn direct_port_read_custody(
             .iter()
             .filter(|attribution| {
                 attribution.attribution.site
-                    == machine_code::SemanticCodeSite::Edge(result.return_edge)
+                    == machine_code::PsiProvenance::Edge(result.return_edge)
                     && attribution.attribution.code_offset == return_offset
                     && attribution.attribution.byte_count == 1
             }),

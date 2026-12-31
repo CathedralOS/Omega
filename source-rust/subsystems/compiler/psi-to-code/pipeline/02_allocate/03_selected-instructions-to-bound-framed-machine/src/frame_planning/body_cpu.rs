@@ -853,24 +853,26 @@ pub fn merge_streamed_entry_cpu(
                             .to_string(),
                     )
                 })?;
-            let sorted_by_machine = summaries
+            if !summaries
                 .windows(2)
-                .all(|pair| pair[0].machine < pair[1].machine);
+                .all(|pair| pair[0].machine < pair[1].machine)
+            {
+                return Err(std::sync::Arc::<str>::from(
+                    Error::Mismatch("streamed CPU summaries are not strictly sorted by machine")
+                        .to_string(),
+                ));
+            }
             let find_index = |machine: MachineId| -> Option<usize> {
-                if sorted_by_machine {
-                    if let Some(direct) = (machine.get() as usize).checked_sub(1)
-                        && summaries
-                            .get(direct)
-                            .is_some_and(|row| row.machine == machine)
-                    {
-                        return Some(direct);
-                    }
-                    summaries
-                        .binary_search_by_key(&machine, |row| row.machine)
-                        .ok()
-                } else {
-                    summaries.iter().position(|row| row.machine == machine)
+                if let Some(direct) = (machine.get() as usize).checked_sub(1)
+                    && summaries
+                        .get(direct)
+                        .is_some_and(|row| row.machine == machine)
+                {
+                    return Some(direct);
                 }
+                summaries
+                    .binary_search_by_key(&machine, |row| row.machine)
+                    .ok()
             };
             let mut visited = arena::IdSet::<MachineId>::default();
             let mut pending = vec![entry];

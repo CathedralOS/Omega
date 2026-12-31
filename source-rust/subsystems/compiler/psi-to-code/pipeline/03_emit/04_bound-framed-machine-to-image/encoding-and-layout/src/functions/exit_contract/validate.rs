@@ -11,7 +11,7 @@ fn require_artifact(condition: bool) -> Result<(), WholeFunctionExitContractErro
 
 pub(super) fn check_validation_context(
     inputs: &ValidationInputs<'_>,
-    custody: WholeFunctionExitLayoutCustody,
+    custody: SelectedLayoutRules,
 ) -> Result<ValidationContext, WholeFunctionExitContractError> {
     let ValidationInputs {
         selected,

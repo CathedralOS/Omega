@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn current_literal_lookup_keeps_exact_bytes_and_refuses_another_place_or_operation() {
-        use machine_code::SemanticCodeSite;
+        use machine_code::PsiProvenance;
         use semantic_vocabulary::{MachineId, OperationId, PlaceId};
         use target_vocabulary::{
             NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts,
@@ -301,7 +301,7 @@ mod tests {
                 call_targets: Vec::new(),
                 machine: MachineId::new(1).unwrap(),
                 operation_count: 1,
-                sites: vec![(SemanticCodeSite::Operation(operation), 0)],
+                sites: vec![(PsiProvenance::Operation(operation), 0)],
                 byte_literals: vec![NativeByteLiteral {
                     operation,
                     place,
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn quoted_literal_carries_retained_alignment_into_pool_packing() {
-        use machine_code::SemanticCodeSite;
+        use machine_code::PsiProvenance;
         use semantic_vocabulary::{MachineId, OperationId, PlaceId};
         use target_vocabulary::{
             NativeByteLiteral, NativeFunctionPublication, NativePublicationFacts,
@@ -411,8 +411,8 @@ mod tests {
                 machine: MachineId::new(1).unwrap(),
                 operation_count: 2,
                 sites: vec![
-                    (SemanticCodeSite::Operation(op1), 0),
-                    (SemanticCodeSite::Operation(op2), 1),
+                    (PsiProvenance::Operation(op1), 0),
+                    (PsiProvenance::Operation(op2), 1),
                 ],
                 byte_literals: vec![
                     NativeByteLiteral {

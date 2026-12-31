@@ -10,7 +10,7 @@ use super::{Error, attribution, host, source};
 use crate::object_input::ObjectEmissionInput;
 use crate::{ObjectBoundarySettlement, ObjectFunction};
 use machine_code::{
-    SemanticCodeAttribution, SemanticCodeSite, StructuralSourceLocation, semantic_code_site,
+    PsiProvenance, SemanticCodeAttribution, StructuralSourceLocation, semantic_code_site,
 };
 use semantic_vocabulary::MachineId;
 pub(super) use validation::{
@@ -162,7 +162,7 @@ pub(super) fn streamed_function_settlements(
             native_result: machine_code::BoundaryResultRecord::Unit,
             operation_ordinal: attribution::ordinal(
                 publication,
-                SemanticCodeSite::Operation(row.operation),
+                PsiProvenance::Operation(row.operation),
             )?,
             code_offset: offset,
             byte_count: 0,

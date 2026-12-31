@@ -705,6 +705,22 @@ fn tag_tables() -> Vec<TagTable> {
                 )
             },
         ),
+        table(
+            "oracle-compact-scalar-tags",
+            &["OracleCompactScalarTerm"],
+            |reader| {
+                let tag = *reader.remaining_slice().first()?;
+                let mut scratch =
+                    psi_declaration_encoding::terms::table::TermTableScratch::default();
+                match psi_callable_encoding::oracle_bitstream::read_compact_scalar_term(
+                    reader,
+                    &mut scratch,
+                ) {
+                    Err(CodecError::NonCanonicalEncoding) => Some(("OracleCompactScalarTerm", tag)),
+                    _ => None,
+                }
+            },
+        ),
     ]
 }
 

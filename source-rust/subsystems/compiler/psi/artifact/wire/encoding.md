@@ -2481,6 +2481,44 @@ hypothesis orders are preserved, and readers reject format marker 2 or earlier.
 The existing `psi-obligation-evidence-fingerprint\0` domain and fingerprint
 preimage remain unchanged.
 
+#### Oracle-PCC v3 compact scalar-term tags
+
+Within the `PSIOEVD\0` format 3 compact literal streams, scalar terms use canonical
+single-byte prefix tags up to nesting depth 32, paired with a single-byte compact
+integer-type code (`0..=4` unsigned `u8`..`u128`, `5..=9` signed `i8`..`i128`,
+`10` `addr64`, `11` `addr32`, `12` unbounded unsigned, `13` unbounded signed, and
+`14`..`16` plus shortest-form `uleb128` bit width for non-standard fixed unsigned,
+fixed signed, or address widths; standard widths reject under `14`..`16`).
+Signed 64-bit compact integer literals use zigzag `uleb128` encoding. Tag `255` (`0xFF`)
+is the canonical escape to a full `ScalarTerm` term table and is valid only when the
+term is not eligible for tags `0..=17` (unsupported form, integer literal outside
+`u64`/`i64`, non-compact integer type, or nesting depth `> 32`); emitting `0xFF` for
+any compact-eligible term fails closed with `NonCanonicalEncoding`. Tags `18..=254`
+are unassigned and reject.
+
+<!-- oracle-compact-scalar-tags -->
+| Tag | Form | Payload |
+| --- | --- | --- |
+| 0 | Value (integer) | compact integer type + `uleb128` nonzero `ValueId` |
+| 1 | Integer (unsigned) | compact integer type + `uleb128` unsigned literal (`<= u64::MAX`) |
+| 2 | Integer (signed) | compact integer type + zigzag `uleb128` signed literal (`i64::MIN..=i64::MAX`) |
+| 3 | Boolean(false) | none |
+| 4 | Boolean(true) | none |
+| 5 | Value (boolean bits) | `uleb128` nonzero bit width + `uleb128` nonzero `ValueId` |
+| 6 | BooleanNot | compact `ScalarTerm` operand |
+| 7 | BooleanEqual | compact `ScalarTerm` left + compact `ScalarTerm` right |
+| 8 | IntegerEqual | compact integer type + compact `ScalarTerm` left + right |
+| 9 | IntegerLessThan | compact integer type + compact `ScalarTerm` left + right |
+| 10 | IntegerLessOrEqual | compact integer type + compact `ScalarTerm` left + right |
+| 11 | ExactIntegerAdd | compact integer type + compact `ScalarTerm` left + right |
+| 12 | ExactIntegerSubtract | compact integer type + compact `ScalarTerm` left + right |
+| 13 | ExactIntegerMultiply | compact integer type + compact `ScalarTerm` left + right |
+| 14 | ExactIntegerDivide | compact integer type + compact `ScalarTerm` left + right |
+| 15 | ExactIntegerRemainder | compact integer type + compact `ScalarTerm` left + right |
+| 16 | IntegerWiden | compact source integer type + compact target integer type + compact `ScalarTerm` operand |
+| 17 | IntegerExactCast | compact source integer type + compact target integer type + compact `ScalarTerm` operand |
+| 255 | Escape (`0xFF`) | full `ScalarTerm` term table; rejected if the decoded term fits tags `0..=17` at current depth |
+
 Receiving checks bounded counts, complete framing, canonical encodings and seal
 fingerprints. These records supply no producer trust or execution authority.
 The caller separately supplies authorization for the exact canonical artifact;

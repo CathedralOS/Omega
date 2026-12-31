@@ -358,13 +358,13 @@ fn check_callable_rows(lends_owner: bool) {
             &mut SelectedFormEncodedRowStore::new()
         ),
         Err(Error::Aarch64ScalarCall(
-            isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
+            normalized_foreign_call_plan::Error::OperandViewMismatch
         ))
     ));
     assert!(matches!(
         replay_fixture_row(target, &selected, &missing, physical, &row, &encoded),
         Err(Error::Aarch64ScalarCall(
-            isa_aarch64::Aarch64ScalarCallTemplateError::OperandViewMismatch
+            normalized_foreign_call_plan::Error::OperandViewMismatch
         ))
     ));
     encoded.bytes_mut(row.code)[0] ^= 1;

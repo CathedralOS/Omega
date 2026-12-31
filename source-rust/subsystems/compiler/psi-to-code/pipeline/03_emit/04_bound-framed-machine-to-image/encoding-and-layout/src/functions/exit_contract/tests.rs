@@ -212,9 +212,7 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{BoundaryMachineId, OperationId, ScalarType, ValueId};
 
-fn contract_with_custody(
-    layout_custody: WholeFunctionExitLayoutCustody,
-) -> WholeFunctionExitContract {
+fn contract_with_custody(layout_custody: SelectedLayoutRules) -> WholeFunctionExitContract {
     WholeFunctionExitContract {
         post_allocation_machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(
             machine_code::test_support::placeholder_machine(),
@@ -269,7 +267,7 @@ fn a_linux_exit_abi_cannot_authorize_a_windows_exit_on_the_same_register_model()
 
 #[test]
 fn layout_custody_and_frame_disposition_distinguish_contracts() {
-    let baseline = contract_with_custody(WholeFunctionExitLayoutCustody::default());
+    let baseline = contract_with_custody(SelectedLayoutRules::default());
     let mut relaxed = baseline.clone();
     relaxed.layout_custody.relax_conditional_branches = true;
     let mut other_layout = relaxed.clone();

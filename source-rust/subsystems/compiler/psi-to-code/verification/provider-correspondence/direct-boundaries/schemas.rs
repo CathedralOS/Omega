@@ -61,16 +61,9 @@ pub fn hosted_requirement_schema(
     let owner_service = boundary
         .owning_service
         .ok_or("hosted schema lost its declaring service")?;
-    let owner_declaration = find_service_declaration(
-        &module.interfaces.services,
-        owner_service,
-        module.interfaces.services.len() > 8
-            && module
-                .interfaces
-                .services
-                .is_sorted_by_key(|service| service.id),
-    )
-    .ok_or("hosted schema lost its declaring service")?;
+    let owner_declaration = module
+        .service(owner_service)
+        .ok_or("hosted schema lost its declaring service")?;
     if !owner_declaration.parents.is_empty() {
         return Err("hosted schema needs its complete inherited service projection".into());
     }
@@ -81,19 +74,6 @@ pub fn hosted_requirement_schema(
         text(module, owner_declaration.identity)?,
         method_name,
     )
-}
-
-fn find_service_declaration(
-    services: &[terminal_psi::ServiceDeclaration],
-    id: semantic_vocabulary::ServiceId,
-    services_sorted: bool,
-) -> Option<&terminal_psi::ServiceDeclaration> {
-    if services_sorted {
-        let start = services.partition_point(|service| service.id < id);
-        services.get(start).filter(|service| service.id == id)
-    } else {
-        services.iter().find(|service| service.id == id)
-    }
 }
 
 fn text(
@@ -120,13 +100,9 @@ fn requirement_schema(
         .as_ref()
         .ok_or("primitive schema has no checked declaration")?;
     let text = |identity| text(module, identity);
-    let services_sorted = module.interfaces.services.len() > 8
-        && module
-            .interfaces
-            .services
-            .is_sorted_by_key(|service| service.id);
     let service_name = |id| {
-        let service = find_service_declaration(&module.interfaces.services, id, services_sorted)
+        let service = module
+            .service(id)
             .ok_or_else(|| "primitive schema lost a declared service".to_owned())?;
         text(service.identity)
     };

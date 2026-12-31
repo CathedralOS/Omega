@@ -76,11 +76,7 @@ impl ScalarScopeInputs {
                 {
                     return true;
                 }
-                if members.len() > 16 && members.is_sorted() {
-                    super::conditions::sorted_slice_contains(members, &owner)
-                } else {
-                    members.contains(&owner)
-                }
+                super::conditions::sorted_slice_contains(members, &owner)
             })
     }
 }
@@ -441,23 +437,13 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
             .scalars
             .scalar_applications
             .conditions;
-        let completions_sorted = conditions.completions().is_sorted();
-        let ranges_sorted = conditions.ranges().is_sorted();
-        let predicates_sorted = conditions.predicates().is_sorted();
-        let contains_position = |slice: &[usize], sorted: bool, position: usize| {
-            if sorted {
-                super::conditions::sorted_position_contains(slice, position)
-            } else {
-                slice.get(position) == Some(&position) || slice.contains(&position)
-            }
-        };
         for (position, condition) in catalog.completions().iter().enumerate() {
             if let ScalarCompletionCondition::Complete {
                 subject: ScalarConditionSubject::Application(application),
                 ..
             } = condition
                 && observations.has_value(*application)?
-                && !contains_position(conditions.completions(), completions_sorted, position)
+                && !super::conditions::sorted_position_contains(conditions.completions(), position)
             {
                 return Err("completed scalar application has unselected completion debt".into());
             }
@@ -480,7 +466,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
                 ..
             } = condition
                 && observations.has_value(*application)?
-                && !contains_position(conditions.ranges(), ranges_sorted, position)
+                && !super::conditions::sorted_position_contains(conditions.ranges(), position)
             {
                 return Err("completed scalar application has unselected range debt".into());
             }
@@ -488,7 +474,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         for (position, condition) in catalog.predicates().iter().enumerate() {
             if let ScalarConditionSubject::Application(application) = condition.subject
                 && observations.has_value(application)?
-                && !contains_position(conditions.predicates(), predicates_sorted, position)
+                && !super::conditions::sorted_position_contains(conditions.predicates(), position)
             {
                 return Err("completed scalar application has unselected predicate debt".into());
             }

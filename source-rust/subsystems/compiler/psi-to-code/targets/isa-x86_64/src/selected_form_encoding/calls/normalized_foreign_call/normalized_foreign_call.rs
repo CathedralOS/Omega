@@ -69,7 +69,6 @@ pub type X86_64NormalizedForeignCallFixup = Fixup<
 >;
 pub type ValidatedX86_64SelectedNormalizedForeignCallTemplate =
     Template<X86_64NormalizedForeignCallFixup>;
-pub type X86_64NormalizedForeignCallTemplateError = normalized_foreign_call_plan::Error;
 
 fn append_callback_group_bytes(
     group: &mut Vec<u8>,
@@ -154,8 +153,8 @@ fn build_bytes_and_fixup(
     ordinal: u32,
     destinations: &[X86_64CallbackMaterializationDestination],
     fixed: bool,
-) -> Result<(Vec<u8>, X86_64NormalizedForeignCallFixup), X86_64NormalizedForeignCallTemplateError> {
-    let bad = X86_64NormalizedForeignCallTemplateError::MalformedTemplate;
+) -> Result<(Vec<u8>, X86_64NormalizedForeignCallFixup), normalized_foreign_call_plan::Error> {
+    let bad = normalized_foreign_call_plan::Error::MalformedTemplate;
     // Fixed-activation calls cannot carry private callback materializations.
     if fixed && !destinations.is_empty() {
         return Err(bad);
@@ -204,7 +203,7 @@ fn admit_and_check_destinations(
     effects: &MachineEncodedEffects,
     callback_destinations: &[X86_64CallbackMaterializationDestination],
     record: &SelectedNormalizedForeignCall,
-) -> Result<(BoundaryMachineId, u32), X86_64NormalizedForeignCallTemplateError> {
+) -> Result<(BoundaryMachineId, u32), normalized_foreign_call_plan::Error> {
     let (boundary, ordinal) = normalized_foreign_call_plan::admit(
         target,
         physical,
@@ -220,7 +219,7 @@ fn admit_and_check_destinations(
         crate::x86_64_normalized_foreign_call_declaration,
     )?;
     if record.call.callbacks.len() != callback_destinations.len() {
-        return Err(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch);
+        return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
     }
     for (cb, expected) in record.call.callbacks.iter().zip(callback_destinations) {
         let matches = match (
@@ -253,7 +252,7 @@ fn admit_and_check_destinations(
             _ => false,
         };
         if !matches {
-            return Err(X86_64NormalizedForeignCallTemplateError::OperandViewMismatch);
+            return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
         }
     }
     Ok((boundary, ordinal))
@@ -269,12 +268,10 @@ pub fn encode_x86_64_selected_normalized_foreign_call_template(
     effects: &MachineEncodedEffects,
     callback_destinations: &[X86_64CallbackMaterializationDestination],
     record: &SelectedNormalizedForeignCall,
-) -> Result<
-    ValidatedX86_64SelectedNormalizedForeignCallTemplate,
-    X86_64NormalizedForeignCallTemplateError,
-> {
+) -> Result<ValidatedX86_64SelectedNormalizedForeignCallTemplate, normalized_foreign_call_plan::Error>
+{
     let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = kind else {
-        return Err(X86_64NormalizedForeignCallTemplateError::InstructionKindMismatch);
+        return Err(normalized_foreign_call_plan::Error::InstructionKindMismatch);
     };
     let (bytes, fixup) = build_bytes_and_fixup(
         boundary,
@@ -315,10 +312,8 @@ pub fn validate_x86_64_selected_normalized_foreign_call_template(
     fixup: X86_64NormalizedForeignCallFixup,
     callback_destinations: &[X86_64CallbackMaterializationDestination],
     record: &SelectedNormalizedForeignCall,
-) -> Result<
-    ValidatedX86_64SelectedNormalizedForeignCallTemplate,
-    X86_64NormalizedForeignCallTemplateError,
-> {
+) -> Result<ValidatedX86_64SelectedNormalizedForeignCallTemplate, normalized_foreign_call_plan::Error>
+{
     let (boundary, ordinal) = admit_and_check_destinations(
         target,
         physical,
@@ -337,10 +332,10 @@ pub fn validate_x86_64_selected_normalized_foreign_call_template(
         record.call.binding.fixed_activation().is_some(),
     )?;
     if bytes != expected_bytes {
-        return Err(X86_64NormalizedForeignCallTemplateError::MalformedTemplate);
+        return Err(normalized_foreign_call_plan::Error::MalformedTemplate);
     }
     if fixup != expected_fixup {
-        return Err(X86_64NormalizedForeignCallTemplateError::FixupMismatch);
+        return Err(normalized_foreign_call_plan::Error::FixupMismatch);
     }
     Ok(Template::new(
         kind,

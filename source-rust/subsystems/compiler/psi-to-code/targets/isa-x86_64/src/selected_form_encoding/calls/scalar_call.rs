@@ -31,7 +31,6 @@ pub type X86_64ScalarCallFixup =
     ScalarCallFixup<X86_64ScalarCallFixupKind, X86_64ScalarCallFixupState>;
 pub type ValidatedX86_64SelectedScalarCallTemplate =
     ScalarCallTemplate<X86_64_SCALAR_CALL_TEMPLATE_BYTE_COUNT, X86_64ScalarCallFixup>;
-pub type X86_64ScalarCallTemplateError = normalized_foreign_call_plan::Error;
 
 // Sorted, deduplicated constraint-key tables cached once per ABI (`OnceLock`)
 // so call validation can check membership with `binary_search` without rebuilding key lists.
@@ -174,7 +173,7 @@ fn expected_call_mechanics(
     physical: &ValidatedPhysicalRegisterModel,
     kind: SelectedInstructionKind,
     operand_views: &[RegisterViewId],
-) -> Result<MachineEncodedEffects, X86_64ScalarCallTemplateError> {
+) -> Result<MachineEncodedEffects, normalized_foreign_call_plan::Error> {
     let is_unit = matches!(kind, SelectedInstructionKind::CallUnit { .. });
     let is_aggregate = matches!(kind, SelectedInstructionKind::CallAggregate { .. });
     let is_float_scalar = !is_unit
@@ -200,15 +199,15 @@ fn expected_call_mechanics(
             .find(|row| {
                 row_matches_views(row, operand_views) && keys.binary_search(&row.key).is_ok()
             })
-            .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+            .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
         // The same catalog includes private direct calls. Check the dispatch
         // scratch registers before using a matching row as an indirect call.
         selected_instructions::calls::dynamic::instantiate_constraint(row, physical)
-            .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+            .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
         let stack_pointer = physical
             .model()
             .view_named("rsp")
-            .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
+            .ok_or(normalized_foreign_call_plan::Error::NonCanonicalPhysicalModel)?
             .id;
         Ok(crate::machine_effects::user_direct_call_effects(
             row,
@@ -223,9 +222,9 @@ fn expected_call_mechanics(
             .len()
             .checked_sub(1)
             .filter(|&count| count <= max_arity)
-            .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+            .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
         if !matches_ordinary_scalar_operand_views(abi, physical, arity, operand_views) {
-            return Err(X86_64ScalarCallTemplateError::OperandViewMismatch);
+            return Err(normalized_foreign_call_plan::Error::OperandViewMismatch);
         }
         Ok(expected_effects(abi, physical, arity))
     }
@@ -239,10 +238,10 @@ pub fn encode_x86_64_selected_scalar_call_template(
     alternative: MachineAlternativeKey,
     operand_views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<ValidatedX86_64SelectedScalarCallTemplate, X86_64ScalarCallTemplateError> {
+) -> Result<ValidatedX86_64SelectedScalarCallTemplate, normalized_foreign_call_plan::Error> {
     let callee = kind
         .machine_callee()
-        .ok_or(X86_64ScalarCallTemplateError::InstructionKindMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::InstructionKindMismatch)?;
     let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
     let template_bytes = if is_tail {
         [0xe9, 0, 0, 0, 0]
@@ -273,24 +272,24 @@ pub fn validate_x86_64_selected_scalar_call_template(
     effects: &MachineEncodedEffects,
     bytes: &[u8],
     fixup: X86_64ScalarCallFixup,
-) -> Result<ValidatedX86_64SelectedScalarCallTemplate, X86_64ScalarCallTemplateError> {
+) -> Result<ValidatedX86_64SelectedScalarCallTemplate, normalized_foreign_call_plan::Error> {
     let abi = x86_64_selected_abi(target)
-        .map_err(|_| X86_64ScalarCallTemplateError::UnsupportedTarget)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::UnsupportedTarget)?;
     if physical.identity() != crate::canonical_x86_64_physical_register_model_identity() {
-        return Err(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel);
+        return Err(normalized_foreign_call_plan::Error::NonCanonicalPhysicalModel);
     }
     let callee = kind
         .machine_callee()
-        .ok_or(X86_64ScalarCallTemplateError::InstructionKindMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::InstructionKindMismatch)?;
     if alternative != kind.call_alternative_key() {
-        return Err(X86_64ScalarCallTemplateError::AlternativeMismatch);
+        return Err(normalized_foreign_call_plan::Error::AlternativeMismatch);
     }
     let (abi_views, abi_effects) = selected_instructions::calls::private_inputs::ordinary_operands(
         physical,
         operand_views,
         effects,
     )
-    .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+    .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     // A zero-argument call has identical operand views in both banks. Use
     // the selected constraint to identify the ABI before checking its effects.
     let abi = if abi == X86_64SelectedAbi::Microsoft
@@ -316,13 +315,13 @@ pub fn validate_x86_64_selected_scalar_call_template(
         || matches!(kind, SelectedInstructionKind::InvokeNoNormal { .. })
             && keys.invoke_no_normal.contains(&constraint);
     if !admitted {
-        return Err(X86_64ScalarCallTemplateError::InstructionKindMismatch);
+        return Err(normalized_foreign_call_plan::Error::InstructionKindMismatch);
     }
     let catalog = x86_64_register_constraint_catalog_for(physical);
     let row = catalog
         .constraint(constraint)
         .filter(|row| row_matches_views(row, &abi_views))
-        .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
+        .ok_or(normalized_foreign_call_plan::Error::OperandViewMismatch)?;
     let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
     let expected = if is_tail {
         crate::machine_effects::user_direct_tail_call_effects(row)
@@ -330,26 +329,26 @@ pub fn validate_x86_64_selected_scalar_call_template(
         let stack_pointer = physical
             .model()
             .view_named("rsp")
-            .ok_or(X86_64ScalarCallTemplateError::NonCanonicalPhysicalModel)?
+            .ok_or(normalized_foreign_call_plan::Error::NonCanonicalPhysicalModel)?
             .id;
         crate::machine_effects::user_direct_call_effects(row, stack_pointer)
     };
     if *abi_effects != expected {
-        return Err(X86_64ScalarCallTemplateError::EffectMismatch);
+        return Err(normalized_foreign_call_plan::Error::EffectMismatch);
     }
     let template_bytes: [u8; X86_64_SCALAR_CALL_TEMPLATE_BYTE_COUNT] = bytes
         .try_into()
-        .map_err(|_| X86_64ScalarCallTemplateError::MalformedTemplate)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::MalformedTemplate)?;
     let expected_bytes = if is_tail {
         [0xe9, 0, 0, 0, 0]
     } else {
         [0xe8, 0, 0, 0, 0]
     };
     if template_bytes != expected_bytes {
-        return Err(X86_64ScalarCallTemplateError::MalformedTemplate);
+        return Err(normalized_foreign_call_plan::Error::MalformedTemplate);
     }
     if fixup != build_fixup(callee, is_tail) {
-        return Err(X86_64ScalarCallTemplateError::FixupMismatch);
+        return Err(normalized_foreign_call_plan::Error::FixupMismatch);
     }
     Ok(ValidatedX86_64SelectedScalarCallTemplate::new(
         kind,
@@ -368,9 +367,9 @@ pub fn encode_x86_64_selected_dynamic_call_template(
     alternative: MachineAlternativeKey,
     operand_views: &[RegisterViewId],
     effects: &MachineEncodedEffects,
-) -> Result<(Vec<u8>, MachineEncodedEffects), X86_64ScalarCallTemplateError> {
+) -> Result<(Vec<u8>, MachineEncodedEffects), normalized_foreign_call_plan::Error> {
     let abi = x86_64_selected_abi(target)
-        .map_err(|_| X86_64ScalarCallTemplateError::UnsupportedTarget)?;
+        .map_err(|_| normalized_foreign_call_plan::Error::UnsupportedTarget)?;
     let (offset, ordinary, abi_effects, selector_position) = admit_dynamic_call(
         physical,
         crate::canonical_x86_64_physical_register_model_identity(),
@@ -455,7 +454,7 @@ mod tests {
         assert_eq!(effects.external_operand_reads.pop(), Some(8));
         assert_eq!(
             encode(&effects).unwrap_err(),
-            X86_64ScalarCallTemplateError::EffectMismatch
+            normalized_foreign_call_plan::Error::EffectMismatch
         );
     }
 
@@ -510,7 +509,7 @@ mod tests {
             } else {
                 assert_eq!(
                     indirect.unwrap_err(),
-                    X86_64ScalarCallTemplateError::OperandViewMismatch
+                    normalized_foreign_call_plan::Error::OperandViewMismatch
                 );
                 views.swap(5, 6);
                 assert_eq!(
@@ -524,7 +523,7 @@ mod tests {
                         &effects,
                     )
                     .unwrap_err(),
-                    X86_64ScalarCallTemplateError::OperandViewMismatch
+                    normalized_foreign_call_plan::Error::OperandViewMismatch
                 );
             }
         }

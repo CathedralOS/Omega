@@ -33,7 +33,7 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
     analysis: &'input terminal_interpreter::TerminalCallableAnalysis<'input, 'input>,
     entry: TargetMachineCallable,
     target: target::TargetProfile,
-    admission: &super::TerminalCallingPolicyAdmission,
+    admission: &build_model::admission::AdmittedCompilerEvaluation,
     meter: &mut build_model::work::EvaluationWorkMeter,
 ) -> Result<PreparedTerminalCallingPolicy<'input>, String> {
     let selected =

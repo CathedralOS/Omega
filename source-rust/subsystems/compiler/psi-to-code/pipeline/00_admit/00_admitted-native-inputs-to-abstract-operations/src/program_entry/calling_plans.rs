@@ -25,7 +25,7 @@ pub struct ProgramEntryCallingPlanRequest<'source> {
     pub physical_requirement: &'source str, // Requirement identity for the physical arrival handoff (equals semantic for UEFI).
     pub physical_source_digest: [u8; 32], // Source commitment verified against `slot.physical_contract_package`.
     pub providers: &'source [build_providers::plans::ProviderPlan], // Selected provider plans visible during policy evaluation.
-    pub admission: crate::calling_policy_plans::TerminalCallingPolicyAdmission, // Authenticated evaluation grant for the calling policy.
+    pub admission: build_model::admission::AdmittedCompilerEvaluation, // Authenticated evaluation grant for the calling policy.
 }
 
 pub fn entry_calling_policy<'module>(

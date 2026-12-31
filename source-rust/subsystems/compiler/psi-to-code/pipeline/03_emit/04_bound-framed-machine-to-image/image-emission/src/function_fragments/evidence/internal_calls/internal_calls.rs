@@ -320,7 +320,7 @@ fn argument_extent_with_index(
 struct AttributionSiteLookup<'a> {
     rows: &'a [SemanticCodeAttribution],
     row_hint: usize, // Cursor biased toward sequential call order; also anchors duplicate-site wrap-around.
-    by_site: Option<Vec<(machine_code::SemanticCodeSite, usize)>>, // Lazily built only when `rows.len() > 8` and sequential probes miss.
+    by_site: Option<Vec<(machine_code::PsiProvenance, usize)>>, // Lazily built only when `rows.len() > 8` and sequential probes miss.
 }
 
 impl<'a> AttributionSiteLookup<'a> {
@@ -332,10 +332,7 @@ impl<'a> AttributionSiteLookup<'a> {
         }
     }
 
-    fn find(
-        &mut self,
-        site: machine_code::SemanticCodeSite,
-    ) -> Option<&'a SemanticCodeAttribution> {
+    fn find(&mut self, site: machine_code::PsiProvenance) -> Option<&'a SemanticCodeAttribution> {
         if self.rows.is_empty() {
             return None;
         }
@@ -409,11 +406,11 @@ pub(super) fn place_calls(
     for plan in &plan.calls {
         let site = match plan.owner {
             target_vocabulary::CallSiteOwner::Operation(operation) => {
-                machine_code::SemanticCodeSite::Operation(operation)
+                machine_code::PsiProvenance::Operation(operation)
             }
             target_vocabulary::CallSiteOwner::InvokeNoNormal(edge)
             | target_vocabulary::CallSiteOwner::CleanupAction { edge, .. } => {
-                machine_code::SemanticCodeSite::Edge(edge)
+                machine_code::PsiProvenance::Edge(edge)
             }
             target_vocabulary::CallSiteOwner::ExternalCompletion(_)
             | target_vocabulary::CallSiteOwner::Installation { .. } => {
@@ -496,10 +493,7 @@ mod site_lookup_tests {
     use super::*;
     use semantic_vocabulary::{EdgeId, OperationId};
 
-    fn make_row(
-        site: machine_code::SemanticCodeSite,
-        start_offset: usize,
-    ) -> SemanticCodeAttribution {
+    fn make_row(site: machine_code::PsiProvenance, start_offset: usize) -> SemanticCodeAttribution {
         SemanticCodeAttribution {
             site,
             operation_ordinal: 0,
@@ -511,8 +505,8 @@ mod site_lookup_tests {
     #[test]
     fn attribution_site_lookup_matches_hint_wrap_and_duplicates_over_large_tables() {
         let operation_site =
-            |raw: u64| machine_code::SemanticCodeSite::Operation(OperationId::new(raw).unwrap());
-        let edge = |raw: u64| machine_code::SemanticCodeSite::Edge(EdgeId::new(raw).unwrap());
+            |raw: u64| machine_code::PsiProvenance::Operation(OperationId::new(raw).unwrap());
+        let edge = |raw: u64| machine_code::PsiProvenance::Edge(EdgeId::new(raw).unwrap());
         let mut rows = Vec::new();
         for idx in 1u64..=12u64 {
             rows.push(make_row(operation_site(idx * 10), (idx as usize) * 4));

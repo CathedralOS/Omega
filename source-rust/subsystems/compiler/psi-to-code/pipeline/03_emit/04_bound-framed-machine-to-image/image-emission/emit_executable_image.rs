@@ -240,10 +240,7 @@ pub(crate) fn emit_direct_executable_image_signed(
     let output = match artifact.target.object_format {
         ObjectFormat::Elf => crate::image_elf::emit_elf_executable(image),
         ObjectFormat::MachO => {
-            let platform = artifact
-                .profile
-                .and_then(target::TargetProfile::macho_platform)
-                .unwrap_or(target::MachoPlatform::Macos);
+            let platform = require_macho_platform(artifact)?;
             image_macho::emit_macho_program_for_platform(
                 image,
                 code_signature_identifier,
@@ -615,15 +612,11 @@ fn emit_foreign_shared_library_image(
         }
     }
     let final_image_symbol_digest = image::final_image_symbol_digest(&image);
-    let macho_platform = artifact
-        .profile
-        .and_then(target::TargetProfile::macho_platform)
-        .unwrap_or(target::MachoPlatform::Macos);
-    let container = crate::emit_foreign_shared_library_container_for_platform(
+    let container = crate::object::component_shared_image::emit_foreign_shared_library_container(
         image,
         shared.library_name.clone(),
         exports,
-        macho_platform,
+        artifact.profile,
     )
     .map_err(|(_, diagnostic)| diagnostic)?;
     let format = match artifact.target.object_format {
@@ -686,6 +679,20 @@ fn emit_foreign_shared_library_image(
     })
 }
 
+fn require_macho_platform_for_profile(
+    profile: Option<target::TargetProfile>,
+) -> Result<target::MachoPlatform, Diagnostic> {
+    profile
+        .and_then(target::TargetProfile::macho_platform)
+        .ok_or_else(|| {
+            crate::emission_error("Mach-O image emission requires an Apple deployment profile")
+        })
+}
+
+fn require_macho_platform(artifact: &ObjectArtifact) -> Result<target::MachoPlatform, Diagnostic> {
+    require_macho_platform_for_profile(artifact.profile)
+}
+
 pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
     let frames = if let Some(dispatch) = &artifact.cohort_dispatch {
         dispatch.max_known_stack_bytes
@@ -707,10 +714,7 @@ pub(super) fn macho_stack_size(artifact: &ObjectArtifact) -> Result<u64, Diagnos
                     .saturating_add(entry.program().call_overhead)
             })
     };
-    let platform = artifact
-        .profile
-        .and_then(target::TargetProfile::macho_platform)
-        .unwrap_or(target::MachoPlatform::Macos);
+    let platform = require_macho_platform(artifact)?;
     artifact
         .target
         .macho_stack_size_for_platform(frames, platform)
@@ -955,4 +959,47 @@ pub(crate) fn linux_foreign_exit_returns(
                 .checked_add(u64::try_from(call.return_text_offset).ok()?)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_macho_platform_for_profile;
+
+    #[test]
+    fn macho_profile_resolution_fails_closed_on_missing_or_non_apple_profile() {
+        for rejected in [
+            None,
+            Some(target::TargetProfile::LinuxX64),
+            Some(target::TargetProfile::LinuxArm64),
+            Some(target::TargetProfile::WindowsX64),
+            Some(target::TargetProfile::Wasm32Wasi),
+        ] {
+            let error = require_macho_platform_for_profile(rejected)
+                .expect_err("non-Apple or absent profile must fail closed");
+            assert!(
+                error
+                    .message
+                    .contains("requires an Apple deployment profile"),
+                "unexpected diagnostic for {rejected:?}: {}",
+                error.message
+            );
+        }
+        assert_eq!(
+            require_macho_platform_for_profile(Some(target::TargetProfile::MacosX64)).unwrap(),
+            target::MachoPlatform::Macos
+        );
+        assert_eq!(
+            require_macho_platform_for_profile(Some(target::TargetProfile::MacosArm64)).unwrap(),
+            target::MachoPlatform::Macos
+        );
+        assert_eq!(
+            require_macho_platform_for_profile(Some(target::TargetProfile::IosArm64)).unwrap(),
+            target::MachoPlatform::Ios
+        );
+        assert_eq!(
+            require_macho_platform_for_profile(Some(target::TargetProfile::IosArm64Simulator))
+                .unwrap(),
+            target::MachoPlatform::IosSimulator
+        );
+    }
 }
