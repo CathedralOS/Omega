@@ -42,6 +42,7 @@ const DEP_IMAGE_MASK: u8 = 3u8;
 const DEP_IMAGE_REMAINDER: u8 = 4u8;
 const DEP_IMAGE_DIVIDE: u8 = 5u8;
 const DEP_IMAGE_SHIFT: u8 = 6u8;
+const DEP_IMAGE_BITWISE_OR: u8 = 7u8;
 
 // Boolean definition rule kinds (`BoolDef.rule_kind`).
 public const BOOL_RULE_COMPARISON: u8 = 0u8;
@@ -1684,6 +1685,11 @@ public machine trail_begin(
     state.relaxed_bounds = 0u32;
     state.overflowed = false;
 
+    // P0 soundness (`RC-S1-10`): `resize_fill_in_place` / `resize_zeroed_in_place`
+    // only fill `[old_len..new_len]`. Always clear before resizing so prior
+    // obligation/machine slot offsets, bool states, guards, and seen bits can
+    // never leak into the new trail!
+    |dynamic_buffer|::clear::<u32>(@mutable state.slots.offsets);
     let ok_off: bool8 = |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.slots.offsets, value_count +| 1u64, TRAIL_NONE);
     |dynamic_buffer|::clear::<u32>(@mutable state.slots.slot_offsets);
     |dynamic_buffer|::clear::<u32>(@mutable state.slots.slot_value_ids);
@@ -1712,7 +1718,13 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<u32>(@mutable state.watch.prop_seen_trail);
     |dynamic_buffer|::clear::<TrailOrigin>(@mutable state.watch.origins);
     |dynamic_buffer|::clear::<FlattenWorkItem>(@mutable state.watch.flatten_stack);
+    |dynamic_buffer|::clear::<TrailBfsNode>(@mutable state.watch.bfs_queue);
+    |dynamic_buffer|::clear::<u8>(@mutable state.watch.bfs_visited);
+    |dynamic_buffer|::clear::<PendingBoolObs>(@mutable state.watch.bool_pending);
 
+    |dynamic_buffer|::clear::<u8>(@mutable state.logic.bool_val);
+    |dynamic_buffer|::clear::<u32>(@mutable state.logic.bool_source);
+    |dynamic_buffer|::clear::<u32>(@mutable state.logic.bool_heads);
     let ok_bv: bool8 = ok_off && |dynamic_buffer|::resize_fill_in_place::<u8>(@mutable state.logic.bool_val, value_count +| 1u64, BOOL_STATE_UNKNOWN);
     let ok_bs: bool8 = ok_bv && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_source, value_count +| 1u64, TRAIL_NONE);
     let ok_bh: bool8 = ok_bs && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.bool_heads, value_count +| 1u64, TRAIL_NONE);
@@ -1723,9 +1735,12 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<CaseEntry>(@mutable state.logic.cases);
     |dynamic_buffer|::clear::<ContradictionMark>(@mutable state.logic.contradictions);
 
+    |dynamic_buffer|::clear::<u32>(@mutable state.logic.unequal_heads);
     let ok_uneq: bool8 = ok_bh && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.logic.unequal_heads, term_count +| 1u64, TRAIL_NONE);
     let bit_words: u64 = ((prop_count +| 64u64) >> 6u64) +| 1u64;
+    |dynamic_buffer|::clear::<u64>(@mutable state.watch.prop_seen_bits);
     let ok_bits: bool8 = ok_uneq && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable state.watch.prop_seen_bits, bit_words);
+    |dynamic_buffer|::clear::<u32>(@mutable state.watch.prop_seen_origin);
     let ok_orig: bool8 = ok_bits && |dynamic_buffer|::resize_fill_in_place::<u32>(@mutable state.watch.prop_seen_origin, prop_count +| 1u64, TRAIL_NONE);
     state.overflowed = !ok_orig;
     ok_orig
@@ -2345,6 +2360,606 @@ public machine trail_has_unequal_guard(
     }
 }
 
+machine spread_low_mask_u64(
+    value: u64
+) -> u64
+    reaches none
+{
+    let step1: u64 = value | (value >> 1u64);
+    let step2: u64 = step1 | (step1 >> 2u64);
+    let step3: u64 = step2 | (step2 >> 4u64);
+    let step4: u64 = step3 | (step3 >> 8u64);
+    let step5: u64 = step4 | (step4 >> 16u64);
+    step5 | (step5 >> 32u64)
+}
+
+machine trail_slot_for_term_ro(
+    state: @DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32
+) -> u32
+    reaches none
+{
+    let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let outcome: u32 = match !looked.found {
+        true -> TRAIL_NONE,
+        false ->
+            match looked.node.kind == |st|::SCALAR_KIND_VALUE {
+                true -> trail_slot_for_value(state, looked.node.a),
+                false -> {
+                    let count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
+                    let synthetic: u32 = 2147483648u32 | term_id;
+                    find_synthetic(|dynamic_buffer|::as_slice::<u32>(@state.slots.slot_value_ids), synthetic, 0u64, count)
+                }
+            }
+    };
+    outcome
+
+    machine find_synthetic(
+        ids: @[u32],
+        target: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires limit <= ids.length && cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        transition {
+            cursor >= limit -> TRAIL_NONE,
+            ids[cursor] == target -> u64_to_u32_clamped(cursor),
+            _ -> find_synthetic(ids, target, cursor + 1u64, limit)
+        }
+    }
+}
+
+machine trail_rel_hop1_ro(
+    state: @DominatorTrailState,
+    cur_root: u32,
+    target_root: u32,
+    is_signed: bool8,
+    need_strict: bool8,
+    edge_idx: u64,
+    edge_count: u64
+) -> bool8
+    requires edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+    reaches none
+{
+    let outcome: bool8 = match edge_idx >= edge_count {
+        true -> false,
+        false -> {
+            let edge: RelEdgeView = match is_signed {
+                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
+                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
+            };
+            let hit: bool8 = edge.valid && trail_uf_root(state, edge.left) == cur_root && trail_uf_root(state, edge.right) == target_root && (!need_strict
+                || edge.strict);
+            match hit {
+                true -> true,
+                false -> trail_rel_hop1_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine trail_rel_hop2_ro(
+    state: @DominatorTrailState,
+    cur_root: u32,
+    target_root: u32,
+    is_signed: bool8,
+    need_strict: bool8,
+    edge_idx: u64,
+    edge_count: u64
+) -> bool8
+    requires edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+    reaches none
+{
+    let outcome: bool8 = match edge_idx >= edge_count {
+        true -> false,
+        false -> {
+            let edge: RelEdgeView = match is_signed {
+                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
+                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
+            };
+            let hit: bool8 = match edge.valid && trail_uf_root(state, edge.left) == cur_root {
+                false -> false,
+                true -> {
+                    let next_root: u32 = trail_uf_root(state, edge.right);
+                    let still_need_strict: bool8 = need_strict && !edge.strict;
+                    next_root != cur_root && trail_rel_hop1_ro(state, next_root, target_root, is_signed, still_need_strict, 0u64, edge_count)
+                }
+            };
+            match hit {
+                true -> true,
+                false -> trail_rel_hop2_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine trail_rel_hop3_ro(
+    state: @DominatorTrailState,
+    cur_root: u32,
+    target_root: u32,
+    is_signed: bool8,
+    need_strict: bool8,
+    edge_idx: u64,
+    edge_count: u64
+) -> bool8
+    requires edge_idx <= edge_count
+    terminates by edge_count - edge_idx
+    reaches none
+{
+    let outcome: bool8 = match edge_idx >= edge_count {
+        true -> false,
+        false -> {
+            let edge: RelEdgeView = match is_signed {
+                true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
+                false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
+            };
+            let hit: bool8 = match edge.valid && trail_uf_root(state, edge.left) == cur_root {
+                false -> false,
+                true -> {
+                    let next_root: u32 = trail_uf_root(state, edge.right);
+                    let still_need_strict: bool8 = need_strict && !edge.strict;
+                    next_root != cur_root && trail_rel_hop2_ro(state, next_root, target_root, is_signed, still_need_strict, 0u64, edge_count)
+                }
+            };
+            match hit {
+                true -> true,
+                false -> trail_rel_hop3_ro(state, cur_root, target_root, is_signed, need_strict, edge_idx + 1u64, edge_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine trail_rel_exists_ro(
+    state: @DominatorTrailState,
+    from_slot: u32,
+    to_slot: u32,
+    is_signed: bool8,
+    need_strict: bool8,
+    max_depth: u32
+) -> bool8
+    reaches none
+{
+    let start_root: u32 = trail_uf_root(state, from_slot);
+    let target_root: u32 = trail_uf_root(state, to_slot);
+    let edge_count: u64 = match is_signed {
+        true -> |dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left),
+        false -> |dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left)
+    };
+    let outcome: bool8 = match {
+        !need_strict && start_root == target_root -> true,
+        max_depth == 0u32 || edge_count == 0u64 -> false,
+        trail_rel_hop1_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
+        max_depth >= 2u32 && trail_rel_hop2_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
+        max_depth >= 3u32 && trail_rel_hop3_ro(state, start_root, target_root, is_signed, need_strict, 0u64, edge_count) -> true,
+        _ -> false
+    };
+    outcome
+}
+
+machine trail_push_rel_edge(
+    state: @mutable DominatorTrailState,
+    l_slot: u32,
+    r_slot: u32,
+    use_signed_table: bool8,
+    cross_signed_flag: u64,
+    source_id: u32,
+    strict: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let edge_idx: u32 = match use_signed_table {
+        true -> {
+            let idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left));
+            let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_i64.left, l_slot) && |dynamic_buffer|::push_in_place::<u32>(
+                @mutable state.arith.rel_i64.right,
+                r_slot
+            ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_i64.source, source_id) && |dynamic_buffer|::push_in_place::<bool8>(
+                @mutable state.arith.rel_i64.strict,
+                strict
+            );
+            match !ok {
+                true -> {
+                    state.overflowed = true;
+                },
+                false -> {}
+            };
+            idx
+        },
+        false -> {
+            let idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left));
+            let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_u64.left, l_slot) && |dynamic_buffer|::push_in_place::<u32>(
+                @mutable state.arith.rel_u64.right,
+                r_slot
+            ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_u64.source, source_id) && |dynamic_buffer|::push_in_place::<bool8>(
+                @mutable state.arith.rel_u64.strict,
+                strict
+            );
+            match !ok {
+                true -> {
+                    state.overflowed = true;
+                },
+                false -> {}
+            };
+            idx
+        }
+    };
+    trail_add_watch(state, l_slot, DEP_RELATION, edge_idx, r_slot, cross_signed_flag, source_id);
+    trail_add_watch(state, r_slot, DEP_RELATION, edge_idx, l_slot, cross_signed_flag, source_id);
+    // Immediately apply one bound tightening pass on the new edge.
+    let l_bv: TrailBoundsView = trail_slot_bounds(@$state, l_slot);
+    let r_bv: TrailBoundsView = trail_slot_bounds(@$state, r_slot);
+    match l_bv.valid && r_bv.valid {
+        true -> {
+            let delta: i128 = match strict {
+                true -> 1i128,
+                false -> 0i128
+            };
+            let new_l_hi: |ord|::OptI128 = |ord|::checked_sub_i128(r_bv.upper, delta);
+            let new_r_lo: |ord|::OptI128 = |ord|::checked_add_i128(l_bv.lower, delta);
+            match new_l_hi.present {
+                true -> trail_tighten(state, l_slot, true, new_l_hi.value, source_id, r_bv.upper_step, TRAIL_NONE),
+                false -> {}
+            };
+            match new_r_lo.present {
+                true -> trail_tighten(state, r_slot, false, new_r_lo.value, source_id, l_bv.lower_step, TRAIL_NONE),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine propagate_strict_edge_to_inc_defs(
+    state: @mutable DominatorTrailState,
+    a_slot: u32,
+    high_slot: u32,
+    is_signed: bool8,
+    source_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let a_root: u32 = trail_uf_root(@$state, a_slot);
+    let count: u64 = match is_signed {
+        true -> |dynamic_buffer|::len::<ArithDefinition>(@state.arith.arith_defs_i64),
+        false -> |dynamic_buffer|::len::<ArithDefinition>(@state.arith.arith_defs_u64)
+    };
+    scan(state, a_root, high_slot, is_signed, source_id, 0u64, count);
+
+    machine scan(
+        state: @mutable DominatorTrailState,
+        a_root: u32,
+        high_slot: u32,
+        is_signed: bool8,
+        source_id: u32,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit
+        terminates by limit - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match idx >= limit {
+            true -> {},
+            false -> {
+                let def_lk: ArithDefLookup = match is_signed {
+                    true -> arith_def_read(@state.arith.arith_defs_i64, idx),
+                    false -> arith_def_read(@state.arith.arith_defs_u64, idx)
+                };
+                match def_lk.found && def_lk.def.is_add && !def_lk.def.is_saturating && def_lk.def.right == TRAIL_NONE && def_lk.def.literal == 1u64
+                        && trail_uf_root(@$state, def_lk.def.left) == a_root {
+                    true -> trail_push_rel_edge(state, def_lk.def.result, high_slot, is_signed, 0u64, source_id, false),
+                    false -> {}
+                };
+                scan(state, a_root, high_slot, is_signed, source_id, idx + 1u64, limit)
+            }
+        };
+    }
+}
+
+machine slot_has_strict_upper_edge(
+    state: @DominatorTrailState,
+    slot: u32,
+    is_signed: bool8
+) -> bool8
+    reaches none
+{
+    let root: u32 = trail_uf_root(state, slot);
+    let count: u64 = match is_signed {
+        true -> |dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left),
+        false -> |dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left)
+    };
+    scan(state, root, is_signed, 0u64, count)
+
+    machine scan(
+        state: @DominatorTrailState,
+        root: u32,
+        is_signed: bool8,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit
+        terminates by limit - idx
+        reaches none
+    {
+        let outcome: bool8 = match idx >= limit {
+            true -> false,
+            false -> {
+                let edge: RelEdgeView = match is_signed {
+                    true -> rel_edge_read(@state.arith.rel_i64, idx),
+                    false -> rel_edge_read(@state.arith.rel_u64, idx)
+                };
+                match edge.valid && edge.strict && trail_uf_root(state, edge.left) == root {
+                    true -> true,
+                    false -> scan(state, root, is_signed, idx + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine propagate_existing_strict_upper_to_inc(
+    state: @mutable DominatorTrailState,
+    l_slot: u32,
+    res_slot: u32,
+    is_signed: bool8,
+    source_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let l_root: u32 = trail_uf_root(@$state, l_slot);
+    let count: u64 = match is_signed {
+        true -> |dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left),
+        false -> |dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left)
+    };
+    scan(state, l_root, res_slot, is_signed, source_id, 0u64, count);
+
+    machine scan(
+        state: @mutable DominatorTrailState,
+        l_root: u32,
+        res_slot: u32,
+        is_signed: bool8,
+        source_id: u32,
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit
+        terminates by limit - idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match idx >= limit {
+            true -> {},
+            false -> {
+                let edge: RelEdgeView = match is_signed {
+                    true -> rel_edge_read(@state.arith.rel_i64, idx),
+                    false -> rel_edge_read(@state.arith.rel_u64, idx)
+                };
+                match edge.valid && edge.strict && trail_uf_root(@$state, edge.left) == l_root {
+                    true -> trail_push_rel_edge(state, res_slot, edge.right, is_signed, 0u64, source_id, false),
+                    false -> {}
+                };
+                scan(state, l_root, res_slot, is_signed, source_id, idx + 1u64, limit)
+            }
+        };
+    }
+}
+
+machine tighten_disequality(
+    state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    left_term: u32,
+    right_term: u32,
+    source_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let l_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, left_term);
+    let r_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, right_term);
+    let l_slot: u32 = trail_register_term(state, arena, left_term);
+    let r_slot: u32 = trail_register_term(state, arena, right_term);
+    match {
+        l_lit.present && r_lit.present && l_lit.value == r_lit.value -> record_contradiction(state, source_id),
+        l_slot != TRAIL_NONE && r_lit.present -> {
+            let bv: TrailBoundsView = trail_slot_bounds(@$state, l_slot);
+            match bv.valid && bv.lower == r_lit.value {
+                true -> {
+                    let next_lo: |ord|::OptI128 = |ord|::checked_add_i128(r_lit.value, 1i128);
+                    match next_lo.present {
+                        true -> trail_tighten(state, l_slot, false, next_lo.value, source_id, bv.lower_step, TRAIL_NONE),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match bv.valid && bv.upper == r_lit.value {
+                true -> {
+                    let next_hi: |ord|::OptI128 = |ord|::checked_sub_i128(r_lit.value, 1i128);
+                    match next_hi.present {
+                        true -> trail_tighten(state, l_slot, true, next_hi.value, source_id, bv.upper_step, TRAIL_NONE),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        r_slot != TRAIL_NONE && l_lit.present -> {
+            let bv: TrailBoundsView = trail_slot_bounds(@$state, r_slot);
+            match bv.valid && bv.lower == l_lit.value {
+                true -> {
+                    let next_lo: |ord|::OptI128 = |ord|::checked_add_i128(l_lit.value, 1i128);
+                    match next_lo.present {
+                        true -> trail_tighten(state, r_slot, false, next_lo.value, source_id, bv.lower_step, TRAIL_NONE),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            match bv.valid && bv.upper == l_lit.value {
+                true -> {
+                    let next_hi: |ord|::OptI128 = |ord|::checked_sub_i128(l_lit.value, 1i128);
+                    match next_hi.present {
+                        true -> trail_tighten(state, r_slot, true, next_hi.value, source_id, bv.upper_step, TRAIL_NONE),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        l_slot != TRAIL_NONE && r_slot != TRAIL_NONE -> {
+            let l_bv: TrailBoundsView = trail_slot_bounds(@$state, l_slot);
+            let r_bv: TrailBoundsView = trail_slot_bounds(@$state, r_slot);
+            match l_bv.valid && r_bv.valid && l_bv.is_signed == r_bv.is_signed {
+                true -> {
+                    match trail_rel_exists_ro(@$state, l_slot, r_slot, l_bv.is_signed, false, 4u32) {
+                        true -> {
+                            trail_push_rel_edge(state, l_slot, r_slot, l_bv.is_signed, 0u64, source_id, true);
+                            propagate_strict_edge_to_inc_defs(state, l_slot, r_slot, l_bv.is_signed, source_id);
+                        },
+                        false -> {}
+                    };
+                    match trail_rel_exists_ro(@$state, r_slot, l_slot, l_bv.is_signed, false, 4u32) {
+                        true -> {
+                            trail_push_rel_edge(state, r_slot, l_slot, l_bv.is_signed, 0u64, source_id, true);
+                            propagate_strict_edge_to_inc_defs(state, r_slot, l_slot, l_bv.is_signed, source_id);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
+data MathEndpointResolved [copy] {
+    has_lit: bool8;
+    lit: i128;
+    slot: u32;
+}
+
+machine resolve_math_endpoint(
+    state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    math_id: u32
+) -> MathEndpointResolved
+    reaches |virtual_memory|::OsPageMemory
+{
+    let lit: |ord|::OptI128 = |ord|::math_literal_i128(arena, math_id);
+    let outcome: MathEndpointResolved = match lit.present {
+        true -> MathEndpointResolved { has_lit: true, lit: lit.value, slot: TRAIL_NONE },
+        false -> {
+            let ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, math_id);
+            match !ml.found {
+                true -> MathEndpointResolved { has_lit: false, lit: 0i128, slot: TRAIL_NONE },
+                false ->
+                    match {
+                        ml.node.kind == |st|::MATH_KIND_EMBED -> {
+                            let s_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, ml.node.a);
+                            match s_lit.present {
+                                true -> MathEndpointResolved { has_lit: true, lit: s_lit.value, slot: TRAIL_NONE },
+                                false -> MathEndpointResolved {
+                                        has_lit: false,
+                                        lit: 0i128,
+                                        slot: trail_register_term(state, arena, ml.node.a)
+                                    }
+                            }
+                        },
+                        ml.node.kind == |st|::MATH_KIND_VALUE ->
+                            MathEndpointResolved {
+                                has_lit: false,
+                                lit: 0i128,
+                                slot: trail_slot_for_value(@$state, ml.node.b)
+                            },
+                        _ -> MathEndpointResolved { has_lit: false, lit: 0i128, slot: TRAIL_NONE }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine trail_record_math_relation(
+    state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    left_math: u32,
+    right_math: u32,
+    source_id: u32,
+    strict: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let l_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, left_math);
+    let r_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, right_math);
+    match {
+        l_ep.has_lit && r_ep.has_lit -> {
+            let fails: bool8 = match strict {
+                true -> l_ep.lit >= r_ep.lit,
+                false -> l_ep.lit > r_ep.lit
+            };
+            match fails {
+                true -> record_contradiction(state, source_id),
+                false -> {}
+            };
+        },
+        l_ep.slot != TRAIL_NONE && r_ep.has_lit -> {
+            let target_hi: |ord|::OptI128 = match strict {
+                true -> |ord|::checked_sub_i128(r_ep.lit, 1i128),
+                false -> |ord|::OptI128 { present: true, value: r_ep.lit }
+            };
+            match target_hi.present {
+                true -> trail_tighten(state, l_ep.slot, true, target_hi.value, source_id, TRAIL_NONE, TRAIL_NONE),
+                false -> {}
+            };
+        },
+        l_ep.has_lit && r_ep.slot != TRAIL_NONE -> {
+            let target_lo: |ord|::OptI128 = match strict {
+                true -> |ord|::checked_add_i128(l_ep.lit, 1i128),
+                false -> |ord|::OptI128 { present: true, value: l_ep.lit }
+            };
+            match target_lo.present {
+                true -> trail_tighten(state, r_ep.slot, false, target_lo.value, source_id, TRAIL_NONE, TRAIL_NONE),
+                false -> {}
+            };
+        },
+        l_ep.slot != TRAIL_NONE && r_ep.slot != TRAIL_NONE -> {
+            match l_ep.slot == r_ep.slot && strict {
+                true -> record_contradiction(state, source_id),
+                false -> {
+                    let l_bv: TrailBoundsView = trail_slot_bounds(@$state, l_ep.slot);
+                    let r_bv: TrailBoundsView = trail_slot_bounds(@$state, r_ep.slot);
+                    match l_bv.valid && r_bv.valid {
+                        false -> {},
+                        true -> {
+                            let same_sign: bool8 = l_bv.is_signed == r_bv.is_signed;
+                            let use_signed_table: bool8 = !same_sign || l_bv.is_signed;
+                            let cross_flag: u64 = match same_sign {
+                                true -> 0u64,
+                                false -> 1u64
+                            };
+                            trail_push_rel_edge(state, l_ep.slot, r_ep.slot, use_signed_table, cross_flag, source_id, strict);
+                            match strict && same_sign {
+                                true -> propagate_strict_edge_to_inc_defs(state, l_ep.slot, r_ep.slot, l_bv.is_signed, source_id),
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        },
+        _ -> {}
+    };
+}
+
 machine trail_record_relation(
     state: @mutable DominatorTrailState,
     arena: @|sa|::SymbolicPropArena,
@@ -2359,10 +2974,11 @@ machine trail_record_relation(
     let r_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, right_term);
     let l_slot: u32 = trail_register_term(state, arena, left_term);
     let r_slot: u32 = trail_register_term(state, arena, right_term);
+    let eff_strict: bool8 = strict || trail_has_unequal_guard(@$state, left_term, right_term) != 0u32;
     // Constant-vs-constant contradiction check.
     match l_lit.present && r_lit.present {
         true -> {
-            let fails: bool8 = match strict {
+            let fails: bool8 = match eff_strict {
                 true -> l_lit.value >= r_lit.value,
                 false -> l_lit.value > r_lit.value
             };
@@ -2375,7 +2991,7 @@ machine trail_record_relation(
             // `slot < lit` or `slot <= lit`
             match l_slot != TRAIL_NONE && r_lit.present {
                 true -> {
-                    let target_hi: |ord|::OptI128 = match strict {
+                    let target_hi: |ord|::OptI128 = match eff_strict {
                         true -> |ord|::checked_sub_i128(r_lit.value, 1i128),
                         false -> |ord|::OptI128 { present: true, value: r_lit.value }
                     };
@@ -2388,7 +3004,7 @@ machine trail_record_relation(
                     // `lit < slot` or `lit <= slot`
                     match l_lit.present && r_slot != TRAIL_NONE {
                         true -> {
-                            let target_lo: |ord|::OptI128 = match strict {
+                            let target_lo: |ord|::OptI128 = match eff_strict {
                                 true -> |ord|::checked_add_i128(l_lit.value, 1i128),
                                 false -> |ord|::OptI128 { present: true, value: l_lit.value }
                             };
@@ -2401,7 +3017,7 @@ machine trail_record_relation(
                             // `slot_l < slot_r` or `slot_l <= slot_r`
                             match l_slot != TRAIL_NONE && r_slot != TRAIL_NONE {
                                 true -> {
-                                    match l_slot == r_slot && strict {
+                                    match l_slot == r_slot && eff_strict {
                                         true -> record_contradiction(state, source_id),
                                         false -> {
                                             let l_bv: TrailBoundsView = trail_slot_bounds(@$state, l_slot);
@@ -2409,38 +3025,11 @@ machine trail_record_relation(
                                             match l_bv.valid && r_bv.valid && l_bv.is_signed == r_bv.is_signed {
                                                 false -> {},
                                                 true -> {
-                                                    let edge_idx: u32 = match l_bv.is_signed {
-                                                        true -> {
-                                                            let idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left));
-                                                            let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_i64.left, l_slot)
-                                                                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_i64.right, r_slot)
-                                                                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_i64.source, source_id)
-                                                                && |dynamic_buffer|::push_in_place::<bool8>(@mutable state.arith.rel_i64.strict, strict);
-                                                            match !ok {
-                                                                true -> {
-                                                                    state.overflowed = true;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            idx
-                                                        },
-                                                        false -> {
-                                                            let idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left));
-                                                            let ok: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_u64.left, l_slot)
-                                                                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_u64.right, r_slot)
-                                                                && |dynamic_buffer|::push_in_place::<u32>(@mutable state.arith.rel_u64.source, source_id)
-                                                                && |dynamic_buffer|::push_in_place::<bool8>(@mutable state.arith.rel_u64.strict, strict);
-                                                            match !ok {
-                                                                true -> {
-                                                                    state.overflowed = true;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            idx
-                                                        }
+                                                    trail_push_rel_edge(state, l_slot, r_slot, l_bv.is_signed, 0u64, source_id, eff_strict);
+                                                    match eff_strict {
+                                                        true -> propagate_strict_edge_to_inc_defs(state, l_slot, r_slot, l_bv.is_signed, source_id),
+                                                        false -> {}
                                                     };
-                                                    trail_add_watch(state, l_slot, DEP_RELATION, edge_idx, r_slot, 0u64, source_id);
-                                                    trail_add_watch(state, r_slot, DEP_RELATION, edge_idx, l_slot, 0u64, source_id);
                                                 }
                                             };
                                         }
@@ -2512,7 +3101,7 @@ machine fire_guard_comparison(
                                             );
                                             match same_lit || same_uf {
                                                 true -> record_contradiction(state, obs_source),
-                                                false -> {}
+                                                false -> tighten_disequality(state, arena, node.a, node.b, obs_source)
                                             };
                                         }
                                     };
@@ -2829,6 +3418,10 @@ machine ingest_arith_definition(
                                     // `left +| right >= left` (saturating add never decreases),
                                     // `left -_exact right <= left` (`<` when `right > 0`),
                                     // `left -| right <= left` (saturating sub never increases).
+                                    match is_add && !is_sat && r_lit.present && r_lit.value == 1i128 {
+                                        true -> propagate_existing_strict_upper_to_inc(state, l_slot, res_slot, res_bv.is_signed, source_id),
+                                        false -> {}
+                                    };
                                     match !res_bv.is_signed {
                                         true ->
                                             match is_add {
@@ -2847,18 +3440,159 @@ machine ingest_arith_definition(
                             };
                         },
                         false -> {
-                            // Unsigned images: mask, remainder, divide, right shift.
-                            match !res_bv.is_signed && kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND {
+                            // Unsigned `WRAPPING_ADD` with `+ 1` ONLY when no-wrap is proved
+                            // (`l_slot < high` strict upper edge or `l_slot.upper < carrier_max`, `RC-S4-04`).
+                            let wrap_nowrap_handled: bool8 = match !res_bv.is_signed && kind == |st|::SCALAR_KIND_WRAPPING_ADD {
+                                false -> false,
                                 true -> {
-                                    let mask_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.b);
-                                    let in_slot: u32 = trail_register_term(state, arena, rhs_node.a);
-                                    match mask_lit.present && mask_lit.value >= 0i128 && mask_lit.value <= U64_MAX_I128 {
+                                    let r_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.b);
+                                    let l_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.a);
+                                    let one_on_right: bool8 = r_lit.present && r_lit.value == 1i128;
+                                    let one_on_left: bool8 = !one_on_right && l_lit.present && l_lit.value == 1i128;
+                                    let base_term: u32 = match one_on_right {
+                                        true -> rhs_node.a,
+                                        false -> rhs_node.b
+                                    };
+                                    match one_on_right || one_on_left {
+                                        false -> false,
                                         true -> {
-                                            trail_tighten(state, res_slot, true, mask_lit.value, source_id, TRAIL_NONE, TRAIL_NONE);
+                                            let base_slot: u32 = trail_register_term(state, arena, base_term);
+                                            match base_slot == TRAIL_NONE {
+                                                true -> false,
+                                                false -> {
+                                                    let base_bv: TrailBoundsView = trail_slot_bounds(@$state, base_slot);
+                                                    let res_ty_slice: @[|sa|::IntTypeRow] = |dynamic_buffer|::as_slice::<|sa|::IntTypeRow>(@state.slots.slot_int_types);
+                                                    let ci: |ord|::CarrierInterval = match (res_slot as u64) < res_ty_slice.length {
+                                                        true -> |ord|::int_type_carrier_interval(res_ty_slice[res_slot as u64]),
+                                                        false ->
+                                                            |ord|::CarrierInterval {
+                                                                valid: false,
+                                                                is_signed: false,
+                                                                bits: 0u16,
+                                                                lower: 0i128,
+                                                                upper: 0i128
+                                                            }
+                                                    };
+                                                    let proved_nowrap: bool8 = slot_has_strict_upper_edge(@$state, base_slot, false) || (base_bv.valid
+                                                        && ci.valid && base_bv.upper < ci.upper);
+                                                    match proved_nowrap {
+                                                        false -> false,
+                                                        true -> {
+                                                            let def_row: ArithDefinition = ArithDefinition {
+                                                                result: res_slot,
+                                                                left: base_slot,
+                                                                right: TRAIL_NONE,
+                                                                literal: 1u64,
+                                                                is_add: true,
+                                                                is_saturating: false,
+                                                                source: source_id
+                                                            };
+                                                            let def_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<ArithDefinition>(@state.arith.arith_defs_u64));
+                                                            let ok: bool8 = |dynamic_buffer|::push_in_place::<ArithDefinition>(
+                                                                @mutable state.arith.arith_defs_u64,
+                                                                def_row
+                                                            );
+                                                            match !ok {
+                                                                true -> {
+                                                                    state.overflowed = true;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            trail_add_watch(state, base_slot, DEP_ARITHMETIC, def_idx, res_slot, 0u64, source_id);
+                                                            trail_record_relation(state, arena, base_term, result_term, source_id, true);
+                                                            propagate_existing_strict_upper_to_inc(state, base_slot, res_slot, false, source_id);
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            // Unsigned exact multiply monotonicity (`RC-S1-09`, trail is skipped in floor-only mode!).
+                            let mul_handled: bool8 = match !wrap_nowrap_handled && !res_bv.is_signed && kind == |st|::SCALAR_KIND_EXACT_MULTIPLY {
+                                false -> wrap_nowrap_handled,
+                                true -> {
+                                    let l_slot: u32 = trail_register_term(state, arena, rhs_node.a);
+                                    let r_slot: u32 = trail_register_term(state, arena, rhs_node.b);
+                                    let l_bv: TrailBoundsView = term_bounds_view(@$state, arena, rhs_node.a);
+                                    let r_bv: TrailBoundsView = term_bounds_view(@$state, arena, rhs_node.b);
+                                    match l_bv.valid && r_bv.valid && l_bv.lower >= 0i128 && r_bv.lower >= 0i128 {
+                                        true -> {
+                                            let prod_lo: |ord|::OptI128 = |ord|::checked_mul_i128(l_bv.lower, r_bv.lower);
+                                            let prod_hi: |ord|::OptI128 = |ord|::checked_mul_i128(l_bv.upper, r_bv.upper);
+                                            match prod_lo.present {
+                                                true -> trail_tighten(state, res_slot, false, prod_lo.value, source_id, l_bv.lower_step, r_bv.lower_step),
+                                                false -> {}
+                                            };
+                                            match prod_hi.present {
+                                                true -> trail_tighten(state, res_slot, true, prod_hi.value, source_id, l_bv.upper_step, r_bv.upper_step),
+                                                false -> {}
+                                            };
+                                            match l_slot != TRAIL_NONE && r_bv.lower >= 1i128 {
+                                                true ->
+                                                    trail_record_relation(
+                                                        state,
+                                                        arena,
+                                                        rhs_node.a,
+                                                        result_term,
+                                                        source_id,
+                                                        r_bv.lower >= 2i128 && l_bv.lower >= 1i128
+                                                    ),
+                                                false -> {}
+                                            };
+                                            match r_slot != TRAIL_NONE && l_bv.lower >= 1i128 {
+                                                true ->
+                                                    trail_record_relation(
+                                                        state,
+                                                        arena,
+                                                        rhs_node.b,
+                                                        result_term,
+                                                        source_id,
+                                                        l_bv.lower >= 2i128 && r_bv.lower >= 1i128
+                                                    ),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                }
+                            };
+                            // Bitwise AND / OR images (signed + unsigned fixed non-address, `RC-S3-09` + `RC-S1-07`).
+                            match !mul_handled && kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND {
+                                true -> {
+                                    let max_mask: i128 = match res_bv.is_signed {
+                                        true -> 9223372036854775807i128,
+                                        false -> U64_MAX_I128
+                                    };
+                                    let r_mask: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.b);
+                                    let l_mask: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.a);
+                                    let r_ok: bool8 = r_mask.present && r_mask.value >= 0i128 && r_mask.value <= max_mask;
+                                    let l_ok: bool8 = !r_ok && l_mask.present && l_mask.value >= 0i128 && l_mask.value <= max_mask;
+                                    let mask_val: i128 = match r_ok {
+                                        true -> r_mask.value,
+                                        false -> l_mask.value
+                                    };
+                                    let other_term: u32 = match r_ok {
+                                        true -> rhs_node.a,
+                                        false -> rhs_node.b
+                                    };
+                                    match r_ok || l_ok {
+                                        true -> {
+                                            trail_tighten(state, res_slot, false, 0i128, source_id, TRAIL_NONE, TRAIL_NONE);
+                                            trail_tighten(state, res_slot, true, mask_val, source_id, TRAIL_NONE, TRAIL_NONE);
+                                            let in_slot: u32 = trail_register_term(state, arena, other_term);
                                             match in_slot != TRAIL_NONE {
                                                 true -> {
-                                                    trail_record_relation(state, arena, result_term, rhs_node.a, source_id, false);
-                                                    trail_add_watch(state, in_slot, DEP_IMAGE_MASK, 0u32, res_slot, mask_lit.value as u64, source_id);
+                                                    let in_bv: TrailBoundsView = trail_slot_bounds(@$state, in_slot);
+                                                    // Soundness: NEVER emit `(a & mask) <= a` when signed `a` may be negative!
+                                                    match !res_bv.is_signed || (in_bv.valid && in_bv.lower >= 0i128) {
+                                                        true -> trail_record_relation(state, arena, result_term, other_term, source_id, false),
+                                                        false -> {}
+                                                    };
+                                                    trail_add_watch(state, in_slot, DEP_IMAGE_MASK, 0u32, res_slot, mask_val as u64, source_id);
                                                 },
                                                 false -> {}
                                             };
@@ -2930,33 +3664,156 @@ machine ingest_arith_definition(
                                                             };
                                                         },
                                                         false -> {
-                                                            // Integer widen / exact cast propagation.
-                                                            match kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST {
+                                                            // Bitwise OR image (`RC-S1-07`) + bidirectional integer widen / exact cast (`RC-S3-02` / `RC-S4-11`).
+                                                            match kind == |st|::SCALAR_KIND_INTEGER_BITWISE_OR {
                                                                 true -> {
-                                                                    let src_slot: u32 = trail_register_term(state, arena, rhs_node.a);
-                                                                    match src_slot != TRAIL_NONE {
+                                                                    let max_or: i128 = match res_bv.is_signed {
+                                                                        true -> 9223372036854775807i128,
+                                                                        false -> U64_MAX_I128
+                                                                    };
+                                                                    let r_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.b);
+                                                                    let l_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, rhs_node.a);
+                                                                    let r_ok: bool8 = r_lit.present && r_lit.value >= 0i128 && r_lit.value <= max_or;
+                                                                    let l_ok: bool8 = !r_ok && l_lit.present && l_lit.value >= 0i128 && l_lit.value <= max_or;
+                                                                    let or_val: i128 = match r_ok {
+                                                                        true -> r_lit.value,
+                                                                        false -> l_lit.value
+                                                                    };
+                                                                    let other_term: u32 = match r_ok {
+                                                                        true -> rhs_node.a,
+                                                                        false -> rhs_node.b
+                                                                    };
+                                                                    match r_ok || l_ok {
                                                                         true -> {
-                                                                            let cast_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<CastDef>(@state.logic.cast_defs));
-                                                                            let ok: bool8 = |dynamic_buffer|::push_in_place::<CastDef>(
-                                                                                @mutable state.logic.cast_defs,
-                                                                                CastDef {
-                                                                                    target_slot: res_slot,
-                                                                                    source_slot: src_slot,
-                                                                                    source_row: source_id
-                                                                                }
-                                                                            );
-                                                                            match !ok {
+                                                                            match !res_bv.is_signed {
                                                                                 true -> {
-                                                                                    state.overflowed = true;
+                                                                                    trail_tighten(
+                                                                                        state,
+                                                                                        res_slot,
+                                                                                        false,
+                                                                                        or_val,
+                                                                                        source_id,
+                                                                                        TRAIL_NONE,
+                                                                                        TRAIL_NONE
+                                                                                    );
+                                                                                    trail_record_relation(
+                                                                                        state,
+                                                                                        arena,
+                                                                                        other_term,
+                                                                                        result_term,
+                                                                                        source_id,
+                                                                                        false
+                                                                                    );
                                                                                 },
                                                                                 false -> {}
                                                                             };
-                                                                            trail_add_watch(state, src_slot, DEP_CAST, cast_idx, res_slot, 0u64, source_id);
+                                                                            let in_slot: u32 = trail_register_term(state, arena, other_term);
+                                                                            match in_slot != TRAIL_NONE {
+                                                                                true ->
+                                                                                    trail_add_watch(
+                                                                                        state,
+                                                                                        in_slot,
+                                                                                        DEP_IMAGE_BITWISE_OR,
+                                                                                        0u32,
+                                                                                        res_slot,
+                                                                                        or_val as u64,
+                                                                                        source_id
+                                                                                    ),
+                                                                                false -> {}
+                                                                            };
                                                                         },
                                                                         false -> {}
                                                                     };
                                                                 },
-                                                                false -> {}
+                                                                false ->
+                                                                    match kind == |st|::SCALAR_KIND_INTEGER_WIDEN || kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST {
+                                                                        true -> {
+                                                                            let src_slot: u32 = trail_register_term(state, arena, rhs_node.a);
+                                                                            match src_slot != TRAIL_NONE {
+                                                                                true -> {
+                                                                                    let cast_idx: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<CastDef>(@state.logic.cast_defs));
+                                                                                    let ok: bool8 = |dynamic_buffer|::push_in_place::<CastDef>(
+                                                                                        @mutable state.logic.cast_defs,
+                                                                                        CastDef {
+                                                                                            target_slot: res_slot,
+                                                                                            source_slot: src_slot,
+                                                                                            source_row: source_id
+                                                                                        }
+                                                                                    );
+                                                                                    match !ok {
+                                                                                        true -> {
+                                                                                            state.overflowed = true;
+                                                                                        },
+                                                                                        false -> {}
+                                                                                    };
+                                                                                    // Bidirectional value-preserving cast watches: `src -> dst` AND `dst -> src`.
+                                                                                    trail_add_watch(
+                                                                                        state,
+                                                                                        src_slot,
+                                                                                        DEP_CAST,
+                                                                                        cast_idx,
+                                                                                        res_slot,
+                                                                                        0u64,
+                                                                                        source_id
+                                                                                    );
+                                                                                    trail_add_watch(
+                                                                                        state,
+                                                                                        res_slot,
+                                                                                        DEP_CAST,
+                                                                                        cast_idx,
+                                                                                        src_slot,
+                                                                                        0u64,
+                                                                                        source_id
+                                                                                    );
+                                                                                    let src_bv: TrailBoundsView = trail_slot_bounds(@$state, src_slot);
+                                                                                    let dst_bv: TrailBoundsView = trail_slot_bounds(@$state, res_slot);
+                                                                                    match src_bv.valid && dst_bv.valid {
+                                                                                        true -> {
+                                                                                            trail_tighten(
+                                                                                                state,
+                                                                                                res_slot,
+                                                                                                false,
+                                                                                                src_bv.lower,
+                                                                                                source_id,
+                                                                                                src_bv.lower_step,
+                                                                                                TRAIL_NONE
+                                                                                            );
+                                                                                            trail_tighten(
+                                                                                                state,
+                                                                                                res_slot,
+                                                                                                true,
+                                                                                                src_bv.upper,
+                                                                                                source_id,
+                                                                                                src_bv.upper_step,
+                                                                                                TRAIL_NONE
+                                                                                            );
+                                                                                            trail_tighten(
+                                                                                                state,
+                                                                                                src_slot,
+                                                                                                false,
+                                                                                                dst_bv.lower,
+                                                                                                source_id,
+                                                                                                dst_bv.lower_step,
+                                                                                                TRAIL_NONE
+                                                                                            );
+                                                                                            trail_tighten(
+                                                                                                state,
+                                                                                                src_slot,
+                                                                                                true,
+                                                                                                dst_bv.upper,
+                                                                                                source_id,
+                                                                                                dst_bv.upper_step,
+                                                                                                TRAIL_NONE
+                                                                                            );
+                                                                                        },
+                                                                                        false -> {}
+                                                                                    };
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                        },
+                                                                        false -> {}
+                                                                    }
                                                             };
                                                         }
                                                     };
@@ -3177,24 +4034,35 @@ machine ingest_single_prop(
                                                                                     match prem.a == prem.b || (ls != TRAIL_NONE && rs != TRAIL_NONE
                                                                                             && trail_uf_root(@$state, ls) == trail_uf_root(@$state, rs)) {
                                                                                         true -> record_contradiction(state, row_id),
-                                                                                        false -> {}
+                                                                                        false -> tighten_disequality(state, arena, prem.a, prem.b, row_id)
                                                                                     };
                                                                                 }
                                                                             };
                                                                         },
                                                                         false -> {
-                                                                            match prem.kind == |sa|::PROP_NODE_LESS_THAN {
-                                                                                true -> {
-                                                                                    trail_record_relation(state, arena, prem.b, prem.a, row_id, false);
-                                                                                },
-                                                                                false -> {
-                                                                                    match prem.kind == |sa|::PROP_NODE_LESS_OR_EQUAL {
-                                                                                        true -> {
-                                                                                            trail_record_relation(state, arena, prem.b, prem.a, row_id, true);
-                                                                                        },
+                                                                            match {
+                                                                                prem.kind == |sa|::PROP_NODE_LESS_THAN ->
+                                                                                    trail_record_relation(state, arena, prem.b, prem.a, row_id, false),
+                                                                                prem.kind == |sa|::PROP_NODE_LESS_OR_EQUAL ->
+                                                                                    trail_record_relation(state, arena, prem.b, prem.a, row_id, true),
+                                                                                prem.kind == |sa|::PROP_NODE_MATH_LESS_THAN ->
+                                                                                    trail_record_math_relation(state, arena, prem.b, prem.a, row_id, false),
+                                                                                prem.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                                                                                    trail_record_math_relation(state, arena, prem.b, prem.a, row_id, true),
+                                                                                prem.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
+                                                                                    let l_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, prem.a);
+                                                                                    let r_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, prem.b);
+                                                                                    match (prem.a == prem.b) || (l_ep.has_lit && r_ep.has_lit
+                                                                                            && l_ep.lit == r_ep.lit) || (l_ep.slot != TRAIL_NONE
+                                                                                            && r_ep.slot != TRAIL_NONE && trail_uf_root(@$state, l_ep.slot) == trail_uf_root(
+                                                                                            @$state,
+                                                                                            r_ep.slot
+                                                                                        )) {
+                                                                                        true -> record_contradiction(state, row_id),
                                                                                         false -> {}
                                                                                     };
-                                                                                }
+                                                                                },
+                                                                                _ -> {}
                                                                             };
                                                                         }
                                                                     };
@@ -3273,7 +4141,33 @@ machine ingest_single_prop(
                                                                         false -> {}
                                                                     };
                                                                 },
-                                                                false -> {}
+                                                                false -> {
+                                                                    // Mathematical relation premises (`RC-S3-04` part 2, including cross-signedness!).
+                                                                    match {
+                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN ->
+                                                                            trail_record_math_relation(state, arena, pnode.a, pnode.b, row_id, true),
+                                                                        pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL ->
+                                                                            trail_record_math_relation(state, arena, pnode.a, pnode.b, row_id, false),
+                                                                        pnode.kind == |sa|::PROP_NODE_MATH_EQUAL -> {
+                                                                            trail_record_math_relation(state, arena, pnode.a, pnode.b, row_id, false);
+                                                                            trail_record_math_relation(state, arena, pnode.b, pnode.a, row_id, false);
+                                                                            let l_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, pnode.a);
+                                                                            let r_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, pnode.b);
+                                                                            match l_ep.slot != TRAIL_NONE && r_ep.slot != TRAIL_NONE {
+                                                                                true -> {
+                                                                                    let l_bv: TrailBoundsView = trail_slot_bounds(@$state, l_ep.slot);
+                                                                                    let r_bv: TrailBoundsView = trail_slot_bounds(@$state, r_ep.slot);
+                                                                                    match l_bv.valid && r_bv.valid && l_bv.is_signed == r_bv.is_signed {
+                                                                                        true -> trail_uf_union(state, l_ep.slot, r_ep.slot, row_id),
+                                                                                        false -> {}
+                                                                                    };
+                                                                                },
+                                                                                false -> {}
+                                                                            };
+                                                                        },
+                                                                        _ -> {}
+                                                                    };
+                                                                }
                                                             };
                                                         }
                                                     };
@@ -3403,12 +4297,20 @@ public machine prop_is_refuted_now(
                 pnode.kind == |sa|::PROP_NODE_LESS_THAN -> {
                     let l_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.a);
                     let r_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.b);
-                    (pnode.a == pnode.b) || (l_iv.valid && r_iv.valid && l_iv.lower >= r_iv.upper)
+                    let l_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.a);
+                    let r_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.b);
+                    let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
+                        && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, false, 4u32);
+                    (pnode.a == pnode.b) || (l_iv.valid && r_iv.valid && l_iv.lower >= r_iv.upper) || rel_refutes
                 },
                 pnode.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
                     let l_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.a);
                     let r_iv: TrailBoundsView = term_bounds_view(state, arena, pnode.b);
-                    l_iv.valid && r_iv.valid && l_iv.lower > r_iv.upper
+                    let l_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.a);
+                    let r_slot: u32 = trail_slot_for_term_ro(state, arena, pnode.b);
+                    let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
+                        && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, true, 4u32);
+                    (l_iv.valid && r_iv.valid && l_iv.lower > r_iv.upper) || rel_refutes
                 },
                 pnode.kind == |sa|::PROP_NODE_CONJUNCTION -> any_conjunct_refuted(state, arena, pnode, 0u32),
                 _ -> false
@@ -3476,7 +4378,28 @@ public machine prop_is_refuted_now(
                                                 (want_true && cur_b == BOOL_STATE_FALSE) || (!want_true && cur_b == BOOL_STATE_TRUE)
                                             }
                                         };
-                                        bool_conflict || trail_has_unequal_guard(state, ml.node.a, ml.node.b) != 0u32
+                                        let l_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.a);
+                                        let r_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.b);
+                                        let iv_disjoint: bool8 = l_iv.valid && r_iv.valid && (l_iv.upper < r_iv.lower || r_iv.upper < l_iv.lower);
+                                        bool_conflict || trail_has_unequal_guard(state, ml.node.a, ml.node.b) != 0u32 || iv_disjoint
+                                    },
+                                    ml.node.kind == |sa|::PROP_NODE_LESS_THAN -> {
+                                        let l_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.a);
+                                        let r_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.b);
+                                        let l_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.a);
+                                        let r_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.b);
+                                        let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
+                                            && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, false, 4u32);
+                                        (ml.node.a == ml.node.b) || (l_iv.valid && r_iv.valid && l_iv.lower >= r_iv.upper) || rel_refutes
+                                    },
+                                    ml.node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL -> {
+                                        let l_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.a);
+                                        let r_iv: TrailBoundsView = term_bounds_view(state, arena, ml.node.b);
+                                        let l_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.a);
+                                        let r_slot: u32 = trail_slot_for_term_ro(state, arena, ml.node.b);
+                                        let rel_refutes: bool8 = l_slot != TRAIL_NONE && r_slot != TRAIL_NONE && l_iv.valid && r_iv.valid && l_iv.is_signed == r_iv.is_signed
+                                            && trail_rel_exists_ro(state, r_slot, l_slot, l_iv.is_signed, true, 4u32);
+                                        (l_iv.valid && r_iv.valid && l_iv.lower > r_iv.upper) || rel_refutes
                                     },
                                     _ -> false
                                 }
@@ -3609,7 +4532,8 @@ machine propagate_watch(
             match {
                 watch_row.dep_kind == DEP_RELATION -> {
                     let e_idx: u64 = watch_row.dep_index as u64;
-                    let edge: RelEdgeView = match bv_slot.is_signed {
+                    let use_signed_rel: bool8 = watch_row.image_imm != 0u64 || bv_slot.is_signed;
+                    let edge: RelEdgeView = match use_signed_rel {
                         true -> rel_edge_read(@state.arith.rel_i64, e_idx),
                         false -> rel_edge_read(@state.arith.rel_u64, e_idx)
                     };
@@ -3759,11 +4683,61 @@ machine propagate_watch(
                 },
                 watch_row.dep_kind == DEP_IMAGE_MASK -> {
                     let mask_hi: i128 = watch_row.image_imm as i128;
-                    let best_hi: i128 = match bv_slot.upper < mask_hi {
-                        true -> bv_slot.upper,
-                        false -> mask_hi
+                    let nonneg_in: bool8 = !bv_slot.is_signed || bv_slot.lower >= 0i128;
+                    match nonneg_in && bv_slot.lower >= 0i128 && bv_slot.lower <= bv_slot.upper && bv_slot.upper <= U64_MAX_I128 {
+                        true -> {
+                            let lo_u: u64 = bv_slot.lower as u64;
+                            let hi_u: u64 = bv_slot.upper as u64;
+                            let mask_u: u64 = watch_row.image_imm;
+                            let low_mask: u64 = spread_low_mask_u64(lo_u ^ hi_u);
+                            let unchanged: bool8 = ((lo_u | low_mask) & (18446744073709551615u64 ^ mask_u)) == 0u64;
+                            let img_lo_u: u64 = match unchanged {
+                                true -> lo_u,
+                                false -> (lo_u & (18446744073709551615u64 ^ low_mask)) & mask_u
+                            };
+                            let prefix_hi_u: u64 = ((lo_u & (18446744073709551615u64 ^ low_mask)) & mask_u) | (mask_u & low_mask);
+                            let img_hi_u: u64 = match {
+                                unchanged -> hi_u,
+                                hi_u < prefix_hi_u -> hi_u,
+                                _ -> prefix_hi_u
+                            };
+                            trail_tighten(state, watch_row.aux_slot, false, img_lo_u as i128, watch_row.source, bv_slot.lower_step, bv_slot.upper_step);
+                            trail_tighten(state, watch_row.aux_slot, true, img_hi_u as i128, watch_row.source, bv_slot.lower_step, bv_slot.upper_step);
+                        },
+                        false -> {
+                            // Soundness: signed negative inputs can have `(a & mask) > a`,
+                            // so only tighten `[0, mask_hi]` unless input is proved nonnegative!
+                            trail_tighten(state, watch_row.aux_slot, false, 0i128, watch_row.source, TRAIL_NONE, TRAIL_NONE);
+                            trail_tighten(state, watch_row.aux_slot, true, mask_hi, watch_row.source, TRAIL_NONE, TRAIL_NONE);
+                        }
                     };
-                    trail_tighten(state, watch_row.aux_slot, true, best_hi, watch_row.source, bv_slot.upper_step, TRAIL_NONE);
+                },
+                watch_row.dep_kind == DEP_IMAGE_BITWISE_OR -> {
+                    let nonneg_in: bool8 = !bv_slot.is_signed || bv_slot.lower >= 0i128;
+                    match nonneg_in && bv_slot.lower >= 0i128 && bv_slot.lower <= bv_slot.upper && bv_slot.upper <= U64_MAX_I128 {
+                        true -> {
+                            let lo_u: u64 = bv_slot.lower as u64;
+                            let hi_u: u64 = bv_slot.upper as u64;
+                            let lit_u: u64 = watch_row.image_imm;
+                            let low_mask: u64 = spread_low_mask_u64(lo_u ^ hi_u);
+                            let shared_prefix: u64 = lo_u & (18446744073709551615u64 ^ low_mask);
+                            let or_lo_raw: u64 = shared_prefix | lit_u;
+                            let img_lo_u: u64 = match or_lo_raw >= lo_u {
+                                true -> or_lo_raw,
+                                false -> lo_u
+                            };
+                            let img_hi_u: u64 = shared_prefix | lit_u | low_mask;
+                            let dst_bv: TrailBoundsView = trail_slot_bounds(@$state, watch_row.aux_slot);
+                            let fits_hi: bool8 = !dst_bv.valid || (img_hi_u as i128) <= dst_bv.upper;
+                            trail_tighten(state, watch_row.aux_slot, false, img_lo_u as i128, watch_row.source, bv_slot.lower_step, bv_slot.upper_step);
+                            match fits_hi {
+                                true ->
+                                    trail_tighten(state, watch_row.aux_slot, true, img_hi_u as i128, watch_row.source, bv_slot.lower_step, bv_slot.upper_step),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                 },
                 watch_row.dep_kind == DEP_IMAGE_REMAINDER -> {
                     match watch_row.image_imm > 0u64 {
@@ -4058,6 +5032,7 @@ machine trail_find_rel_path(
         true -> 1u32,
         false -> {
             |dynamic_buffer|::clear::<TrailBfsNode>(@mutable state.watch.bfs_queue);
+            |dynamic_buffer|::clear::<u8>(@mutable state.watch.bfs_visited);
             let slot_count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
             let ok_vis: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable state.watch.bfs_visited, slot_count +| 1u64);
             let ok_push: bool8 = ok_vis && |dynamic_buffer|::push_in_place::<TrailBfsNode>(
@@ -4184,6 +5159,157 @@ machine trail_find_rel_path(
                 match hit != 0u32 {
                     true -> hit,
                     false -> bfs_step(state, target_root, is_signed, need_strict, head + 1u64, budget - 1u32)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine trail_find_math_rel_path(
+    state: @mutable DominatorTrailState,
+    from_slot: u32,
+    to_slot: u32,
+    need_strict: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let target_root: u32 = trail_uf_root(@$state, to_slot);
+    let start_root: u32 = trail_uf_root(@$state, from_slot);
+    let outcome: u32 = match !need_strict && start_root == target_root {
+        true -> 1u32,
+        false -> {
+            |dynamic_buffer|::clear::<TrailBfsNode>(@mutable state.watch.bfs_queue);
+            |dynamic_buffer|::clear::<u8>(@mutable state.watch.bfs_visited);
+            let slot_count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
+            let ok_vis: bool8 = |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable state.watch.bfs_visited, slot_count +| 1u64);
+            let ok_push: bool8 = ok_vis && |dynamic_buffer|::push_in_place::<TrailBfsNode>(
+                @mutable state.watch.bfs_queue,
+                TrailBfsNode { slot: start_root, strict_path: false, source_id: 0u32 }
+            );
+            match !ok_push {
+                true -> 0u32,
+                false -> {
+                    let vis_m: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.watch.bfs_visited);
+                    match (start_root as u64) < vis_m.length {
+                        true -> {
+                            vis_m[start_root as u64] = 1u8;
+                        },
+                        false -> {}
+                    };
+                    bfs_step_both(state, target_root, need_strict, 0u64, TRAIL_SEARCH_STEP_BUDGET)
+                }
+            }
+        }
+    };
+    outcome
+
+    machine scan_table(
+        state: @mutable DominatorTrailState,
+        cur_root: u32,
+        cur_strict: bool8,
+        target_root: u32,
+        is_signed_table: bool8,
+        need_strict: bool8,
+        edge_idx: u64,
+        edge_count: u64
+    ) -> u32
+        requires edge_idx <= edge_count
+        terminates by edge_count - edge_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match edge_idx >= edge_count {
+            true -> 0u32,
+            false -> {
+                let edge: RelEdgeView = match is_signed_table {
+                    true -> rel_edge_read(@state.arith.rel_i64, edge_idx),
+                    false -> rel_edge_read(@state.arith.rel_u64, edge_idx)
+                };
+                let hit: u32 = match edge.valid && trail_uf_root(@$state, edge.left) == cur_root {
+                    false -> 0u32,
+                    true -> {
+                        let next_root: u32 = trail_uf_root(@$state, edge.right);
+                        let next_strict: bool8 = cur_strict || edge.strict;
+                        match next_root == target_root && (!need_strict || next_strict) {
+                            true ->
+                                match edge.source != 0u32 {
+                                    true -> edge.source,
+                                    false -> 1u32
+                                },
+                            false -> {
+                                let vis_s: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable state.watch.bfs_visited);
+                                let mask: u8 = match next_strict {
+                                    true -> 2u8,
+                                    false -> 1u8
+                                };
+                                let should_push: bool8 = match (next_root as u64) < vis_s.length {
+                                    false -> false,
+                                    true -> {
+                                        let prev: u8 = vis_s[next_root as u64];
+                                        let already: bool8 = (prev & 2u8) != 0u8 || (!next_strict && (prev & 1u8) != 0u8);
+                                        match already {
+                                            true -> false,
+                                            false -> {
+                                                vis_s[next_root as u64] = prev | mask;
+                                                true
+                                            }
+                                        }
+                                    }
+                                };
+                                match should_push {
+                                    true -> {
+                                        _ = |dynamic_buffer|::push_in_place::<TrailBfsNode>(
+                                            @mutable state.watch.bfs_queue,
+                                            TrailBfsNode {
+                                                slot: next_root,
+                                                strict_path: next_strict,
+                                                source_id: edge.source
+                                            }
+                                        );
+                                    },
+                                    false -> {}
+                                };
+                                0u32
+                            }
+                        }
+                    }
+                };
+                match hit != 0u32 {
+                    true -> hit,
+                    false -> scan_table(state, cur_root, cur_strict, target_root, is_signed_table, need_strict, edge_idx + 1u64, edge_count)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine bfs_step_both(
+        state: @mutable DominatorTrailState,
+        target_root: u32,
+        need_strict: bool8,
+        head: u64,
+        budget: u32
+    ) -> u32
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let q_len: u64 = |dynamic_buffer|::len::<TrailBfsNode>(@state.watch.bfs_queue);
+        let outcome: u32 = match budget == 0u32 || head >= q_len {
+            true -> 0u32,
+            false -> {
+                let node: TrailBfsNode = |dynamic_buffer|::as_slice::<TrailBfsNode>(@state.watch.bfs_queue)[head];
+                let count_u: u64 = |dynamic_buffer|::len::<u32>(@state.arith.rel_u64.left);
+                let hit_u: u32 = scan_table(state, node.slot, node.strict_path, target_root, false, need_strict, 0u64, count_u);
+                match hit_u != 0u32 {
+                    true -> hit_u,
+                    false -> {
+                        let count_i: u64 = |dynamic_buffer|::len::<u32>(@state.arith.rel_i64.left);
+                        let hit_i: u32 = scan_table(state, node.slot, node.strict_path, target_root, true, need_strict, 0u64, count_i);
+                        match hit_i != 0u32 {
+                            true -> hit_i,
+                            false -> bfs_step_both(state, target_root, need_strict, head + 1u64, budget - 1u32)
+                        }
+                    }
                 }
             }
         };
@@ -4636,7 +5762,8 @@ machine query_atomic_goal(
                                 let la: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.a);
                                 let rb: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.b);
                                 match !la.valid || !rb.valid {
-                                    true -> TrailBoundsView {
+                                    true ->
+                                        TrailBoundsView {
                                             valid: false,
                                             is_signed: false,
                                             lower: 0i128,
@@ -4650,12 +5777,30 @@ machine query_atomic_goal(
                                         let p3: |ord|::OptI128 = |ord|::checked_mul_i128(la.upper, rb.lower);
                                         let p4: |ord|::OptI128 = |ord|::checked_mul_i128(la.upper, rb.upper);
                                         let all_ok: bool8 = p1.present && p2.present && p3.present && p4.present;
-                                        let min12: i128 = match p1.value <= p2.value { true -> p1.value, false -> p2.value };
-                                        let min34: i128 = match p3.value <= p4.value { true -> p3.value, false -> p4.value };
-                                        let min_all: i128 = match min12 <= min34 { true -> min12, false -> min34 };
-                                        let max12: i128 = match p1.value >= p2.value { true -> p1.value, false -> p2.value };
-                                        let max34: i128 = match p3.value >= p4.value { true -> p3.value, false -> p4.value };
-                                        let max_all: i128 = match max12 >= max34 { true -> max12, false -> max34 };
+                                        let min12: i128 = match p1.value <= p2.value {
+                                            true -> p1.value,
+                                            false -> p2.value
+                                        };
+                                        let min34: i128 = match p3.value <= p4.value {
+                                            true -> p3.value,
+                                            false -> p4.value
+                                        };
+                                        let min_all: i128 = match min12 <= min34 {
+                                            true -> min12,
+                                            false -> min34
+                                        };
+                                        let max12: i128 = match p1.value >= p2.value {
+                                            true -> p1.value,
+                                            false -> p2.value
+                                        };
+                                        let max34: i128 = match p3.value >= p4.value {
+                                            true -> p3.value,
+                                            false -> p4.value
+                                        };
+                                        let max_all: i128 = match max12 >= max34 {
+                                            true -> max12,
+                                            false -> max34
+                                        };
                                         TrailBoundsView {
                                             valid: all_ok,
                                             is_signed: true,
@@ -4761,11 +5906,11 @@ machine query_atomic_goal(
     }
 
     machine query_math_relation(
-        state: @DominatorTrailState,
+        state: @mutable DominatorTrailState,
         arena: @|sa|::SymbolicPropArena,
         pnode: |sa|::PropositionNode
     ) -> TrailQueryResult
-        reaches none
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: TrailQueryResult = match (pnode.kind == |sa|::PROP_NODE_MATH_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL) && pnode.a == pnode.b {
             true -> TrailQueryResult {
@@ -4775,27 +5920,77 @@ machine query_atomic_goal(
                     secondary_source: 0u32
                 },
             false -> {
-                let l_bv: TrailBoundsView = math_term_trail_bounds(state, arena, pnode.a);
-                let r_bv: TrailBoundsView = math_term_trail_bounds(state, arena, pnode.b);
-                let holds: bool8 = l_bv.valid && r_bv.valid && match {
+                let l_bv: TrailBoundsView = math_term_trail_bounds(@$state, arena, pnode.a);
+                let r_bv: TrailBoundsView = math_term_trail_bounds(@$state, arena, pnode.b);
+                let iv_holds: bool8 = l_bv.valid && r_bv.valid && match {
                     pnode.kind == |sa|::PROP_NODE_MATH_EQUAL -> l_bv.lower == l_bv.upper && r_bv.lower == r_bv.upper && l_bv.lower == r_bv.lower,
                     pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> l_bv.upper < r_bv.lower,
                     pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> l_bv.upper <= r_bv.lower,
                     _ -> false
                 };
-                match holds {
+                match iv_holds {
                     true -> TrailQueryResult {
                             proved: true,
                             rule: |tb|::TRAIL_RULE_MATH_INTERVAL,
                             primary_source: 0u32,
                             secondary_source: 0u32
                         },
-                    false -> TrailQueryResult {
-                            proved: false,
-                            rule: |tb|::TRAIL_RULE_NONE,
-                            primary_source: 0u32,
-                            secondary_source: 0u32
+                    false -> {
+                        let l_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, pnode.a);
+                        let r_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, pnode.b);
+                        let direct_rel: bool8 = match l_ep.slot != TRAIL_NONE && r_ep.slot != TRAIL_NONE {
+                            false -> false,
+                            true ->
+                                match {
+                                    pnode.kind == |sa|::PROP_NODE_MATH_EQUAL ->
+                                        trail_uf_root(@$state, l_ep.slot) == trail_uf_root(@$state, r_ep.slot) || (trail_find_math_rel_path(
+                                            state,
+                                            l_ep.slot,
+                                            r_ep.slot,
+                                            false
+                                        ) != 0u32 && trail_find_math_rel_path(state, r_ep.slot, l_ep.slot, false) != 0u32),
+                                    pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN -> trail_find_math_rel_path(state, l_ep.slot, r_ep.slot, true) != 0u32,
+                                    pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL -> trail_find_math_rel_path(state, l_ep.slot, r_ep.slot, false) != 0u32,
+                                    _ -> false
+                                }
+                        };
+                        // Correlated subtraction `0 <= a - b` (or `0 < a - b`) from `b <= a` (or `b < a`).
+                        let corr_sub: bool8 = match !direct_rel && (pnode.kind == |sa|::PROP_NODE_MATH_LESS_OR_EQUAL || pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN)
+                                && l_ep.has_lit && l_ep.lit == 0i128 {
+                            false -> false,
+                            true -> {
+                                let rhs_ml: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(arena, pnode.b);
+                                match rhs_ml.found && rhs_ml.node.kind == |st|::MATH_KIND_SUBTRACT {
+                                    false -> false,
+                                    true -> {
+                                        let min_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, rhs_ml.node.a);
+                                        let sub_ep: MathEndpointResolved = resolve_math_endpoint(state, arena, rhs_ml.node.b);
+                                        let need_strict: bool8 = pnode.kind == |sa|::PROP_NODE_MATH_LESS_THAN;
+                                        min_ep.slot != TRAIL_NONE && sub_ep.slot != TRAIL_NONE && trail_find_math_rel_path(
+                                            state,
+                                            sub_ep.slot,
+                                            min_ep.slot,
+                                            need_strict
+                                        ) != 0u32
+                                    }
+                                }
+                            }
+                        };
+                        match direct_rel || corr_sub {
+                            true -> TrailQueryResult {
+                                    proved: true,
+                                    rule: |tb|::TRAIL_RULE_MATH_INTERVAL,
+                                    primary_source: 0u32,
+                                    secondary_source: 0u32
+                                },
+                            false -> TrailQueryResult {
+                                    proved: false,
+                                    rule: |tb|::TRAIL_RULE_NONE,
+                                    primary_source: 0u32,
+                                    secondary_source: 0u32
+                                }
                         }
+                    }
                 }
             }
         };

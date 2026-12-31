@@ -407,20 +407,46 @@ public machine relation_bfs(
                         let is_strict_drop: bool8 = a_iv.has_lower && a_iv.lower > 0i128 && b_iv.has_lower && b_iv.lower > 0i128;
                         try_enqueue_edge(scratch, node.a, at_strict || is_strict_drop, REL_STEP_SAT_SUB_DEC, 0u32, parent_idx, to_term, need_strict)
                     },
-                    is_unsigned && node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
-                        let hit_a: ComparisonOutcome = try_enqueue_edge(
-                            scratch,
-                            node.a,
-                            at_strict,
-                            REL_STEP_UNSIGNED_IMAGE,
-                            0u32,
-                            parent_idx,
-                            to_term,
-                            need_strict
-                        );
-                        match hit_a.proved {
-                            true -> hit_a,
-                            false -> try_enqueue_edge(scratch, node.b, at_strict, REL_STEP_UNSIGNED_IMAGE, 0u32, parent_idx, to_term, need_strict)
+                    node.kind == |st|::SCALAR_KIND_INTEGER_BITWISE_AND -> {
+                        let ty_l: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, at_term);
+                        let fixed_int: bool8 = ty_l.found && ty_l.row.carrier == |lp_val|::INT_CARRIER_FIXED && ty_l.row.bits > 0u16 && ty_l.row.bits <= 64u16;
+                        match !fixed_int {
+                            true -> cmp_outcome_unproved(),
+                            false -> {
+                                let a_nonneg: bool8 = match is_unsigned {
+                                    true -> true,
+                                    false -> {
+                                        let a_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(arena, facts, node.a, @mutable scratch.order_scratch);
+                                        a_iv.has_lower && a_iv.lower >= 0i128
+                                    }
+                                };
+                                let hit_a: ComparisonOutcome = match a_nonneg {
+                                    true -> try_enqueue_edge(scratch, node.a, at_strict, REL_STEP_UNSIGNED_IMAGE, 0u32, parent_idx, to_term, need_strict),
+                                    false -> cmp_outcome_unproved()
+                                };
+                                match hit_a.proved {
+                                    true -> hit_a,
+                                    false -> {
+                                        let b_nonneg: bool8 = match is_unsigned {
+                                            true -> true,
+                                            false -> {
+                                                let b_iv: |ord|::ExactInterval = |ord|::scalar_term_interval(
+                                                    arena,
+                                                    facts,
+                                                    node.b,
+                                                    @mutable scratch.order_scratch
+                                                );
+                                                b_iv.has_lower && b_iv.lower >= 0i128
+                                            }
+                                        };
+                                        match b_nonneg {
+                                            true ->
+                                                try_enqueue_edge(scratch, node.b, at_strict, REL_STEP_UNSIGNED_IMAGE, 0u32, parent_idx, to_term, need_strict),
+                                            false -> cmp_outcome_unproved()
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                     is_unsigned && (node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_WRAPPING_REMAINDER || node.kind == |st|::SCALAR_KIND_SATURATING_REMAINDER) -> {
