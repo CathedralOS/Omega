@@ -25,7 +25,7 @@ impl<'input> SideTableTyper<'input> {
                         MathematicalTypeNode::Arrow { .. } => self
                             .lower_mathematical_field_type(*domain, span)
                             .unwrap_or(TypeId::UNIT),
-                        MathematicalTypeNode::Application { .. } => TypeId::UNIT,
+                        MathematicalTypeNode::Application { .. } => TypeId::BOOL,
                     };
                     parameters.push(parameter_type);
                     current = *codomain;
@@ -44,12 +44,12 @@ impl<'input> SideTableTyper<'input> {
                 }
                 MathematicalTypeNode::Application { .. } => {
                     return if parameters.is_empty() {
-                        Some(TypeId::UNIT)
+                        Some(TypeId::BOOL)
                     } else {
                         Some(
                             self.typed
                                 .type_pool
-                                .intern_machine(&parameters, TypeId::UNIT),
+                                .intern_machine(&parameters, TypeId::BOOL),
                         )
                     };
                 }
