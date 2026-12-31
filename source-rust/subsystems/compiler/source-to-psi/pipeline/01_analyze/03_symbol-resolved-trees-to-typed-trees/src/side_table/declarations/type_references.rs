@@ -1329,7 +1329,12 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
-                let expression_type = self.type_expression(*expression, Some(TypeId::U64));
+                let expected = if self.in_mathematical_definition {
+                    None
+                } else {
+                    Some(TypeId::U64)
+                };
+                let expression_type = self.type_expression(*expression, expected);
                 if let Some(value) = self.check_static_arithmetic(*expression, TypeId::U64) {
                     Some(self.typed.type_pool.intern_const_u64(value))
                 } else if let ExpressionNode::Boolean(flag) =

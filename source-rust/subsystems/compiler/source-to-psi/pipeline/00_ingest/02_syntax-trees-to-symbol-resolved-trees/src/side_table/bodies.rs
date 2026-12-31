@@ -1229,7 +1229,7 @@ fn resolve_item_body_inner(
                                 math_ty,
                             );
                         }
-                        symbols.insert_symbol(
+                        let field_symbol = symbols.insert_symbol(
                             SideTableSymbolKind::GenericConstParam,
                             Some(data_field_scope),
                             field_name_id,
@@ -1237,6 +1237,8 @@ fn resolve_item_body_inner(
                             false,
                             None,
                         );
+                        sink.side_table
+                            .bind_parameter_symbol(field.name.source_span(), field_symbol);
                     }
                     DataMember::Variant(variant) => {
                         let variant_fact_scope = symbols.insert_symbol(

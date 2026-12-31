@@ -943,7 +943,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     let field_is_mathematical_evidence =
                         named_field.is_some_and(|field| field.requires_evidence);
-                    if field_is_mathematical_evidence {
+                    if field_is_mathematical_evidence && !self.in_mathematical_definition {
                         let cited_symbol = self
                             .resolved
                             .expression_symbol(self.dense_index, field.value);
@@ -1042,6 +1042,8 @@ impl<'input> SideTableTyper<'input> {
                         {
                             bindings.push((witness_sym.raw(), actual_ty));
                         }
+                    } else if field_is_mathematical_evidence && self.in_mathematical_definition {
+                        let _ = self.type_expression(field.value, None);
                     } else {
                         let _ = self.type_at_destination(
                             field.value,

@@ -763,9 +763,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             .ok_or_else(|| {
                 Unserved::Expression("a sum value needs a case").at_machine(self.entry)
             })?;
-        let (owner, ordinal) = self.context.resolved.variant_owner(symbol).ok_or_else(|| {
-            Unserved::Expression("a sum value needs a case").at_machine(self.entry)
-        })?;
+        let Some((owner, ordinal)) = self.context.resolved.variant_owner(symbol) else {
+            return self.named_record_constructor(binders, symbol, literal, expected);
+        };
         let (ty, sum) = if let Some(ty) = expected {
             let normalized = self.whnf_in_context(binders, ty).unwrap_or(ty);
             let sum = self.applied_sum(normalized).ok_or_else(|| {
@@ -855,7 +855,7 @@ impl<'syntax> Reader<'_, 'syntax> {
         })
     }
 
-    fn checked_kernel_context(
+    pub(super) fn checked_kernel_context(
         &mut self,
         binders: &[Binder<'syntax>],
     ) -> Option<mathematical_kernel::Context> {

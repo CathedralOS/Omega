@@ -19,6 +19,7 @@ const OPEN: u8 = |input|::PUNCT_LEFT_PAREN;
 const CLOSE: u8 = |input|::PUNCT_RIGHT_PAREN;
 const COLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
 const ARROW: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
+const DOT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT;
 
 public data Error [copy] {
     case Expected(code: u8);
@@ -271,20 +272,42 @@ machine advance(
                                 result: Read::Refused { error: Error::Type { issue: error }, site: site }
                             },
                         |references|::TypeResult::Parsed { handle, rest } -> {
-                            match |generic|::at_expression_arguments(stream, rest) {
-                                false -> {
-                                    let atom: Read = push_type(@mutable tables.mathematics, |math|::TypeNode::Ordinary { reference: handle }, generation, rest);
-                                    match atom {
-                                        Read::Parsed { handle as node,.. } ->
-                                            Progress::Next {
-                                                cursor: rest,
-                                                depth: depth,
-                                                step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
-                                            },
-                                        _ -> Progress::Done { result: atom }
+                            match {
+                                |input|::cursor_code(stream, rest) == DOT -> {
+                                    |trees|::rewind_operand(tables, checkpoint);
+                                    match term_with_stack(source, stream, cursor, generation, tables, stack) {
+                                        Read::Incomplete -> Progress::Done { result: Read::Incomplete },
+                                        Read::Refused { error, site } -> Progress::Done { result: Read::Refused { error: error, site: site } },
+                                        Read::Parsed { handle as expr, rest as expr_rest } -> {
+                                            let expr_ref: |spans|::PageHandle = |types|::insert(
+                                                @mutable tables.type_references,
+                                                generation,
+                                                |types|::TypeReferenceNode::ConstExpression { expression: expr }
+                                            );
+                                            match expr_ref.arena_index == 0 {
+                                                true -> Progress::Done { result: Read::Incomplete },
+                                                false -> {
+                                                    let atom: Read = push_type(
+                                                        @mutable tables.mathematics,
+                                                        |math|::TypeNode::Ordinary { reference: expr_ref },
+                                                        generation,
+                                                        expr_rest
+                                                    );
+                                                    match atom {
+                                                        Read::Parsed { handle as node,.. } ->
+                                                            Progress::Next {
+                                                                cursor: expr_rest,
+                                                                depth: depth,
+                                                                step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
+                                                            },
+                                                        _ -> Progress::Done { result: atom }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 },
-                                true -> {
+                                |generic|::at_expression_arguments(stream, rest) -> {
                                     |trees|::rewind_operand(tables, checkpoint);
                                     match |references|::parse_static_selection_with_stack(source, stream, cursor, generation, tables, stack) {
                                         |references|::TypeResult::Incomplete -> Progress::Done { result: Read::Incomplete },
@@ -319,6 +342,18 @@ machine advance(
                                                 }
                                             }
                                         }
+                                    }
+                                },
+                                _ -> {
+                                    let atom: Read = push_type(@mutable tables.mathematics, |math|::TypeNode::Ordinary { reference: handle }, generation, rest);
+                                    match atom {
+                                        Read::Parsed { handle as node,.. } ->
+                                            Progress::Next {
+                                                cursor: rest,
+                                                depth: depth,
+                                                step: Step::Domain { handle: node, binder: |identifiers|::ident_missing() }
+                                            },
+                                        _ -> Progress::Done { result: atom }
                                     }
                                 }
                             }

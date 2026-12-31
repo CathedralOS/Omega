@@ -971,18 +971,68 @@ pub(crate) fn parse_field_type<'tokens, 'source>(
         }
     }
     let checkpoint = syntax_trees.append_checkpoint();
-    let (type_reference, next) = parse_type_reference_handle_allowing_borrow(syntax_trees, input)?;
-    if matches!(
-        next.first_punctuation(),
-        Some(PunctuationKind::Arrow | PunctuationKind::LeftParen)
-    ) {
-        syntax_trees.rewind_appended(checkpoint);
-        let (math_type, next) =
-            crate::declarations::mathematical_bindings::parse_mathematical_type(
-                syntax_trees,
-                input,
-            )?;
-        return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
+    match parse_type_reference_handle_allowing_borrow(syntax_trees, input) {
+        Ok((type_reference, next)) => {
+            if matches!(
+                next.first_punctuation(),
+                Some(PunctuationKind::Arrow | PunctuationKind::LeftParen | PunctuationKind::Dot)
+            ) {
+                syntax_trees.rewind_appended(checkpoint);
+                let (math_type, next) =
+                    crate::declarations::mathematical_bindings::parse_mathematical_type(
+                        syntax_trees,
+                        input,
+                    )?;
+                return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
+            }
+            if next.at_expression_arguments() {
+                syntax_trees.rewind_appended(checkpoint);
+                let math_checkpoint = syntax_trees.append_checkpoint();
+                if let Ok((math_type, math_next)) =
+                    crate::declarations::mathematical_bindings::parse_mathematical_type(
+                        syntax_trees,
+                        input,
+                    )
+                    && matches!(
+                        syntax_trees.items.mathematical_type(math_type),
+                        syntax_trees::item::MathematicalTypeNode::Application { .. }
+                            | syntax_trees::item::MathematicalTypeNode::Arrow { .. }
+                    )
+                {
+                    return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), math_next));
+                }
+                syntax_trees.rewind_appended(math_checkpoint);
+                let (type_reference, next) =
+                    parse_type_reference_handle_allowing_borrow(syntax_trees, input)?;
+                return Ok(((type_reference, None), next));
+            }
+            Ok(((type_reference, None), next))
+        }
+        Err(original_error) => {
+            syntax_trees.rewind_appended(checkpoint);
+            if input.at_keyword(tokens::KeywordKind::Machine) {
+                return Err(original_error);
+            }
+            let math_checkpoint = syntax_trees.append_checkpoint();
+            if let Ok((math_type, next)) =
+                crate::declarations::mathematical_bindings::parse_mathematical_type(
+                    syntax_trees,
+                    input,
+                )
+                && matches!(
+                    syntax_trees.items.mathematical_type(math_type),
+                    syntax_trees::item::MathematicalTypeNode::Application { .. }
+                        | syntax_trees::item::MathematicalTypeNode::Arrow { .. }
+                )
+                && matches!(
+                    next.first_punctuation(),
+                    Some(PunctuationKind::Semicolon | PunctuationKind::RightBrace)
+                )
+            {
+                return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
+            }
+            syntax_trees.rewind_appended(math_checkpoint);
+            Err(original_error)
+        }
     }
-    Ok(((type_reference, None), next))
 }

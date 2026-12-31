@@ -232,10 +232,51 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
                     };
                     input = rest;
                 } else if allow_value_parameters {
-                    let (type_reference, rest) =
-                        parse_type_reference_handle(syntax_trees, after_colon)?;
-                    kind = TypeParameterKind::Value { type_reference };
-                    input = rest;
+                    let allow_family_arrows = matches!(
+                        syntax,
+                        GenericParameterSyntax::DataDeclaration
+                            | GenericParameterSyntax::MachineDeclaration
+                            | GenericParameterSyntax::MathematicalDefinition
+                    );
+                    let starts_grouped_arrow = allow_family_arrows
+                        && after_colon.at_punctuation(PunctuationKind::LeftParen)
+                        && !after_colon
+                            .restarted_after_first()
+                            .at_punctuation(PunctuationKind::RightParen);
+                    if starts_grouped_arrow {
+                        let (family, rest) =
+                            crate::declarations::mathematical_bindings::parse_mathematical_type(
+                                syntax_trees,
+                                after_colon,
+                            )?;
+                        let contract = relation_family_signature(syntax_trees, &name, family)
+                            .map_err(|message| rest.error_here(message))?;
+                        kind = TypeParameterKind::Proposition {
+                            contract: Some(contract),
+                        };
+                        input = rest;
+                    } else {
+                        let checkpoint = syntax_trees.append_checkpoint();
+                        let (type_reference, rest) =
+                            parse_type_reference_handle(syntax_trees, after_colon)?;
+                        if allow_family_arrows && rest.at_punctuation(PunctuationKind::Arrow) {
+                            syntax_trees.rewind_appended(checkpoint);
+                            let (family, rest) =
+                                crate::declarations::mathematical_bindings::parse_mathematical_type(
+                                    syntax_trees,
+                                    after_colon,
+                                )?;
+                            let contract = relation_family_signature(syntax_trees, &name, family)
+                                .map_err(|message| rest.error_here(message))?;
+                            kind = TypeParameterKind::Proposition {
+                                contract: Some(contract),
+                            };
+                            input = rest;
+                        } else {
+                            kind = TypeParameterKind::Value { type_reference };
+                            input = rest;
+                        }
+                    }
                 } else {
                     let parameter = name.as_str(syntax_trees);
                     let bound = after_colon

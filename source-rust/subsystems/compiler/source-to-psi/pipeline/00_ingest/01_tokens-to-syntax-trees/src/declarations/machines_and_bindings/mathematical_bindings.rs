@@ -227,7 +227,14 @@ fn parse_arrow_domain<'tokens, 'source>(
     if !input.at_punctuation(PunctuationKind::LeftParen) {
         let checkpoint = syntax_trees.append_checkpoint();
         let (mut type_reference, mut rest) = parse_type_reference_handle(syntax_trees, input)?;
-        if rest.at_expression_arguments() {
+        if rest.at_punctuation(PunctuationKind::Dot) {
+            syntax_trees.rewind_appended(checkpoint);
+            let (expression, expr_rest) = parse_expression_handle(syntax_trees, input)?;
+            type_reference = syntax_trees.type_references.insert(
+                syntax_trees::types::TypeReferenceNode::ConstExpression(expression),
+            );
+            rest = expr_rest;
+        } else if rest.at_expression_arguments() {
             syntax_trees.rewind_appended(checkpoint);
             if let Some((selection, selection_rest)) =
                 crate::expressions::postfix::parse_name_selection(

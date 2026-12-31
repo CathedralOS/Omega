@@ -11,8 +11,10 @@ use syntax_trees::types::TypeReferenceNode;
 use terminal_check_tables::mathematics::{ArgumentBinder, ArgumentSite};
 mod inductives;
 mod parameters;
+mod records;
 use inductives::GenericFamily;
 use parameters::{Definition, Parameter};
+use records::DependentRecord;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FoundationWrapper {
@@ -68,6 +70,85 @@ fn is_admitted_definition(
         .is_some_and(|position| definitions[position].1.is_some())
 }
 
+fn data_uses_proof_foundation(context: &SideTableContext<'_>, symbol: SymbolId) -> bool {
+    let Some(item_handle) = context.item_for_symbol(symbol.raw()) else {
+        return false;
+    };
+    let Item::Data(data) = context.syntax.items.item(item_handle) else {
+        return false;
+    };
+    if data.supply_mode != language_core::DataSupplyMode::CheckedShape
+        || data.generic_instance.is_some()
+        || data.quotient.is_some()
+        || data.access_policy.is_some()
+        || !data.lifetime_parameters.is_empty()
+        || data.properties != syntax_trees::item::DataProperties::default()
+    {
+        return false;
+    }
+    let members = context.syntax.items.data_members(data.members);
+    if members.is_empty()
+        || members
+            .iter()
+            .any(|member| !matches!(member, syntax_trees::item::DataMember::Field(_)))
+    {
+        return false;
+    }
+    // Exclude records carrying callable type aliases (e.g. `cauchy::Samples` with
+    // `at: Sampler<State>`) or primitive runtime scalars.
+    let all_fields_kernel_compatible = members.iter().all(|member| {
+        let syntax_trees::item::DataMember::Field(field) = member else {
+            return false;
+        };
+        if field.mathematical_type.is_some() {
+            return true;
+        }
+        if !field.type_reference.is_valid() {
+            return false;
+        }
+        if let Some(field_sym) = context
+            .resolved
+            .type_symbol(context.dense_index, field.type_reference)
+            && let Some(field_item) = context.item_for_symbol(field_sym.raw())
+            && matches!(
+                context.syntax.items.item(field_item),
+                Item::TypeAlias(_) | Item::Machine(_) | Item::Domain(_)
+            )
+        {
+            return false;
+        }
+        true
+    });
+    if !all_fields_kernel_compatible {
+        return false;
+    }
+    let type_parameters = context.syntax.items.type_parameters(data.type_parameters);
+    if parameters::has_sort_or_level_parameter(context, type_parameters) {
+        return true;
+    }
+    members.iter().any(|member| match member {
+        syntax_trees::item::DataMember::Field(field) => {
+            field.mathematical_type.is_some()
+                || (field.type_reference.is_valid()
+                    && context
+                        .resolved
+                        .type_symbol(context.dense_index, field.type_reference)
+                        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                        .is_some_and(|intrinsic| {
+                            matches!(
+                                intrinsic,
+                                IntrinsicDeclaration::UniverseLevel
+                                    | IntrinsicDeclaration::TypeWitness
+                                    | IntrinsicDeclaration::Strict
+                                    | IntrinsicDeclaration::Identity
+                                    | IntrinsicDeclaration::ProofEmpty
+                            )
+                        }))
+        }
+        _ => false,
+    })
+}
+
 fn type_reference_uses_proof_foundation(
     context: &SideTableContext<'_>,
     definitions: &[(SymbolId, Option<Definition>)],
@@ -78,6 +159,7 @@ fn type_reference_uses_proof_foundation(
     }
     if let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference)
         && (is_admitted_definition(definitions, symbol)
+            || data_uses_proof_foundation(context, symbol)
             || matches!(
                 context.resolved.intrinsic(symbol.raw()),
                 Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::ProofEmpty)
@@ -262,6 +344,7 @@ pub(in crate::side_table_lowering) fn append(
     let mut levels = Vec::new();
     let mut sort_binders = Vec::new();
     let mut generics: Vec<GenericFamily<'_>> = Vec::new();
+    let mut records: Vec<DependentRecord<'_>> = Vec::new();
     // Order source files topologically by import edges (dependencies before
     // importers) while preserving exact declaration order within each file.
     let mut source_order: Vec<source_text::SourceId> = Vec::new();
@@ -438,6 +521,7 @@ pub(in crate::side_table_lowering) fn append(
             sort_binders: &mut sort_binders,
             layouts: &mut layouts,
             generics: &mut generics,
+            records: &mut records,
             signature,
             scope: None,
         };
@@ -511,6 +595,7 @@ struct Reader<'scope, 'syntax> {
     levels: &'scope mut Vec<SymbolId>,
     sort_binders: &'scope mut Vec<(SymbolId, Level)>,
     generics: &'scope mut Vec<GenericFamily<'syntax>>,
+    records: &'scope mut Vec<DependentRecord<'syntax>>,
     context: &'scope SideTableContext<'syntax>,
     signature: &'scope mut MathematicalSignature,
     scope: Option<usize>,
@@ -678,7 +763,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                 .parameter_symbol(parameter.name.source_span())?;
             binders.push(Binder {
                 symbol: Some(binder),
-                pattern_name: None,
+                pattern_name: Some(parameter.name.as_str(self.context.syntax)),
                 ty: domain,
                 kind: BinderKind::Parameter,
             });
@@ -780,6 +865,7 @@ impl<'syntax> Reader<'_, 'syntax> {
             return Some(self.signature.arena.insert(Term::Empty));
         }
         self.named_data_type(binders, symbol, &[])
+            .or_else(|| self.named_zero_arg_record(symbol))
     }
 
     pub(super) fn apply_static_type(
@@ -826,6 +912,9 @@ impl<'syntax> Reader<'_, 'syntax> {
             .is_ok()
         {
             return self.instantiate(binders, symbol, arguments);
+        }
+        if let Some(record_ty) = self.instantiate_record_static(binders, symbol, arguments) {
+            return Some(record_ty);
         }
         let mut lowered = Vec::with_capacity(arguments.len());
         for argument in arguments {
@@ -910,6 +999,11 @@ impl<'syntax> Reader<'_, 'syntax> {
                     .is_ok()
                 {
                     return self.instantiate_type_references(binders, symbol, arg_handles);
+                }
+                if let Some(record_ty) =
+                    self.instantiate_record_type_references(binders, symbol, arg_handles)
+                {
+                    return Some(record_ty);
                 }
                 let mut lowered_args = Vec::with_capacity(arg_handles.len());
                 for &arg_ref in arg_handles {
@@ -1073,11 +1167,17 @@ impl<'syntax> Reader<'_, 'syntax> {
                             })?,
                         )));
                     }
+                    return Err(Unserved::Expression(
+                        "field is not bound by the current mathematical match arm",
+                    )
+                    .at_machine(self.entry));
                 }
-                Err(Unserved::Expression(
-                    "field is not bound by the current mathematical match arm",
-                )
-                .at_machine(self.entry))
+                self.named_record_projection(binders, member)
+            }
+            ExpressionNode::TypeExpression(type_ref) => {
+                self.reference_ty(binders, *type_ref).ok_or_else(|| {
+                    Unserved::Expression("named implication type expression").at_machine(self.entry)
+                })
             }
             ExpressionNode::Boolean(value) => {
                 Ok(self
@@ -1140,6 +1240,7 @@ impl<'syntax> Reader<'_, 'syntax> {
                                     .then(|| self.signature.arena.insert(Term::Empty))
                                 })
                                 .or_else(|| self.named_data_type(binders, symbol, &[]))
+                                .or_else(|| self.named_zero_arg_record(symbol))
                                 .ok_or_else(|| {
                                     Unserved::Expression("named implication proof term")
                                         .at_machine(self.entry)

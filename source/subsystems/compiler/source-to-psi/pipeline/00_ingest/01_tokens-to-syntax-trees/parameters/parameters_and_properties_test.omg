@@ -232,4 +232,52 @@ public machine test_relation_family_rejects_property_brackets()
     ];
     let copy_type_starts: [u32; 6] = [0u32, 1u32, 2u32, 3u32, 7u32, 8u32];
     assert_true(parse_generics_probe("<T[copy]>", @copy_type_kinds[..], @copy_type_starts[..], |generics|::Syntax::TraitRequirements) in |generics|::Result::Parsed);
+
+    // Positive twin: DataDeclaration accepts both value binders (`A: T`) and arrow family binders (`B: A -> U`).
+    let data_family_kinds: [u8; 11] = [
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_COMMA,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER
+    ];
+    let data_family_starts: [u32; 11] = [
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 10u32, 11u32
+    ];
+    assert_true(parse_generics_probe("<A:T,B:A->U>", @data_family_kinds[..], @data_family_starts[..], |generics|::Syntax::DataDeclaration) in |generics|::Result::Parsed);
+
+    // Negative twin: property brackets on a DataDeclaration arrow family binder still fail closed.
+    let data_family_bad_kinds: [u8; 12] = [
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
+        |input|::PUNCT_LEFT_PAREN,
+        |tokens|::KIND_IDENTIFIER,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_RIGHT_PAREN,
+        |input|::PUNCT_LEFT_BRACKET,
+        |tokens|::KIND_IDENTIFIER,
+        |input|::PUNCT_RIGHT_BRACKET,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER
+    ];
+    let data_family_bad_starts: [u32; 12] = [
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 7u32, 8u32, 9u32, 10u32, 14u32, 15u32
+    ];
+    assert_true(
+        match parse_generics_probe("<B:(A->U)[copy]>", @data_family_bad_kinds[..], @data_family_bad_starts[..], |generics|::Syntax::DataDeclaration) {
+            |generics|::Result::Refused { error,.. } ->
+                match error {
+                    |generics|::Error::Binder { issue } -> issue in |generics|::Issue::PropositionBounds,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
 }

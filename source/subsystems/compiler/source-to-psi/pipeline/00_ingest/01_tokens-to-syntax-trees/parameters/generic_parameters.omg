@@ -19,6 +19,7 @@ const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
 const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
 const TICK: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
 const COLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
+const ARROW: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
 const MACHINE: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
 
 public data Syntax [copy] {
@@ -376,19 +377,42 @@ machine annotated(
             }
         },
         false -> {
-            match |references|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |references|::TypePosition::Ordinary, tables, stack) {
-                |references|::TypeResult::Incomplete -> Binder::Incomplete,
-                |references|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
-                |references|::TypeResult::Parsed { handle, rest } -> {
-                    match {
-                        repeated -> refuse(rest, Issue::Duplicate { name: name.source_span.span }),
-                        !is_const && word(source, stream, rest, "satisfies") -> refuse(rest, Issue::RetiredEvidence { name: name.source_span.span }),
-                        _ -> {
-                            let kind: |declarations|::TypeParameterKind = match is_const {
-                                true -> |declarations|::TypeParameterKind::Const { type_reference: handle },
-                                false -> |declarations|::TypeParameterKind::Value { type_reference: handle }
-                            };
-                            append(source, stream, rest, name, kind, @mutable tables.generics)
+            let allow_family_arrows: bool8 = !is_const && ((syntax in Syntax::DataDeclaration) || (syntax in Syntax::MachineDeclaration));
+            let starts_grouped_arrow: bool8 = allow_family_arrows && |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN && |input|::cursor_code(
+                stream,
+                |input|::cursor_advance(stream, cursor)
+            ) != |input|::PUNCT_RIGHT_PAREN;
+            match starts_grouped_arrow {
+                true -> relation(source, stream, cursor, generation, name, tables, stack),
+                false -> {
+                    let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
+                    match |references|::parse_type_reference_handle_with_stack(
+                            source,
+                            stream,
+                            cursor,
+                            generation,
+                            |references|::TypePosition::Ordinary,
+                            tables,
+                            stack
+                        ) {
+                        |references|::TypeResult::Incomplete -> Binder::Incomplete,
+                        |references|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
+                        |references|::TypeResult::Parsed { handle, rest } -> {
+                            match {
+                                allow_family_arrows && |input|::cursor_code(stream, rest) == ARROW -> {
+                                    |trees|::rewind_operand(tables, checkpoint);
+                                    relation(source, stream, cursor, generation, name, tables, stack)
+                                },
+                                repeated -> refuse(rest, Issue::Duplicate { name: name.source_span.span }),
+                                !is_const && word(source, stream, rest, "satisfies") -> refuse(rest, Issue::RetiredEvidence { name: name.source_span.span }),
+                                _ -> {
+                                    let kind: |declarations|::TypeParameterKind = match is_const {
+                                        true -> |declarations|::TypeParameterKind::Const { type_reference: handle },
+                                        false -> |declarations|::TypeParameterKind::Value { type_reference: handle }
+                                    };
+                                    append(source, stream, rest, name, kind, @mutable tables.generics)
+                                }
+                            }
                         }
                     }
                 }

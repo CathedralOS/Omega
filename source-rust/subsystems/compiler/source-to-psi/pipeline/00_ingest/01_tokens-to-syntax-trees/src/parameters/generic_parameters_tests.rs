@@ -138,7 +138,7 @@ fn inline_callable_bounds_are_rejected_and_inferred_binders_remain_admitted() {
 }
 
 #[test]
-fn relation_family_binders_remain_trait_only() {
+fn relation_family_binders_respect_declaration_syntax_admission() {
     for syntax in SYNTAX_CHOICES {
         let result = parse_parameters("<C, R: C -> C -> |proof|::Type>", syntax);
         let family = result.as_ref().is_ok_and(|(trees, parameters)| {
@@ -149,7 +149,13 @@ fn relation_family_binders_remain_trait_only() {
         });
         assert_eq!(
             family,
-            matches!(syntax, GenericParameterSyntax::TraitRequirements)
+            matches!(
+                syntax,
+                GenericParameterSyntax::TraitRequirements
+                    | GenericParameterSyntax::DataDeclaration
+                    | GenericParameterSyntax::MachineDeclaration
+                    | GenericParameterSyntax::MathematicalDefinition
+            )
         );
         assert!(parse_parameters("<proposition Relation>", syntax).is_err());
     }

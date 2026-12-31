@@ -1706,3 +1706,348 @@ public let nat_zero_ne_succ(
         "expected Stage 06 ArgumentTypeMismatch on mutated monomorphic proof, got:\n{report}"
     );
 }
+
+#[test]
+fn dependent_records_projections_computation_witnesses_and_packages_check_and_refuse_invalid() {
+    const POSITIVE_SOURCE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+// Spec example: Evidence<u, v, A, B> with dependent second field and distinct levels.
+public data Evidence<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+> {
+    value: A;
+    proof: B(value);
+}
+
+// Universe level preservation: Evidence<u, v, A, B> lives in Type<maximum_level(u, v)>.
+public let evidence_type<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(): |proof|::Type<|proof|::maximum_level(u, v)> =
+    Evidence::<u, v, A, B>;
+
+public let make_evidence<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    x: A,
+    p: B(x)
+): Evidence<u, v, A, B> =
+    Evidence { value: x, proof: p };
+
+public let evidence_first<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    item: Evidence<u, v, A, B>
+): A =
+    item.value;
+
+public let evidence_second<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    item: Evidence<u, v, A, B>
+): B(item.value) =
+    item.proof;
+
+// Definitional computation on projections of constructors (checked via reflexivity).
+public let evidence_first_computes<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    x: A,
+    p: B(x)
+): |proof|::Identity::<A>(make_evidence::<u, v, A, B>(x, p).value, x) =
+    |proof|::reflexivity::<A>(x);
+
+public let evidence_second_computes<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    B: A -> |proof|::Type<v>
+>(
+    x: A,
+    p: B(x)
+): |proof|::Identity::<B(x)>(make_evidence::<u, v, A, B>(x, p).proof, p) =
+    |proof|::reflexivity::<B(x)>(p);
+
+// Distinct concrete levels (0 and 1 in both orders).
+public let evidence_distinct_levels_01<
+    A: |proof|::Type<0>,
+    B: A -> |proof|::Type<1>
+>(
+    x: A,
+    p: B(x)
+): Evidence<0, 1, A, B> =
+    Evidence { value: x, proof: p };
+
+public let evidence_distinct_levels_10<
+    A: |proof|::Type<1>,
+    B: A -> |proof|::Type<0>
+>(
+    x: A,
+    p: B(x)
+): Evidence<1, 0, A, B> =
+    Evidence { value: x, proof: p };
+
+// Constrained witness record with strict `requires` predicate and no authored proof field.
+public data Witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+> requires P(value) {
+    value: A;
+}
+
+public let make_witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    x: A,
+    holds: P(x)
+): Witness<u, v, A, P> =
+    Witness { value: x };
+
+public let witness_value<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    w: Witness<u, v, A, P>
+): A =
+    w.value;
+
+public let witness_value_computes<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    x: A,
+    holds: P(x)
+): |proof|::Identity::<A>(make_witness::<u, v, A, P>(x, holds).value, x) =
+    |proof|::reflexivity::<A>(x);
+
+public let rebuild_witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    w: Witness<u, v, A, P>
+): Witness<u, v, A, P> =
+    Witness { value: w.value };
+
+public let squash_witness<
+    u: |proof|::Level,
+    v: |proof|::Level,
+    A: |proof|::Type<u>,
+    P: A -> |proof|::Strict<v>
+>(
+    x: A,
+    holds: P(x)
+): |proof|::Squash<Witness<u, v, A, P>> =
+    |proof|::squash::<Witness<u, v, A, P>>(Witness { value: x });
+
+// Type packaged with a value of that type (0-arg monomorphic and multi-field dependent chain).
+public data Package {
+    T: |proof|::Type<0>;
+    value: T;
+}
+
+public let package_sort(): |proof|::Type<1> = Package;
+
+public let pack<A: |proof|::Type<0>>(x: A): Package =
+    Package { T: A, value: x };
+
+public let unpack_type(pkg: Package): |proof|::Type<0> =
+    pkg.T;
+
+public let unpack_value(pkg: Package): pkg.T =
+    pkg.value;
+
+public let pack_type_computes<A: |proof|::Type<0>>(
+    x: A
+): |proof|::Identity::<|proof|::Type<0>>(pack::<A>(x).T, A) =
+    |proof|::reflexivity::<|proof|::Type<0>>(A);
+
+public let pack_value_computes<A: |proof|::Type<0>>(
+    x: A
+): |proof|::Identity::<A>(pack::<A>(x).value, x) =
+    |proof|::reflexivity::<A>(x);
+
+public data ReflexivePackage {
+    T: |proof|::Type<0>;
+    value: T;
+    self_eq: |proof|::Identity::<T>(value, value);
+}
+
+public let pack_refl<A: |proof|::Type<0>>(x: A): ReflexivePackage =
+    ReflexivePackage { T: A, value: x, self_eq: |proof|::reflexivity::<A>(x) };
+
+public let unpack_self_eq(pkg: ReflexivePackage): |proof|::Identity::<pkg.T>(pkg.value, pkg.value) =
+    pkg.self_eq;
+
+public machine main() {
+}
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(POSITIVE_SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Proof-only records must not derive any executable layout or runtime code.
+    let (run_output, run_report) = invoke(POSITIVE_SOURCE, &["run"]);
+    assert!(run_output.status.success(), "{run_report}");
+
+    // Negative 1: Swapped index in constructor (`proof` proved for `y` instead of `x`).
+    const BAD_SWAPPED_CTOR_INDEX: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Evidence<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(
+    x: A,
+    y: A,
+    py: B(y)
+): Evidence<u, v, A, B> =
+    Evidence { value: x, proof: py };
+"#;
+    let (output, report) = invoke(BAD_SWAPPED_CTOR_INDEX, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 2: Swapped index in projection (`item.proof` has type `B(item.value)`, not `B(other)`).
+    const BAD_SWAPPED_PROJ_INDEX: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Evidence<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(
+    item: Evidence<u, v, A, B>,
+    other: A
+): B(other) =
+    item.proof;
+"#;
+    let (output, report) = invoke(BAD_SWAPPED_PROJ_INDEX, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 3: Nominal record identity (two identical records must remain distinct).
+    const BAD_NOMINAL_IDENTITY: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data EvidenceA<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public data EvidenceB<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(
+    item: EvidenceA<u, v, A, B>
+): EvidenceB<u, v, A, B> =
+    item;
+"#;
+    let (output, report) = invoke(BAD_NOMINAL_IDENTITY, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 4: Universe level too small (dropping `v` from `Evidence<u, v, A, B>`).
+    const BAD_UNIVERSE_TOO_SMALL: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Evidence<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(): |proof|::Type<u> =
+    Evidence::<u, v, A, B>;
+"#;
+    let (output, report) = invoke(BAD_UNIVERSE_TOO_SMALL, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 5: Illegal erasure (treating relevant `Evidence` as `Strict`).
+    const BAD_STRICT_ERASURE: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Evidence<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> {
+    value: A;
+    proof: B(value);
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(): |proof|::Strict<|proof|::maximum_level(u, v)> =
+    Evidence::<u, v, A, B>;
+"#;
+    let (output, report) = invoke(BAD_STRICT_ERASURE, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 6: Illegal erasure (hiding a relevant `Type<v>` family inside `requires`).
+    const BAD_RELEVANT_REQUIRES: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data BadWitness<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>> requires B(value) {
+    value: A;
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, B: A -> |proof|::Type<v>>(
+    x: A,
+    p: B(x)
+): BadWitness<u, v, A, B> =
+    BadWitness { value: x };
+"#;
+    let (output, report) = invoke(BAD_RELEVANT_REQUIRES, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 7: Constructing constrained `Witness` without establishing `P(value)`.
+    const BAD_MISSING_WITNESS_CONSTRAINT: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Witness<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: A -> |proof|::Strict<v>> requires P(value) {
+    value: A;
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: A -> |proof|::Strict<v>>(
+    x: A,
+    y: A,
+    holds_y: P(y)
+): Witness<u, v, A, P> =
+    Witness { value: x };
+"#;
+    let (output, report) = invoke(BAD_MISSING_WITNESS_CONSTRAINT, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+
+    // Negative 8: Projection directly from a squashed witness must reject.
+    const BAD_SQUASHED_PROJECTION: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Witness<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: A -> |proof|::Strict<v>> requires P(value) {
+    value: A;
+}
+
+public let bad<u: |proof|::Level, v: |proof|::Level, A: |proof|::Type<u>, P: A -> |proof|::Strict<v>>(
+    hidden: |proof|::Squash<Witness<u, v, A, P>>
+): A =
+    hidden.value;
+"#;
+    let (output, report) = invoke(BAD_SQUASHED_PROJECTION, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+}
