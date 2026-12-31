@@ -1,5 +1,12 @@
-//! Immutable machine-local columns. Offsets are physical positions, never semantic IDs.
-//! A copied row must be interpreted against the slab that produced it.
+//! Machine bodies stored as flat rows in one slab per wave of machines.
+//!
+//! [`WaveBodyBuilder`] appends machines one after another and returns a
+//! [`MachineBodySpan`] for each. The finished [`WaveBodySlab`] is immutable, so
+//! readers share it without locks. An empty side column costs one header per
+//! wave instead of one per machine.
+//!
+//! Offsets are positions in the wave, never semantic IDs. A copied row must be
+//! interpreted against the slab that produced it.
 #![deny(clippy::wildcard_enum_match_arm)]
 use super::{
     AssemblyExitConstraint, Block, Operation, OperationKind, OperationResult,
@@ -17,15 +24,19 @@ use semantic_vocabulary::{
 
 #[macro_use]
 mod macros;
+mod builder;
 mod kinds;
 mod scalar;
 mod terms;
-pub use kinds::OpTag;
-pub use terms::TermTag;
+pub use builder::WaveBodyBuilder;
+pub use kinds::{CallPayload, OpTag, RareOp};
+pub use terms::{TermPayload, TermTag};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 use crate as psi;
+#[cfg(test)]
+mod cold_fixtures;
 #[cfg(test)]
 mod fixtures;
 
@@ -74,6 +85,19 @@ pub struct BlockRow {
     pub struct_params_start: u32,
     pub term: TermRow,
 }
+/// One machine's contiguous block and operation rows in a [`WaveBodySlab`].
+/// Terminators are stored inside the block rows. `slab` names the wave.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MachineBodySpan {
+    pub slab: u32,
+    pub blocks_start: u32,
+    pub blocks_len: u32,
+    pub ops_start: u32,
+    pub ops_len: u32,
+}
+const _: () =
+    assert!(size_of::<MachineBodySpan>() == 20 && !std::mem::needs_drop::<MachineBodySpan>());
 const _: () = {
     assert!(size_of::<Span32>() == 8 && !std::mem::needs_drop::<Span32>());
     assert!(size_of::<CompactScalarType>() == 4 && !std::mem::needs_drop::<CompactScalarType>());
@@ -83,7 +107,7 @@ const _: () = {
 };
 
 fn offset(count: usize) -> u32 {
-    u32::try_from(count).expect("machine column exceeds u32")
+    u32::try_from(count).expect("wave column exceeds u32")
 }
 fn push<T>(column: &mut Vec<T>, value: T) -> u32 {
     let index = offset(column.len());
@@ -105,48 +129,70 @@ impl Span32 {
     }
 }
 
-#[derive(Default)]
-pub struct MachineBodySlab {
-    ops: Vec<OpRow>,
-    blocks: Vec<BlockRow>,
-    wide_scalar_types: Vec<ScalarType>,
-    wide_ids: Vec<u64>,
-    structural_results: Vec<StructuralOperationResult>,
-    op_quals: Vec<(u32, ScalarQualificationSetId)>,
-    cold_op_meta: Vec<ColdOperation>,
-    i128_consts: Vec<IntegerValue>,
-    path_segments: Vec<StructuralPathSegment>,
-    canonical_paths: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
-    call_payloads: Vec<kinds::CallPayload>,
-    value_ids: Vec<ValueId>,
-    structural_args: Vec<StructuralArgument>,
-    scalar_terms: Vec<ScalarTerm>,
-    proof_terms: Vec<ProofTerm>,
-    claim_transfers: Vec<ClaimTransfer>,
-    crash_buckets: Vec<CrashRouteBucket>,
-    obligations: Vec<ObligationId>,
-    evidence: Vec<OutcomeSpecificCallEvidence>,
-    receipts: Vec<CompletionReceipt>,
-    rare_ops: Vec<kinds::RareOp>,
-    block_scalar_params: Vec<ValueDeclaration>,
-    block_struct_params: Vec<StructuralParameterDeclaration>,
-    block_erased_formals: Vec<(usize, (Span32, Span32))>,
-    erased_scalars: Vec<ValueDeclaration>,
-    erased_proofs: Vec<ErasedProofFormal>,
-    block_asm_exits: Vec<(usize, AssemblyExitConstraint)>,
-    oversized_blocks: Vec<(usize, (u32, u32))>,
-    term_payloads: Vec<terms::TermPayload>,
-    cleanup: Vec<crate::TerminalAffineCleanupAction>,
-    claims: Vec<semantic_vocabulary::ClaimId>,
-    cases: Vec<super::StructuralCaseSuccessorEdge>,
-    returned_claims: Vec<super::StructuralResultClaimBinding>,
-    guards: Vec<crate::CrashPredicateTerm>,
-    scalar_fields: Vec<crate::ScalarCaseField>,
-    record_fields: Vec<crate::RecordFieldInitializer>,
-    derivations: Vec<crate::ContentTransformationDerivation>,
-    bytes: Vec<u8>,
-    domains: Vec<semantic_vocabulary::StructuralDomainId>,
+// Declare each column once so storage and recycling always cover the same set.
+macro_rules! wave_columns {
+    ($($column:ident: $element:ty,)*) => {
+        /// The operation, block and payload columns shared by one wave of machines.
+        #[derive(Default)]
+        pub struct WaveBodySlab {
+            index: u32,
+            $($column: Vec<$element>,)*
+        }
+        impl WaveBodySlab {
+            fn clear(&mut self) {
+                $(self.$column.clear();)*
+            }
+        }
+    };
 }
+// The `block_*` and `oversized_blocks` columns are sparse. They are sorted by the
+// block's position in the wave.
+wave_columns! {
+    ops: OpRow,
+    blocks: BlockRow,
+    wide_scalar_types: ScalarType,
+    wide_ids: u64,
+    structural_results: StructuralOperationResult,
+    op_quals: (u32, ScalarQualificationSetId),
+    cold_op_meta: ColdOperation,
+    i128_consts: IntegerValue,
+    path_segments: StructuralPathSegment,
+    canonical_paths: semantic_vocabulary::CanonicalStructuralPathSegment,
+    call_payloads: kinds::CallPayload,
+    value_ids: ValueId,
+    structural_args: StructuralArgument,
+    scalar_terms: ScalarTerm,
+    proof_terms: ProofTerm,
+    claim_transfers: ClaimTransfer,
+    crash_buckets: CrashRouteBucket,
+    obligations: ObligationId,
+    evidence: OutcomeSpecificCallEvidence,
+    receipts: CompletionReceipt,
+    rare_ops: kinds::RareOp,
+    block_scalar_params: ValueDeclaration,
+    block_struct_params: StructuralParameterDeclaration,
+    block_erased_formals: (u32, (Span32, Span32)),
+    erased_scalars: ValueDeclaration,
+    erased_proofs: ErasedProofFormal,
+    block_asm_exits: (u32, AssemblyExitConstraint),
+    oversized_blocks: (u32, (u32, u32)),
+    term_payloads: terms::TermPayload,
+    cleanup: crate::TerminalAffineCleanupAction,
+    claims: semantic_vocabulary::ClaimId,
+    cases: super::StructuralCaseSuccessorEdge,
+    returned_claims: super::StructuralResultClaimBinding,
+    guards: crate::CrashPredicateTerm,
+    scalar_fields: crate::ScalarCaseField,
+    record_fields: crate::RecordFieldInitializer,
+    derivations: crate::ContentTransformationDerivation,
+    bytes: u8,
+    domains: semantic_vocabulary::StructuralDomainId,
+}
+// Stages share a finished wave across worker threads.
+const _: fn() = || {
+    fn shared<Wave: Send + Sync>() {}
+    shared::<WaveBodySlab>();
+};
 /// An operation envelope can borrow the structural payload for writing,
 /// or own it when decoding directly into the result column.
 pub enum ResultFields<'body> {
@@ -209,7 +255,12 @@ const WIDE_RESULT: u16 = 4;
 const WIDE_A: u16 = 8;
 const WIDE_B: u16 = 16;
 
-impl MachineBodySlab {
+const WIDE_PRIMARY: u8 = 1;
+// Upper flag bits of a stored terminator describe the enclosing block.
+const EXTENDED_COUNTS: u8 = 64;
+const WIDE_BLOCK: u8 = 128;
+
+impl WaveBodySlab {
     fn narrow(&mut self, raw: u64, flags: &mut u16, bit: u16) -> u32 {
         match u32::try_from(raw) {
             Ok(id) => id,
@@ -226,72 +277,12 @@ impl MachineBodySlab {
             self.wide_ids[id as usize]
         }
     }
-    fn pack_operation(&mut self, header: OperationHeader<'_>, kind: &OperationKind) {
-        let mut row = OpRow {
-            id: 0,
-            tag: 0,
-            result_kind: 0,
-            flags: 0,
-            result_id: 0,
-            result_meta: 0,
-            operand_a: 0,
-            operand_b: 0,
-            aux: 0,
-        };
-        let OperationHeader {
-            id,
-            static_reach_binding,
-            required_contract,
-            suspension_crossing,
-            result,
-        } = header;
-        row.id = match u32::try_from(id.get()) {
-            Ok(raw)
-                if static_reach_binding.is_none()
-                    && required_contract.is_none()
-                    && suspension_crossing.is_none() =>
-            {
-                raw
-            }
-            _ => {
-                row.flags |= COLD;
-                push(
-                    &mut self.cold_op_meta,
-                    ColdOperation {
-                        id,
-                        static_reach_binding,
-                        required_contract,
-                        suspension_crossing,
-                    },
-                )
-            }
-        };
-        match result {
-            ResultFields::Unit => (),
-            ResultFields::Scalar(value) => {
-                row.result_kind = 1;
-                row.result_id = self.narrow(value.id.get(), &mut row.flags, WIDE_RESULT);
-                row.result_meta = self.pack_scalar(value.scalar_type).0;
-                if !value.qualifications.is_empty() {
-                    row.flags |= QUALIFIED;
-                    row.result_id = push(&mut self.op_quals, (row.result_id, value.qualifications));
-                }
-            }
-            ResultFields::Structural(value) => {
-                row.result_kind = 2;
-                row.result_id = self.narrow(value.place.get(), &mut row.flags, WIDE_RESULT);
-                row.result_meta = push(&mut self.structural_results, value.into_owned());
-            }
-        }
-        row.pack_kind(self, kind);
-        self.ops.push(row)
-    }
 }
 impl OpRow {
-    pub fn decode_operation(&self, slab: &MachineBodySlab) -> Operation {
+    pub fn decode_operation(&self, slab: &WaveBodySlab) -> Operation {
         self.header(slab).into_operation(self.decode_kind(slab))
     }
-    pub fn header<'body>(&self, slab: &'body MachineBodySlab) -> OperationHeader<'body> {
+    pub fn header<'body>(&self, slab: &'body WaveBodySlab) -> OperationHeader<'body> {
         let metadata = (self.flags & COLD != 0).then(|| &slab.cold_op_meta[self.id as usize]);
         let id = metadata.map_or_else(
             || OperationId::new(self.id.into()).expect("operation identity"),
@@ -337,193 +328,85 @@ pub struct BlockFields<'body> {
     pub erased_proof_formals: &'body [ErasedProofFormal],
     pub assembly_exit: Option<&'body AssemblyExitConstraint>,
 }
-fn sparse<T>(column: &[(usize, T)], slot: usize) -> Option<&T> {
+fn sparse<T>(column: &[(u32, T)], wave_block: u32) -> Option<&T> {
     column
-        .binary_search_by_key(&slot, |entry| entry.0)
+        .binary_search_by_key(&wave_block, |entry| entry.0)
         .ok()
         .map(|index| &column[index].1)
 }
-impl MachineBodySlab {
-    pub fn ops(&self) -> &[OpRow] {
-        &self.ops
+impl WaveBodySlab {
+    /// Refuse a span issued by another wave instead of reading unrelated rows.
+    fn check_owner(&self, span: MachineBodySpan) {
+        assert_eq!(span.slab, self.index, "body span belongs to another wave");
     }
-    pub fn blocks(&self) -> &[BlockRow] {
-        &self.blocks
-    }
-    pub fn from_blocks(blocks: &[Block]) -> Self {
-        let mut slab = Self::default();
-        slab.pack_from_blocks(blocks);
-        slab
-    }
-    pub fn clear(&mut self) {
-        self.ops.clear();
-        self.blocks.clear();
-        self.wide_scalar_types.clear();
-        self.wide_ids.clear();
-        self.structural_results.clear();
-        self.op_quals.clear();
-        self.cold_op_meta.clear();
-        self.i128_consts.clear();
-        self.path_segments.clear();
-        self.canonical_paths.clear();
-        self.call_payloads.clear();
-        self.value_ids.clear();
-        self.structural_args.clear();
-        self.scalar_terms.clear();
-        self.proof_terms.clear();
-        self.claim_transfers.clear();
-        self.crash_buckets.clear();
-        self.obligations.clear();
-        self.evidence.clear();
-        self.receipts.clear();
-        self.rare_ops.clear();
-        self.block_scalar_params.clear();
-        self.block_struct_params.clear();
-        self.block_erased_formals.clear();
-        self.erased_scalars.clear();
-        self.erased_proofs.clear();
-        self.block_asm_exits.clear();
-        self.oversized_blocks.clear();
-        self.term_payloads.clear();
-        self.cleanup.clear();
-        self.claims.clear();
-        self.cases.clear();
-        self.returned_claims.clear();
-        self.guards.clear();
-        self.scalar_fields.clear();
-        self.record_fields.clear();
-        self.derivations.clear();
-        self.bytes.clear();
-        self.domains.clear();
-    }
-    pub fn pack_from_blocks(&mut self, blocks: &[Block]) {
-        self.clear();
-        self.blocks.reserve(blocks.len());
-        self.ops
-            .reserve(blocks.iter().map(|block| block.operations.len()).sum());
-        let slab = self;
-        for block in blocks {
-            let start = offset(slab.ops.len());
-            for operation in &block.operations {
-                slab.pack_operation(operation.into(), &operation.kind);
-            }
-            slab.finish_block(
-                start,
-                BlockFields {
-                    id: block.id,
-                    parameters: &block.parameters,
-                    structural_parameters: &block.structural_parameters,
-                    erased_scalar_formals: &block.erased_scalar_formals,
-                    erased_proof_formals: &block.erased_proof_formals,
-                    assembly_exit: block.assembly_exit.as_ref(),
-                },
-                &block.terminator,
-            );
-        }
-    }
-    /// Consume decoded operations one at a time. On error the caller discards the unfinished slab.
-    pub fn try_from_rows<Error>(
-        count: usize,
-        mut read: impl FnMut(&mut BodyBuilder) -> Result<(), Error>,
-    ) -> Result<Self, Error> {
-        let mut builder = BodyBuilder(Self::default());
-        for _ in 0..count {
-            read(&mut builder)?;
-        }
-        Ok(builder.0)
-    }
-    fn finish_block(&mut self, ops_start: u32, fields: BlockFields<'_>, terminator: &Terminator) {
-        let slot = self.blocks.len();
-        let params = append(&mut self.block_scalar_params, fields.parameters);
-        let structural = append(&mut self.block_struct_params, fields.structural_parameters);
-        if !fields.erased_scalar_formals.is_empty() || !fields.erased_proof_formals.is_empty() {
-            self.block_erased_formals.push((
-                slot,
-                (
-                    append(&mut self.erased_scalars, fields.erased_scalar_formals),
-                    append(&mut self.erased_proofs, fields.erased_proof_formals),
-                ),
-            ));
-        }
-        if let Some(exit) = fields.assembly_exit {
-            self.block_asm_exits.push((slot, exit.clone()));
-        }
-        let mut term = self.pack_term(terminator);
-        // Upper flag bits describe the enclosing block. Both counts escape together.
-        let id = match u32::try_from(fields.id.get()) {
-            Ok(raw) => raw,
-            Err(_) => {
-                term.flags |= 128;
-                push(&mut self.wide_ids, fields.id.get())
-            }
-        };
-        let (params_len, struct_params_len) =
-            match (u16::try_from(params.len), u16::try_from(structural.len)) {
-                (Ok(scalar), Ok(structural)) => (scalar, structural),
-                _ => {
-                    term.flags |= 64;
-                    self.oversized_blocks
-                        .push((slot, (params.len, structural.len)));
-                    (0, 0)
-                }
-            };
-        self.blocks.push(BlockRow {
-            id,
-            ops_start,
-            ops_len: offset(self.ops.len()) - ops_start,
-            params_start: params.start,
-            params_len,
-            struct_params_len,
-            struct_params_start: structural.start,
-            term,
-        });
-    }
-    pub fn block_ops(&self, block_slot: usize) -> &[OpRow] {
-        let row = self.blocks[block_slot];
+    /// The machine's block rows in publication order.
+    pub fn blocks(&self, span: MachineBodySpan) -> &[BlockRow] {
+        self.check_owner(span);
         Span32 {
-            start: row.ops_start,
-            len: row.ops_len,
+            start: span.blocks_start,
+            len: span.blocks_len,
+        }
+        .slice(&self.blocks)
+    }
+    /// The machine's operation rows across all of its blocks.
+    pub fn ops(&self, span: MachineBodySpan) -> &[OpRow] {
+        self.check_owner(span);
+        Span32 {
+            start: span.ops_start,
+            len: span.ops_len,
         }
         .slice(&self.ops)
     }
-    pub fn block_fields(&self, slot: usize) -> BlockFields<'_> {
-        let row = self.blocks[slot];
-        let raw = if row.term.flags & 128 == 0 {
+    pub fn block_ops(&self, block: &BlockRow) -> &[OpRow] {
+        Span32 {
+            start: block.ops_start,
+            len: block.ops_len,
+        }
+        .slice(&self.ops)
+    }
+    pub fn terminator<'row>(&self, block: &'row BlockRow) -> &'row TermRow {
+        &block.term
+    }
+    /// The declarations of one block, by its position within the machine.
+    pub fn block_fields(&self, span: MachineBodySpan, position: usize) -> BlockFields<'_> {
+        let row = &self.blocks(span)[position];
+        let wave_block = span.blocks_start + offset(position);
+        let raw = if row.term.flags & WIDE_BLOCK == 0 {
             row.id.into()
         } else {
             self.wide_ids[row.id as usize]
         };
-        let (len, structural) = if row.term.flags & 64 == 0 {
+        let (scalar_len, structural_len) = if row.term.flags & EXTENDED_COUNTS == 0 {
             (row.params_len.into(), row.struct_params_len.into())
         } else {
-            *sparse(&self.oversized_blocks, slot).expect("extended parameter counts")
+            *sparse(&self.oversized_blocks, wave_block).expect("extended parameter counts")
         };
-        let (scalars, proofs) = sparse(&self.block_erased_formals, slot)
+        let (scalars, proofs) = sparse(&self.block_erased_formals, wave_block)
             .copied()
             .unwrap_or_default();
         BlockFields {
             id: BlockId::new(raw).expect("block identity"),
             parameters: Span32 {
                 start: row.params_start,
-                len,
+                len: scalar_len,
             }
             .slice(&self.block_scalar_params),
             structural_parameters: Span32 {
                 start: row.struct_params_start,
-                len: structural,
+                len: structural_len,
             }
             .slice(&self.block_struct_params),
             erased_scalar_formals: scalars.slice(&self.erased_scalars),
             erased_proof_formals: proofs.slice(&self.erased_proofs),
-            assembly_exit: sparse(&self.block_asm_exits, slot),
+            assembly_exit: sparse(&self.block_asm_exits, wave_block),
         }
     }
-    pub fn materialize_blocks(&self) -> Vec<Block> {
-        self.blocks
+    pub fn materialize_blocks(&self, span: MachineBodySpan) -> Vec<Block> {
+        self.blocks(span)
             .iter()
             .enumerate()
-            .map(|(slot, row)| {
-                let fields = self.block_fields(slot);
+            .map(|(position, row)| {
+                let fields = self.block_fields(span, position);
                 Block {
                     id: fields.id,
                     parameters: fields.parameters.to_vec().into(),
@@ -533,30 +416,12 @@ impl MachineBodySlab {
                     assembly_exit: fields.assembly_exit.cloned(),
                     terminator: row.term.decode_terminator(self),
                     operations: self
-                        .block_ops(slot)
+                        .block_ops(row)
                         .iter()
-                        .map(|row| row.decode_operation(self))
+                        .map(|operation| operation.decode_operation(self))
                         .collect(),
                 }
             })
             .collect()
-    }
-}
-#[derive(Default)]
-pub struct BodyBuilder(MachineBodySlab);
-impl BodyBuilder {
-    pub fn push_block<Error>(
-        &mut self,
-        fields: BlockFields<'_>,
-        terminator: &Terminator,
-        operations: impl Iterator<Item = Result<(OperationHeader<'static>, OperationKind), Error>>,
-    ) -> Result<(), Error> {
-        let start = offset(self.0.ops.len());
-        for operation in operations {
-            let (header, kind) = operation?;
-            self.0.pack_operation(header, &kind);
-        }
-        self.0.finish_block(start, fields, terminator);
-        Ok(())
     }
 }

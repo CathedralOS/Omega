@@ -1,4 +1,4 @@
-use super::{MachineBodySlab, OpRow, Span32, WIDE_A, WIDE_B, append, push};
+use super::{OpRow, Span32, WIDE_A, WIDE_B, WaveBodySlab, append, push};
 use crate::{
     AtomicAccessEvent, ByteSequencePredicate, ElementViewRegion, FloatResultPolicy, OperationKind,
     ReferenceStorageView, RegisterAccessEvent, ResidentReferenceSource, StructuralArgument,
@@ -11,6 +11,14 @@ use semantic_vocabulary::{
     PackedIntegerTernaryOperation, PackedIntegerUnaryOperation, PlaceId, ScalarApplicationId,
     ScalarBitOperation, ServiceId, StructuralCaseId, StructuralFieldId, StructuralTypeId, ValueId,
 };
+
+/// An operation whose fields live in a payload column. Lowering can build one
+/// from side-column spans without allocating an [`OperationKind`].
+pub trait OperationPayload {
+    fn op_tag(&self) -> OpTag;
+    /// Append the payload and return its position.
+    fn store(self, slab: &mut WaveBodySlab) -> u32;
+}
 
 // Inline variants use the two narrow operand slots, then the full-width
 // auxiliary word. The remaining variants select a typed payload column.
@@ -38,9 +46,23 @@ macro_rules! operation_rows {
             $($($variant,)*)*
         }
 
-        $(pub(super) enum $payload {
-            $($variant { $($field: $ty,)* },)*
-        })*
+        $(
+            /// Fields of the operations stored in one payload column. Each span
+            /// names a slice of the side column holding its element type.
+            pub enum $payload {
+                $($variant { $($field: $ty,)* },)*
+            }
+            impl OperationPayload for $payload {
+                fn op_tag(&self) -> OpTag {
+                    match self {
+                        $(Self::$variant { .. } => OpTag::$variant,)*
+                    }
+                }
+                fn store(self, slab: &mut WaveBodySlab) -> u32 {
+                    push(&mut slab.$table, self)
+                }
+            }
+        )*
 
         impl OpRow {
             pub fn op_tag(&self) -> Option<OpTag> {
@@ -54,7 +76,7 @@ macro_rules! operation_rows {
 
             fn visit_inputs(
                 &self,
-                slab: &MachineBodySlab,
+                slab: &WaveBodySlab,
                 mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
             ) {
                 match self.op_tag().expect("invalid operation tag") {
@@ -74,7 +96,7 @@ macro_rules! operation_rows {
                 }
             }
 
-            pub(super) fn pack_kind(&mut self, slab: &mut MachineBodySlab, kind: &OperationKind) {
+            pub(super) fn pack_kind(&mut self, slab: &mut WaveBodySlab, kind: &OperationKind) {
                 self.tag = match kind {
                     $(OperationKind::$inline { $($first $(, $second $(, $third)?)?)? } => {
                         $(self.operand_a = slab.narrow($first.get(), &mut self.flags, WIDE_A);
@@ -113,13 +135,13 @@ macro_rules! operation_rows {
                         let payload = $payload::$variant {
                             $($field: store_field!(slab, $field $(, $column)?),)*
                         };
-                        self.operand_a = push(&mut slab.$table, payload);
+                        self.operand_a = payload.store(slab);
                         OpTag::$variant
                     })*)*
                 } as u8;
             }
 
-            pub fn decode_kind(&self, slab: &MachineBodySlab) -> OperationKind {
+            pub fn decode_kind(&self, slab: &WaveBodySlab) -> OperationKind {
                 match self.tag {
                     $(tag if tag == OpTag::$inline as u8 => OperationKind::$inline {
                         $($first: $first_ty::new(slab.expand(self.operand_a, self.flags, WIDE_A))
@@ -164,7 +186,7 @@ macro_rules! operation_rows {
 }
 
 impl OpRow {
-    fn pack_integer(&mut self, slab: &mut MachineBodySlab, value: IntegerValue) {
+    fn pack_integer(&mut self, slab: &mut WaveBodySlab, value: IntegerValue) {
         match value {
             IntegerValue::Signed(number) if i64::try_from(number).is_ok() => {
                 self.operand_a = 1;
@@ -179,7 +201,7 @@ impl OpRow {
             }
         }
     }
-    fn integer(&self, slab: &MachineBodySlab) -> IntegerValue {
+    fn integer(&self, slab: &WaveBodySlab) -> IntegerValue {
         match self.operand_a {
             0 => slab.i128_consts[self.operand_b as usize],
             1 => IntegerValue::Signed((self.aux as i64).into()),
@@ -573,7 +595,7 @@ operation_rows! {
 }
 
 impl OpRow {
-    pub fn direct_callee(&self, slab: &MachineBodySlab) -> Option<MachineId> {
+    pub fn direct_callee(&self, slab: &WaveBodySlab) -> Option<MachineId> {
         if !matches!(
             self.op_tag().expect("invalid operation tag"),
             OpTag::Call
@@ -595,7 +617,7 @@ impl OpRow {
             }
         }
     }
-    pub fn boundary_callee(&self, slab: &MachineBodySlab) -> Option<BoundaryMachineId> {
+    pub fn boundary_callee(&self, slab: &WaveBodySlab) -> Option<BoundaryMachineId> {
         if self.op_tag().expect("invalid operation tag") != OpTag::BoundaryCall {
             return None;
         }
@@ -608,7 +630,7 @@ impl OpRow {
     }
     pub fn structural_result<'body>(
         &self,
-        slab: &'body MachineBodySlab,
+        slab: &'body WaveBodySlab,
     ) -> Option<&'body crate::StructuralOperationResult> {
         match self.result_kind {
             0 | 1 => None,
@@ -616,16 +638,16 @@ impl OpRow {
             invalid => panic!("invalid result {invalid}"),
         }
     }
-    pub fn has_static_reach_binding(&self, slab: &MachineBodySlab) -> bool {
+    pub fn has_static_reach_binding(&self, slab: &WaveBodySlab) -> bool {
         self.flags & super::COLD != 0
             && slab.cold_op_meta[self.id as usize]
                 .static_reach_binding
                 .is_some()
     }
-    pub fn visit_storage_root_uses(&self, slab: &MachineBodySlab, mut visit: impl FnMut(PlaceId)) {
+    pub fn visit_storage_root_uses(&self, slab: &WaveBodySlab, mut visit: impl FnMut(PlaceId)) {
         self.visit_inputs(slab, |root, _| visit(root))
     }
-    pub fn has_representation_view(&self, slab: &MachineBodySlab) -> bool {
+    pub fn has_representation_view(&self, slab: &WaveBodySlab) -> bool {
         let mut found = false;
         self.visit_inputs(slab, |_, path| {
             found |= path.iter().any(|segment| {
@@ -642,14 +664,14 @@ impl OpRow {
 impl CallPayload {
     fn visit_inputs(
         &self,
-        slab: &MachineBodySlab,
+        slab: &WaveBodySlab,
         mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
     ) {
         for argument in self.arguments(slab) {
             visit(argument.place, &argument.path)
         }
     }
-    fn arguments<'body>(&self, slab: &'body MachineBodySlab) -> &'body [StructuralArgument] {
+    fn arguments<'body>(&self, slab: &'body WaveBodySlab) -> &'body [StructuralArgument] {
         let arguments = match self {
             Self::Call { .. } => return &[],
             Self::CallUnit {
@@ -683,7 +705,7 @@ impl CallPayload {
 impl RareOp {
     fn visit_inputs(
         &self,
-        slab: &MachineBodySlab,
+        slab: &WaveBodySlab,
         mut visit: impl FnMut(PlaceId, &[crate::StructuralPathSegment]),
     ) {
         let mut argument = |value: &StructuralArgument| visit(value.place, &value.path);
@@ -875,10 +897,7 @@ impl RareOp {
 }
 
 impl OpRow {
-    pub fn call_arguments<'body>(
-        &self,
-        slab: &'body MachineBodySlab,
-    ) -> &'body [StructuralArgument] {
+    pub fn call_arguments<'body>(&self, slab: &'body WaveBodySlab) -> &'body [StructuralArgument] {
         if matches!(
             self.op_tag().expect("packed tag"),
             OpTag::Call
@@ -894,7 +913,7 @@ impl OpRow {
             &[]
         }
     }
-    pub fn has_call_claims(&self, slab: &MachineBodySlab) -> bool {
+    pub fn has_call_claims(&self, slab: &WaveBodySlab) -> bool {
         if !matches!(
             self.op_tag().expect("packed tag"),
             OpTag::Call

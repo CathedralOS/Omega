@@ -1,4 +1,4 @@
-use super::{MachineBodySlab, Span32, TermRow, Terminator, append, push};
+use super::{Span32, TermRow, Terminator, WIDE_PRIMARY, WaveBodySlab, append, push};
 use crate::{StructuralArgument, SuccessorEdge};
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, ContractId, CrashCause, EdgeId, ExternalCompletionKind, MachineId,
@@ -16,46 +16,42 @@ macro_rules! term_rows {
         #[repr(u8)]
         pub enum TermTag { Return, ReturnUnit, $($variant,)* }
 
-        pub(super) enum TermPayload {
+        /// Terminator fields other than the primary identity. Each span names a
+        /// slice of the side column holding its element type.
+        pub enum TermPayload {
             $($variant { $($field: $ty,)* },)*
         }
+        impl TermPayload {
+            fn term_tag(&self) -> TermTag {
+                match self {
+                    $(Self::$variant { .. } => TermTag::$variant,)*
+                }
+            }
+        }
 
-        impl MachineBodySlab {
+        impl WaveBodySlab {
             pub(super) fn pack_term(&mut self, term: &Terminator) -> TermRow {
-                let mut row = TermRow {
-                    tag: 0, flags: 0, _pad: 0, primary_id: 0, aux_a: 0, aux_b: 0, aux_c: 0,
-                };
-                let (tag, primary) = match term {
+                match term {
                     Terminator::Return { edge, value, cleanup_actions } => {
                         let span = append(&mut self.cleanup, cleanup_actions);
-                        row.aux_a = span.start;
+                        let mut row = self.term_row(TermTag::Return, edge.get(), span.start);
                         row.aux_b = span.len;
                         row.aux_c = value.get();
-                        (TermTag::Return, edge.get())
+                        row
                     }
                     Terminator::ReturnUnit { edge, cleanup_actions } => {
                         let span = append(&mut self.cleanup, cleanup_actions);
-                        row.aux_a = span.start;
+                        let mut row = self.term_row(TermTag::ReturnUnit, edge.get(), span.start);
                         row.aux_b = span.len;
-                        (TermTag::ReturnUnit, edge.get())
+                        row
                     }
                     $(Terminator::$variant { $primary, $($field,)* } => {
                         let payload = TermPayload::$variant {
                             $($field: store_field!(self, $field $(, $column)?),)*
                         };
-                        row.aux_a = push(&mut self.term_payloads, payload);
-                        (TermTag::$variant, $primary.get())
+                        self.pack_term_payload($primary.get(), payload)
                     })*
-                };
-                row.tag = tag as u8;
-                row.primary_id = match u32::try_from(primary) {
-                    Ok(raw) => raw,
-                    Err(_) => {
-                        row.flags |= 1;
-                        push(&mut self.wide_ids, primary)
-                    }
-                };
-                row
+                }
             }
         }
 
@@ -65,7 +61,7 @@ macro_rules! term_rows {
                 TAGS.get(self.tag as usize).copied()
             }
 
-            fn payload<'body>(&self, slab: &'body MachineBodySlab) -> Option<&'body TermPayload> {
+            fn payload<'body>(&self, slab: &'body WaveBodySlab) -> Option<&'body TermPayload> {
                 match self.term_tag().expect("invalid terminator tag") {
                     TermTag::Return | TermTag::ReturnUnit => None,
                     $(TermTag::$variant => {
@@ -76,8 +72,8 @@ macro_rules! term_rows {
                 }
             }
 
-            pub fn decode_terminator(&self, slab: &MachineBodySlab) -> Terminator {
-                let primary = slab.expand(self.primary_id, self.flags.into(), 1);
+            pub fn decode_terminator(&self, slab: &WaveBodySlab) -> Terminator {
+                let primary = slab.expand(self.primary_id, self.flags.into(), WIDE_PRIMARY.into());
                 let cleanup = || Span32 { start: self.aux_a, len: self.aux_b }
                     .slice(&slab.cleanup).to_vec().into();
                 match self.tag {
@@ -167,15 +163,38 @@ term_rows! {
     }
 }
 
+impl WaveBodySlab {
+    fn term_row(&mut self, tag: TermTag, primary: u64, aux_a: u32) -> TermRow {
+        let (primary_id, flags) = match u32::try_from(primary) {
+            Ok(raw) => (raw, 0),
+            Err(_) => (push(&mut self.wide_ids, primary), WIDE_PRIMARY),
+        };
+        TermRow {
+            tag: tag as u8,
+            flags,
+            _pad: 0,
+            primary_id,
+            aux_a,
+            aux_b: 0,
+            aux_c: 0,
+        }
+    }
+    pub(super) fn pack_term_payload(&mut self, primary: u64, payload: TermPayload) -> TermRow {
+        let tag = payload.term_tag();
+        let index = push(&mut self.term_payloads, payload);
+        self.term_row(tag, primary, index)
+    }
+}
+
 impl TermRow {
-    pub fn direct_callee(&self, slab: &MachineBodySlab) -> Option<MachineId> {
+    pub fn direct_callee(&self, slab: &WaveBodySlab) -> Option<MachineId> {
         if let Some(TermPayload::InvokeNoNormal { callee, .. }) = self.payload(slab) {
             Some(*callee)
         } else {
             None
         }
     }
-    pub fn has_static_reach_binding(&self, slab: &MachineBodySlab) -> bool {
+    pub fn has_static_reach_binding(&self, slab: &WaveBodySlab) -> bool {
         matches!(
             self.payload(slab),
             Some(TermPayload::InvokeNoNormal {
@@ -186,7 +205,7 @@ impl TermRow {
     }
     fn visit_edges(
         &self,
-        slab: &MachineBodySlab,
+        slab: &WaveBodySlab,
         mut visit: impl FnMut(BlockId, &[StructuralArgument]),
     ) {
         match self.payload(slab) {
@@ -219,12 +238,12 @@ impl TermRow {
             ) => {}
         }
     }
-    pub fn visit_successor_targets(&self, slab: &MachineBodySlab, mut visit: impl FnMut(BlockId)) {
+    pub fn visit_successor_targets(&self, slab: &WaveBodySlab, mut visit: impl FnMut(BlockId)) {
         self.visit_edges(slab, |target, _| visit(target))
     }
     pub fn visit_execution_storage_roots(
         &self,
-        slab: &MachineBodySlab,
+        slab: &WaveBodySlab,
         mut visit: impl FnMut(PlaceId),
     ) {
         match self.payload(slab) {
@@ -247,7 +266,7 @@ impl TermRow {
                 | TermPayload::ReturnStructural { source, .. },
             ) => visit(*source),
             Some(TermPayload::StructuralCase { .. }) => visit(
-                PlaceId::new(slab.expand(self.primary_id, self.flags.into(), 1))
+                PlaceId::new(slab.expand(self.primary_id, self.flags.into(), WIDE_PRIMARY.into()))
                     .expect("case root"),
             ),
             Some(TermPayload::PrivilegeExit {
@@ -275,7 +294,7 @@ impl TermRow {
 impl TermRow {
     pub fn visit_cleanup_callees(
         &self,
-        slab: &MachineBodySlab,
+        slab: &WaveBodySlab,
         mut visit: impl FnMut(MachineId),
     ) -> bool {
         let mut invokes = |actions: &[crate::TerminalAffineCleanupAction]| {

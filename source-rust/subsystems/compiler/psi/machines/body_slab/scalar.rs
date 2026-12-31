@@ -1,24 +1,27 @@
-use super::{CompactScalarType, MachineBodySlab, offset};
+use super::{CompactScalarType, WaveBodySlab, offset, push};
 use semantic_vocabulary::{
     CallableContractId, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType,
 };
 
 const INDIRECT: u32 = 1 << 31;
-impl MachineBodySlab {
-    fn intern_type(&mut self, scalar: ScalarType) -> u32 {
-        let index = self
-            .wide_scalar_types
+impl WaveBodySlab {
+    /// Search only the current machine's types, so the scan does not grow with the wave.
+    fn intern_type(&mut self, scalar: ScalarType, machine_types_start: usize) -> u32 {
+        let index = self.wide_scalar_types[machine_types_start..]
             .iter()
             .position(|value| *value == scalar)
-            .unwrap_or_else(|| {
-                self.wide_scalar_types.push(scalar);
-                self.wide_scalar_types.len() - 1
-            });
-        let index = offset(index);
+            .map_or_else(
+                || push(&mut self.wide_scalar_types, scalar),
+                |position| offset(machine_types_start + position),
+            );
         assert!(index < INDIRECT);
         INDIRECT | index
     }
-    pub(super) fn pack_scalar(&mut self, scalar: ScalarType) -> CompactScalarType {
+    pub(super) fn pack_scalar(
+        &mut self,
+        scalar: ScalarType,
+        machine_types_start: usize,
+    ) -> CompactScalarType {
         // Low 16 bits hold the concrete width. Callable identities have 29 payload bits.
         CompactScalarType(match scalar {
             ScalarType::BooleanBits(width) => width.bits().into(),
@@ -27,7 +30,7 @@ impl MachineBodySlab {
             ScalarType::Callable(contract) if contract.get() < 1 << 29 => {
                 (1 << 29) | contract.get() as u32
             }
-            ScalarType::Callable(_) => self.intern_type(scalar),
+            ScalarType::Callable(_) => self.intern_type(scalar, machine_types_start),
             ScalarType::Integer(integer) => {
                 let signed = u32::from(integer.sign() == IntegerSign::Signed);
                 if integer.is_unbounded() {
@@ -36,14 +39,14 @@ impl MachineBodySlab {
                     let tag = if integer.is_address() { 5 } else { 6 + signed };
                     tag << 16 | u32::from(bits)
                 } else {
-                    self.intern_type(scalar)
+                    self.intern_type(scalar, machine_types_start)
                 }
             }
         })
     }
 }
 impl CompactScalarType {
-    pub fn decode(self, slab: &MachineBodySlab) -> ScalarType {
+    pub fn decode(self, slab: &WaveBodySlab) -> ScalarType {
         if self.0 & INDIRECT != 0 {
             return slab.wide_scalar_types[(self.0 ^ INDIRECT) as usize];
         }

@@ -1,17 +1,29 @@
-use super::{MachineBodySlab, fixtures};
+use super::{
+    BlockFields, CallPayload, MachineBodySpan, OperationHeader, ResultFields, TermPayload,
+    WaveBodyBuilder, WaveBodySlab, cold_fixtures, fixtures,
+};
+use crate::{Block, OperationKind, Terminator};
 use semantic_vocabulary::{
     CallableContractId, IeeeFloatFormat, IntegerSign, IntegerType, ScalarType,
 };
 
+fn single_machine(blocks: &[Block]) -> (WaveBodySlab, MachineBodySpan) {
+    let mut builder = WaveBodyBuilder::new(0);
+    let span = builder.push_blocks(blocks);
+    (builder.finish(), span)
+}
+
 #[test]
 fn every_body_row_round_trips() {
     let blocks = fixtures::blocks();
-    let slab = MachineBodySlab::from_blocks(&blocks);
+    let (slab, span) = single_machine(&blocks);
     assert_eq!(slab.wide_scalar_types.len(), 1);
-    assert_eq!(slab.blocks().len(), 11);
+    assert_eq!(slab.blocks(span).len(), 11);
+    assert_eq!(slab.ops(span).len(), 121);
     let mut tags = [false; u8::MAX as usize + 1];
     for (slot, block) in blocks.iter().enumerate() {
-        let term = &slab.blocks()[slot].term;
+        let row = &slab.blocks(span)[slot];
+        let term = slab.terminator(row);
         assert_eq!(term.term_tag().unwrap() as u8, term.tag);
         assert_eq!(
             term.direct_callee(&slab),
@@ -38,7 +50,7 @@ fn every_body_row_round_trips() {
                 .map(|projection| projection.root)
                 .collect::<Vec<_>>()
         );
-        let rows = slab.block_ops(slot);
+        let rows = slab.block_ops(row);
         assert_eq!(rows.len(), block.operations.len());
         for (row, original) in rows.iter().zip(&block.operations) {
             assert!(!std::mem::replace(&mut tags[row.tag as usize], true));
@@ -86,25 +98,28 @@ fn every_body_row_round_trips() {
     for tag in 0..=u8::MAX {
         let row = super::OpRow {
             tag,
-            ..slab.ops()[0]
+            ..slab.ops(span)[0]
         };
         assert_eq!(tags[usize::from(tag)], row.op_tag().is_some(), "tag {tag}");
     }
-    assert_eq!(slab.materialize_blocks(), blocks);
+    assert_eq!(slab.materialize_blocks(span), blocks);
 }
 #[test]
 fn parameter_count_escape_preserves_next_block() {
     let mut blocks = fixtures::blocks();
     let scalar = blocks[2].parameters[0];
     blocks[1].parameters = vec![scalar; usize::from(u16::MAX) + 1].into();
-    assert_eq!(
-        MachineBodySlab::from_blocks(&blocks).materialize_blocks(),
-        blocks
-    );
+    // The escape is keyed by position in the wave, so test it behind another machine.
+    let mut builder = WaveBodyBuilder::new(0);
+    let first = builder.push_blocks(&blocks[3..]);
+    let second = builder.push_blocks(&blocks);
+    let slab = builder.finish();
+    assert_eq!(slab.materialize_blocks(first), blocks[3..]);
+    assert_eq!(slab.materialize_blocks(second), blocks);
 }
 #[test]
 fn concrete_types_are_inline() {
-    let mut slab = MachineBodySlab::default();
+    let mut slab = WaveBodySlab::default();
     for scalar in [
         ScalarType::BooleanBits(semantic_vocabulary::BooleanWidth::BYTE),
         ScalarType::boolean_storage_type(4096).unwrap(),
@@ -116,12 +131,12 @@ fn concrete_types_are_inline() {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 4096).unwrap()),
         ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 1).unwrap()),
     ] {
-        let compact = slab.pack_scalar(scalar);
+        let compact = slab.pack_scalar(scalar, 0);
         assert_eq!(compact.0 >> 31, 0);
         assert_eq!(compact.decode(&slab), scalar);
     }
     let wide = ScalarType::Callable(CallableContractId::new(u64::MAX).unwrap());
-    assert_eq!(slab.pack_scalar(wide).decode(&slab), wide);
+    assert_eq!(slab.pack_scalar(wide, 0).decode(&slab), wide);
 }
 
 #[test]
@@ -152,25 +167,204 @@ fn integer_storage_preserves_sign_and_high_bits() {
         )
     })
     .collect();
-    let slab = MachineBodySlab::from_blocks(std::slice::from_ref(&block));
+    let (slab, span) = single_machine(std::slice::from_ref(&block));
     assert_eq!(slab.i128_consts.len(), 2);
-    assert_eq!(slab.materialize_blocks(), [block]);
+    assert_eq!(slab.materialize_blocks(span), [block]);
 }
 
 #[test]
-fn corrupt_tags_and_reused_columns() {
+fn corrupt_tags_and_recycled_columns() {
     let blocks = fixtures::blocks();
-    let mut slab = MachineBodySlab::from_blocks(&blocks);
+    let (mut slab, _) = single_machine(&blocks);
     let capacity = slab.ops.capacity();
     slab.ops[0].tag = u8::MAX;
     slab.blocks[0].term.tag = u8::MAX;
     assert!(slab.ops[0].op_tag().is_none());
     assert!(slab.blocks[0].term.term_tag().is_none());
-    slab.clear();
-    assert!(slab.ops().is_empty() && slab.blocks().is_empty());
+    let mut builder = WaveBodyBuilder::recycle(7, slab);
+    let span = builder.push_blocks(&blocks);
+    assert_eq!((span.slab, span.blocks_start, span.ops_start), (7, 0, 0));
+    let slab = builder.finish();
+    assert_eq!(slab.materialize_blocks(span), blocks);
     assert_eq!(slab.ops.capacity(), capacity);
-    slab.pack_from_blocks(&blocks[..1]);
-    slab.pack_from_blocks(&blocks);
-    assert_eq!(slab.materialize_blocks(), blocks);
-    assert_eq!(slab.ops.capacity(), capacity);
+}
+
+#[test]
+fn machines_in_one_wave_keep_separate_rows() {
+    let bodies = [
+        fixtures::blocks(),
+        Vec::new(),
+        cold_fixtures::cold_blocks(),
+        fixtures::blocks_with_type(ScalarType::BooleanBits(
+            semantic_vocabulary::BooleanWidth::BYTE,
+        )),
+        fixtures::blocks(),
+    ];
+    let mut builder = WaveBodyBuilder::new(3);
+    let spans: Vec<_> = bodies
+        .iter()
+        .map(|blocks| builder.push_blocks(blocks))
+        .collect();
+    let slab = std::sync::Arc::new(builder.finish());
+    let (mut blocks_end, mut ops_end) = (0, 0);
+    for (span, blocks) in spans.iter().zip(&bodies) {
+        assert_eq!(
+            (span.slab, span.blocks_start, span.ops_start),
+            (3, blocks_end, ops_end)
+        );
+        blocks_end += span.blocks_len;
+        ops_end += span.ops_len;
+        assert_eq!(slab.materialize_blocks(*span), *blocks);
+        // Block and operation order are the source order.
+        let operation_ids: Vec<_> = slab
+            .ops(*span)
+            .iter()
+            .map(|row| row.header(&slab).id)
+            .collect();
+        let expected: Vec<_> = blocks
+            .iter()
+            .flat_map(|block| block.operations.iter().map(|operation| operation.id))
+            .collect();
+        assert_eq!(operation_ids, expected);
+    }
+    assert_eq!(slab.blocks.len(), blocks_end as usize);
+    assert_eq!(slab.ops.len(), ops_end as usize);
+}
+
+#[test]
+fn cold_fixtures_fill_the_rare_columns() {
+    let (slab, span) = single_machine(&cold_fixtures::cold_blocks());
+    for filled in [
+        slab.receipts.len(),
+        slab.evidence.len(),
+        slab.derivations.len(),
+        slab.domains.len(),
+        slab.bytes.len(),
+        slab.scalar_fields.len(),
+        slab.record_fields.len(),
+        slab.canonical_paths.len(),
+        slab.cleanup.len(),
+        slab.claims.len(),
+        slab.cases.len(),
+        slab.returned_claims.len(),
+        slab.guards.len(),
+    ] {
+        assert_ne!(filled, 0);
+    }
+    assert_eq!(slab.ops(span).len(), 7);
+}
+
+/// Rows built from spans must equal rows packed from the block they describe.
+#[test]
+fn streamed_rows_match_packed_blocks() {
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, ValueId};
+    let value = |raw| ValueId::new(raw).unwrap();
+    let header = |raw| OperationHeader {
+        id: OperationId::new(raw).unwrap(),
+        static_reach_binding: None,
+        required_contract: None,
+        suspension_crossing: None,
+        result: ResultFields::Unit,
+    };
+    let add = OperationKind::WrappingIntegerAdd {
+        left: value(1),
+        right: value(u64::MAX),
+    };
+    let edge = EdgeId::new(u64::MAX).unwrap();
+    let target = BlockId::new(1).unwrap();
+    let callee = MachineId::new(9).unwrap();
+    let mut block = Block::plain(
+        target,
+        vec![],
+        Terminator::Jump {
+            edge,
+            target,
+            arguments: vec![value(5)].into(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            cleanup_actions: Default::default(),
+        },
+    );
+    block.operations = vec![
+        header(1).into_operation(add.clone()),
+        header(2).into_operation(OperationKind::Call {
+            callee,
+            arguments: vec![value(3), value(4)].into(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        }),
+    ]
+    .into();
+    let (packed, packed_span) = single_machine(std::slice::from_ref(&block));
+
+    let mut builder = WaveBodyBuilder::new(0);
+    builder.begin_machine();
+    let row = builder.operation_row(header(1), &add);
+    builder.push_op_row(row);
+    let payload = CallPayload::Call {
+        callee,
+        arguments: builder.append(&[value(3), value(4)]),
+        erased_arguments: Default::default(),
+        erased_proof_arguments: Default::default(),
+        requirement_obligations: Default::default(),
+        crash_continuations: Default::default(),
+    };
+    let row = builder.payload_operation_row(header(2), payload);
+    builder.push_op_row(row);
+    let payload = TermPayload::Jump {
+        target,
+        arguments: builder.append(&[value(5)]),
+        erased_arguments: Default::default(),
+        erased_proof_arguments: Default::default(),
+        structural_arguments: Default::default(),
+        cleanup_actions: Default::default(),
+    };
+    let term = builder.payload_terminator_row(edge.get(), payload);
+    builder.finish_block(
+        BlockFields {
+            id: target,
+            parameters: &[],
+            structural_parameters: &[],
+            erased_scalar_formals: &[],
+            erased_proof_formals: &[],
+            assembly_exit: None,
+        },
+        term,
+    );
+    let span = builder.finish_machine();
+    let streamed = builder.finish();
+    assert_eq!(span, packed_span);
+    assert_eq!(streamed.ops(span), packed.ops(packed_span));
+    assert_eq!(streamed.blocks(span), packed.blocks(packed_span));
+    assert_eq!(streamed.materialize_blocks(span), [block]);
+}
+
+#[test]
+#[should_panic(expected = "body span belongs to another wave")]
+fn a_span_from_another_wave_is_refused() {
+    let (_, span) = single_machine(&fixtures::blocks());
+    WaveBodyBuilder::new(1).finish().blocks(span);
+}
+
+#[test]
+#[should_panic(expected = "unfinished block")]
+fn a_machine_cannot_end_inside_a_block() {
+    let blocks = fixtures::blocks();
+    let operation = &blocks[0].operations[0];
+    let mut builder = WaveBodyBuilder::new(0);
+    builder.push_operation(operation.into(), &operation.kind);
+    builder.finish_machine();
+}
+
+#[test]
+#[should_panic(expected = "unfinished machine body")]
+fn an_unfinished_machine_cannot_be_published() {
+    let blocks = fixtures::blocks();
+    let operation = &blocks[0].operations[0];
+    let mut builder = WaveBodyBuilder::new(0);
+    builder.push_operation(operation.into(), &operation.kind);
+    builder.finish();
 }
