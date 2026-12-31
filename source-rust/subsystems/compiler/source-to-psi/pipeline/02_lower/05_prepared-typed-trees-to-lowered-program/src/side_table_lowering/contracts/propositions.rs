@@ -348,10 +348,12 @@ fn byte_literal_comparison(
         (left, bytes)
     } else {
         if byte_view(left).is_some() && byte_view(right).is_some() {
-            return Err(Unserved::Expression(
+            let mut error = Unserved::Expression(
                 "byte-view content comparison in contract clause requires a quoted operand",
             )
-            .at_machine(scope.machine_id));
+            .at_machine(scope.machine_id);
+            error.source_span = Some(expressions.source_span(left));
+            return Err(error);
         }
         return Ok(None);
     };

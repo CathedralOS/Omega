@@ -13,7 +13,7 @@ machine main() {
     _ = first("abc", "abd");
 }
 "#;
-    program::assert_check_refused(source, &["byte-view content comparison", "first"]);
+    program::assert_check_refused(source, &["byte-view content comparison", "main.omg:2:14"]);
 }
 
 #[test]
