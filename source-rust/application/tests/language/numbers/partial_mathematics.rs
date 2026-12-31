@@ -3388,4 +3388,96 @@ public machine main() {
         Some(1),
         "record_proj_negative: {report}"
     );
+
+    // 14. Regression: a source file whose path sorts before `core/math/nat.omg`
+    //     (e.g. `a_quotient_nat_order.omg`) with a quotient law referencing
+    //     `|nat|::add` must not preempt `core/math/nat.omg`'s recursive defining
+    //     equations with an opaque assumption.
+    let early_name_source = r#"
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/proof/relation.omg as relation;
+
+public data NatWrap {
+    value: |nat|::Nat;
+}
+
+public let same_val(left: NatWrap, right: NatWrap): |proof|::Type<0> =
+    |proof|::Identity::<|nat|::Nat>(
+        |nat|::add(left.value, |nat|::Nat::Zero),
+        |nat|::add(right.value, |nat|::Nat::Zero)
+    );
+
+public SameValEquiv satisfies |relation|::MereEquivalence<NatWrap, same_val> {
+    machine proofs_agree(a: NatWrap, b: NatWrap)
+        ensures |relation|::IsMere(same_val(a, b))
+    {
+    }
+    machine reflexive(value: NatWrap)
+        ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(value.value, |nat|::Nat::Zero), |nat|::add(value.value, |nat|::Nat::Zero))
+    {
+    }
+    machine symmetric(left: NatWrap, right: NatWrap)
+        requires |proof|::Identity::<|nat|::Nat>(|nat|::add(left.value, |nat|::Nat::Zero), |nat|::add(right.value, |nat|::Nat::Zero))
+        ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(right.value, |nat|::Nat::Zero), |nat|::add(left.value, |nat|::Nat::Zero))
+    {
+    }
+    machine transitive(left: NatWrap, middle: NatWrap, right: NatWrap)
+        requires
+            |proof|::Identity::<|nat|::Nat>(|nat|::add(left.value, |nat|::Nat::Zero), |nat|::add(middle.value, |nat|::Nat::Zero)),
+            |proof|::Identity::<|nat|::Nat>(|nat|::add(middle.value, |nat|::Nat::Zero), |nat|::add(right.value, |nat|::Nat::Zero))
+        ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(left.value, |nat|::Nat::Zero), |nat|::add(right.value, |nat|::Nat::Zero))
+    {
+    }
+}
+
+public data QWrap = NatWrap % same_val
+    requires same_val satisfies |relation|::MereEquivalence<NatWrap, same_val> as SameValEquiv;
+
+machine id_wrap(a: NatWrap) -> NatWrap {
+    a
+}
+
+machine id_respects(a: NatWrap, b: NatWrap)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.value, |nat|::Nat::Zero), |nat|::add(b.value, |nat|::Nat::Zero))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(id_wrap(a).value, |nat|::Nat::Zero), |nat|::add(id_wrap(b).value, |nat|::Nat::Zero))
+{
+}
+
+public machine id_q(x: QWrap) -> QWrap {
+    Quotient::define::<id_wrap, id_respects>(x)
+}
+
+machine id_q_rep(a: NatWrap)
+    ensures |proof|::Identity::<QWrap>(id_wrap(a) as QWrap, a as QWrap)
+{
+}
+
+public machine id_q_law(x: QWrap)
+    ensures |proof|::Identity::<QWrap>(id_q(x), x)
+{
+    Quotient::induct::<id_q_rep>(x);
+}
+
+public machine uses_nat_law(n: |nat|::Nat)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(n, |nat|::Nat::Zero), n)
+{
+    |nat|::add_zero_right(n);
+}
+"#;
+    let early_file = scratch.path().join("a_quotient_nat_order.omg");
+    std::fs::write(&early_file, early_name_source).unwrap();
+    let early_out = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--verify", early_file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let early_report = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&early_out.stdout),
+        String::from_utf8_lossy(&early_out.stderr)
+    );
+    assert!(
+        early_out.status.success(),
+        "a_quotient_nat_order positive: {early_report}"
+    );
 }

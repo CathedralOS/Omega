@@ -1193,13 +1193,16 @@ pub(super) fn append(
     append_quotient_scheme(context, signature);
     let mut fuel_ctx = FuelContext::default();
 
+    // Pass 1: abstract trait laws and recursive-data structural laws first so
+    // recursive functions (e.g. `core/math/nat.omg::add`) and representative
+    // theorems are always declared with their defining equations before any
+    // quotient induction law references them, independent of source-file path order.
     for &(machine, owner, id, symbol) in &context.structural_laws {
-        if symbol == 0 && is_abstract_trait_law(context, machine) {
-            trait_laws::append_abstract_trait_law(context, sources, signature, machine, owner, id)?;
+        if symbol == quotient_induct::QUOTIENT_INDUCT_MARKER {
             continue;
         }
-        if symbol == quotient_induct::QUOTIENT_INDUCT_MARKER {
-            quotient_induct::append_quotient_induct_law(context, signature, machine, owner, id)?;
+        if symbol == 0 && is_abstract_trait_law(context, machine) {
+            trait_laws::append_abstract_trait_law(context, sources, signature, machine, owner, id)?;
             continue;
         }
         append_law(
@@ -1211,6 +1214,14 @@ pub(super) fn append(
             symbol,
             &mut fuel_ctx,
         )?;
+    }
+
+    // Pass 2: quotient induction and direct quotient proof laws second.
+    for &(machine, owner, id, symbol) in &context.structural_laws {
+        if symbol != quotient_induct::QUOTIENT_INDUCT_MARKER {
+            continue;
+        }
+        quotient_induct::append_quotient_induct_law(context, signature, machine, owner, id)?;
     }
     Ok(())
 }
