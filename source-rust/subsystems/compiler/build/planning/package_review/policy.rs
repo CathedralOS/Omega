@@ -379,6 +379,7 @@ pub(super) fn project(
         ReviewedUnsafeAuthority,
         ReviewedNativeExecution,
         std::sync::Arc<str>,
+        Vec<SemanticBindingReviewCandidate>,
     ),
     Vec<Diagnostic>,
 > {
@@ -1498,11 +1499,6 @@ pub(super) fn project(
         ),
         (has_unprojected_active_providers, "providers"),
         (
-            inputs.accepted_semantic_bindings().next().is_some(),
-            "semantic bindings",
-        ),
-
-        (
             projected_external.accounted_count != target_external_provider_count,
             "external providers",
         ),
@@ -1651,6 +1647,21 @@ pub(super) fn project(
         data: public_data,
         type_aliases,
     };
+    let terminal_permission_services =
+        super::authority_review::terminal_permissions::project_terminal_permissions(
+            module,
+            providers.providers.plans().plans(),
+            &reviewed_services,
+            inputs.accepted_semantic_bindings(),
+            target,
+        )?;
+    let semantic_binding_candidates =
+        super::authority_review::terminal_permissions::discover_semantic_binding_candidates(
+            module,
+            providers.providers.plans().plans(),
+            &reviewed_services,
+            package,
+        );
     let mut policy = PackagePolicyBaseline {
         schema_version: review_evidence::encoding::PACKAGE_POLICY_BASELINE_VERSION,
         package,
@@ -1678,7 +1689,7 @@ pub(super) fn project(
         terminal_permissions: PackagePolicyTerminalPermissions {
             package,
             target,
-            services: Vec::new(),
+            services: terminal_permission_services,
         },
         representation: PackagePolicyRepresentation {
             package,
@@ -1825,6 +1836,7 @@ pub(super) fn project(
         },
         native_execution,
         selected.callable_identity.clone(),
+        semantic_binding_candidates,
     ))
 }
 

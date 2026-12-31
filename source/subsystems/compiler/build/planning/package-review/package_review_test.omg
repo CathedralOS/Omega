@@ -676,4 +676,79 @@ public machine test_external_provider_plan_and_numeric_retention()
     expect(|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, false, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(false, true, false, false));
     expect(!|policy_and_preparations|::validate_build_config_inventory_with_provider_plans(true, false, false, false));
+
+    // Arm 10 semantic bindings & terminal permissions projection parity:
+    // positive twins project non-empty root bindings and validate non-root cleared bindings.
+    let valid_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 3] = [
+        |policy_and_preparations|::SemanticBindingProjectionEntry {
+            role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_CONSOLE_IO,
+            service_key_hash: 101u64,
+            has_plan_digest: true,
+            schema_digest_matches_target: true,
+            plan_digest_matches_target: true,
+            owner_and_path_match_target: true,
+            permission_count: 2u64,
+            all_permissions_attached_to_schema: true
+        },
+        |policy_and_preparations|::SemanticBindingProjectionEntry {
+            role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_FILESYSTEM_HOST,
+            service_key_hash: 202u64,
+            has_plan_digest: false,
+            schema_digest_matches_target: true,
+            plan_digest_matches_target: false,
+            owner_and_path_match_target: true,
+            permission_count: 4u64,
+            all_permissions_attached_to_schema: true
+        },
+        |policy_and_preparations|::SemanticBindingProjectionEntry {
+            role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_TIME_HOST,
+            service_key_hash: 303u64,
+            has_plan_digest: false,
+            schema_digest_matches_target: true,
+            plan_digest_matches_target: false,
+            owner_and_path_match_target: true,
+            permission_count: 0u64,
+            all_permissions_attached_to_schema: true
+        }
+    ];
+    let valid_projection: |policy_and_preparations|::TerminalPermissionsProjectionResult = |policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@valid_bindings[..]);
+    expect(valid_projection.status == |policy_and_preparations|::TERMINAL_PERM_OK);
+    expect(valid_projection.projected_service_count == 2u64);
+
+    // Negative twin 1: schema digest disagrees with checked target module.
+    let bad_schema_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 1] = [|policy_and_preparations|::SemanticBindingProjectionEntry { role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_FILESYSTEM_HOST, service_key_hash: 202u64, has_plan_digest: false, schema_digest_matches_target: false, plan_digest_matches_target: false, owner_and_path_match_target: true, permission_count: 1u64, all_permissions_attached_to_schema: true }];
+    expect(|policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@bad_schema_bindings[..]).status == |policy_and_preparations|::TERMINAL_PERM_ERR_SCHEMA_DIGEST_MISMATCH);
+
+    // Negative twin 2: plan digest disagrees for plan-bound role.
+    let bad_plan_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 1] = [|policy_and_preparations|::SemanticBindingProjectionEntry { role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_PROCESS_EXIT_I32, service_key_hash: 404u64, has_plan_digest: true, schema_digest_matches_target: true, plan_digest_matches_target: false, owner_and_path_match_target: true, permission_count: 1u64, all_permissions_attached_to_schema: true }];
+    expect(|policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@bad_plan_bindings[..]).status == |policy_and_preparations|::TERMINAL_PERM_ERR_PLAN_DIGEST_MISMATCH);
+
+    // Negative twin 3: conflicting semantic bindings for the same service.
+    let conflicting_service_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 2] = [
+        |policy_and_preparations|::SemanticBindingProjectionEntry {
+            role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_FILESYSTEM_HOST,
+            service_key_hash: 505u64,
+            has_plan_digest: false,
+            schema_digest_matches_target: true,
+            plan_digest_matches_target: false,
+            owner_and_path_match_target: true,
+            permission_count: 1u64,
+            all_permissions_attached_to_schema: true
+        },
+        |policy_and_preparations|::SemanticBindingProjectionEntry {
+            role_tag: |policy_and_preparations|::SEMANTIC_BINDING_ROLE_TIME_HOST,
+            service_key_hash: 505u64,
+            has_plan_digest: false,
+            schema_digest_matches_target: true,
+            plan_digest_matches_target: false,
+            owner_and_path_match_target: true,
+            permission_count: 1u64,
+            all_permissions_attached_to_schema: true
+        }
+    ];
+    expect(|policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@conflicting_service_bindings[..]).status == |policy_and_preparations|::TERMINAL_PERM_ERR_DUPLICATE_SERVICE);
+
+    // Negative twin 4: unknown semantic binding role fails closed.
+    let unknown_role_bindings: [|policy_and_preparations|::SemanticBindingProjectionEntry; 1] = [|policy_and_preparations|::SemanticBindingProjectionEntry { role_tag: 99u8, service_key_hash: 606u64, has_plan_digest: false, schema_digest_matches_target: true, plan_digest_matches_target: false, owner_and_path_match_target: true, permission_count: 0u64, all_permissions_attached_to_schema: true }];
+    expect(|policy_and_preparations|::validate_semantic_bindings_terminal_permissions(@unknown_role_bindings[..]).status == |policy_and_preparations|::TERMINAL_PERM_ERR_UNKNOWN_ROLE);
 }
