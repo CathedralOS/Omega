@@ -448,7 +448,8 @@ machine find_matching_tracked_entry(
             let entry: TrackedFieldEntry = tracked_fields[slot_index];
             let location_matches: bool8 = entry.active && entry.base_vreg == base_vreg && entry.byte_offset == byte_offset && entry.access_bytes == access_bytes
                 && entry.value_vreg != 0u32 && entry.value_vreg != result_value_id;
-            let store_forward_ok: bool8 = entry.from_store && access_bytes == 8u8 && load_reg_class == |abstract_ir|::REG_CLASS_GPR64;
+            let store_forward_ok: bool8 = entry.from_store && ((access_bytes == 8u8 && load_reg_class == |abstract_ir|::REG_CLASS_GPR64) || (access_bytes == 16u8
+                && load_reg_class == |abstract_ir|::REG_CLASS_VEC128)) && entry.value_reg_class == load_reg_class;
             let load_cse_ok: bool8 = !entry.from_store && entry.value_scalar_type == load_scalar_type && entry.value_reg_class == load_reg_class;
             match location_matches && (store_forward_ok || load_cse_ok) {
                 true -> slot_index,
@@ -535,7 +536,9 @@ machine forward_and_cse_block_ops(
                     let store_reg_class: u8 = operations[operation_index].register_class;
                     let store_scalar_type: u8 = operations[operation_index].result_scalar_type;
                     invalidate_overlapping_entries(tracked_fields, left_id as u32, store_offset, store_width, 0u64);
-                    match store_width == 8u8 && store_reg_class == |abstract_ir|::REG_CLASS_GPR64 && stored_value_id != 0u64 && stored_value_id < FRAME_SROA_VREG_LIMIT {
+                    let trackable_store: bool8 = ((store_width == 8u8 && store_reg_class == |abstract_ir|::REG_CLASS_GPR64) || (store_width == 16u8
+                        && store_reg_class == |abstract_ir|::REG_CLASS_VEC128)) && stored_value_id != 0u64 && stored_value_id < FRAME_SROA_VREG_LIMIT;
+                    match trackable_store {
                         true -> {
                             let tracked_store: TrackedFieldEntry = TrackedFieldEntry {
                                 active: true,

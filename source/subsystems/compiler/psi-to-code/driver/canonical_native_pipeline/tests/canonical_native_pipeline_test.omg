@@ -2697,3 +2697,189 @@ public machine test_canonical_extended_float_builtins_ternary_and_float_record_r
     );
     require_ok(!bad_fma.admitted && bad_fma.failed_stage == |driver|::STAGE_ADMIT);
 }
+
+public machine test_canonical_wasm_v128_sroa_and_packed_simd_end_to_end(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativeEntrypointsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        |abstract_ir|::TARGET_ARCH_WASM
+    );
+    mutable fingerprint: [u8; 32];
+    fingerprint[31u64] = 88u8;
+    bufs.bridge_workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
+        entry: |publication|::PublishedEntry {
+            terminal: |function_identity|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fingerprint },
+            target_profile: |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+            ..
+        }
+    };
+    bufs.bridge_workspace.input_program.function_count = 1u64;
+    bufs.bridge_workspace.input_program.block_count = 1u64;
+    bufs.bridge_workspace.input_program.operation_count = 7u64;
+    bufs.bridge_workspace.input_program.arguments.count = 0u64;
+    bufs.bridge_workspace.input_program.scalar_types.count = 0u64;
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        result_kind: 0u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        ..
+    };
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 7u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+        ..
+    };
+    // v1 = 64 (linear memory base pointer)
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 1u64,
+        psi_operation: 1u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 64u64,
+        ..
+    };
+    // v2 = non-escaping 16-byte FRAME_ADDRESS (eliminated by v128 frame SROA)
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_FRAME_ADDRESS,
+        psi_machine: 1u64,
+        psi_operation: 2u64,
+        result_value_id: 2u64,
+        local_storage_bytes: 16u32,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // v3 = v128.load(v1 + 0)
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_machine: 1u64,
+        psi_operation: 3u64,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 16u8,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_has_unique_decl: true,
+        ..
+    };
+    // spill v3 to non-escaping frame slot v2
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_machine: 1u64,
+        psi_operation: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 16u8,
+        storage_required_access: 2u8,
+        storage_actual_access: 2u8,
+        storage_has_unique_decl: true,
+        ..
+    };
+    // reload v4 from non-escaping frame slot v2 (forwarded to v3 by frame SROA)
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_LOAD_FIELD,
+        psi_machine: 1u64,
+        psi_operation: 5u64,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: 0u32,
+        storage_access_bytes: 16u8,
+        storage_required_access: 1u8,
+        storage_actual_access: 2u8,
+        storage_has_unique_decl: true,
+        ..
+    };
+    // v5 = i32x4.add(v4, v3) (wire selector 8)
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+        auxiliary_kind: 8u8,
+        psi_machine: 1u64,
+        psi_operation: 6u64,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        ..
+    };
+    // v128.store(v1 + 16, v5)
+    bufs.ad_ops[6u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
+        psi_machine: 1u64,
+        psi_operation: 7u64,
+        left_value_id: 1u64,
+        right_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+        register_class: |abstract_ir|::REG_CLASS_VEC128,
+        storage_byte_offset: 16u32,
+        storage_access_bytes: 16u8,
+        storage_required_access: 2u8,
+        storage_actual_access: 2u8,
+        storage_has_unique_decl: true,
+        ..
+    };
+
+    // Positive: full admit -> midend (v128 SROA + scalar cleanup) -> Wasm v128 emission + binary validation.
+    let wasm_ok: |driver|::CanonicalNativeResult = |driver|::run_wasm_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        all_opt_selections(),
+        @mutable bufs.wasm_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(wasm_ok.admitted && wasm_ok.failed_stage == |driver|::STAGE_NONE && wasm_ok.image_byte_length > 8u64 && bufs.image_output[0u64] == 0x00u8
+        && bufs.image_output[1u64] == 0x61u8 && bufs.image_output[2u64] == 0x73u8 && bufs.image_output[3u64] == 0x6Du8);
+
+    // Negative twin: 256-bit selector (148) is unsupported on 128-bit Wasm SIMD and fails closed.
+    bufs.ad_ops[5u64].auxiliary_kind = 148u8;
+    let wasm_bad: |driver|::CanonicalNativeResult = |driver|::run_wasm_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_WASM32_FREESTANDING,
+        all_opt_selections(),
+        @mutable bufs.wasm_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!wasm_bad.admitted);
+}
