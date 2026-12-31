@@ -1,0 +1,958 @@
+; Static Alpha-to-Linux-x86-64 AOT translator written in Gamma.
+;
+; Reads a raw Alpha bytecode tape from sealed stdin (0..(input)) and writes a
+; standalone Linux x86-64 ELF64 executable to stdout.
+;
+; Three-phase streaming architecture (zero intermediate IR list):
+;   Phase 1: CFG reachability worklist from pc = 0 using an AVL tree of
+;            visited intervals [start, end) and an AVL set of branch/call
+;            targets. Skips inline literal spans behind halt/jmp/ret.
+;   Phase 2: Linear pass over merged sorted intervals and sorted targets to
+;            compute exact native code offsets and build a perfectly balanced
+;            target lookup BST in O(N) with zero rotations.
+;   Phase 3: Stream ELF64 header, startup/runtime stubs, translated x86-64
+;            instructions directly via (write ...), trailing halt_r0 fallback,
+;            and the raw Alpha tape payload (copied into M[0..L) at _start).
+;
+; Runtime register convention in the emitted ELF64 binary:
+;   r15 = M base (128 GiB anonymous mmap, MAP_NORESERVE)
+;   r14 = &vregs[16] inside a separate 136 KiB anonymous mmap holding:
+;         [r14 - 0x80 .. r14 + 0x77f]  vregs[0..255]
+;         [r14 + 0x780]                in_pos
+;         [r14 + 0x788]                in_len
+;         [r14 + 0x790]                out_len
+;         [r14 + 0xf80 .. +0x10f7f]    64 KiB stdin buffer
+;         [r14 + 0x10f80 .. +0x20f7f]  64 KiB stdout buffer
+;   r12 = Alpha call-stack offset sp (initial 0x10000000)
+;   r11 = MEMSIZE - 8 (0x1ffffffff8)
+;   rbp = R[0], rsi = R[1], r9 = R[199],
+;   r13 = R[210], r8 = R[211], r10 = R[217], rdi = R[221]
+;   rax, rbx, rcx, rdx = scratch
+
+(def $application () Int 1)
+
+; --- Constants ---
+
+(def mem_size () Int 137438953472)
+(def mem_size_minus_1 () Int 137438953471)
+(def elf_vaddr_base () Int 4194304)
+(def output_limit () Int 134217728)
+
+; Fixed file offsets of runtime stubs (matching verified x86-64 bytes below).
+(def off_stub_trap () Int 290)
+(def off_stub_halt_r0 () Int 297)
+(def off_stub_halt () Int 300)
+(def off_stub_write () Int 395)
+(def off_stub_read () Int 430)
+(def off_stub_div () Int 558)
+(def off_stub_mod () Int 623)
+(def off_code_base () Int 693)
+
+; --- Input decoding helpers ---
+
+(def read_u64_loop ((offset Int) (remaining Int) (place Int) (acc Int)) Int
+  (if remaining
+    (read_u64_loop (+ offset 1) (- remaining 1) (* place 256)
+      (+ acc (* (read offset) place)))
+    acc))
+
+(def read_u64 ((offset Int)) Int
+  (read_u64_loop offset 8 1 0))
+
+; Alpha instruction byte widths for opcodes 0x00..0x14; 0 for invalid opcodes.
+(def op_width ((opcode Int)) Int
+  (if (eq opcode 0) 2
+    (if (eq opcode 1) 10
+      (if (lt opcode 12) 3
+        (if (eq opcode 12) 9
+          (if (lt opcode 15) 10
+            (if (lt opcode 17) 11
+              (if (lt opcode 19) 2
+                (if (eq opcode 19) 9
+                  (if (eq opcode 20) 1 0))))))))))
+
+; --- Simple tagged lists: empty = (pair 0 0), cons = (pair 1 (pair head tail)) ---
+
+(def list_empty () Int (pair 0 0))
+(def list_nonempty ((xs Int)) Int (first xs))
+(def list_cons ((item Int) (xs Int)) Int (pair 1 (pair item xs)))
+(def list_head ((xs Int)) Int (first (second xs)))
+(def list_tail ((xs Int)) Int (second (second xs)))
+
+; --- AVL tree keyed by scalar Int: empty = (pair 0 0) ---
+; Node = (pair height (pair key (pair value (pair left right))))
+
+(def avl_empty () Int (pair 0 0))
+(def avl_height ((tree Int)) Int (first tree))
+(def avl_key ((tree Int)) Int (first (second tree)))
+(def avl_val ((tree Int)) Int (first (second (second tree))))
+(def avl_left ((tree Int)) Int (first (second (second (second tree)))))
+(def avl_right ((tree Int)) Int (second (second (second (second tree)))))
+(def max_int ((left Int) (right Int)) Int (if (lt left right) right left))
+
+(def avl_node ((key Int) (value Int) (left Int) (right Int)) Int
+  (pair (+ 1 (max_int (avl_height left) (avl_height right)))
+    (pair key (pair value (pair left right)))))
+
+(def avl_rot_left ((tree Int)) Int
+  (let right_sub Int (avl_right tree)
+    (avl_node (avl_key right_sub) (avl_val right_sub)
+      (avl_node (avl_key tree) (avl_val tree) (avl_left tree) (avl_left right_sub))
+      (avl_right right_sub))))
+
+(def avl_rot_right ((tree Int)) Int
+  (let left_sub Int (avl_left tree)
+    (avl_node (avl_key left_sub) (avl_val left_sub)
+      (avl_left left_sub)
+      (avl_node (avl_key tree) (avl_val tree) (avl_right left_sub) (avl_right tree)))))
+
+(def avl_balance ((tree Int)) Int
+  (let ((left_sub Int (avl_left tree))
+        (right_sub Int (avl_right tree)))
+    (if (lt (+ 1 (avl_height right_sub)) (avl_height left_sub))
+      (avl_rot_right
+        (if (lt (avl_height (avl_left left_sub)) (avl_height (avl_right left_sub)))
+          (avl_node (avl_key tree) (avl_val tree) (avl_rot_left left_sub) right_sub)
+          tree))
+      (if (lt (+ 1 (avl_height left_sub)) (avl_height right_sub))
+        (avl_rot_left
+          (if (lt (avl_height (avl_right right_sub)) (avl_height (avl_left right_sub)))
+            (avl_node (avl_key tree) (avl_val tree) left_sub (avl_rot_right right_sub))
+            tree))
+        tree))))
+
+(def avl_has ((tree Int) (key Int)) Int
+  (if (avl_height tree)
+    (let node_key Int (avl_key tree)
+      (if (eq key node_key) 1
+        (avl_has (if (lt key node_key) (avl_left tree) (avl_right tree)) key)))
+    0))
+
+(def avl_put_or_replace ((tree Int) (key Int) (value Int)) Int
+  (if (avl_height tree)
+    (let node_key Int (avl_key tree)
+      (if (eq key node_key)
+        (avl_node key value (avl_left tree) (avl_right tree))
+        (if (lt key node_key)
+          (avl_balance (avl_node node_key (avl_val tree)
+            (avl_put_or_replace (avl_left tree) key value) (avl_right tree)))
+          (avl_balance (avl_node node_key (avl_val tree)
+            (avl_left tree) (avl_put_or_replace (avl_right tree) key value))))))
+    (avl_node key value (avl_empty) (avl_empty))))
+
+; --- Interval queries on AVL tree storing disjoint [start, end) ---
+
+; Returns 1 if pc lies inside any interval [start, end) in tree.
+(def iv_contains_loop ((tree Int) (pc Int) (best_end Int)) Int
+  (if (avl_height tree)
+    (let node_start Int (avl_key tree)
+      (if (lt pc node_start)
+        (iv_contains_loop (avl_left tree) pc best_end)
+        (iv_contains_loop (avl_right tree) pc (avl_val tree))))
+    (lt pc best_end)))
+
+(def iv_contains ((tree Int) (pc Int)) Int
+  (iv_contains_loop tree pc -1))
+
+; Returns smallest interval start strictly greater than pc, or fallback.
+(def iv_next_start ((tree Int) (pc Int) (best Int)) Int
+  (if (avl_height tree)
+    (let node_start Int (avl_key tree)
+      (if (lt pc node_start)
+        (iv_next_start (avl_left tree) pc node_start)
+        (iv_next_start (avl_right tree) pc best)))
+    best))
+
+; Find largest start < target_start; returns (pair start end) or (pair -1 -1).
+(def iv_pred ((tree Int) (target_start Int) (best Int)) Int
+  (if (avl_height tree)
+    (let node_start Int (avl_key tree)
+      (if (lt node_start target_start)
+        (iv_pred (avl_right tree) target_start (pair node_start (avl_val tree)))
+        (iv_pred (avl_left tree) target_start best)))
+    best))
+
+; Insert [start, end), merging with immediate predecessor if pred_end == start.
+(def iv_insert ((tree Int) (start Int) (end Int)) Int
+  (if (lt start end)
+    (let pred Int (iv_pred tree start (pair -1 -1))
+      (if (eq (second pred) start)
+        (avl_put_or_replace tree (first pred) end)
+        (avl_put_or_replace tree start end)))
+    tree))
+
+; In-order right-to-left flatten of interval AVL tree into ascending list,
+; merging any adjacent [a, b) + [b, c) -> [a, c).
+(def iv_flatten ((tree Int) (acc Int)) Int
+  (if (avl_height tree)
+    (let ((after_right Int (iv_flatten (avl_right tree) acc))
+          (cur_start Int (avl_key tree))
+          (cur_end Int (avl_val tree))
+          (merged Int
+            (if (list_nonempty after_right)
+              (let next_iv Int (list_head after_right)
+                (if (eq cur_end (first next_iv))
+                  (list_cons (pair cur_start (second next_iv)) (list_tail after_right))
+                  (list_cons (pair cur_start cur_end) after_right)))
+              (list_cons (pair cur_start cur_end) after_right))))
+      (iv_flatten (avl_left tree) merged))
+    acc))
+
+; In-order right-to-left flatten of target keys AVL tree into ascending list.
+(def keys_flatten ((tree Int) (acc Int)) Int
+  (if (avl_height tree)
+    (let ((after_right Int (keys_flatten (avl_right tree) acc))
+          (with_self Int (list_cons (avl_key tree) after_right)))
+      (keys_flatten (avl_left tree) with_self))
+    acc))
+
+; --- Phase 1: CFG reachability worklist ---
+
+; Record a jump/call target if 0 <= target < tape_len and not already seen.
+; Returns (pair updated_targets updated_work).
+(def cfg_note_target ((target Int) (tape_len Int) (targets Int) (work Int)) Int
+  (if (lt target 0)
+    (pair targets work)
+    (if (lt target tape_len)
+      (if (avl_has targets target)
+        (pair targets work)
+        (pair (avl_put_or_replace targets target 1) (list_cons target work)))
+      (pair targets work))))
+
+; Scan one linear block starting at pc up to limit.
+; Returns (pair status (pair end_pc (pair targets work))).
+; status = 0 on ok, 3 on overlapping instruction error.
+(def cfg_scan_block ((pc Int) (limit Int) (tape_len Int) (targets Int) (work Int)) Int
+  (if (lt pc limit)
+    (let ((opcode Int (read pc))
+          (width Int (op_width opcode)))
+      (if (eq width 0)
+        (pair 0 (pair (+ pc 1) (pair targets work)))
+        (let next_pc Int (+ pc width)
+          (if (lt tape_len next_pc)
+            (pair 0 (pair (+ pc 1) (pair targets work)))
+            (if (lt limit next_pc)
+              (pair 3 (pair pc (pair targets work)))
+              (if (+ (eq opcode 0) (eq opcode 20))
+                (pair 0 (pair next_pc (pair targets work)))
+                (if (eq opcode 12)
+                  (let updated Int (cfg_note_target (read_u64 (+ pc 1)) tape_len targets work)
+                    (pair 0 (pair next_pc updated)))
+                  (if (+ (eq opcode 13) (eq opcode 14))
+                    (let updated Int (cfg_note_target (read_u64 (+ pc 2)) tape_len targets work)
+                      (cfg_scan_block next_pc limit tape_len (first updated) (second updated)))
+                    (if (+ (eq opcode 15) (eq opcode 16))
+                      (let updated Int (cfg_note_target (read_u64 (+ pc 3)) tape_len targets work)
+                        (cfg_scan_block next_pc limit tape_len (first updated) (second updated)))
+                      (if (eq opcode 19)
+                        (let updated Int (cfg_note_target (read_u64 (+ pc 1)) tape_len targets work)
+                          (cfg_scan_block next_pc limit tape_len (first updated) (second updated)))
+                        (cfg_scan_block next_pc limit tape_len targets work)))))))))))
+    (pair 0 (pair pc (pair targets work)))))
+
+; Drain CFG worklist. Returns (pair status (pair intervals_avl targets_avl)).
+(def cfg_worklist ((work Int) (tape_len Int) (intervals Int) (targets Int)) Int
+  (if (list_nonempty work)
+    (let ((start Int (list_head work))
+          (rest_work Int (list_tail work)))
+      (if (lt start 0)
+        (cfg_worklist rest_work tape_len intervals targets)
+        (if (lt start tape_len)
+          (if (iv_contains intervals start)
+            (cfg_worklist rest_work tape_len intervals targets)
+            (let ((limit Int (iv_next_start intervals start tape_len))
+                  (scanned Int (cfg_scan_block start limit tape_len targets rest_work))
+                  (status Int (first scanned)))
+              (if status
+                (pair status (pair intervals targets))
+                (let ((end_pc Int (first (second scanned)))
+                      (after_pair Int (second (second scanned)))
+                      (next_intervals Int (iv_insert intervals start end_pc)))
+                  (cfg_worklist (second after_pair) tape_len next_intervals (first after_pair))))))
+          (cfg_worklist rest_work tape_len intervals targets))))
+    (pair 0 (pair intervals targets))))
+
+; --- Balanced BST for target_pc -> native code_off ---
+; Node = (pair 1 (pair (pair key value) (pair left right))), empty = (pair 0 0).
+
+(def bst_from_desc ((count Int) (entries Int)) Int
+  (if (eq count 0)
+    (pair (pair 0 0) entries)
+    (let ((right_count Int (/ (- count 1) 2))
+          (left_count Int (- (- count 1) right_count))
+          (right_res Int (bst_from_desc right_count entries))
+          (mid_list Int (second right_res))
+          (entry Int (list_head mid_list))
+          (after_mid Int (list_tail mid_list))
+          (left_res Int (bst_from_desc left_count after_mid)))
+      (pair (pair 1 (pair entry (pair (first left_res) (first right_res))))
+        (second left_res)))))
+
+; Returns code_off (>= 0) if found, or -1 if absent.
+(def bst_get ((tree Int) (key Int)) Int
+  (if (first tree)
+    (let ((body Int (second tree))
+          (entry Int (first body))
+          (node_key Int (first entry)))
+      (if (eq key node_key)
+        (second entry)
+        (let children Int (second body)
+          (bst_get (if (lt key node_key) (first children) (second children)) key))))
+    -1))
+
+; --- Register allocation and x86-64 sizing ---
+
+; Map hot Alpha registers to x86-64 hardware register codes (ext*8 + low),
+; or -1 for memory-backed registers at [r14 + (reg - 16) * 8].
+;   R[0]   -> rbp (5)
+;   R[1]   -> rsi (6)
+;   R[199] -> r9  (9)
+;   R[210] -> r13 (13)
+;   R[211] -> r8  (8)
+;   R[217] -> r10 (10)
+;   R[221] -> rdi (7)
+(def pin_code ((reg Int)) Int
+  (if (lt reg 2)
+    (if (eq reg 0) 5 6)
+    (if (eq reg 199) 9
+      (if (eq reg 210) 13
+        (if (eq reg 211) 8
+          (if (eq reg 217) 10
+            (if (eq reg 221) 7 -1)))))))
+
+(def fits_i32 ((value Int)) Int
+  (if (lt value -2147483648) 0 (lt value 2147483648)))
+
+(def size_r14_op ((reg Int)) Int
+  (if (eq reg 16) 3
+    (if (lt reg 32) 4 7)))
+
+(def size_load_scratch ((reg Int)) Int
+  (if (lt -1 (pin_code reg)) 3 (size_r14_op reg)))
+
+(def size_store_rax ((reg Int)) Int
+  (if (lt -1 (pin_code reg)) 3 (size_r14_op reg)))
+
+(def size_reg_rm ((dst Int) (src Int)) Int
+  (let ((dc Int (pin_code dst))
+        (sc Int (pin_code src)))
+    (if (lt -1 dc)
+      (if (lt -1 sc) 3 (size_r14_op src))
+      (if (lt -1 sc) (size_r14_op dst)
+        (+ (size_r14_op src) (size_r14_op dst))))))
+
+(def size_imm ((reg Int) (value Int)) Int
+  (let code Int (pin_code reg)
+    (if (lt -1 code)
+      (let ext Int (/ code 8)
+        (if (eq value 0)
+          (+ 2 ext)
+          (if (lt value 0)
+            (if (lt value -2147483648) 10 7)
+            (if (lt value 4294967296) (+ 5 ext) 10))))
+      (if (fits_i32 value)
+        (+ (size_r14_op reg) 4)
+        (+ 10 (size_r14_op reg))))))
+
+(def size_mul ((dst Int) (src Int)) Int
+  (let ((dc Int (pin_code dst))
+        (sc Int (pin_code src)))
+    (if (lt -1 dc)
+      (if (lt -1 sc) 4 (+ (size_r14_op src) 1))
+      (if (lt -1 sc)
+        (+ (+ (size_r14_op dst) 4) (size_r14_op dst))
+        (+ (+ (size_r14_op dst) (+ (size_r14_op src) 1)) (size_r14_op dst))))))
+
+(def size_insn ((pc Int) (tape_len Int)) Int
+  (let ((opcode Int (read pc))
+        (width Int (op_width opcode)))
+    (if (eq width 0) 5
+      (if (lt tape_len (+ pc width)) 5
+        (if (eq opcode 0) (+ (size_load_scratch (read (+ pc 1))) 5)
+          (if (eq opcode 1) (size_imm (read (+ pc 1)) (read_u64 (+ pc 2)))
+            (if (eq opcode 2)
+              (let ((dst Int (read (+ pc 1))) (src Int (read (+ pc 2))))
+                (if (eq dst src) 0 (size_reg_rm dst src)))
+              (if (+ (eq opcode 3) (eq opcode 4))
+                (size_reg_rm (read (+ pc 1)) (read (+ pc 2)))
+                (if (eq opcode 5)
+                  (size_mul (read (+ pc 1)) (read (+ pc 2)))
+                  (if (eq opcode 6)
+                    (let ((dst Int (read (+ pc 1))) (src Int (read (+ pc 2))))
+                      (+ (+ (size_load_scratch dst) (size_load_scratch src))
+                        (+ 26 (size_store_rax dst))))
+                    (if (eq opcode 7)
+                      (let ((dst Int (read (+ pc 1))) (src Int (read (+ pc 2))))
+                        (+ (+ (size_load_scratch dst) (size_load_scratch src))
+                          (+ 29 (size_store_rax dst))))
+                      (if (eq opcode 8)
+                        (+ (+ (size_load_scratch (read (+ pc 2))) 18)
+                          (size_store_rax (read (+ pc 1))))
+                        (if (eq opcode 9)
+                          (+ (+ (size_load_scratch (read (+ pc 1))) 13)
+                            (+ (size_load_scratch (read (+ pc 2))) 4))
+                          (if (eq opcode 10)
+                            (+ (+ (size_load_scratch (read (+ pc 2))) 13)
+                              (size_store_rax (read (+ pc 1))))
+                            (if (eq opcode 11)
+                              (let ((addr Int (read (+ pc 1))) (src Int (read (+ pc 2))))
+                                (if (lt -1 (pin_code src))
+                                  (+ (size_load_scratch addr) 13)
+                                  (+ (+ (size_load_scratch addr) 9)
+                                    (+ (size_r14_op src) 4))))
+                              (if (eq opcode 12) 5
+                                (if (+ (eq opcode 13) (eq opcode 14))
+                                  (let cond Int (read (+ pc 1))
+                                    (if (lt -1 (pin_code cond)) 9 (+ (size_r14_op cond) 7)))
+                                  (if (+ (eq opcode 15) (eq opcode 16))
+                                    (+ (size_reg_rm (read (+ pc 1)) (read (+ pc 2))) 6)
+                                    (if (eq opcode 17) (+ 5 (size_store_rax (read (+ pc 1))))
+                                      (if (eq opcode 18) (+ (size_load_scratch (read (+ pc 1))) 5)
+                                        (if (eq opcode 19) 30 14)))))))))))))))))))))
+
+; --- Phase 2: Sizing pass & target-offset collection ---
+
+; Advance sorted target list past any entries strictly less than pc.
+(def drop_targets_lt ((targets Int) (pc Int)) Int
+  (if (list_nonempty targets)
+    (if (lt (list_head targets) pc)
+      (drop_targets_lt (list_tail targets) pc)
+      targets)
+    targets))
+
+(def size_interval ((pc Int) (end_pc Int) (tape_len Int) (code_off Int)
+                    (targets Int) (rev_entries Int) (entry_count Int)) Int
+  (if (lt pc end_pc)
+    (let ((aligned_targets Int (drop_targets_lt targets pc))
+          (hit Int (if (list_nonempty aligned_targets)
+                     (eq (list_head aligned_targets) pc) 0))
+          (next_targets Int (if hit (list_tail aligned_targets) aligned_targets))
+          (next_entries Int (if hit (list_cons (pair pc code_off) rev_entries) rev_entries))
+          (next_count Int (if hit (+ entry_count 1) entry_count))
+          (opcode Int (read pc))
+          (width Int (op_width opcode))
+          (step Int (if (eq width 0) 1 (if (lt tape_len (+ pc width)) 1 width)))
+          (bytes Int (size_insn pc tape_len)))
+      (size_interval (+ pc step) end_pc tape_len (+ code_off bytes)
+        next_targets next_entries next_count))
+    (pair code_off (pair targets (pair rev_entries entry_count)))))
+
+(def size_all_intervals ((intervals Int) (tape_len Int) (code_off Int)
+                         (targets Int) (rev_entries Int) (entry_count Int)) Int
+  (if (list_nonempty intervals)
+    (let ((iv Int (list_head intervals))
+          (res Int (size_interval (first iv) (second iv) tape_len code_off
+                     targets rev_entries entry_count))
+          (rest_state Int (second res))
+          (entries_pair Int (second rest_state)))
+      (size_all_intervals (list_tail intervals) tape_len (first res)
+        (first rest_state) (first entries_pair) (second entries_pair)))
+    (pair code_off (pair rev_entries entry_count))))
+
+; --- Byte emission primitives ---
+
+(def emit_word ((word Int) (remaining Int)) Int
+  (if remaining
+    (let ((byte Int (% (+ (% word 256) 256) 256))
+          (ignored Int (write byte)))
+      (emit_word (/ (- word byte) 256) (- remaining 1)))
+    0))
+
+(def emit1 ((b0 Int)) Int (write b0))
+
+(def emit2 ((b0 Int) (b1 Int)) Int
+  (let w0 Int (write b0) (write b1)))
+
+(def emit3 ((b0 Int) (b1 Int) (b2 Int)) Int
+  (let ((w0 Int (write b0)) (w1 Int (write b1))) (write b2)))
+
+(def emit4 ((b0 Int) (b1 Int) (b2 Int) (b3 Int)) Int
+  (let ((w0 Int (write b0)) (w1 Int (write b1)) (w2 Int (write b2))) (write b3)))
+
+(def emit5 ((b0 Int) (b1 Int) (b2 Int) (b3 Int) (b4 Int)) Int
+  (let ((w0 Int (write b0)) (w1 Int (write b1)) (w2 Int (write b2)) (w3 Int (write b3)))
+    (write b4)))
+
+(def byte_signed ((value Int)) Int
+  (if (lt value 0) (+ value 256) value))
+
+; --- ELF64 header, startup, and runtime stubs ---
+
+(def emit_elf_header ((total_file_size Int)) Int
+  (let (
+    (v0 Int (emit_word 282584257676671 8))
+    (v1 Int (emit_word 0 8))
+    (v2 Int (emit_word 4299030530 8))
+    (v3 Int (emit_word 4194432 8))
+    (v4 Int (emit_word 64 8))
+    (v5 Int (emit_word 0 8))
+    (v6 Int (emit_word 15762873573703680 8))
+    (v7 Int (emit_word 1 8))
+    (v8 Int (emit_word 21474836481 8))
+    (v9 Int (emit_word 0 8))
+    (v10 Int (emit_word 4194304 8))
+    (v11 Int (emit_word 4194304 8))
+    (v12 Int (emit_word total_file_size 8))
+    (v13 Int (emit_word total_file_size 8))
+    (v14 Int (emit_word 4096 8))
+    (v15 Int (emit_word 0 8)))
+    128))
+
+(def emit_stubs_seg1 () Int
+  (let (
+    (w0 Int (emit_word 3192454961 8))
+    (w1 Int (emit_word 4097398800416 8))
+    (w2 Int (emit_word 5260204640229277952 8))
+    (w3 Int (emit_word 3550525356228198599 8))
+    (w4 Int (emit_word 364510094840936649 8))
+    (w5 Int (emit_word 14378104045652968776 8))
+    (w6 Int (emit_word 13402714758809845553 8))
+    (w7 Int (emit_word 9774937543802883 8))
+    (w8 Int (emit_word 18446743802175094784 8))
+    (w9 Int (emit_word 10689254082047 8))
+    (w10 Int (emit_word 5222135446607564544 8))
+    (w11 Int (emit_word 18158513699716894028 8))
+    (w12 Int (emit_word 48712 2)))
+    0))
+
+(def emit_stubs_seg3a () Int
+  (let (
+    (w0 Int (emit_word 1152921507765265651 8))
+    (w1 Int (emit_word 9007199254264649 8))
+    (w2 Int (emit_word 18388749447823687680 8))
+    (w3 Int (emit_word 3550465094712308037 8))
+    (w4 Int (emit_word 446306916058578 8))
+    (w5 Int (emit_word 85497417472 8))
+    (w6 Int (emit_word 2789360223652623 8))
+    (w7 Int (emit_word 66764319293440 8))
+    (w8 Int (emit_word 6293308038485184256 8))
+    (w9 Int (emit_word 545109875979670337 8))
+    (w10 Int (emit_word 5274969549740441600 8))
+    (w11 Int (emit_word 126912199 8))
+    (w12 Int (emit_word 76421240231362560 8))
+    (w13 Int (emit_word 9892156581519408896 8))
+    (w14 Int (emit_word 364510094840412378 8))
+    (w15 Int (emit_word 9604185093060461384 8))
+    (w16 Int (emit_word 2974845262683995840 8))
+    (w17 Int (emit_word 6800254298625045955 8))
+    (w18 Int (emit_word 10416416137080756570 8))
+    (w19 Int (emit_word 9227458407269662727 8))
+    (w20 Int (emit_word 9892651358664786191 8))
+    (w21 Int (emit_word 17978730352277426318 8))
+    (w22 Int (emit_word 5315247510288138240 8))
+    (w23 Int (emit_word 4271945721663489675 8))
+    (w24 Int (emit_word 5285943931975469190 8))
+    (w25 Int (emit_word 8358680908526567043 8))
+    (w26 Int (emit_word 6221722885202765829 8))
+    (w27 Int (emit_word 10180949019962986834 8)))
+    0))
+
+(def emit_stubs_seg3b () Int
+  (let (
+    (w28 Int (emit_word 204509163782326 8))
+    (w29 Int (emit_word 9459816582498811905 8))
+    (w30 Int (emit_word 6510335074971745528 8))
+    (w31 Int (emit_word 5267943554474860382 8))
+    (w32 Int (emit_word 14360008886973925001 8))
+    (w33 Int (emit_word 1099512119430 8))
+    (w34 Int (emit_word 4363440719085824 8))
+    (w35 Int (emit_word 18446743802175079168 8))
+    (w36 Int (emit_word 9892439467615634431 8))
+    (w37 Int (emit_word 13118775707809841294 8))
+    (w38 Int (emit_word 5243034391449437828 8))
+    (w39 Int (emit_word 18395952443813714821 8))
+    (w40 Int (emit_word 14017814675254379848 8))
+    (w41 Int (emit_word 5245041310221123912 8))
+    (w42 Int (emit_word 15224642548896681985 8))
+    (w43 Int (emit_word 18446742748780282872 8))
+    (w44 Int (emit_word 9892170282464674632 8))
+    (w45 Int (emit_word 18354842561894893761 8))
+    (w46 Int (emit_word 14122152947731726335 8))
+    (w47 Int (emit_word 5444086828965266760 8))
+    (w48 Int (emit_word 9892208764491483391 8))
+    (w49 Int (emit_word 14565002109520005314 8))
+    (w50 Int (emit_word 2398397661582590280 8))
+    (w51 Int (emit_word 9837004819769411786 8))
+    (w52 Int (emit_word 8502791162782810110 8))
+    (w53 Int (emit_word 1142215872371836940 8))
+    (w54 Int (emit_word 5231292706516268672 8))
+    (w55 Int (emit_word 215300423875575 6)))
+    0))
+
+(def emit_runtime_stubs ((tape_vaddr Int) (tape_len Int)) Int
+  (let (
+    (s1 Int (emit_stubs_seg1))
+    (p1 Int (emit_word tape_vaddr 8))
+    (s2 Int (emit_word 795793656140 5))
+    (p2 Int (emit_word tape_len 8))
+    (s3a Int (emit_stubs_seg3a))
+    (s3b Int (emit_stubs_seg3b)))
+    (off_code_base)))
+
+; --- x86-64 instruction emitters (each returns updated file_off) ---
+
+(def emit_r14_op ((file_off Int) (rex Int) (opcode Int) (reg_field Int) (alpha_reg Int)) Int
+  (let ((disp Int (* (- alpha_reg 16) 8))
+        (base_modrm Int (+ (* reg_field 8) 6)))
+    (if (eq alpha_reg 16)
+      (let ignored Int (emit3 rex opcode base_modrm) (+ file_off 3))
+      (if (lt alpha_reg 32)
+        (let ignored Int (emit4 rex opcode (+ 64 base_modrm) (byte_signed disp))
+          (+ file_off 4))
+        (let ((ignored0 Int (emit3 rex opcode (+ 128 base_modrm)))
+              (ignored1 Int (emit_word disp 4)))
+          (+ file_off 7))))))
+
+(def emit_r14_op2 ((file_off Int) (rex Int) (op1 Int) (op2 Int)
+                   (reg_field Int) (alpha_reg Int)) Int
+  (let ((disp Int (* (- alpha_reg 16) 8))
+        (base_modrm Int (+ (* reg_field 8) 6)))
+    (if (eq alpha_reg 16)
+      (let ignored Int (emit4 rex op1 op2 base_modrm) (+ file_off 4))
+      (if (lt alpha_reg 32)
+        (let ignored Int (emit5 rex op1 op2 (+ 64 base_modrm) (byte_signed disp))
+          (+ file_off 5))
+        (let ((ignored0 Int (emit4 rex op1 op2 (+ 128 base_modrm)))
+              (ignored1 Int (emit_word disp 4)))
+          (+ file_off 8))))))
+
+; Load R[alpha_reg] into scratch register dst_low (0=rax, 1=rcx, 3=rbx).
+(def emit_load_scratch ((file_off Int) (dst_low Int) (alpha_reg Int)) Int
+  (let code Int (pin_code alpha_reg)
+    (if (lt -1 code)
+      (let ((ext Int (/ code 8))
+            (low Int (% code 8))
+            (ignored Int (emit3 (+ 72 (* 4 ext)) 137 (+ (+ 192 (* 8 low)) dst_low))))
+        (+ file_off 3))
+      (emit_r14_op file_off 73 139 dst_low alpha_reg))))
+
+; Store rax into R[alpha_reg].
+(def emit_store_rax ((file_off Int) (alpha_reg Int)) Int
+  (let code Int (pin_code alpha_reg)
+    (if (lt -1 code)
+      (let ((ext Int (/ code 8))
+            (low Int (% code 8))
+            (ignored Int (emit3 (+ 72 ext) 137 (+ 192 low))))
+        (+ file_off 3))
+      (emit_r14_op file_off 73 137 0 alpha_reg))))
+
+; Emit binary reg/mem op for mov (0x89/0x8b), add (0x01/0x03), sub (0x29/0x2b), cmp (0x39/0x3b).
+(def emit_reg_rm ((file_off Int) (op_mr Int) (op_rm Int) (dst Int) (src Int)) Int
+  (let ((dc Int (pin_code dst))
+        (sc Int (pin_code src)))
+    (if (lt -1 dc)
+      (let ((d_ext Int (/ dc 8)) (d_low Int (% dc 8)))
+        (if (lt -1 sc)
+          (let ((s_ext Int (/ sc 8))
+                (s_low Int (% sc 8))
+                (ignored Int (emit3 (+ (+ 72 (* 4 s_ext)) d_ext)
+                               op_mr (+ (+ 192 (* 8 s_low)) d_low))))
+            (+ file_off 3))
+          (emit_r14_op file_off (+ 73 (* 4 d_ext)) op_rm d_low src)))
+      (if (lt -1 sc)
+        (let ((s_ext Int (/ sc 8)) (s_low Int (% sc 8)))
+          (emit_r14_op file_off (+ 73 (* 4 s_ext)) op_mr s_low dst))
+        (let off1 Int (emit_r14_op file_off 73 139 0 src)
+          (emit_r14_op off1 73 op_mr 0 dst))))))
+
+(def emit_imm ((file_off Int) (reg Int) (value Int)) Int
+  (let code Int (pin_code reg)
+    (if (lt -1 code)
+      (let ((ext Int (/ code 8)) (low Int (% code 8)))
+        (if (eq value 0)
+          (let modrm Int (+ (+ 192 (* 8 low)) low)
+            (if ext
+              (let ignored Int (emit3 69 49 modrm) (+ file_off 3))
+              (let ignored Int (emit2 49 modrm) (+ file_off 2))))
+          (if (lt value 0)
+            (if (lt value -2147483648)
+              (let ((ignored0 Int (emit2 (+ 72 ext) (+ 184 low)))
+                    (ignored1 Int (emit_word value 8)))
+                (+ file_off 10))
+              (let ((ignored0 Int (emit3 (+ 72 ext) 199 (+ 192 low)))
+                    (ignored1 Int (emit_word value 4)))
+                (+ file_off 7)))
+            (if (lt value 4294967296)
+              (if ext
+                (let ((ignored0 Int (emit2 65 (+ 184 low)))
+                      (ignored1 Int (emit_word value 4)))
+                  (+ file_off 6))
+                (let ((ignored0 Int (emit1 (+ 184 low)))
+                      (ignored1 Int (emit_word value 4)))
+                  (+ file_off 5)))
+              (let ((ignored0 Int (emit2 (+ 72 ext) (+ 184 low)))
+                    (ignored1 Int (emit_word value 8)))
+                (+ file_off 10))))))
+      (if (fits_i32 value)
+        (let ((off1 Int (emit_r14_op file_off 73 199 0 reg))
+              (ignored Int (emit_word value 4)))
+          (+ off1 4))
+        (let ((ignored0 Int (emit2 72 184))
+              (ignored1 Int (emit_word value 8)))
+          (emit_r14_op (+ file_off 10) 73 137 0 reg))))))
+
+(def emit_mul ((file_off Int) (dst Int) (src Int)) Int
+  (let ((dc Int (pin_code dst))
+        (sc Int (pin_code src)))
+    (if (lt -1 dc)
+      (let ((d_ext Int (/ dc 8)) (d_low Int (% dc 8)))
+        (if (lt -1 sc)
+          (let ((s_ext Int (/ sc 8))
+                (s_low Int (% sc 8))
+                (ignored Int (emit4 (+ (+ 72 (* 4 d_ext)) s_ext)
+                               15 175 (+ (+ 192 (* 8 d_low)) s_low))))
+            (+ file_off 4))
+          (emit_r14_op2 file_off (+ 73 (* 4 d_ext)) 15 175 d_low src)))
+      (let off1 Int (emit_r14_op file_off 73 139 0 dst)
+        (if (lt -1 sc)
+          (let ((s_ext Int (/ sc 8))
+                (s_low Int (% sc 8))
+                (ignored Int (emit4 (+ 72 s_ext) 15 175 (+ 192 s_low))))
+            (emit_r14_op (+ off1 4) 73 137 0 dst))
+          (let off2 Int (emit_r14_op2 off1 73 15 175 0 src)
+            (emit_r14_op off2 73 137 0 dst)))))))
+
+(def emit_jmp_to ((file_off Int) (dest_file_off Int)) Int
+  (let ((next_off Int (+ file_off 5))
+        (ignored0 Int (emit1 233))
+        (ignored1 Int (emit_word (- dest_file_off next_off) 4)))
+    next_off))
+
+(def emit_call_to ((file_off Int) (dest_file_off Int)) Int
+  (let ((next_off Int (+ file_off 5))
+        (ignored0 Int (emit1 232))
+        (ignored1 Int (emit_word (- dest_file_off next_off) 4)))
+    next_off))
+
+(def emit_jcc_to ((file_off Int) (cc_byte Int) (dest_file_off Int)) Int
+  (let ((next_off Int (+ file_off 6))
+        (ignored0 Int (emit2 15 cc_byte))
+        (ignored1 Int (emit_word (- dest_file_off next_off) 4)))
+    next_off))
+
+; Resolve Alpha jump/call target to absolute ELF file offset.
+(def resolve_target ((target_pc Int) (tape_len Int) (target_map Int)) Int
+  (if (lt target_pc 0)
+    (off_stub_trap)
+    (if (lt target_pc tape_len)
+      (let code_off Int (bst_get target_map target_pc)
+        (if (lt code_off 0) (off_stub_trap) (+ (off_code_base) code_off)))
+      (if (lt target_pc (mem_size_minus_1))
+        (off_stub_halt_r0)
+        (off_stub_trap)))))
+
+(def emit_div ((file_off Int) (dst Int) (src Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 dst))
+        (off2 Int (emit_load_scratch off1 3 src))
+        (f0 Int (emit4 72 131 251 2))
+        (f1 Int (emit2 117 15))
+        (f2 Int (emit3 72 137 193))
+        (f3 Int (emit4 72 193 233 63))
+        (f4 Int (emit3 72 1 200))
+        (f5 Int (emit5 72 209 248 235 5))
+        (off3 Int (emit_call_to (+ off2 21) (off_stub_div))))
+    (emit_store_rax off3 dst)))
+
+(def emit_mod ((file_off Int) (dst Int) (src Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 dst))
+        (off2 Int (emit_load_scratch off1 3 src))
+        (f0 Int (emit4 72 131 251 2))
+        (f1 Int (emit2 117 18))
+        (f2 Int (emit3 72 137 194))
+        (f3 Int (emit3 131 224 1))
+        (f4 Int (emit4 72 193 250 63))
+        (f5 Int (emit3 72 49 208))
+        (f6 Int (emit5 72 41 208 235 5))
+        (off3 Int (emit_call_to (+ off2 24) (off_stub_mod))))
+    (emit_store_rax off3 dst)))
+
+(def emit_loadb ((file_off Int) (dst Int) (addr Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 addr))
+        (c0 Int (emit4 73 141 83 8))
+        (c1 Int (emit3 72 57 208))
+        (off2 Int (emit_jcc_to (+ off1 7) 131 (off_stub_trap)))
+        (ld Int (emit5 65 15 182 4 7)))
+    (emit_store_rax (+ off2 5) dst)))
+
+(def emit_storeb ((file_off Int) (addr Int) (src Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 addr))
+        (c0 Int (emit4 73 141 83 8))
+        (c1 Int (emit3 72 57 208))
+        (off2 Int (emit_jcc_to (+ off1 7) 131 (off_stub_trap)))
+        (off3 Int (emit_load_scratch off2 1 src))
+        (st Int (emit4 65 136 12 7)))
+    (+ off3 4)))
+
+(def emit_load ((file_off Int) (dst Int) (addr Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 addr))
+        (c0 Int (emit3 76 57 216))
+        (off2 Int (emit_jcc_to (+ off1 3) 135 (off_stub_trap)))
+        (ld Int (emit4 73 139 4 7)))
+    (emit_store_rax (+ off2 4) dst)))
+
+(def emit_store ((file_off Int) (addr Int) (src Int)) Int
+  (let ((off1 Int (emit_load_scratch file_off 0 addr))
+        (c0 Int (emit3 76 57 216))
+        (off2 Int (emit_jcc_to (+ off1 3) 135 (off_stub_trap)))
+        (sc Int (pin_code src)))
+    (if (lt -1 sc)
+      (let ((s_ext Int (/ sc 8))
+            (s_low Int (% sc 8))
+            (st Int (emit4 (+ 73 (* 4 s_ext)) 137 (+ 4 (* 8 s_low)) 7)))
+        (+ off2 4))
+      (let ((off3 Int (emit_r14_op off2 73 139 1 src))
+            (st Int (emit4 73 137 12 7)))
+        (+ off3 4)))))
+
+(def emit_branch_zero ((file_off Int) (cond Int) (cc_byte Int) (dest_off Int)) Int
+  (let code Int (pin_code cond)
+    (if (lt -1 code)
+      (let ((ext Int (/ code 8))
+            (low Int (% code 8))
+            (t0 Int (emit3 (+ 72 (* 5 ext)) 133 (+ (+ 192 (* 8 low)) low))))
+        (emit_jcc_to (+ file_off 3) cc_byte dest_off))
+      (let ((off1 Int (emit_r14_op file_off 73 131 7 cond))
+            (z0 Int (emit1 0)))
+        (emit_jcc_to (+ off1 1) cc_byte dest_off)))))
+
+(def emit_alpha_call ((file_off Int) (ret_pc Int) (dest_off Int)) Int
+  (let ((l0 Int (emit5 73 141 84 36 248))
+        (c0 Int (emit3 76 57 218))
+        (off1 Int (emit_jcc_to (+ file_off 8) 135 (off_stub_trap)))
+        (m0 Int (emit3 73 137 212))
+        (s0 Int (emit4 75 199 4 39))
+        (s1 Int (emit_word ret_pc 4)))
+    (emit_call_to (+ off1 11) dest_off)))
+
+(def emit_alpha_ret ((file_off Int)) Int
+  (let ((c0 Int (emit3 77 57 220))
+        (off1 Int (emit_jcc_to (+ file_off 3) 135 (off_stub_trap)))
+        (a0 Int (emit5 73 131 196 8 195)))
+    (+ off1 5)))
+
+(def emit_insn ((file_off Int) (pc Int) (tape_len Int) (target_map Int)) Int
+  (let ((opcode Int (read pc))
+        (width Int (op_width opcode)))
+    (if (eq width 0)
+      (emit_jmp_to file_off (off_stub_trap))
+      (if (lt tape_len (+ pc width))
+        (emit_jmp_to file_off (off_stub_trap))
+        (if (eq opcode 0)
+          (emit_jmp_to (emit_load_scratch file_off 0 (read (+ pc 1))) (off_stub_halt))
+          (if (eq opcode 1)
+            (emit_imm file_off (read (+ pc 1)) (read_u64 (+ pc 2)))
+            (if (eq opcode 2)
+              (let ((dst Int (read (+ pc 1))) (src Int (read (+ pc 2))))
+                (if (eq dst src) file_off (emit_reg_rm file_off 137 139 dst src)))
+              (if (eq opcode 3)
+                (emit_reg_rm file_off 1 3 (read (+ pc 1)) (read (+ pc 2)))
+                (if (eq opcode 4)
+                  (emit_reg_rm file_off 41 43 (read (+ pc 1)) (read (+ pc 2)))
+                  (if (eq opcode 5)
+                    (emit_mul file_off (read (+ pc 1)) (read (+ pc 2)))
+                    (if (eq opcode 6)
+                      (emit_div file_off (read (+ pc 1)) (read (+ pc 2)))
+                      (if (eq opcode 7)
+                        (emit_mod file_off (read (+ pc 1)) (read (+ pc 2)))
+                        (if (eq opcode 8)
+                          (emit_loadb file_off (read (+ pc 1)) (read (+ pc 2)))
+                          (if (eq opcode 9)
+                            (emit_storeb file_off (read (+ pc 1)) (read (+ pc 2)))
+                            (if (eq opcode 10)
+                              (emit_load file_off (read (+ pc 1)) (read (+ pc 2)))
+                              (if (eq opcode 11)
+                                (emit_store file_off (read (+ pc 1)) (read (+ pc 2)))
+                                (if (eq opcode 12)
+                                  (emit_jmp_to file_off
+                                    (resolve_target (read_u64 (+ pc 1)) tape_len target_map))
+                                  (if (eq opcode 13)
+                                    (emit_branch_zero file_off (read (+ pc 1)) 132
+                                      (resolve_target (read_u64 (+ pc 2)) tape_len target_map))
+                                    (if (eq opcode 14)
+                                      (emit_branch_zero file_off (read (+ pc 1)) 133
+                                        (resolve_target (read_u64 (+ pc 2)) tape_len target_map))
+                                      (if (eq opcode 15)
+                                        (let off1 Int (emit_reg_rm file_off 57 59
+                                                        (read (+ pc 1)) (read (+ pc 2)))
+                                          (emit_jcc_to off1 140
+                                            (resolve_target (read_u64 (+ pc 3))
+                                              tape_len target_map)))
+                                        (if (eq opcode 16)
+                                          (let off1 Int (emit_reg_rm file_off 57 59
+                                                          (read (+ pc 1)) (read (+ pc 2)))
+                                            (emit_jcc_to off1 132
+                                              (resolve_target (read_u64 (+ pc 3))
+                                                tape_len target_map)))
+                                          (if (eq opcode 17)
+                                            (emit_store_rax
+                                              (emit_call_to file_off (off_stub_read))
+                                              (read (+ pc 1)))
+                                            (if (eq opcode 18)
+                                              (emit_call_to
+                                                (emit_load_scratch file_off 0 (read (+ pc 1)))
+                                                (off_stub_write))
+                                              (if (eq opcode 19)
+                                                (emit_alpha_call file_off (+ pc 9)
+                                                  (resolve_target (read_u64 (+ pc 1))
+                                                    tape_len target_map))
+                                                (emit_alpha_ret file_off)))))))))))))))))))))))))
+
+; --- Phase 3: Stream translated x86-64 code and raw Alpha tape ---
+
+(def emit_interval ((file_off Int) (pc Int) (end_pc Int) (tape_len Int) (target_map Int)) Int
+  (if (lt pc end_pc)
+    (let ((opcode Int (read pc))
+          (width Int (op_width opcode))
+          (step Int (if (eq width 0) 1 (if (lt tape_len (+ pc width)) 1 width)))
+          (next_off Int (emit_insn file_off pc tape_len target_map)))
+      (emit_interval next_off (+ pc step) end_pc tape_len target_map))
+    file_off))
+
+(def emit_all_intervals ((file_off Int) (intervals Int) (tape_len Int) (target_map Int)) Int
+  (if (list_nonempty intervals)
+    (let ((iv Int (list_head intervals))
+          (next_off Int (emit_interval file_off (first iv) (second iv) tape_len target_map)))
+      (emit_all_intervals next_off (list_tail intervals) tape_len target_map))
+    file_off))
+
+(def emit_raw_tape ((index Int) (tape_len Int)) Int
+  (if (lt index tape_len)
+    (let ignored Int (write (read index))
+      (emit_raw_tape (+ index 1) tape_len))
+    0))
+
+; --- Entry point ---
+
+(def main () Int
+  (let ((tape_len Int (input))
+        (init_work Int (if (lt 0 tape_len) (list_cons 0 (list_empty)) (list_empty)))
+        (cfg_res Int (cfg_worklist init_work tape_len (avl_empty) (avl_empty)))
+        (cfg_status Int (first cfg_res)))
+    (if cfg_status
+      (pair cfg_status 0)
+      (let ((intervals_avl Int (first (second cfg_res)))
+            (targets_avl Int (second (second cfg_res)))
+            (intervals Int (iv_flatten intervals_avl (list_empty)))
+            (targets Int (keys_flatten targets_avl (list_empty)))
+            (sized Int (size_all_intervals intervals tape_len 0 targets (list_empty) 0))
+            (total_code_size Int (first sized))
+            (rev_entries Int (first (second sized)))
+            (entry_count Int (second (second sized)))
+            (tape_off Int (+ (+ (off_code_base) total_code_size) 5))
+            (total_file_size Int (+ tape_off tape_len)))
+        (if (lt (output_limit) total_file_size)
+          (pair 254 0)
+          (let ((target_map Int (first (bst_from_desc entry_count rev_entries)))
+                (tape_vaddr Int (+ (elf_vaddr_base) tape_off))
+                (hdr_off Int (emit_elf_header total_file_size))
+                (stub_off Int (emit_runtime_stubs tape_vaddr tape_len))
+                (code_end_off Int (emit_all_intervals stub_off intervals tape_len target_map))
+                (expected_end Int (+ (off_code_base) total_code_size)))
+            (if (eq code_end_off expected_end)
+              (let ((tail_off Int (emit_jmp_to code_end_off
+                                    (if (lt tape_len (mem_size_minus_1))
+                                      (off_stub_halt_r0)
+                                      (off_stub_trap))))
+                    (raw_done Int (emit_raw_tape 0 tape_len)))
+                (pair 0 1))
+              (pair 2 0))))))))
