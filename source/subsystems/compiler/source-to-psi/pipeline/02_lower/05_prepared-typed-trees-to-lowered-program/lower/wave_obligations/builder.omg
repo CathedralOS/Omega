@@ -11486,7 +11486,7 @@ machine build_machine_with_scratch(
                     true -> read_u32_map(@scratch.extra.mut_state.block_local_place, inst.arg_a),
                     false -> 0u32
                 };
-                let need_store_ver: bool8 = local_place != 0u32 && (whole_mut >= 2u8 || prev_blk_place != 0u32);
+                let need_store_ver: bool8 = local_place != 0u32 && (whole_mut >= 3u8 || prev_blk_place != 0u32);
                 let dst_store_place: u32 = match need_store_ver {
                     true ->
                         |lp_bind|::place_table_intern_projection(
