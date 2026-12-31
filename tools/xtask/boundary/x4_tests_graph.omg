@@ -266,20 +266,6 @@ public machine test_import_parser_continuations()
     |x4_tests_helpers|::require_true(parser_matched && clean_matched && forbidden_matched && syntax_matched);
 }
 
-public machine test_page_slab_native_owners()
-    satisfies GraphSuite::run
-    crashes? Trap
-{
-    let owner: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline";
-    let reader: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline/alpha_native_pipeline.omg";
-    let slab: @[u8] = "source/foundation/page-slab";
-    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, slab, reader, false, ""));
-    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, slab, reader, true, "page_slab.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, slab, reader, true, "other.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits("source/subsystems/compiler/psi", slab, "", false, ""));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits("source/subsystems/compiler/psi-to-code/targets/isa-alpha", slab, "", false, ""));
-}
-
 public machine test_package_review_contract_inputs()
     satisfies GraphSuite::run
     crashes? Trap
@@ -691,15 +677,8 @@ public machine test_portable_psi_clean_baseline()
         "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\nuse {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n"
     );
     add_file(@mutable step, "compiler/source-to-psi/parser.omg", "use {psi_tokens}/compact.omg as compact;\nuse {syntax_trees_text}/storage/relocation.omg;\n");
-    add_file(
-        @mutable step,
-        "compiler/source-to-psi/clean_sync.omg",
-        "use {sync_model}/sync_model.omg as sm;\nuse {psi_descriptor_locations}/descriptor_locations.omg;\n"
-    );
-    let frontend_dependencies: [@[u8]; 2] = [
-        "../psi/semantics/storage/synchronization/model",
-        "../psi/types/descriptor-locations"
-    ];
+    add_file(@mutable step, "compiler/source-to-psi/clean_sync.omg", "use {sync_model}/sync_model.omg as sm;\n");
+    let frontend_dependencies: [@[u8]; 1] = ["../psi/semantics/storage/synchronization/model"];
     add_build(@mutable step, "compiler/source-to-psi", "consumer", @frontend_dependencies[..]);
     add_file(@mutable step, "compiler/source-to-psi/arithmetic.omg", "use {stage06_proof_arithmetic}/bounds_and_images.omg as images;\n");
     let violations: |text_list|::TextList = finalize_and_check_subsystems_only(move step);

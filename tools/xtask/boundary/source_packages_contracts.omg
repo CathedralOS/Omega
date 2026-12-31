@@ -169,11 +169,6 @@ machine permits_non_compiler_provider(
                 |byte_buffer|::bytes_equal(consumer, "facade") -> reads_from(owner, file_path, has_imported, imported, "|/rewrite.omg|", "|plan.omg|"),
                 _ -> false
             },
-        |byte_buffer|::bytes_equal(provider, "source/foundation/page-slab") ->
-            reads_one(has_imported, imported, "page_slab.omg") && |support|::pipe_contains(
-                "|psi-to-code/driver/canonical_native_pipeline|psi-to-code/driver/alpha_native_pipeline|psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline|psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment|",
-                consumer
-            ),
         _ -> false
     };
     outcome
@@ -384,8 +379,6 @@ machine permits_psi_and_provider_contracts(
                         "|/publication/providers/provider_surface.omg|",
                         "|commitment.omg|identities.omg|service_surface.omg|"
                     ) || reads_from(owner, file_path, has_imported, imported, "|/publication/providers/provider_selections_test.omg|", "|commitment.omg|"),
-                |byte_buffer|::bytes_equal(input, "psi/types/portable-propositions") ->
-                    reads_from(owner, file_path, has_imported, imported, "|/publication/sections/contracts/contract_digest.omg|", "|integer_comparisons.omg|"),
                 |byte_buffer|::bytes_equal(input, "psi/semantics/structural/projections") ->
                     reads_one(has_imported, imported, "primitive_place.omg") || fixture_reads(file_path, has_imported, imported, "|static_path.omg|"),
                 |byte_buffer|::bytes_equal(input, "foundation") ->

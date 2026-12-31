@@ -1,5 +1,0 @@
-machine build(
-    builder: @mutable BuildPlan
-) {
-    builder.product = BuildProduct::Package { name: "pm_build_source_acquisition" };
-}

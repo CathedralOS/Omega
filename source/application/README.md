@@ -54,10 +54,6 @@ buffers for [provider projection](saved_program/host_packages/providers.omg).
 Projection checks the source subject and native receipts before handing
 the retained frames and binding rows to the interpreter.
 
-The standalone [Psi inspection package](inspection/psi/README.md) lets host
-programs enumerate exports and actions. The reader stays in the portable Psi
-codec. The host package owns the page buffers for the returned description.
-
 For source inputs, `psi inspect`, `source analyze` and `source complexity`
 check the [published length](inspection/inspection.omg) before using a Psi
 artifact. In [complexity](commands/complexity/complexity.omg),

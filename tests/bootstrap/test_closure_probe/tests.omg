@@ -904,7 +904,7 @@ public machine test_backend_packet_includes_implicit_core_and_transitive_sources
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 6u64);
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 5u64);
             require_true(packet.ok);
             let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             match packet.wire_bytes.length <= wire_slice.length {
@@ -968,7 +968,7 @@ public machine test_source_to_psi_packet_supplies_the_implicit_core_import()
         },
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_buffer.length];
-            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 7u64);
+            let packet: |closure_probe|::PacketBuildOutcome = blocks? |closure_probe|::build_closure_packet(repo_root, 6u64);
             require_true(packet.ok);
             let wire_slice: @[u8] = |pages|::as_slice::<u8>(@packet.wire_bytes.run);
             match packet.wire_bytes.length <= wire_slice.length {
