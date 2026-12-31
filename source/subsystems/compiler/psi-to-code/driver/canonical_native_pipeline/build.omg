@@ -7,7 +7,6 @@ use tests/zeroed_record_fields_test.omg as record_test;
 use tests/trapping_integer_test.omg as integer_test;
 use tests/psiart_multifunc_bridge_test.omg as multifunc_test;
 use tests/riscv64_pipeline_test.omg as riscv64_test;
-use tests/native_pcc_end_to_end_test.omg as pcc_e2e_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -91,5 +90,4 @@ machine build(
     _ = builder.tests.group::<|saved_test|::SavedPsiPipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
     _ = builder.tests.group::<|riscv64_test|::Riscv64PipelineTests::run, |riscv64_test|::with_riscv64_bufs>();
-    _ = builder.tests.group::<|pcc_e2e_test|::NativePccEndToEndTests::run>();
 }

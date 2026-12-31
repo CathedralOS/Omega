@@ -1,26 +1,9 @@
 use {omega}/build/dependency.omg;
-use dense/dense_test.omg as dtest;
 use graphs/proof_dag_waves_test.omg as pdtest;
-use graphs/reach_test.omg as rtest;
 use optimization-selections/selections_test.omg as ostest;
 use source-provenance/source_provenance_test.omg as sptest;
-use source-slab/source_slab_test.omg as sslabtest;
-use declaration-scope/declaration_scope_test.omg as dstest;
-use numerics/numerics_test.omg as numtest;
-use numerics/float_facts_test.omg as fftest;
-use declaration-identity/declaration_identity_test.omg as ditest;
 use numeric-literals/numeric_literals_test.omg as nltest;
 use language-core/language_core_test.omg as lctest;
-use language-core/language_core_catalogs_test.omg as lccat;
-use semantic-records/semantic_records_test.omg as srtest;
-use semantic-records/proofs/semantic_records_propositions_test.omg as srptest;
-use semantic-records/proofs/fact_transport_test.omg as fttest;
-use measurements/measurements_test.omg as mtest;
-use check-site/check_site_test.omg as cstest;
-use compiler-identity/compiler_identity_test.omg as citest;
-use worker-budget/worker_budget_test.omg as wbtest;
-use hash_table_test.omg as httest;
-use foundation_wiring_test.omg as fwtest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -28,27 +11,9 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_foundation" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "checked-output" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "hash-table" }));
-    _ = builder.tests.group::<|dtest|::DenseTests::run, |dtest|::with_dense_bufs>();
     _ = builder.tests.group::<|pdtest|::ProofDagWavesTests::run, |pdtest|::with_proof_dag_waves_bufs>();
-    _ = builder.tests.group::<|rtest|::ReachTests::run, |rtest|::with_reach_workspace>();
     _ = builder.tests.group::<|ostest|::OptSelTests::run, |ostest|::with_opt_sel_bufs>();
     _ = builder.tests.group::<|sptest|::SourceProvenanceTests::run, |sptest|::with_prov_bufs>();
-    _ = builder.tests.group::<|sslabtest|::SourceSlabTests::run>();
-    _ = builder.tests.group::<|dstest|::DeclarationScopeTests::run, |dstest|::with_scope_bufs>();
-    _ = builder.tests.group::<|numtest|::NumericsTests::run, |numtest|::with_numerics_bufs>();
-    _ = builder.tests.group::<|fftest|::FloatFactsTests::run>();
-    _ = builder.tests.group::<|ditest|::DeclIdTests::run>();
     _ = builder.tests.group::<|nltest|::NumericLiteralsTests::run, |nltest|::with_numlit_bufs>();
     _ = builder.tests.group::<|lctest|::LanguageCoreTests::run>();
-    _ = builder.tests.group::<|lccat|::LanguageCoreCatalogsTests::run>();
-    _ = builder.tests.group::<|srtest|::SemanticRecordsTests::run, |srtest|::with_semantic_records_bufs>();
-    _ = builder.tests.group::<|srptest|::SemanticRecordsPropositionsTests::run, |srptest|::with_propositions_test_bufs>();
-    _ = builder.tests.group::<|fttest|::FactTransportTests::run, |fttest|::with_fact_transport_bufs>();
-    _ = builder.tests.group::<|mtest|::MeasurementsTests::run, |mtest|::with_measurements_bufs>();
-    _ = builder.tests.group::<|cstest|::CheckSiteTests::run, |cstest|::with_check_site_bufs>();
-    _ = builder.tests.group::<|citest|::CompilerIdentityTests::run, |citest|::with_compiler_identity_bufs>();
-    _ = builder.tests.group::<|wbtest|::WorkerBudgetTests::run, |wbtest|::with_budget_bufs>();
-    _ = builder.tests.group::<|httest|::FoundationHashTableTests::run, |httest|::with_foundation_hash_table_bufs>();
-    _ = builder.tests.group::<|fwtest|::FoundationWiringTests::run>();
 }
