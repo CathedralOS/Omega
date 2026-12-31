@@ -1148,6 +1148,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
         let selection_conf_args = syntax
             .type_references
             .type_reference_handles(selection.conformance_arguments);
+        let selection_trait_lifetimes = syntax
+            .items
+            .identifier_path_members(selection.trait_lifetime_arguments);
         if !verify_quotient_conformance_target(
             self.context,
             conformance,
@@ -1155,6 +1158,8 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
             rel_sym.raw(),
             rel_arg_refs,
             selection_conf_args,
+            &data_def.lifetime_parameters,
+            selection_trait_lifetimes,
         ) {
             return Err(self
                 .fail("quotient equivalence conformance selects a different carrier or relation"));

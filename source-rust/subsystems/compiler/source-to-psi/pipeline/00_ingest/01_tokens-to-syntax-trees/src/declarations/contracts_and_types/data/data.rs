@@ -217,10 +217,10 @@ fn parse_data_definition<'tokens, 'source>(
             input = next.take_contextual("satisfies")?;
             let ((trait_name, trait_lifetime_arguments, trait_arguments), next) =
                 parse_conformance_trait_application(syntax_trees, input)?;
-            if !trait_lifetime_arguments.is_empty() {
-                return Err(next.error_here(
-                    "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free",
-                ));
+            let mut trait_lifetime_span = HandleSpan::empty();
+            for lifetime in trait_lifetime_arguments {
+                trait_lifetime_span
+                    .push_contiguous(syntax_trees.items.append_identifier_path_member(lifetime));
             }
             input = next.take_contextual("as")?;
             let (conformance_name, next) = input.take_identifier()?;
@@ -230,6 +230,7 @@ fn parse_data_definition<'tokens, 'source>(
                 relation: selected_relation,
                 relation_arguments: selected_relation_arguments,
                 trait_name,
+                trait_lifetime_arguments: trait_lifetime_span,
                 trait_arguments,
                 conformance_name,
                 conformance_arguments,

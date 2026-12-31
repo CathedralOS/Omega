@@ -8,7 +8,6 @@ use {psi_tokens}/token_stream.omg as text;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
-use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
@@ -91,16 +90,11 @@ machine application(
                         },
                         Part::Trait -> {
                             next.equivalence.trait_reference = handle;
-                            match {
-                                has_lifetimes(@tables.type_references, handle) ->
-                                    Result::Refused {
-                                        error: |expected|::data_error(stream, rest, |expected|::DataError::QuotientLifetimes)
-                                    },
-                                code != |tokens|::KEYWORD_BASE + |keywords|::KW_AS ->
-                                    Result::Refused {
+                            match code != |tokens|::KEYWORD_BASE + |keywords|::KW_AS {
+                                true -> Result::Refused {
                                         error: |expected|::token(stream, rest, |tokens|::KEYWORD_BASE + |keywords|::KW_AS)
                                     },
-                                _ -> application(source, stream, after, tables, stack, next, Part::Conformance, remaining - 1)
+                                false -> application(source, stream, after, tables, stack, next, Part::Conformance, remaining - 1)
                             }
                         },
                         Part::Conformance -> {
@@ -109,23 +103,6 @@ machine application(
                         }
                     }
                 }
-            }
-        }
-    };
-    outcome
-}
-
-machine has_lifetimes(
-    table: @|types|::TypeReferenceTable,
-    handle: |spans|::PageHandle
-) -> bool8 {
-    let slot: u64 = handle.arena_index as u64;
-    let outcome: bool8 = match slot > 0 && slot <= table.nodes.length {
-        false -> false,
-        true -> {
-            match |types|::tref_nodes_get(table, slot - 1) {
-                |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments.count > 0,
-                _ -> false
             }
         }
     };

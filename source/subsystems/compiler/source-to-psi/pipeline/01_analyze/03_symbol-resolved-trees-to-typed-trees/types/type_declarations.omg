@@ -4595,6 +4595,133 @@ machine check_erased_data_field(
     };
 }
 
+machine validate_quotient_equivalence_lifetimes(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    definition: |declarations|::DataDefinition,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+) {
+    let trait_ref: |relocation|::PageHandle = definition.quotient.equivalence.trait_reference;
+    let trait_index: u64 = trait_ref.arena_index as u64;
+    match trait_index > 0u64 && trait_index <= tables.type_references.count && trait_index <= tables.type_references.nodes.length && |typed_syntax_side_table|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let lifetimes: |relocation|::PageHandleSpan = match |types|::tref_nodes_get(@tables.type_references, trait_index - 1u64) {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments,
+                _ -> |relocation|::PageHandleSpan { .. }
+            };
+            check_quotient_trait_lifetimes(tables, definition.generics.lifetime_parameters, lifetimes, 0u64, lifetimes.count as u64, typed);
+            match |typed_syntax_side_table|::is_ok(typed) && trait_index <= resolved.type_syms.length {
+                true -> {
+                    let trait_symbol: u32 = |resolved_syntax_side_table|::type_syms_get(resolved, trait_index - 1u64);
+                    let trait_id: u64 = trait_symbol as u64;
+                    match trait_id > 0u64 && trait_id <= resolved.generic_binders.length && lookup_symbol_kind(resolved, trait_symbol) == |resolved_syntax_side_table|::KIND_TRAIT {
+                        true -> {
+                            let expected_lifetimes: u32 = |resolved_syntax_side_table|::generic_binders_get(resolved, trait_id - 1u64).lifetimes;
+                            match lifetimes.count != expected_lifetimes {
+                                true ->
+                                    |typed_syntax_side_table|::record_refusal(
+                                        typed,
+                                        |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT,
+                                        definition.name.source_span.span.start as u64,
+                                        definition.name.source_span.span.end as u64,
+                                        expected_lifetimes,
+                                        lifetimes.count
+                                    ),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
+
+    machine check_quotient_trait_lifetimes(
+        tables: @|trees|::SyntaxTreeTables,
+        binders: |relocation|::PageHandleSpan,
+        arguments: |relocation|::PageHandleSpan,
+        offset: u64,
+        count: u64,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
+    )
+        requires offset <= count
+        terminates by count - offset
+    {
+        match offset < count && |typed_syntax_side_table|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let first: u64 = arguments.start.arena_index as u64;
+                match first > 0u64 && first - 1u64 <= tables.type_references.lifetimes.length && offset < tables.type_references.lifetimes.length - (first - 1u64) {
+                    false ->
+                        |typed_syntax_side_table|::record_refusal(
+                            typed,
+                            |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT,
+                            0u64,
+                            0u64,
+                            0u32,
+                            0u32
+                        ),
+                    true -> {
+                        let lifetime: |identifiers|::Identifier = |types|::tref_lifetimes_get(@tables.type_references, (first - 1u64) + offset);
+                        match quotient_lifetime_in_scope(tables, binders, lifetime, 0u64, binders.count as u64) {
+                            true -> check_quotient_trait_lifetimes(tables, binders, arguments, offset + 1u64, count, typed),
+                            false ->
+                                |typed_syntax_side_table|::record_refusal(
+                                    typed,
+                                    |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT,
+                                    lifetime.source_span.span.start as u64,
+                                    lifetime.source_span.span.end as u64,
+                                    0u32,
+                                    0u32
+                                )
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    machine quotient_lifetime_in_scope(
+        tables: @|trees|::SyntaxTreeTables,
+        binders: |relocation|::PageHandleSpan,
+        target: |identifiers|::Identifier,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
+            false -> false,
+            true -> {
+                let first: u64 = binders.start.arena_index as u64;
+                match first > 0u64 && first - 1u64 <= tables.generics.lifetimes.length && offset < tables.generics.lifetimes.length - (first - 1u64) {
+                    false -> false,
+                    true -> {
+                        let binder: |identifiers|::Identifier = |declarations|::gen_lifetimes_get(@tables.generics, (first - 1u64) + offset);
+                        let target_span: |relocation|::SyntaxSpan = target.source_span.span;
+                        let binder_span: |relocation|::SyntaxSpan = binder.source_span.span;
+                        let matches: bool8 = target.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && binder.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED
+                            && target_span.start < target_span.end && target_span.end <= tables.spellings.length && binder_span.start < binder_span.end
+                            && binder_span.end <= tables.spellings.length && |slice_ops|::bytes_equal(
+                            |spelling_pool|::spelling(@tables.spellings, target_span.start as u64, target_span.end as u64),
+                            |spelling_pool|::spelling(@tables.spellings, binder_span.start as u64, binder_span.end as u64)
+                        );
+                        match matches {
+                            true -> true,
+                            false -> quotient_lifetime_in_scope(tables, binders, target, offset + 1u64, count)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
 // Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
 public machine type_data_definition(
     tables: @|trees|::SyntaxTreeTables,
@@ -4664,6 +4791,7 @@ public machine type_data_definition(
                         },
                         false -> {}
                     };
+                    validate_quotient_equivalence_lifetimes(tables, resolved, definition, typed);
                 },
                 false -> {}
             };

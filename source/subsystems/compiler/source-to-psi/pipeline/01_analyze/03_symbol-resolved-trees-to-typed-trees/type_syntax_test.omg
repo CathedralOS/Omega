@@ -14319,3 +14319,157 @@ public machine test_quotient_evidence_call_typing_twins()
     |trees|::syntax_tree_tables_release(move tables);
     |resolved_table|::resolved_syntax_side_table_release(move resolved);
 }
+
+public machine test_quotient_equivalence_lifetime_validation_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "'a 'missing Carrier LifetimeEquivalence MereEquivalence Quotient";
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = create_resolved_page();
+    let carrier_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Carrier", true, 0u32, 12u64, 19u64);
+    let lifetime_trait_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "LifetimeEquivalence", true, 0u32, 20u64, 39u64);
+    let plain_trait_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, "MereEquivalence", true, 0u32, 40u64, 55u64);
+    let quotient_symbol: u32 = add_root_symbol(@mutable resolved, |resolved_table|::KIND_DATA, "Quotient", true, 0u32, 56u64, 64u64);
+    require_ok(carrier_symbol > 0u32 && lifetime_trait_symbol > 0u32 && plain_trait_symbol > 0u32 && quotient_symbol > 0u32);
+
+    |resolved_table|::generic_binders_set(
+        @mutable resolved,
+        (lifetime_trait_symbol - 1u32) as u64,
+        |resolved_table|::GenericBinders { lifetimes: 1u32, plain_types: true, .. }
+    );
+    |resolved_table|::generic_binders_set(
+        @mutable resolved,
+        (plain_trait_symbol - 1u32) as u64,
+        |resolved_table|::GenericBinders { lifetimes: 0u32, plain_types: true, .. }
+    );
+
+    mutable tables: |trees|::SyntaxTreeTables = create_test_tables();
+    |fixtures|::prepare(@mutable tables.spellings, source);
+
+    // Data lifetime parameter `'a` (bytes 0..2).
+    |declarations|::gen_lifetimes_set(@mutable tables.generics, 0u64, make_ident(0, 2));
+    tables.generics.lifetime_count = 1u32;
+
+    // Trait lifetime arguments: slot 0 = `'a` (0..2), slot 1 = `'missing` (3..11).
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 0u64, make_ident(0, 2));
+    |types|::tref_lifetimes_set(@mutable tables.type_references, 1u64, make_ident(3, 11));
+    tables.type_references.lifetime_count = 2u64;
+
+    // TypeRef nodes:
+    // 1 (index 0): Carrier
+    // 2 (index 1): LifetimeEquivalence<'a, ...> (positive)
+    // 3 (index 2): LifetimeEquivalence<'missing, ...> (negative: undeclared)
+    // 4 (index 3): LifetimeEquivalence<...> (negative: missing lifetime)
+    // 5 (index 4): MereEquivalence<'a, ...> (negative: extra lifetime)
+    |types|::tref_nodes_set(@mutable tables.type_references, 0u64, |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } });
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        1u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { .. },
+            lifetime_arguments: make_span(0, 1),
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        2u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { .. },
+            lifetime_arguments: make_span(1, 1),
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        3u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { .. },
+            lifetime_arguments: |relocation|::PageHandleSpan { .. },
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    |types|::tref_nodes_set(
+        @mutable tables.type_references,
+        4u64,
+        |types|::TypeReferenceNode::Generic {
+            base_name: |types|::StaticName { .. },
+            lifetime_arguments: make_span(0, 1),
+            arguments: |relocation|::PageHandleSpan { .. }
+        }
+    );
+    tables.type_references.count = 5u64;
+
+    |resolved_table|::type_syms_set(@mutable resolved, 0u64, carrier_symbol);
+    |resolved_table|::type_syms_set(@mutable resolved, 1u64, lifetime_trait_symbol);
+    |resolved_table|::type_syms_set(@mutable resolved, 2u64, lifetime_trait_symbol);
+    |resolved_table|::type_syms_set(@mutable resolved, 3u64, lifetime_trait_symbol);
+    |resolved_table|::type_syms_set(@mutable resolved, 4u64, plain_trait_symbol);
+
+    // Positive: in-scope `'a` matches `LifetimeEquivalence<'a, ...>`.
+    mutable typed_ok: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let positive_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        name: make_ident(56, 64),
+        generics: |declarations|::GenericParameters { lifetime_parameters: make_span(0, 1), .. },
+        quotient: |declarations|::QuotientDefinition {
+            carrier: make_handle(0),
+            equivalence: |declarations|::QuotientEquivalenceSelection { trait_reference: make_handle(1), .. },
+            ..
+        },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, positive_def, quotient_symbol, @mutable typed_ok);
+    require_ok(|typed_table|::is_ok(@typed_ok));
+    |typed_table|::typed_syntax_side_table_release(move typed_ok);
+
+    // Negative twin 1: undeclared `'missing`.
+    mutable typed_undeclared: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let undeclared_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        name: make_ident(56, 64),
+        generics: |declarations|::GenericParameters { lifetime_parameters: make_span(0, 1), .. },
+        quotient: |declarations|::QuotientDefinition {
+            carrier: make_handle(0),
+            equivalence: |declarations|::QuotientEquivalenceSelection { trait_reference: make_handle(2), .. },
+            ..
+        },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, undeclared_def, quotient_symbol, @mutable typed_undeclared);
+    require_ok(!|typed_table|::is_ok(@typed_undeclared) && typed_undeclared.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+    |typed_table|::typed_syntax_side_table_release(move typed_undeclared);
+
+    // Negative twin 2: missing lifetime on lifetime-parameterized trait.
+    mutable typed_missing: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let missing_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        name: make_ident(56, 64),
+        generics: |declarations|::GenericParameters { lifetime_parameters: make_span(0, 1), .. },
+        quotient: |declarations|::QuotientDefinition {
+            carrier: make_handle(0),
+            equivalence: |declarations|::QuotientEquivalenceSelection { trait_reference: make_handle(3), .. },
+            ..
+        },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, missing_def, quotient_symbol, @mutable typed_missing);
+    require_ok(!|typed_table|::is_ok(@typed_missing) && typed_missing.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+    |typed_table|::typed_syntax_side_table_release(move typed_missing);
+
+    // Negative twin 3: extra lifetime on lifetime-free `MereEquivalence`.
+    mutable typed_extra: |typed_table|::TypedSyntaxSideTable = create_typed_page(@resolved);
+    let extra_def: |declarations|::DataDefinition = |declarations|::DataDefinition {
+        name: make_ident(56, 64),
+        generics: |declarations|::GenericParameters { lifetime_parameters: make_span(0, 1), .. },
+        quotient: |declarations|::QuotientDefinition {
+            carrier: make_handle(0),
+            equivalence: |declarations|::QuotientEquivalenceSelection { trait_reference: make_handle(4), .. },
+            ..
+        },
+        ..
+    };
+    |type_declarations|::type_data_definition(@tables, @resolved, extra_def, quotient_symbol, @mutable typed_extra);
+    require_ok(!|typed_table|::is_ok(@typed_extra) && typed_extra.refusal.kind == |typed_table|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT);
+    |typed_table|::typed_syntax_side_table_release(move typed_extra);
+
+    |trees|::syntax_tree_tables_release(move tables);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}

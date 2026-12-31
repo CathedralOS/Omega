@@ -306,6 +306,17 @@ pub(in crate::side_table_lowering) fn formation(
     } else {
         return Err(missing());
     }
+    let selection_trait_lifetimes = syntax
+        .items
+        .identifier_path_members(selection.trait_lifetime_arguments);
+    if !super::law_clauses::verify_quotient_trait_lifetimes(
+        syntax,
+        conformance,
+        &definition.lifetime_parameters,
+        selection_trait_lifetimes,
+    ) {
+        return Err(invalid("quotient conformance selects a different lifetime"));
+    }
     let selected = conformance
         .alias
         .as_ref()
