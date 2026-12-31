@@ -3173,6 +3173,51 @@ public machine test_imported_constructor_accepts_type_aliases()
     |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
 }
 
+public machine test_qualified_constructor_skips_same_named_generic_param()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable = create_test_resolved();
+    let alias: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "logic");
+    let data_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Either");
+    let left_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Left");
+    let right_only_name: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "RightOnly");
+    let path_local_left: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Either::Left");
+    let path_imported_left: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "|logic|::Either::Left");
+    let path_local_param_only: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "Either::RightOnly");
+    let path_imported_param_only: u32 = |resolved_syntax_side_table|::intern_name(@mutable resolved.names, "|logic|::Either::RightOnly");
+    let module: u32 = add_module_symbol(@mutable resolved);
+    let local_data: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, |resolver|::ROOT_SYMBOL, data_name, true, 0);
+    let local_param_left: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, local_data, left_name, false, 0);
+    let local_param_right: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, local_data, right_only_name, false, 1);
+    let local_variant_left: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_VARIANT, local_data, left_name, true, 0);
+    let imported_data: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_DATA, module, data_name, true, 0);
+    let imported_param_left: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_GENERIC_PARAM, imported_data, left_name, false, 0);
+    let imported_param_right: u32 = add_named_symbol(
+        @mutable resolved,
+        |resolved_syntax_side_table|::KIND_GENERIC_PARAM,
+        imported_data,
+        right_only_name,
+        false,
+        1
+    );
+    let imported_variant_left: u32 = add_named_symbol(@mutable resolved, |resolved_syntax_side_table|::KIND_VARIANT, imported_data, left_name, true, 0);
+    require_ok(module != 0 && local_data != 0 && local_param_left != 0 && local_param_right != 0 && local_variant_left != 0 && imported_data != 0
+        && imported_param_left != 0 && imported_param_right != 0 && imported_variant_left != 0);
+    resolved.has_file_selection = true;
+    resolved.file_alias_count = 1;
+    |resolved_syntax_side_table|::file_aliases_set(@mutable resolved, 0, |resolved_syntax_side_table|::FileAlias { importer: 0, name: alias, scope: module,.. });
+    |resolved_syntax_side_table|::sync_symbol_index(@mutable resolved);
+
+    // Positive twins: qualified constructor lookup skips same-named type parameters and resolves the variant.
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_local_left, 0, |declarations|::PathRole::Constructor) == local_variant_left);
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_imported_left, 0, |declarations|::PathRole::Constructor) == imported_variant_left);
+    // Negative twins: a type parameter without a matching variant never resolves as a constructor.
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_local_param_only, 0, |declarations|::PathRole::Constructor) == |resolved_syntax_side_table|::SYMBOL_NONE);
+    require_ok(|declarations|::resolve_named_path(@resolved, |resolver|::ROOT_SYMBOL, path_imported_param_only, 0, |declarations|::PathRole::Constructor) == |resolved_syntax_side_table|::SYMBOL_NONE);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+}
+
 public machine test_select_membership_resolves_file_qualified_variants()
     satisfies ResolveSyntaxTests::run
     crashes? Trap

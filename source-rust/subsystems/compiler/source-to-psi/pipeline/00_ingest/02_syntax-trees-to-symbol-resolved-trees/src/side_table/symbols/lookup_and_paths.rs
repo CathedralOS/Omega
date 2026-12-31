@@ -174,6 +174,32 @@ impl SideTableSymbolIndex {
         found
     }
 
+    pub(crate) fn find_direct_member_in_namespace(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+        namespace_mask: u32,
+    ) -> Option<SymbolId> {
+        let mut cursor = self.lookup_parent_name_last(parent, name_id);
+        let mut found = None;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let Some(record) = self.record_by_slot(slot) else {
+                break;
+            };
+            if record.kind.in_namespace(namespace_mask)
+                && !matches!(
+                    record.kind,
+                    SideTableSymbolKind::GenericParam | SideTableSymbolKind::GenericConstParam
+                )
+            {
+                found = Some(SymbolId::from_zero_based(slot));
+            }
+            cursor = record.parent_name_prev;
+        }
+        found
+    }
+
     pub(crate) fn set_domain_carrier_name(
         &mut self,
         symbol: SymbolId,
@@ -909,7 +935,7 @@ impl SideTableSymbolIndex {
             let mask =
                 self.member_lookup_namespace_mask(lookup_parent, is_last, final_namespace_mask);
             let resolved_member = self.names.lookup(segment).and_then(|segment_name_id| {
-                self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
+                self.find_direct_member_in_namespace(lookup_parent, segment_name_id, mask)
                     .or_else(|| {
                         self.find_inherited_trait_member(lookup_parent, segment_name_id, mask)
                     })
@@ -1077,7 +1103,7 @@ impl SideTableSymbolIndex {
                 };
             };
             let resolved_member = self
-                .find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
+                .find_direct_member_in_namespace(lookup_parent, segment_name_id, mask)
                 .or_else(|| self.find_inherited_trait_member(lookup_parent, segment_name_id, mask))
                 .or_else(|| {
                     // Carrier-qualified domain names declared in the imported module

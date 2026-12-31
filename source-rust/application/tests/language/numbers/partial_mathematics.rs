@@ -823,3 +823,52 @@ public let items_predicate_induction<Element: |proof|::Type<0>>(
         "{report}"
     );
 }
+
+#[test]
+fn generic_data_variant_matching_type_parameter_name_resolves_and_refuses_mismatches() {
+    const SOURCE_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Either<Left, Right> {
+    case Left(value: Left);
+    case Right(value: Right);
+}
+
+public let either_eliminator<
+    IdxN: |proof|::Type<0>,
+    IdxM: |proof|::Type<0>,
+    Carrier: |proof|::Type<0>
+>(
+    InSet: Carrier -> |proof|::Strict<0>,
+    left_row: IdxN -> Carrier,
+    right_row: IdxM -> Carrier,
+    ext_row: Either<IdxN, IdxM> -> Carrier,
+    left_transport: (i: IdxN) -> InSet(left_row(i)) -> InSet(ext_row(Either::Left { value: i })),
+    right_transport: (j: IdxM) -> InSet(right_row(j)) -> InSet(ext_row(Either::Right { value: j })),
+    hy: (i: IdxN) -> InSet(left_row(i)),
+    hz: (j: IdxM) -> InSet(right_row(j)),
+    idx: Either<IdxN, IdxM>
+): InSet(ext_row(idx)) =
+    match idx {
+        Either::Left { value } -> left_transport(value, hy(value)),
+        Either::Right { value } -> right_transport(value, hz(value))
+    };
+"#;
+
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE_PASS, flags);
+        assert!(output.status.success(), "{report}");
+    }
+
+    // Negative twin: swap `Either::Right` into `left_transport` so the match arm disagrees with the motive.
+    let source_fail = SOURCE_PASS.replacen(
+        "InSet(ext_row(Either::Left { value: i }))",
+        "InSet(ext_row(Either::Right { value: i }))",
+        1,
+    );
+    let (output, report) = invoke(&source_fail, &["--check", "--verify"]);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("ArgumentTypeMismatch") || report.contains("not well formed"),
+        "{report}"
+    );
+}
