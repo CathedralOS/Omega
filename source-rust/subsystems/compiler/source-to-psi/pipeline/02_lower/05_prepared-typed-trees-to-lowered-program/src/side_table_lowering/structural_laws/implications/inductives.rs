@@ -871,6 +871,27 @@ impl<'syntax> Reader<'_, 'syntax> {
             Unserved::Expression("mathematical match needs the type of its subject")
                 .at_machine(self.entry)
         })?;
+        let subject_ty = mathematical_kernel::weak_head_normalize(
+            &mut self.signature.arena,
+            kernel_context.signature(),
+            subject_ty,
+            &mut Default::default(),
+        )
+        .map_err(|_| {
+            Unserved::Expression("mathematical match needs the type of its subject")
+                .at_machine(self.entry)
+        })?;
+        if matches!(self.signature.arena.get(subject_ty), Term::Empty) {
+            if !expressions.match_arms(matched.arms).is_empty() {
+                return Err(
+                    Unserved::Expression("empty match cannot have arms").at_machine(self.entry)
+                );
+            }
+            return Ok(self.signature.arena.insert(Term::EmptyElim {
+                ty: result,
+                scrutinee: subject,
+            }));
+        }
         let result_sort = mathematical_kernel::infer_sort(
             &mut self.signature.arena,
             &kernel_context,

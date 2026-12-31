@@ -15,7 +15,7 @@ pub(super) struct Definition {
     pub(super) layout: std::ops::Range<usize>,
 }
 
-pub(super) fn has_sort_parameter(
+pub(super) fn has_sort_or_level_parameter(
     context: &SideTableContext<'_>,
     parameters: &[TypeParameter],
 ) -> bool {
@@ -28,7 +28,11 @@ pub(super) fn has_sort_parameter(
                 .resolved
                 .type_symbol(context.dense_index, type_reference)
                 .and_then(|symbol| context.resolved.intrinsic(symbol.raw())),
-            Some(IntrinsicDeclaration::TypeWitness | IntrinsicDeclaration::Strict)
+            Some(
+                IntrinsicDeclaration::UniverseLevel
+                    | IntrinsicDeclaration::TypeWitness
+                    | IntrinsicDeclaration::Strict
+            )
         )
     })
 }
@@ -81,24 +85,44 @@ impl<'syntax> Reader<'_, 'syntax> {
         Some(Level::Parameter(u32::try_from(position).ok()?))
     }
 
+    fn expression_level(&self, expression: ExpressionHandle) -> Option<Level> {
+        let context = self.context;
+        match context.syntax.expressions.expression(expression) {
+            ExpressionNode::Integer(literal) => {
+                Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?))
+            }
+            ExpressionNode::Name {
+                application: None, ..
+            } => self.level_parameter(
+                context
+                    .resolved
+                    .expression_symbol(context.dense_index, expression)?,
+            ),
+            ExpressionNode::Binary(binary) => {
+                if binary.operator != syntax_trees::expression::BinaryOperator::Add {
+                    return None;
+                }
+                let base = self.expression_level(binary.left)?;
+                let ExpressionNode::Integer(offset) =
+                    context.syntax.expressions.expression(binary.right)
+                else {
+                    return None;
+                };
+                let steps = u32::try_from(offset.value_u64()?).ok()?;
+                let mut level = base;
+                for _ in 0..steps {
+                    level = Level::Successor(Box::new(level));
+                }
+                Some(level)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn reference_level(&self, handle: TypeReferenceHandle) -> Option<Level> {
         let context = self.context;
         match context.syntax.type_references.type_reference(handle) {
-            TypeReferenceNode::ConstExpression(expr) => {
-                match context.syntax.expressions.expression(*expr) {
-                    ExpressionNode::Integer(literal) => {
-                        Some(Level::Constant(u32::try_from(literal.value_u64()?).ok()?))
-                    }
-                    ExpressionNode::Name {
-                        application: None, ..
-                    } => self.level_parameter(
-                        context
-                            .resolved
-                            .expression_symbol(context.dense_index, *expr)?,
-                    ),
-                    _ => None,
-                }
-            }
+            TypeReferenceNode::ConstExpression(expr) => self.expression_level(*expr),
             TypeReferenceNode::Named(_) => {
                 self.level_parameter(context.resolved.type_symbol(context.dense_index, handle)?)
             }
@@ -128,20 +152,37 @@ impl<'syntax> Reader<'_, 'syntax> {
         binders: &[Binder<'syntax>],
         argument: &StaticMachineArgument,
     ) -> Option<TermHandle> {
-        if argument.application.is_some()
-            || argument.evidence_projection.is_some()
-            || argument.const_literal.is_some()
-        {
+        if argument.evidence_projection.is_some() || argument.const_literal.is_some() {
             return None;
         }
         if argument.type_reference.is_valid() {
             return self.reference_ty(binders, argument.type_reference);
         }
+        if let Some(application) = &argument.application {
+            if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                return None;
+            }
+            if let Some(wrapper) = foundation_wrapper(self.context, &argument.path) {
+                let [inner] = application.arguments.as_ref() else {
+                    return None;
+                };
+                let ty = self.static_carrier_type(binders, inner)?;
+                return Some(match wrapper {
+                    FoundationWrapper::Squash => self.signature.arena.insert(Term::Squash { ty }),
+                    FoundationWrapper::Box => self.signature.arena.insert(Term::Box { ty }),
+                });
+            }
+            let symbol = self
+                .context
+                .resolved
+                .static_argument_symbol(self.context.dense_index, argument)?;
+            return self.apply_static_type(binders, &argument.path, symbol, &application.arguments);
+        }
         let symbol = self
             .context
             .resolved
             .static_argument_symbol(self.context.dense_index, argument)?;
-        self.variable(binders, symbol)
+        self.named_type_or_variable(binders, symbol)
     }
 
     pub(super) fn instantiate_layout(
@@ -201,6 +242,66 @@ impl<'syntax> Reader<'_, 'syntax> {
         }
         let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
         Some((levels, argument_terms))
+    }
+
+    pub(super) fn instantiate_type_references(
+        &mut self,
+        binders: &[Binder<'syntax>],
+        symbol: SymbolId,
+        arguments: &[TypeReferenceHandle],
+    ) -> Option<TermHandle> {
+        let position = self
+            .definitions
+            .binary_search_by_key(&symbol, |row| row.0)
+            .ok()?;
+        let definition = self.definitions[position].1.as_ref()?;
+        let declaration = definition.index;
+        let layout: Vec<Parameter> = self.layouts[definition.layout.clone()].to_vec();
+        let omitted = layout.len().checked_sub(arguments.len())?;
+        if !layout[..omitted]
+            .iter()
+            .all(|p| matches!(p, Parameter::Level))
+        {
+            return None;
+        }
+        let mut levels = vec![None; omitted];
+        let mut argument_terms = Vec::new();
+        for (&slot, &argument_ref) in layout[omitted..].iter().zip(arguments) {
+            match slot {
+                Parameter::Level => levels.push(Some(self.reference_level(argument_ref)?)),
+                Parameter::SortBinder(parameter) => {
+                    let argument_term = self.reference_ty(binders, argument_ref)?;
+                    if let Some(index) = parameter
+                        && let Some(inferred) = levels[..omitted].get_mut(index as usize)
+                    {
+                        let kernel_context = self.kernel_context(binders)?;
+                        let level = mathematical_kernel::infer_sort(
+                            &mut self.signature.arena,
+                            &kernel_context,
+                            argument_term,
+                            &mut Default::default(),
+                        )
+                        .ok()?
+                        .level();
+                        if inferred.as_ref().is_some_and(|previous| *previous != level) {
+                            return None;
+                        }
+                        *inferred = Some(level);
+                    }
+                    argument_terms.push(argument_term);
+                }
+            }
+        }
+        let levels = levels.into_iter().collect::<Option<Vec<_>>>()?;
+        let function = self.signature.arena.insert(Term::Constant {
+            declaration,
+            levels,
+        });
+        Some(
+            self.signature
+                .arena
+                .apply_arguments(function, &argument_terms),
+        )
     }
 
     pub(super) fn instantiate(

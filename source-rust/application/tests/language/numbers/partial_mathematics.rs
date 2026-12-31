@@ -517,3 +517,110 @@ public machine main() {{
         "{report}"
     );
 }
+
+#[test]
+fn cross_module_mathematical_definitions_support_squash_box_empty_levels_and_refuse_mismatches() {
+    const LOGIC: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Empty {}
+
+public data Both<Left, Right> {
+    case Pair(left: Left, right: Right);
+}
+
+public data Either<Left, Right> {
+    case Left(value: Left);
+    case Right(value: Right);
+}
+
+public let False(): |proof|::Strict<0> = Empty;
+
+public let Not<v: |proof|::Level>(Claim: |proof|::Strict<v>): |proof|::Strict<v> =
+    (witness: Claim) -> False();
+
+public let And<v: |proof|::Level>(
+    Left: |proof|::Strict<v>,
+    Right: |proof|::Strict<v>
+): |proof|::Strict<v> =
+    |proof|::Squash::<Both<|proof|::Box::<Left>, |proof|::Box::<Right>>>;
+
+public let Or<v: |proof|::Level>(
+    Left: |proof|::Strict<v>,
+    Right: |proof|::Strict<v>
+): |proof|::Strict<v> =
+    |proof|::Squash::<Either<|proof|::Box::<Left>, |proof|::Box::<Right>>>;
+
+public let ExcludedMiddle<v: |proof|::Level>(): |proof|::Strict<v + 1> =
+    (Claim: |proof|::Strict<v>) -> Or::<v>(Claim, Not::<v>(Claim));
+"#;
+
+    const MAIN_PASS: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
+use logic.omg as logic;
+
+public let contrapositive_imported<
+    Premise: |proof|::Strict<0>,
+    Conclusion: |proof|::Strict<0>
+>(
+    forward: Premise -> Conclusion,
+    refute_conclusion: |logic|::Not<0>(Conclusion),
+    premise: Premise
+): |logic|::False() = refute_conclusion(forward(premise));
+
+public let disjunctive_claim<
+    Left: |proof|::Strict<0>,
+    Right: |proof|::Strict<0>
+>(): |proof|::Strict<0> =
+    |logic|::Or::<0>(|logic|::Not::<0>(Left), |logic|::Not::<0>(Right));
+"#;
+
+    for flags in [
+        &["--check", "main.omg"][..],
+        &["--check", "--verify", "main.omg"],
+    ] {
+        let (_, output, report) = crate::program::project::stage_and_run(
+            "cross-module-math-defs-pass",
+            &[("logic.omg", LOGIC), ("main.omg", MAIN_PASS)],
+            flags,
+        );
+        assert!(output.status.success(), "{report}");
+    }
+
+    let main_fail = MAIN_PASS.replacen(
+        "refute_conclusion(forward(premise))",
+        "refute_conclusion(premise)",
+        1,
+    );
+    let (_, output, report) = crate::program::project::stage_and_run(
+        "cross-module-math-defs-fail",
+        &[("logic.omg", LOGIC), ("main.omg", &main_fail)],
+        &["--check", "--verify", "main.omg"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains("mathematical declaration `contrapositive_imported` is not well formed")
+            && report.contains("ArgumentTypeMismatch"),
+        "{report}"
+    );
+}
+
+#[test]
+fn external_importer_of_core_real_exponential_and_cauchy_pack_compiles() {
+    const SOURCE: &str = r#"use {omega}/language/core/math/cauchy.omg as cauchy;
+use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/rat.omg as rat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/math/real_exponential.omg as real_exp;
+
+public machine constant_samples(value: |rat|::Rat) -> |cauchy|::Samples {
+    |cauchy|::pack::<|rat|::Rat, |cauchy|::repeat>(|cauchy|::constant(value))
+}
+
+public machine exp_zero() -> |real|::Real {
+    |real_exp|::exponential(|nat|::Nat::Zero, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+}
+"#;
+    for flags in [&["--check"][..], &["--check", "--verify"]] {
+        let (output, report) = invoke(SOURCE, flags);
+        assert!(output.status.success(), "{report}");
+    }
+}
