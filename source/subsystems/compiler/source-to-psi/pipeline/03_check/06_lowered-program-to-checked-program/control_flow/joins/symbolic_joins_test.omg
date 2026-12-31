@@ -263,9 +263,8 @@ public machine test_joins_single_loop_fixed_point_and_authored_refusal_twins()
                     require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 0u64, p_shared));
                     require_ok(|sj|::dominance_row_index_push_block_fact(@mutable dom_index, 1u64, p_only_b1));
 
-                    // POSITIVE TWIN: inferred join seeded with over-strong `p_shared && p_only_b1`;
-                    // single fixed-point loop weakens ONLY the inferred conjunct `p_only_b1`,
-                    // keeps `p_shared`, and converges in 2 passes!
+                    // The inferred join must retain the shared bound while dropping
+                    // both the one-sided range and the unsupported field comparison.
                     match |sj|::join_plan_create() {
                         |sj|::JoinPlanCreateOutcome::Failed -> {
                             |sj|::dominance_row_index_release(move dom_index);
@@ -281,8 +280,21 @@ public machine test_joins_single_loop_fixed_point_and_authored_refusal_twins()
                             require_ok(|sj|::join_plan_add_arrival(@mutable plan, e2, 2u32, 3u32, o2, @no_substs[..]));
                             require_ok(|sj|::join_plan_has_work(@plan) && |sj|::join_plan_obligation_count(@plan) == 2u64);
 
-                            // Seed an over-strong inferred predicate `(p_shared && p_only_b1)` on block 3.
-                            let strong_pair: [u32; 2] = [p_shared, p_only_b1];
+                            // An unproved field observation cannot displace the independently
+                            // established scalar bound shared by both arrivals.
+                            let field_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 1u64 }];
+                            let field: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                @mutable tables.body_props,
+                                6u8,
+                                0u8,
+                                0u8,
+                                77u64,
+                                int_u64,
+                                @field_path[..]
+                            );
+                            let observed: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable tables.body_props, |sa|::PROP_NODE_LESS_THAN, field, lit5);
+                            require_ok(observed != |sa|::SYMBOLIC_NONE);
+                            let strong_pair: [u32; 3] = [p_shared, p_only_b1, observed];
                             let strong_pred: u32 = |sj|::join_intern_conjunction(@mutable tables.body_props, @strong_pair[..]);
                             require_ok(|sj|::block_predicates_record_inferred(@mutable plan.predicates, 3u32, strong_pred, 0u32));
                             require_ok(|sj|::block_predicates_can_weaken(@plan.predicates, 3u32));

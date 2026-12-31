@@ -1477,7 +1477,20 @@ public machine propose_recurrence_bounds_from_ensures(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let flags: u8 = scan_positive_ensures(@$arena, ensures_prop_id, input_term, result_value_id, result_root_place, 64u64);
+    let flags: u8 = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 0u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as initial } -> {
+            mutable stack: |dynamic_buffer|::DynamicBuffer<u32> = move initial;
+            let pushed: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable stack, ensures_prop_id);
+            let budget: u64 = sat_add_u64(|sa|::symbolic_arena_prop_len(@$arena), |sa|::symbolic_arena_scalar_len(@$arena));
+            let result_flags: u8 = match pushed {
+                false -> 0u8,
+                true -> scan_positive_ensures(@$arena, @mutable stack, input_term, result_value_id, result_root_place, 0u8, budget)
+            };
+            |dynamic_buffer|::release::<u32>(move stack);
+            result_flags
+        }
+    };
     let with_lower: u32 = match (flags & 1u8) != 0u8 {
         true -> try_recurrence_bounds(arena, header_param_term, input_term, true, existing_pred, atom_budget),
         false -> existing_pred
@@ -1488,122 +1501,114 @@ public machine propose_recurrence_bounds_from_ensures(
     };
     outcome
 
+    // Use the tail of the same worklist for scalar children. Never consume
+    // pending proposition handles below the saved watermark.
     machine term_mentions_result(
         arena: @|sa|::SymbolicPropArena,
-        term_id: u32,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        base: u64,
         result_value_id: u32,
         result_root_place: u64,
-        depth: u64
+        remaining: u64
     ) -> bool8
-        reaches none
-        terminates by depth
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
     {
-        let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
-        let outcome: bool8 = match !lookup.found {
+        mutable found: bool8 = false;
+        let more: bool8 = match stack.length <= base || remaining == 0u64 {
             true -> false,
             false -> {
+                let top: u64 = stack.length - 1u64;
+                let term_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$stack)[top];
+                |dynamic_buffer|::truncate::<u32>(stack, top);
+                let lookup: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
                 let node: |sa|::ScalarTermNode = lookup.node;
                 match {
-                    node.kind == |st|::SCALAR_KIND_VALUE -> result_value_id != 0u32 && node.a == result_value_id,
+                    !lookup.found -> false,
+                    node.kind == |st|::SCALAR_KIND_VALUE -> {
+                        found = result_value_id != 0u32 && node.a == result_value_id;
+                        !found
+                    },
                     node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || node.kind == |st|::SCALAR_KIND_VIEW_EXTENT || node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ -> {
                         let cold: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, node.a);
-                        result_root_place != 0u64 && cold.found && cold.row.primary_id == result_root_place
+                        found = result_root_place != 0u64 && cold.found && cold.row.primary_id == result_root_place;
+                        !found
                     },
-                    depth == 0u64 -> false,
                     node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST ->
-                        term_mentions_result(arena, node.a, result_value_id, result_root_place, depth - 1u64),
+                        |dynamic_buffer|::push_in_place::<u32>(stack, node.a),
                     node.kind == |st|::SCALAR_KIND_EXACT_ADD || node.kind == |st|::SCALAR_KIND_EXACT_SUBTRACT || node.kind == |st|::SCALAR_KIND_EXACT_MULTIPLY || node.kind == |st|::SCALAR_KIND_EXACT_DIVIDE || node.kind == |st|::SCALAR_KIND_EXACT_REMAINDER || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT ->
-                        term_mentions_result(arena, node.a, result_value_id, result_root_place, depth - 1u64) || term_mentions_result(
-                            arena,
-                            node.b,
-                            result_value_id,
-                            result_root_place,
-                            depth - 1u64
-                        ),
-                    _ -> false
+                        |dynamic_buffer|::push_in_place::<u32>(stack, node.b) && |dynamic_buffer|::push_in_place::<u32>(stack, node.a),
+                    _ -> stack.length > base
                 }
             }
         };
-        outcome
+        transition {
+            more && remaining > 0u64 -> term_mentions_result(arena, stack, base, result_value_id, result_root_place, remaining - 1u64),
+            _ -> found
+        }
     }
 
-    machine scan_member_list(
-        arena: @|sa|::SymbolicPropArena,
-        parent_node: |sa|::PropositionNode,
-        member_offset: u32,
-        input_term: u32,
-        result_value_id: u32,
-        result_root_place: u64,
-        depth: u64,
-        acc_flags: u8
-    ) -> u8
-        reaches none
-        requires member_offset <= parent_node.b
-        terminates by depth
-    {
-        let outcome: u8 = match member_offset >= parent_node.b || depth == 0u64 || acc_flags == 3u8 {
-            true -> acc_flags,
-            false -> {
-                let member: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, parent_node, member_offset);
-                let member_flags: u8 = match member.found {
-                    true -> scan_positive_ensures(arena, member.handle, input_term, result_value_id, result_root_place, depth - 1u64),
-                    false -> 0u8
-                };
-                scan_member_list(
-                    arena,
-                    parent_node,
-                    member_offset + 1u32,
-                    input_term,
-                    result_value_id,
-                    result_root_place,
-                    depth - 1u64,
-                    acc_flags | member_flags
-                )
-            }
-        };
-        outcome
-    }
-
-    // Returns 2-bit mask: bit 0 = lower bound (`input <= param`), bit 1 = upper bound (`param <= input`).
     machine scan_positive_ensures(
         arena: @|sa|::SymbolicPropArena,
-        prop_id: u32,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         input_term: u32,
         result_value_id: u32,
         result_root_place: u64,
-        depth: u64
+        accumulated: u8,
+        remaining: u64
     ) -> u8
-        reaches none
-        terminates by depth
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
     {
-        let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
-        let outcome: u8 = match !lookup.found {
-            true -> 0u8,
+        mutable flags: u8 = accumulated;
+        let more: bool8 = match remaining == 0u64 || stack.length == 0u64 || accumulated == 3u8 {
+            true -> false,
             false -> {
+                let top: u64 = stack.length - 1u64;
+                let prop_id: u32 = |dynamic_buffer|::as_slice::<u32>(@$stack)[top];
+                |dynamic_buffer|::truncate::<u32>(stack, top);
+                let lookup: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, prop_id);
                 let node: |sa|::PropositionNode = lookup.node;
                 match {
+                    !lookup.found -> false,
+                    node.kind == |sa|::PROP_NODE_IMPLICATION -> |dynamic_buffer|::push_in_place::<u32>(stack, node.b),
+                    node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION -> push_prop_members_rev(arena, node, stack, node.b),
                     node.kind == |sa|::PROP_NODE_LESS_OR_EQUAL || node.kind == |sa|::PROP_NODE_LESS_THAN -> {
-                        let lower_hit: u8 = match node.a == input_term && term_mentions_result(arena, node.b, result_value_id, result_root_place, 16u64) {
-                            true -> 1u8,
-                            false -> 0u8
+                        let lower: bool8 = node.a == input_term;
+                        let other: u32 = match lower {
+                            true -> node.b,
+                            false -> node.a
                         };
-                        let upper_hit: u8 = match node.b == input_term && term_mentions_result(arena, node.a, result_value_id, result_root_place, 16u64) {
-                            true -> 2u8,
-                            false -> 0u8
+                        let pushed: bool8 = (lower || node.b == input_term) && |dynamic_buffer|::push_in_place::<u32>(stack, other);
+                        let mentions: bool8 = pushed && term_mentions_result(
+                            arena,
+                            stack,
+                            top,
+                            result_value_id,
+                            result_root_place,
+                            |sa|::symbolic_arena_scalar_len(arena)
+                        );
+                        |dynamic_buffer|::truncate::<u32>(stack, top);
+                        match mentions {
+                            false -> {},
+                            true -> {
+                                let bit: u8 = match lower {
+                                    true -> 1u8,
+                                    false -> 2u8
+                                };
+                                flags = flags | bit;
+                            }
                         };
-                        lower_hit | upper_hit
+                        stack.length > 0u64
                     },
-                    depth == 0u64 -> 0u8,
-                    node.kind == |sa|::PROP_NODE_IMPLICATION ->
-                        // Positive polarity ONLY: walk conclusion (`node.b`), never antecedent (`node.a`).
-                        scan_positive_ensures(arena, node.b, input_term, result_value_id, result_root_place, depth - 1u64),
-                    node.kind == |sa|::PROP_NODE_CONJUNCTION || node.kind == |sa|::PROP_NODE_DISJUNCTION ->
-                        scan_member_list(arena, node, 0u32, input_term, result_value_id, result_root_place, depth - 1u64, 0u8),
-                    _ -> 0u8
+                    _ -> stack.length > 0u64
                 }
             }
         };
-        outcome
+        transition {
+            more && remaining > 0u64 -> scan_positive_ensures(arena, stack, input_term, result_value_id, result_root_place, flags, remaining - 1u64),
+            _ -> flags
+        }
     }
 }
 
