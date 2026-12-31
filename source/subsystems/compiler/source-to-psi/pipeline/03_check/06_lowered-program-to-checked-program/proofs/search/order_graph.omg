@@ -153,6 +153,22 @@ machine add_collision(
     saved
 }
 
+public machine lookup_vertex(
+    graph: @OrderGraph,
+    forms: @|affine|::NormalForms,
+    form: |affine|::Form
+) -> u32 {
+    let outcome: u32 = match !form.valid {
+        true -> 0u32,
+        false -> {
+            let hash: u64 = hash_span(forms, form, 14695981039346656037u64, form.length);
+            let head: u32 = |tables|::dirty_find(@graph.buckets, hash, 1u32);
+            find_vertex(|db|::as_slice::<Vertex>(@graph.vertices), forms, form, head, graph.vertices.length)
+        }
+    };
+    outcome
+}
+
 public machine vertex(
     graph: @mutable OrderGraph,
     forms: @|affine|::NormalForms,
@@ -344,11 +360,29 @@ public machine proves(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    let source: u32 = vertex(graph, forms, left);
-    let target: u32 = vertex(graph, forms, right);
-    let threshold: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
-    let result_path: Result = distance(graph, source, target);
-    threshold.present && result_path.known && result_path.distance >= threshold.value
+    let same_linear: bool8 = left.valid && right.valid && |affine|::parallel(forms, left, right, false);
+    let direct_parallel: bool8 = same_linear && match strict {
+        true -> left.constant < right.constant,
+        false -> left.constant <= right.constant
+    };
+    let outcome: bool8 = match {
+        direct_parallel -> true,
+        !left.valid || !right.valid -> false,
+        _ -> {
+            // Read-only vertex lookup: `proves` must never mutate `graph.vertices`
+            // or `graph.buckets` with ephemeral query forms whose coefficients may
+            // be truncated after the query returns.
+            let source: u32 = lookup_vertex(@$graph, forms, left);
+            let target: u32 = lookup_vertex(@$graph, forms, right);
+            let threshold: |linear|::OptionalI64 = minimum_offset(left.constant, right.constant, strict);
+            let result_path: Result = match source != 0u32 && target != 0u32 && threshold.present {
+                true -> distance(graph, source, target),
+                false -> Result { .. }
+            };
+            threshold.present && result_path.known && result_path.distance >= threshold.value
+        }
+    };
+    outcome
 }
 
 // Connect an implicit zero source to every vertex. A strict cycle can

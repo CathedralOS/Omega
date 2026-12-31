@@ -271,6 +271,19 @@ public data TrailLogicSoA [linear] {
     contradictions: |dynamic_buffer|::DynamicBuffer<ContradictionMark>;
 }
 
+const QFRAME_CONJ: u8 = 1u8;
+const QFRAME_DISJ: u8 = 2u8;
+const QFRAME_IMPL: u8 = 3u8;
+
+public data QueryGoalFrame [copy] {
+    kind: u8;
+    a: u32;
+    b: u32;
+    next_idx: u32;
+    saved_contra: u64;
+    saved_mark: TrailWatermark;
+}
+
 public data TrailWatchSoA [linear] {
     watch_heads: |dynamic_buffer|::DynamicBuffer<u32>;
     watches: |dynamic_buffer|::DynamicBuffer<TrailWatch>;
@@ -283,6 +296,7 @@ public data TrailWatchSoA [linear] {
     bfs_queue: |dynamic_buffer|::DynamicBuffer<TrailBfsNode>;
     bfs_visited: |dynamic_buffer|::DynamicBuffer<u8>;
     bool_pending: |dynamic_buffer|::DynamicBuffer<PendingBoolObs>;
+    query_stack: |dynamic_buffer|::DynamicBuffer<QueryGoalFrame>;
 }
 
 public data DominatorTrailState [linear] {
@@ -784,60 +798,48 @@ machine watch_soa_create(
                 release_quad::<u32, TrailWatch, u32, u64>(move q1);
                 WatchSoAOutcome::Failed
             },
-            QuadBufOutcome::Ok { quad as q2 } -> match |dynamic_buffer|::allocate::<TrailBfsNode>(0u64) {
-                |dynamic_buffer|::CreateOutcome::Failed -> {
+            QuadBufOutcome::Ok { quad as q2 } -> match alloc_quad::<TrailBfsNode, u8, PendingBoolObs, QueryGoalFrame>() {
+                QuadBufOutcome::Failed -> {
                     release_quad::<u32, u32, TrailOrigin, FlattenWorkItem>(move q2);
                     release_quad::<u32, TrailWatch, u32, u64>(move q1);
                     WatchSoAOutcome::Failed
                 },
-                |dynamic_buffer|::CreateOutcome::Ok { buffer as bfs_queue } ->
-                    match |dynamic_buffer|::allocate::<u8>(0u64) {
-                        |dynamic_buffer|::CreateOutcome::Failed -> {
-                            |dynamic_buffer|::release::<TrailBfsNode>(move bfs_queue);
-                            release_quad::<u32, u32, TrailOrigin, FlattenWorkItem>(move q2);
-                            release_quad::<u32, TrailWatch, u32, u64>(move q1);
-                            WatchSoAOutcome::Failed
-                        },
-                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bfs_visited } ->
-                            match |dynamic_buffer|::allocate::<PendingBoolObs>(0u64) {
-                                |dynamic_buffer|::CreateOutcome::Failed -> {
-                                    |dynamic_buffer|::release::<u8>(move bfs_visited);
-                                    |dynamic_buffer|::release::<TrailBfsNode>(move bfs_queue);
-                                    release_quad::<u32, u32, TrailOrigin, FlattenWorkItem>(move q2);
-                                    release_quad::<u32, TrailWatch, u32, u64>(move q1);
-                                    WatchSoAOutcome::Failed
-                                },
-                                |dynamic_buffer|::CreateOutcome::Ok { buffer as bool_pending } -> {
-                                    let {
-                                        first as watch_heads,
-                                        second as watches,
-                                        third as dirty,
-                                        fourth as prop_seen_bits
-                                    } = move q1;
-                                    let {
-                                        first as prop_seen_origin,
-                                        second as prop_seen_trail,
-                                        third as origins,
-                                        fourth as flatten_stack
-                                    } = move q2;
-                                    WatchSoAOutcome::Ok {
-                                        val: TrailWatchSoA {
-                                            watch_heads: move watch_heads,
-                                            watches: move watches,
-                                            dirty: move dirty,
-                                            prop_seen_bits: move prop_seen_bits,
-                                            prop_seen_origin: move prop_seen_origin,
-                                            prop_seen_trail: move prop_seen_trail,
-                                            origins: move origins,
-                                            flatten_stack: move flatten_stack,
-                                            bfs_queue: move bfs_queue,
-                                            bfs_visited: move bfs_visited,
-                                            bool_pending: move bool_pending
-                                        }
-                                    }
-                                }
-                            }
+                QuadBufOutcome::Ok { quad as q3 } -> {
+                    let {
+                        first as watch_heads,
+                        second as watches,
+                        third as dirty,
+                        fourth as prop_seen_bits
+                    } = move q1;
+                    let {
+                        first as prop_seen_origin,
+                        second as prop_seen_trail,
+                        third as origins,
+                        fourth as flatten_stack
+                    } = move q2;
+                    let {
+                        first as bfs_queue,
+                        second as bfs_visited,
+                        third as bool_pending,
+                        fourth as query_stack
+                    } = move q3;
+                    WatchSoAOutcome::Ok {
+                        val: TrailWatchSoA {
+                            watch_heads: move watch_heads,
+                            watches: move watches,
+                            dirty: move dirty,
+                            prop_seen_bits: move prop_seen_bits,
+                            prop_seen_origin: move prop_seen_origin,
+                            prop_seen_trail: move prop_seen_trail,
+                            origins: move origins,
+                            flatten_stack: move flatten_stack,
+                            bfs_queue: move bfs_queue,
+                            bfs_visited: move bfs_visited,
+                            bool_pending: move bool_pending,
+                            query_stack: move query_stack
+                        }
                     }
+                }
             }
         }
     };
@@ -860,8 +862,10 @@ machine watch_soa_release(
         flatten_stack,
         bfs_queue,
         bfs_visited,
-        bool_pending
+        bool_pending,
+        query_stack
     } = move watch;
+    |dynamic_buffer|::release::<QueryGoalFrame>(move query_stack);
     |dynamic_buffer|::release::<PendingBoolObs>(move bool_pending);
     |dynamic_buffer|::release::<u8>(move bfs_visited);
     |dynamic_buffer|::release::<TrailBfsNode>(move bfs_queue);
@@ -1721,6 +1725,7 @@ public machine trail_begin(
     |dynamic_buffer|::clear::<TrailBfsNode>(@mutable state.watch.bfs_queue);
     |dynamic_buffer|::clear::<u8>(@mutable state.watch.bfs_visited);
     |dynamic_buffer|::clear::<PendingBoolObs>(@mutable state.watch.bool_pending);
+    |dynamic_buffer|::clear::<QueryGoalFrame>(@mutable state.watch.query_stack);
 
     |dynamic_buffer|::clear::<u8>(@mutable state.logic.bool_val);
     |dynamic_buffer|::clear::<u32>(@mutable state.logic.bool_source);
@@ -1805,10 +1810,12 @@ public machine trail_register_term(
     reaches |virtual_memory|::OsPageMemory
 {
     let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
-    let outcome: u32 = match !looked.found || looked.node.kind != |st|::SCALAR_KIND_VALUE {
+    let is_value: bool8 = looked.found && looked.node.kind == |st|::SCALAR_KIND_VALUE;
+    let is_atomic_leaf: bool8 = looked.found && (looked.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || looked.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ
+        || looked.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT);
+    let outcome: u32 = match !is_value && !is_atomic_leaf {
         true -> TRAIL_NONE,
         false -> {
-            let value_id: u32 = looked.node.a;
             let ty_lookup: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, term_id);
             match !ty_lookup.found {
                 true -> TRAIL_NONE,
@@ -1816,13 +1823,84 @@ public machine trail_register_term(
                     let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(ty_lookup.row);
                     match !ci.valid {
                         true -> TRAIL_NONE,
-                        false -> register_value_slot(state, value_id, ty_lookup.row, ci)
+                        false ->
+                            match is_value {
+                                true -> register_value_slot(state, looked.node.a, ty_lookup.row, ci),
+                                false ->
+                                    match term_id != 0u32 && term_id < 2147483648u32 {
+                                        true -> register_synthetic_slot(state, 2147483648u32 | term_id, ty_lookup.row, ci),
+                                        false -> TRAIL_NONE
+                                    }
+                            }
                     }
                 }
             }
         }
     };
     outcome
+
+    machine push_new_slot(
+        state: @mutable DominatorTrailState,
+        slot_tag: u32,
+        int_ty: |sa|::IntTypeRow,
+        ci: |ord|::CarrierInterval
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let new_slot: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids));
+        let kind_byte: u8 = match ci.is_signed {
+            true -> 1u8,
+            false -> 0u8
+        };
+        let u_lo: u64 = match ci.is_signed {
+            true -> 0u64,
+            false -> i128_to_u64_clamped(ci.lower)
+        };
+        let u_hi: u64 = match ci.is_signed {
+            true -> U64_MAX_BITS,
+            false -> i128_to_u64_clamped(ci.upper)
+        };
+        let i_lo: i64 = match ci.is_signed {
+            true -> i128_to_i64_clamped(ci.lower),
+            false -> -9223372036854775807i64 - 1i64
+        };
+        let i_hi: i64 = match ci.is_signed {
+            true -> i128_to_i64_clamped(ci.upper),
+            false -> 9223372036854775807i64
+        };
+        let ok1: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.slots.slot_offsets, slot_tag) && |dynamic_buffer|::push_in_place::<u32>(
+            @mutable state.slots.slot_value_ids,
+            slot_tag
+        ) && |dynamic_buffer|::push_in_place::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types, int_ty) && |dynamic_buffer|::push_in_place::<u8>(
+            @mutable state.slots.slot_kind,
+            kind_byte
+        );
+        let ok2: bool8 = ok1 && |dynamic_buffer|::push_in_place::<u64>(@mutable state.bounds.u64_lo, u_lo) && |dynamic_buffer|::push_in_place::<u64>(
+            @mutable state.bounds.u64_hi,
+            u_hi
+        ) && |dynamic_buffer|::push_in_place::<i64>(@mutable state.bounds.i64_lo, i_lo) && |dynamic_buffer|::push_in_place::<i64>(
+            @mutable state.bounds.i64_hi,
+            i_hi
+        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.bounds.best_lo, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
+            @mutable state.bounds.best_hi,
+            TRAIL_NONE
+        );
+        let ok3: bool8 = ok2 && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_parent, new_slot) && |dynamic_buffer|::push_in_place::<u32>(
+            @mutable state.uf.uf_rank,
+            0u32
+        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_edge_premise, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
+            @mutable state.arith.inc_defs,
+            TRAIL_NONE
+        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.watch.watch_heads, TRAIL_NONE);
+        let outcome: u32 = match !ok3 {
+            true -> {
+                state.overflowed = true;
+                TRAIL_NONE
+            },
+            false -> new_slot
+        };
+        outcome
+    }
 
     machine register_value_slot(
         state: @mutable DominatorTrailState,
@@ -1848,57 +1926,9 @@ public machine trail_register_term(
                 match existing != TRAIL_NONE {
                     true -> existing,
                     false -> {
-                        let new_slot: u32 = u64_to_u32_clamped(|dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids));
-                        let kind_byte: u8 = match ci.is_signed {
-                            true -> 1u8,
-                            false -> 0u8
-                        };
-                        let u_lo: u64 = match ci.is_signed {
-                            true -> 0u64,
-                            false -> i128_to_u64_clamped(ci.lower)
-                        };
-                        let u_hi: u64 = match ci.is_signed {
-                            true -> U64_MAX_BITS,
-                            false -> i128_to_u64_clamped(ci.upper)
-                        };
-                        let i_lo: i64 = match ci.is_signed {
-                            true -> i128_to_i64_clamped(ci.lower),
-                            false -> -9223372036854775807i64 - 1i64
-                        };
-                        let i_hi: i64 = match ci.is_signed {
-                            true -> i128_to_i64_clamped(ci.upper),
-                            false -> 9223372036854775807i64
-                        };
-                        let ok1: bool8 = |dynamic_buffer|::push_in_place::<u32>(@mutable state.slots.slot_offsets, value_id) && |dynamic_buffer|::push_in_place::<u32>(
-                            @mutable state.slots.slot_value_ids,
-                            value_id
-                        ) && |dynamic_buffer|::push_in_place::<|sa|::IntTypeRow>(@mutable state.slots.slot_int_types, int_ty) && |dynamic_buffer|::push_in_place::<u8>(
-                            @mutable state.slots.slot_kind,
-                            kind_byte
-                        );
-                        let ok2: bool8 = ok1 && |dynamic_buffer|::push_in_place::<u64>(@mutable state.bounds.u64_lo, u_lo) && |dynamic_buffer|::push_in_place::<u64>(
-                            @mutable state.bounds.u64_hi,
-                            u_hi
-                        ) && |dynamic_buffer|::push_in_place::<i64>(@mutable state.bounds.i64_lo, i_lo) && |dynamic_buffer|::push_in_place::<i64>(
-                            @mutable state.bounds.i64_hi,
-                            i_hi
-                        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.bounds.best_lo, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
-                            @mutable state.bounds.best_hi,
-                            TRAIL_NONE
-                        );
-                        let ok3: bool8 = ok2 && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_parent, new_slot) && |dynamic_buffer|::push_in_place::<u32>(
-                            @mutable state.uf.uf_rank,
-                            0u32
-                        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.uf.uf_edge_premise, TRAIL_NONE) && |dynamic_buffer|::push_in_place::<u32>(
-                            @mutable state.arith.inc_defs,
-                            TRAIL_NONE
-                        ) && |dynamic_buffer|::push_in_place::<u32>(@mutable state.watch.watch_heads, TRAIL_NONE);
-                        match !ok3 {
+                        let new_slot: u32 = push_new_slot(state, value_id, int_ty, ci);
+                        match new_slot != TRAIL_NONE {
                             true -> {
-                                state.overflowed = true;
-                                TRAIL_NONE
-                            },
-                            false -> {
                                 let off_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable state.slots.offsets);
                                 match idx < off_mut.length {
                                     true -> {
@@ -1907,11 +1937,46 @@ public machine trail_register_term(
                                     false -> {}
                                 };
                                 new_slot
-                            }
+                            },
+                            false -> TRAIL_NONE
                         }
                     }
                 }
             }
+        };
+        outcome
+    }
+
+    machine find_synthetic_slot(
+        ids: @[u32],
+        target: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires limit <= ids.length && cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        transition {
+            cursor >= limit -> TRAIL_NONE,
+            ids[cursor] == target -> u64_to_u32_clamped(cursor),
+            _ -> find_synthetic_slot(ids, target, cursor + 1u64, limit)
+        }
+    }
+
+    machine register_synthetic_slot(
+        state: @mutable DominatorTrailState,
+        synthetic_id: u32,
+        int_ty: |sa|::IntTypeRow,
+        ci: |ord|::CarrierInterval
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
+        let existing: u32 = find_synthetic_slot(|dynamic_buffer|::as_slice::<u32>(@state.slots.slot_value_ids), synthetic_id, 0u64, count);
+        let outcome: u32 = match existing != TRAIL_NONE {
+            true -> existing,
+            false -> push_new_slot(state, synthetic_id, int_ty, ci)
         };
         outcome
     }
@@ -2381,16 +2446,19 @@ machine trail_slot_for_term_ro(
     reaches none
 {
     let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let is_atomic_leaf: bool8 = looked.found && (looked.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || looked.node.kind == |st|::SCALAR_KIND_STRUCTURAL_READ
+        || looked.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT);
     let outcome: u32 = match !looked.found {
         true -> TRAIL_NONE,
         false ->
-            match looked.node.kind == |st|::SCALAR_KIND_VALUE {
-                true -> trail_slot_for_value(state, looked.node.a),
-                false -> {
+            match {
+                looked.node.kind == |st|::SCALAR_KIND_VALUE -> trail_slot_for_value(state, looked.node.a),
+                is_atomic_leaf && term_id != 0u32 && term_id < 2147483648u32 -> {
                     let count: u64 = |dynamic_buffer|::len::<u32>(@state.slots.slot_value_ids);
                     let synthetic: u32 = 2147483648u32 | term_id;
                     find_synthetic(|dynamic_buffer|::as_slice::<u32>(@state.slots.slot_value_ids), synthetic, 0u64, count)
-                }
+                },
+                _ -> TRAIL_NONE
             }
     };
     outcome
@@ -2847,6 +2915,24 @@ data MathEndpointResolved [copy] {
     slot: u32;
 }
 
+machine peel_exact_cast_term(
+    arena: @|sa|::SymbolicPropArena,
+    term_id: u32,
+    hops: u32
+) -> u32
+    terminates by hops
+    reaches none
+{
+    let looked: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, term_id);
+    let is_exact_cast: bool8 = looked.found && (looked.node.kind == |st|::SCALAR_KIND_INTEGER_WIDEN || looked.node.kind == |st|::SCALAR_KIND_INTEGER_EXACT_CAST);
+    let valid_ty: bool8 = is_exact_cast && |ord|::scalar_int_type_row(arena, term_id).found;
+    let outcome: u32 = match hops == 0u32 || !valid_ty || looked.node.a == 0u32 || looked.node.a == term_id {
+        true -> term_id,
+        false -> peel_exact_cast_term(arena, looked.node.a, hops - 1u32)
+    };
+    outcome
+}
+
 machine resolve_math_endpoint(
     state: @mutable DominatorTrailState,
     arena: @|sa|::SymbolicPropArena,
@@ -2864,13 +2950,14 @@ machine resolve_math_endpoint(
                 false ->
                     match {
                         ml.node.kind == |st|::MATH_KIND_EMBED -> {
-                            let s_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, ml.node.a);
+                            let unwrapped: u32 = peel_exact_cast_term(arena, ml.node.a, 8u32);
+                            let s_lit: |ord|::OptI128 = |ord|::scalar_int_literal_i128(arena, unwrapped);
                             match s_lit.present {
                                 true -> MathEndpointResolved { has_lit: true, lit: s_lit.value, slot: TRAIL_NONE },
                                 false -> MathEndpointResolved {
                                         has_lit: false,
                                         lit: 0i128,
-                                        slot: trail_register_term(state, arena, ml.node.a)
+                                        slot: trail_register_term(state, arena, unwrapped)
                                     }
                             }
                         },
@@ -3765,6 +3852,9 @@ machine ingest_arith_definition(
                                                                                         0u64,
                                                                                         source_id
                                                                                     );
+                                                                                    // Mathematical equality `embed(res) == embed(src)` via cross-carrier `rel_i64` edges.
+                                                                                    trail_push_rel_edge(state, src_slot, res_slot, true, 1u64, source_id, false);
+                                                                                    trail_push_rel_edge(state, res_slot, src_slot, true, 1u64, source_id, false);
                                                                                     let src_bv: TrailBoundsView = trail_slot_bounds(@$state, src_slot);
                                                                                     let dst_bv: TrailBoundsView = trail_slot_bounds(@$state, res_slot);
                                                                                     match src_bv.valid && dst_bv.valid {
@@ -3918,19 +4008,149 @@ machine mark_prop_seen(
     outcome
 }
 
+data DisjUnitScan [copy] {
+    survivor_count: u32;
+    survivor_prop: u32;
+    survivor_idx: u32;
+}
+
+machine try_unit_propagate_disjunction(
+    state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    pnode: |sa|::PropositionNode,
+    origin_id: u32,
+    row_id: u32,
+    is_axiom: bool8
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    match pnode.b == 0u32 {
+        true -> {},
+        false -> {
+            let scan_res: DisjUnitScan = scan_arms(@$state, arena, pnode, 0u32, 0u32, 0u32, 0u32);
+            match {
+                scan_res.survivor_count == 0u32 -> record_contradiction(state, row_id),
+                scan_res.survivor_count == 1u32 && scan_res.survivor_prop != 0u32 && trail_seen_origin(@$state, scan_res.survivor_prop) == TRAIL_NONE -> {
+                    _ = |dynamic_buffer|::push_in_place::<FlattenWorkItem>(
+                        @mutable state.watch.flatten_stack,
+                        FlattenWorkItem {
+                            prop_id: scan_res.survivor_prop,
+                            parent_origin: origin_id,
+                            part_index: scan_res.survivor_idx,
+                            row_id: row_id,
+                            is_axiom: is_axiom
+                        }
+                    );
+                },
+                _ -> {}
+            };
+        }
+    };
+
+    machine scan_arms(
+        state: @DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        pnode: |sa|::PropositionNode,
+        idx: u32,
+        surv_count: u32,
+        surv_prop: u32,
+        surv_idx: u32
+    ) -> DisjUnitScan
+        requires idx <= pnode.b
+        terminates by pnode.b - idx
+        reaches none
+    {
+        let outcome: DisjUnitScan = match idx >= pnode.b || surv_count >= 2u32 {
+            true -> DisjUnitScan {
+                    survivor_count: surv_count,
+                    survivor_prop: surv_prop,
+                    survivor_idx: surv_idx
+                },
+            false -> {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, idx);
+                let is_refuted: bool8 = m.found && prop_is_refuted_now(state, arena, m.handle);
+                match is_refuted {
+                    true -> scan_arms(state, arena, pnode, idx + 1u32, surv_count, surv_prop, surv_idx),
+                    false -> {
+                        let next_prop: u32 = match m.found {
+                            true -> m.handle,
+                            false -> 0u32
+                        };
+                        scan_arms(state, arena, pnode, idx + 1u32, surv_count +| 1u32, next_prop, idx)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine propagate_seen_disjunctions(
+    state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
+    fallback_row_id: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let seen_len: u64 = |dynamic_buffer|::len::<u32>(@state.watch.prop_seen_trail);
+    scan_seen(state, arena, fallback_row_id, 0u64, seen_len);
+
+    machine scan_seen(
+        state: @mutable DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        fallback_row_id: u32,
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        match cursor >= limit {
+            true -> {},
+            false -> {
+                let trail_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.watch.prop_seen_trail);
+                match cursor < trail_s.length {
+                    true -> {
+                        let cand_prop: u32 = trail_s[cursor];
+                        let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cand_prop);
+                        match pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && pl.node.b >= 1u32 {
+                            true -> {
+                                let orig_id: u32 = trail_seen_origin(@$state, cand_prop);
+                                let orig_s: @[TrailOrigin] = |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins);
+                                let eff_row: u32 = match orig_id != TRAIL_NONE && (orig_id as u64) < orig_s.length && orig_s[orig_id as u64].row != 0u32 {
+                                    true -> orig_s[orig_id as u64].row,
+                                    false -> fallback_row_id
+                                };
+                                try_unit_propagate_disjunction(state, arena, pl.node, orig_id, eff_row, false);
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scan_seen(state, arena, fallback_row_id, cursor + 1u64, limit)
+            }
+        };
+    }
+}
+
 machine ingest_case_entry(
     state: @mutable DominatorTrailState,
+    arena: @|sa|::SymbolicPropArena,
     subject_id: u32,
     case_id: u64,
     source_id: u32
 )
     reaches |virtual_memory|::OsPageMemory
 {
-    // Check if an existing `CaseEntry` for the same `subject_id` asserts a different `case_id` -> contradiction!
-    let conflict: bool8 = has_other_case(|dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases), subject_id, case_id, 0u64);
-    match conflict {
-        true -> record_contradiction(state, source_id),
-        false -> {
+    let cases_s: @[CaseEntry] = |dynamic_buffer|::as_slice::<CaseEntry>(@state.logic.cases);
+    let already_present: bool8 = has_same_case(cases_s, subject_id, case_id, 0u64);
+    let conflict: bool8 = !already_present && has_other_case(cases_s, subject_id, case_id, 0u64);
+    match {
+        already_present -> {},
+        conflict -> record_contradiction(state, source_id),
+        _ -> {
             let ok: bool8 = |dynamic_buffer|::push_in_place::<CaseEntry>(
                 @mutable state.logic.cases,
                 CaseEntry { subject_id: subject_id, case_id: case_id, source: source_id }
@@ -3939,10 +4159,33 @@ machine ingest_case_entry(
                 true -> {
                     state.overflowed = true;
                 },
-                false -> {}
+                false -> propagate_seen_disjunctions(state, arena, source_id)
             };
         }
     };
+
+    machine has_same_case(
+        rows: @[CaseEntry],
+        subject_id: u32,
+        case_id: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= rows.length
+        terminates by rows.length - entry_index
+        reaches none
+    {
+        let outcome: bool8 = match entry_index >= rows.length {
+            true -> false,
+            false -> {
+                let row: CaseEntry = rows[entry_index];
+                match row.subject_id == subject_id && row.case_id == case_id {
+                    true -> true,
+                    false -> has_same_case(rows, subject_id, case_id, entry_index + 1u64)
+                }
+            }
+        };
+        outcome
+    }
 
     machine has_other_case(
         rows: @[CaseEntry],
@@ -4006,7 +4249,7 @@ machine ingest_single_prop(
                                             match pnode.kind == |sa|::PROP_NODE_CASE {
                                                 true -> {
                                                     let cid: u64 = (pnode.b as u64) | ((pnode.aux as u64) << 32u64);
-                                                    ingest_case_entry(state, pnode.a, cid, row_id);
+                                                    ingest_case_entry(state, arena, pnode.a, cid, row_id);
                                                 },
                                                 false -> {
                                                     match pnode.kind == |sa|::PROP_NODE_IMPLICATION {
@@ -4090,56 +4333,9 @@ machine ingest_single_prop(
                                                         false -> {
                                                             match pnode.kind == |sa|::PROP_NODE_DISJUNCTION {
                                                                 true -> {
-                                                                    // 2-arm disjunction elimination: ONLY fire if one arm is ALREADY refuted!
-                                                                    // NEVER assert an arm without refuting the other arm!
-                                                                    match pnode.b == 2u32 {
-                                                                        true -> {
-                                                                            let m0: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, 0u32);
-                                                                            let m1: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, 1u32);
-                                                                            match m0.found && m1.found {
-                                                                                true -> {
-                                                                                    let r0: bool8 = prop_is_refuted_now(@$state, arena, m0.handle);
-                                                                                    let r1: bool8 = prop_is_refuted_now(@$state, arena, m1.handle);
-                                                                                    match r0 {
-                                                                                        true ->
-                                                                                            match r1 {
-                                                                                                true -> record_contradiction(state, row_id),
-                                                                                                false -> {
-                                                                                                    _ = |dynamic_buffer|::push_in_place::<FlattenWorkItem>(
-                                                                                                        @mutable state.watch.flatten_stack,
-                                                                                                        FlattenWorkItem {
-                                                                                                            prop_id: m1.handle,
-                                                                                                            parent_origin: origin_id,
-                                                                                                            part_index: 1u32,
-                                                                                                            row_id: row_id,
-                                                                                                            is_axiom: is_axiom
-                                                                                                        }
-                                                                                                    );
-                                                                                                }
-                                                                                            },
-                                                                                        false ->
-                                                                                            match r1 {
-                                                                                                true -> {
-                                                                                                    _ = |dynamic_buffer|::push_in_place::<FlattenWorkItem>(
-                                                                                                        @mutable state.watch.flatten_stack,
-                                                                                                        FlattenWorkItem {
-                                                                                                            prop_id: m0.handle,
-                                                                                                            parent_origin: origin_id,
-                                                                                                            part_index: 0u32,
-                                                                                                            row_id: row_id,
-                                                                                                            is_axiom: is_axiom
-                                                                                                        }
-                                                                                                    );
-                                                                                                },
-                                                                                                false -> {}
-                                                                                            }
-                                                                                    };
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                        },
-                                                                        false -> {}
-                                                                    };
+                                                                    // General n-arm disjunction unit propagation: ONLY fire when all but 1 arm
+                                                                    // are refuted (or all arms refuted -> contradiction).
+                                                                    try_unit_propagate_disjunction(state, arena, pnode, origin_id, row_id, is_axiom);
                                                                 },
                                                                 false -> {
                                                                     // Mathematical relation premises (`RC-S3-04` part 2, including cross-signedness!).
@@ -4951,40 +5147,10 @@ public machine term_bounds_view(
                         upper_step: TRAIL_NONE
                     },
                 false -> {
-                    let node: |sa|::ScalarTermNode = looked.node;
-                    match {
-                        node.kind == |st|::SCALAR_KIND_VALUE -> {
-                            let slot: u32 = trail_slot_for_value(state, node.a);
-                            match slot != TRAIL_NONE {
-                                true -> trail_slot_bounds(state, slot),
-                                false -> {
-                                    let ty_l: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, term_id);
-                                    match !ty_l.found {
-                                        true ->
-                                            TrailBoundsView {
-                                                valid: false,
-                                                is_signed: false,
-                                                lower: 0i128,
-                                                upper: 0i128,
-                                                lower_step: TRAIL_NONE,
-                                                upper_step: TRAIL_NONE
-                                            },
-                                        false -> {
-                                            let ci: |ord|::CarrierInterval = |ord|::int_type_carrier_interval(ty_l.row);
-                                            TrailBoundsView {
-                                                valid: ci.valid,
-                                                is_signed: ci.is_signed,
-                                                lower: ci.lower,
-                                                upper: ci.upper,
-                                                lower_step: TRAIL_NONE,
-                                                upper_step: TRAIL_NONE
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
+                    let slot: u32 = trail_slot_for_term_ro(state, arena, term_id);
+                    match slot != TRAIL_NONE {
+                        true -> trail_slot_bounds(state, slot),
+                        false -> {
                             let ty_l: |sa|::IntTypeLookup = |ord|::scalar_int_type_row(arena, term_id);
                             match !ty_l.found {
                                 true ->
@@ -5376,20 +5542,31 @@ machine query_atomic_goal(
                                 secondary_source: 0u32
                             },
                         false -> {
-                            // 3. Direct seen premise.
+                            // 3. Direct seen premise (exact row -> `DIRECT_PREMISE`, derived part -> `JOIN_ELIM`).
                             let seen_orig: u32 = trail_seen_origin(@$state, goal_prop_id);
-                            let seen_row: u32 = match seen_orig != TRAIL_NONE && (seen_orig as u64) < |dynamic_buffer|::len::<TrailOrigin>(@state.watch.origins) {
-                                true -> |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins)[seen_orig as u64].row,
+                            let orig_s: @[TrailOrigin] = |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins);
+                            let has_orig: bool8 = seen_orig != TRAIL_NONE && (seen_orig as u64) < orig_s.length;
+                            let seen_row: u32 = match has_orig {
+                                true -> orig_s[seen_orig as u64].row,
                                 false -> 0u32
                             };
+                            let seen_evid: u8 = match has_orig {
+                                true -> orig_s[seen_orig as u64].evidence_kind,
+                                false -> EVID_EXACT
+                            };
                             match seen_row != 0u32 {
-                                true ->
+                                true -> {
+                                    let seen_rule: u8 = match seen_evid == EVID_EXACT || (seen_row & TRAIL_GUARD_SOURCE_BIT) != 0u32 {
+                                        true -> |tb|::TRAIL_RULE_DIRECT_PREMISE,
+                                        false -> |tb|::TRAIL_RULE_JOIN_ELIM
+                                    };
                                     TrailQueryResult {
                                         proved: true,
-                                        rule: |tb|::TRAIL_RULE_DIRECT_PREMISE,
+                                        rule: seen_rule,
                                         primary_source: seen_row,
                                         secondary_source: 0u32
-                                    },
+                                    }
+                                },
                                 false -> dispatch_atomic_kind(state, arena, pnode)
                             }
                         }
@@ -5717,7 +5894,7 @@ machine query_atomic_goal(
                                     }
                                 }
                             },
-                            ml.node.kind == |st|::MATH_KIND_EMBED -> term_bounds_view(state, arena, ml.node.a),
+                            ml.node.kind == |st|::MATH_KIND_EMBED -> term_bounds_view(state, arena, peel_exact_cast_term(arena, ml.node.a, 8u32)),
                             ml.node.kind == |st|::MATH_KIND_ADD -> {
                                 let la: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.a);
                                 let rb: TrailBoundsView = math_leaf_bounds(state, arena, ml.node.b);
@@ -5889,7 +6066,7 @@ machine query_atomic_goal(
                                     }
                                 }
                             },
-                            ml.node.kind == |st|::MATH_KIND_EMBED -> term_bounds_view(state, arena, ml.node.a),
+                            ml.node.kind == |st|::MATH_KIND_EMBED -> term_bounds_view(state, arena, peel_exact_cast_term(arena, ml.node.a, 8u32)),
                             _ -> TrailBoundsView {
                                     valid: false,
                                     is_signed: false,
@@ -6007,6 +6184,7 @@ public machine trail_query(
 {
     trail_relax(state);
     let looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, goal_prop_id);
+    let fuel: u64 = (|dynamic_buffer|::len::<|sa|::PropositionNode>(@arena.props.prop_nodes) *| 4u64) +| 16u64;
     let outcome: TrailQueryResult = match !looked.found {
         true -> TrailQueryResult {
                 proved: false,
@@ -6015,113 +6193,463 @@ public machine trail_query(
                 secondary_source: 0u32
             },
         false -> {
-            let pnode: |sa|::PropositionNode = looked.node;
-            match {
-                pnode.kind == |sa|::PROP_NODE_CONJUNCTION -> {
-                    let all_ok: bool8 = check_conjuncts(state, arena, pnode, 0u32);
-                    match all_ok {
-                        true -> TrailQueryResult {
-                                proved: true,
-                                rule: |tb|::TRAIL_RULE_CONJUNCTION_INTRO,
-                                primary_source: 0u32,
-                                secondary_source: 0u32
-                            },
-                        false -> TrailQueryResult {
-                                proved: false,
-                                rule: |tb|::TRAIL_RULE_NONE,
-                                primary_source: 0u32,
-                                secondary_source: 0u32
-                            }
-                    }
-                },
-                pnode.kind == |sa|::PROP_NODE_DISJUNCTION -> {
-                    let any_ok: bool8 = check_disjuncts(state, arena, pnode, 0u32);
-                    match any_ok {
-                        true -> TrailQueryResult {
-                                proved: true,
-                                rule: |tb|::TRAIL_RULE_DISJUNCTION_INTRO,
-                                primary_source: 0u32,
-                                secondary_source: 0u32
-                            },
-                        false -> TrailQueryResult {
-                                proved: false,
-                                rule: |tb|::TRAIL_RULE_NONE,
-                                primary_source: 0u32,
-                                secondary_source: 0u32
-                            }
-                    }
-                },
-                pnode.kind == |sa|::PROP_NODE_IMPLICATION -> {
-                    // Push temporary `TrailWatermark`, assume premise `pnode.a`, relax, query `pnode.b`, pop!
-                    let saved: TrailWatermark = trail_push_watermark(@$state);
-                    trail_assume_row(state, arena, TRAIL_GUARD_SOURCE_BIT | 1u32, pnode.a, false);
-                    trail_relax(state);
-                    let concl_res: TrailQueryResult = query_atomic_goal(state, arena, pnode.b);
-                    trail_pop_watermark(state, saved);
-                    match concl_res.proved {
-                        true ->
-                            TrailQueryResult {
-                                proved: true,
-                                rule: |tb|::TRAIL_RULE_IMPLICATION_INTRO,
-                                primary_source: concl_res.primary_source,
-                                secondary_source: 0u32
-                            },
-                        false -> TrailQueryResult {
-                                proved: false,
-                                rule: |tb|::TRAIL_RULE_NONE,
-                                primary_source: 0u32,
-                                secondary_source: 0u32
-                            }
-                    }
-                },
-                _ -> query_atomic_goal(state, arena, goal_prop_id)
+            let direct: TrailQueryResult = eval_prop_goal(state, arena, goal_prop_id, fuel);
+            match direct.proved {
+                true -> direct,
+                false -> try_disjunction_elim(state, arena, goal_prop_id, looked.node.kind, fuel)
             }
         }
     };
     outcome
 
-    machine check_conjuncts(
+    machine unwind_query_stack(
+        state: @mutable DominatorTrailState,
+        remaining: u64
+    )
+        terminates by remaining
+        reaches none
+    {
+        let q_len: u64 = |dynamic_buffer|::len::<QueryGoalFrame>(@state.watch.query_stack);
+        match remaining == 0u64 || q_len == 0u64 {
+            true -> {},
+            false -> {
+                let frame: QueryGoalFrame = |dynamic_buffer|::as_slice::<QueryGoalFrame>(@state.watch.query_stack)[q_len - 1u64];
+                |dynamic_buffer|::truncate::<QueryGoalFrame>(@mutable state.watch.query_stack, q_len - 1u64);
+                match frame.kind == QFRAME_IMPL {
+                    true -> {
+                        trail_pop_watermark(state, frame.saved_mark);
+                        |dynamic_buffer|::truncate::<ContradictionMark>(@mutable state.logic.contradictions, frame.saved_contra);
+                    },
+                    false -> {}
+                };
+                unwind_query_stack(state, remaining - 1u64)
+            }
+        };
+    }
+
+    machine eval_prop_goal(
         state: @mutable DominatorTrailState,
         arena: @|sa|::SymbolicPropArena,
-        pnode: |sa|::PropositionNode,
-        idx: u32
-    ) -> bool8
-        requires idx <= pnode.b
-        terminates by pnode.b - idx
+        goal_prop_id: u32,
+        fuel: u64
+    ) -> TrailQueryResult
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match idx >= pnode.b {
+        let none_res: TrailQueryResult = TrailQueryResult {
+            proved: false,
+            rule: |tb|::TRAIL_RULE_NONE,
+            primary_source: 0u32,
+            secondary_source: 0u32
+        };
+        |dynamic_buffer|::clear::<QueryGoalFrame>(@mutable state.watch.query_stack);
+        let res: TrailQueryResult = eval_stack_loop(state, arena, false, goal_prop_id, none_res, fuel);
+        let leftover: u64 = |dynamic_buffer|::len::<QueryGoalFrame>(@state.watch.query_stack);
+        match leftover > 0u64 {
+            true -> unwind_query_stack(state, leftover),
+            false -> {}
+        };
+        res
+    }
+
+    machine eval_stack_loop(
+        state: @mutable DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        returning: bool8,
+        cur_prop: u32,
+        last_res: TrailQueryResult,
+        fuel: u64
+    ) -> TrailQueryResult
+        terminates by fuel
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let none_res: TrailQueryResult = TrailQueryResult {
+            proved: false,
+            rule: |tb|::TRAIL_RULE_NONE,
+            primary_source: 0u32,
+            secondary_source: 0u32
+        };
+        let outcome: TrailQueryResult = match fuel == 0u64 {
+            true -> none_res,
+            false ->
+                match returning {
+                    true -> {
+                        let q_len: u64 = |dynamic_buffer|::len::<QueryGoalFrame>(@state.watch.query_stack);
+                        match q_len == 0u64 {
+                            true -> last_res,
+                            false -> {
+                                let frame: QueryGoalFrame = |dynamic_buffer|::as_slice::<QueryGoalFrame>(@state.watch.query_stack)[q_len - 1u64];
+                                |dynamic_buffer|::truncate::<QueryGoalFrame>(@mutable state.watch.query_stack, q_len - 1u64);
+                                match {
+                                    frame.kind == QFRAME_IMPL -> {
+                                        trail_pop_watermark(state, frame.saved_mark);
+                                        |dynamic_buffer|::truncate::<ContradictionMark>(@mutable state.logic.contradictions, frame.saved_contra);
+                                        let impl_res: TrailQueryResult = match last_res.proved {
+                                            true ->
+                                                TrailQueryResult {
+                                                    proved: true,
+                                                    rule: |tb|::TRAIL_RULE_IMPLICATION_INTRO,
+                                                    primary_source: 0u32,
+                                                    secondary_source: 0u32
+                                                },
+                                            false -> none_res
+                                        };
+                                        eval_stack_loop(state, arena, true, 0u32, impl_res, fuel - 1u64)
+                                    },
+                                    frame.kind == QFRAME_CONJ ->
+                                        match {
+                                            !last_res.proved -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64),
+                                            frame.next_idx >= frame.b ->
+                                                eval_stack_loop(
+                                                    state,
+                                                    arena,
+                                                    true,
+                                                    0u32,
+                                                    TrailQueryResult {
+                                                        proved: true,
+                                                        rule: |tb|::TRAIL_RULE_CONJUNCTION_INTRO,
+                                                        primary_source: 0u32,
+                                                        secondary_source: 0u32
+                                                    },
+                                                    fuel - 1u64
+                                                ),
+                                            _ -> {
+                                                let pnode: |sa|::PropositionNode = |sa|::PropositionNode {
+                                                    kind: |sa|::PROP_NODE_CONJUNCTION,
+                                                    a: frame.a,
+                                                    b: frame.b,
+                                                    ..
+                                                };
+                                                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, frame.next_idx);
+                                                let pushed: bool8 = m.found && |dynamic_buffer|::push_in_place::<QueryGoalFrame>(
+                                                    @mutable state.watch.query_stack,
+                                                    QueryGoalFrame {
+                                                        kind: QFRAME_CONJ,
+                                                        a: frame.a,
+                                                        b: frame.b,
+                                                        next_idx: frame.next_idx +| 1u32,
+                                                        saved_contra: 0u64,
+                                                        saved_mark: trail_empty_watermark()
+                                                    }
+                                                );
+                                                match pushed {
+                                                    true -> eval_stack_loop(state, arena, false, m.handle, none_res, fuel - 1u64),
+                                                    false -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                    frame.kind == QFRAME_DISJ ->
+                                        match {
+                                            last_res.proved ->
+                                                eval_stack_loop(
+                                                    state,
+                                                    arena,
+                                                    true,
+                                                    0u32,
+                                                    TrailQueryResult {
+                                                        proved: true,
+                                                        rule: |tb|::TRAIL_RULE_DISJUNCTION_INTRO,
+                                                        primary_source: 0u32,
+                                                        secondary_source: 0u32
+                                                    },
+                                                    fuel - 1u64
+                                                ),
+                                            frame.next_idx >= frame.b -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64),
+                                            _ -> {
+                                                let pnode: |sa|::PropositionNode = |sa|::PropositionNode {
+                                                    kind: |sa|::PROP_NODE_DISJUNCTION,
+                                                    a: frame.a,
+                                                    b: frame.b,
+                                                    ..
+                                                };
+                                                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, frame.next_idx);
+                                                let pushed: bool8 = m.found && |dynamic_buffer|::push_in_place::<QueryGoalFrame>(
+                                                    @mutable state.watch.query_stack,
+                                                    QueryGoalFrame {
+                                                        kind: QFRAME_DISJ,
+                                                        a: frame.a,
+                                                        b: frame.b,
+                                                        next_idx: frame.next_idx +| 1u32,
+                                                        saved_contra: 0u64,
+                                                        saved_mark: trail_empty_watermark()
+                                                    }
+                                                );
+                                                match pushed {
+                                                    true -> eval_stack_loop(state, arena, false, m.handle, none_res, fuel - 1u64),
+                                                    false -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                    _ -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64)
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let looked: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cur_prop);
+                        match !looked.found {
+                            true -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64),
+                            false -> {
+                                let pnode: |sa|::PropositionNode = looked.node;
+                                let contra_src: u32 = trail_contradiction_source(@$state);
+                                let seen_orig: u32 = trail_seen_origin(@$state, cur_prop);
+                                let orig_s: @[TrailOrigin] = |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins);
+                                let has_orig: bool8 = seen_orig != TRAIL_NONE && (seen_orig as u64) < orig_s.length;
+                                let seen_row: u32 = match has_orig {
+                                    true -> orig_s[seen_orig as u64].row,
+                                    false -> 0u32
+                                };
+                                let seen_evid: u8 = match has_orig {
+                                    true -> orig_s[seen_orig as u64].evidence_kind,
+                                    false -> EVID_EXACT
+                                };
+                                match {
+                                    contra_src != 0u32 ->
+                                        eval_stack_loop(
+                                            state,
+                                            arena,
+                                            true,
+                                            0u32,
+                                            TrailQueryResult {
+                                                proved: true,
+                                                rule: |tb|::TRAIL_RULE_EX_FALSO,
+                                                primary_source: contra_src,
+                                                secondary_source: 0u32
+                                            },
+                                            fuel - 1u64
+                                        ),
+                                    seen_row != 0u32 -> {
+                                        let seen_rule: u8 = match seen_evid == EVID_EXACT || (seen_row & TRAIL_GUARD_SOURCE_BIT) != 0u32 {
+                                            true -> |tb|::TRAIL_RULE_DIRECT_PREMISE,
+                                            false -> |tb|::TRAIL_RULE_JOIN_ELIM
+                                        };
+                                        eval_stack_loop(
+                                            state,
+                                            arena,
+                                            true,
+                                            0u32,
+                                            TrailQueryResult {
+                                                proved: true,
+                                                rule: seen_rule,
+                                                primary_source: seen_row,
+                                                secondary_source: 0u32
+                                            },
+                                            fuel - 1u64
+                                        )
+                                    },
+                                    pnode.kind == |sa|::PROP_NODE_CONJUNCTION ->
+                                        match pnode.b == 0u32 {
+                                            true ->
+                                                eval_stack_loop(
+                                                    state,
+                                                    arena,
+                                                    true,
+                                                    0u32,
+                                                    TrailQueryResult {
+                                                        proved: true,
+                                                        rule: |tb|::TRAIL_RULE_CONJUNCTION_INTRO,
+                                                        primary_source: 0u32,
+                                                        secondary_source: 0u32
+                                                    },
+                                                    fuel - 1u64
+                                                ),
+                                            false -> {
+                                                let m0: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, 0u32);
+                                                let pushed: bool8 = m0.found && |dynamic_buffer|::push_in_place::<QueryGoalFrame>(
+                                                    @mutable state.watch.query_stack,
+                                                    QueryGoalFrame {
+                                                        kind: QFRAME_CONJ,
+                                                        a: pnode.a,
+                                                        b: pnode.b,
+                                                        next_idx: 1u32,
+                                                        saved_contra: 0u64,
+                                                        saved_mark: trail_empty_watermark()
+                                                    }
+                                                );
+                                                match pushed {
+                                                    true -> eval_stack_loop(state, arena, false, m0.handle, none_res, fuel - 1u64),
+                                                    false -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                    pnode.kind == |sa|::PROP_NODE_DISJUNCTION ->
+                                        match pnode.b == 0u32 {
+                                            true -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64),
+                                            false -> {
+                                                let m0: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, 0u32);
+                                                let pushed: bool8 = m0.found && |dynamic_buffer|::push_in_place::<QueryGoalFrame>(
+                                                    @mutable state.watch.query_stack,
+                                                    QueryGoalFrame {
+                                                        kind: QFRAME_DISJ,
+                                                        a: pnode.a,
+                                                        b: pnode.b,
+                                                        next_idx: 1u32,
+                                                        saved_contra: 0u64,
+                                                        saved_mark: trail_empty_watermark()
+                                                    }
+                                                );
+                                                match pushed {
+                                                    true -> eval_stack_loop(state, arena, false, m0.handle, none_res, fuel - 1u64),
+                                                    false -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                    pnode.kind == |sa|::PROP_NODE_IMPLICATION -> {
+                                        let saved_contra: u64 = |dynamic_buffer|::len::<ContradictionMark>(@state.logic.contradictions);
+                                        let saved: TrailWatermark = trail_push_watermark(@$state);
+                                        let pushed: bool8 = |dynamic_buffer|::push_in_place::<QueryGoalFrame>(
+                                            @mutable state.watch.query_stack,
+                                            QueryGoalFrame {
+                                                kind: QFRAME_IMPL,
+                                                a: 0u32,
+                                                b: 0u32,
+                                                next_idx: 0u32,
+                                                saved_contra: saved_contra,
+                                                saved_mark: saved
+                                            }
+                                        );
+                                        match !pushed {
+                                            true -> eval_stack_loop(state, arena, true, 0u32, none_res, fuel - 1u64),
+                                            false -> {
+                                                trail_assume_row(state, arena, TRAIL_GUARD_SOURCE_BIT | 1u32, pnode.a, false);
+                                                trail_relax(state);
+                                                eval_stack_loop(state, arena, false, pnode.b, none_res, fuel - 1u64)
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let atom_res: TrailQueryResult = query_atomic_goal(state, arena, cur_prop);
+                                        eval_stack_loop(state, arena, true, 0u32, atom_res, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine check_disj_arms_prove(
+        state: @mutable DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        dnode: |sa|::PropositionNode,
+        arm_idx: u32,
+        goal_prop_id: u32,
+        fuel: u64
+    ) -> bool8
+        requires arm_idx <= dnode.b
+        terminates by dnode.b - arm_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match arm_idx >= dnode.b {
             true -> true,
             false -> {
-                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, idx);
-                let ok: bool8 = m.found && query_atomic_goal(state, arena, m.handle).proved;
-                match !ok {
+                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, dnode, arm_idx);
+                let arm_ok: bool8 = match !m.found {
                     true -> false,
-                    false -> check_conjuncts(state, arena, pnode, idx + 1u32)
+                    false ->
+                        match prop_is_refuted_now(@$state, arena, m.handle) {
+                            true -> true,
+                            false -> {
+                                let saved_contra: u64 = |dynamic_buffer|::len::<ContradictionMark>(@state.logic.contradictions);
+                                let saved: TrailWatermark = trail_push_watermark(@$state);
+                                let guard_tag: u32 = TRAIL_GUARD_SOURCE_BIT | ((arm_idx +| 1u32) & 2147483647u32);
+                                trail_assume_row(state, arena, guard_tag, m.handle, false);
+                                trail_relax(state);
+                                let arm_res: TrailQueryResult = eval_prop_goal(state, arena, goal_prop_id, fuel);
+                                trail_pop_watermark(state, saved);
+                                |dynamic_buffer|::truncate::<ContradictionMark>(@mutable state.logic.contradictions, saved_contra);
+                                arm_res.proved
+                            }
+                        }
+                };
+                match !arm_ok {
+                    true -> false,
+                    false -> check_disj_arms_prove(state, arena, dnode, arm_idx + 1u32, goal_prop_id, fuel)
                 }
             }
         };
         outcome
     }
 
-    machine check_disjuncts(
+    machine try_disjunction_elim(
         state: @mutable DominatorTrailState,
         arena: @|sa|::SymbolicPropArena,
-        pnode: |sa|::PropositionNode,
-        idx: u32
-    ) -> bool8
-        requires idx <= pnode.b
-        terminates by pnode.b - idx
+        goal_prop_id: u32,
+        goal_kind: u8,
+        fuel: u64
+    ) -> TrailQueryResult
         reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: bool8 = match idx >= pnode.b {
-            true -> false,
+        let seen_len: u64 = |dynamic_buffer|::len::<u32>(@state.watch.prop_seen_trail);
+        scan_disjunctions(state, arena, goal_prop_id, goal_kind, fuel, 0u64, seen_len)
+    }
+
+    machine scan_disjunctions(
+        state: @mutable DominatorTrailState,
+        arena: @|sa|::SymbolicPropArena,
+        goal_prop_id: u32,
+        goal_kind: u8,
+        fuel: u64,
+        cursor: u64,
+        limit: u64
+    ) -> TrailQueryResult
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let none_res: TrailQueryResult = TrailQueryResult {
+            proved: false,
+            rule: |tb|::TRAIL_RULE_NONE,
+            primary_source: 0u32,
+            secondary_source: 0u32
+        };
+        let outcome: TrailQueryResult = match cursor >= limit {
+            true -> none_res,
             false -> {
-                let m: |sa|::U32HandleLookup = |sa|::symbolic_arena_member_at(arena, pnode, idx);
-                let ok: bool8 = m.found && query_atomic_goal(state, arena, m.handle).proved;
-                match ok {
-                    true -> true,
-                    false -> check_disjuncts(state, arena, pnode, idx + 1u32)
+                let trail_s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@state.watch.prop_seen_trail);
+                let cand_prop: u32 = match cursor < trail_s.length {
+                    true -> trail_s[cursor],
+                    false -> 0u32
+                };
+                let pl: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, cand_prop);
+                let is_disj: bool8 = pl.found && pl.node.kind == |sa|::PROP_NODE_DISJUNCTION && pl.node.b >= 2u32;
+                let hit: TrailQueryResult = match !is_disj {
+                    true -> none_res,
+                    false -> {
+                        let orig_id: u32 = trail_seen_origin(@$state, cand_prop);
+                        let orig_s: @[TrailOrigin] = |dynamic_buffer|::as_slice::<TrailOrigin>(@state.watch.origins);
+                        let cand_row: u32 = match orig_id != TRAIL_NONE && (orig_id as u64) < orig_s.length {
+                            true -> orig_s[orig_id as u64].row,
+                            false -> 0u32
+                        };
+                        let real_row: bool8 = cand_row != 0u32 && (cand_row & TRAIL_GUARD_SOURCE_BIT) == 0u32;
+                        let can_emit: bool8 = real_row || goal_kind == |sa|::PROP_NODE_DISJUNCTION;
+                        match can_emit && check_disj_arms_prove(state, arena, pl.node, 0u32, goal_prop_id, fuel) {
+                            false -> none_res,
+                            true ->
+                                match real_row {
+                                    true ->
+                                        TrailQueryResult {
+                                            proved: true,
+                                            rule: |tb|::TRAIL_RULE_JOIN_ELIM,
+                                            primary_source: cand_row,
+                                            secondary_source: 0u32
+                                        },
+                                    false ->
+                                        TrailQueryResult {
+                                            proved: true,
+                                            rule: |tb|::TRAIL_RULE_DISJUNCTION_INTRO,
+                                            primary_source: 0u32,
+                                            secondary_source: 0u32
+                                        }
+                                }
+                        }
+                    }
+                };
+                match hit.proved {
+                    true -> hit,
+                    false -> scan_disjunctions(state, arena, goal_prop_id, goal_kind, fuel, cursor + 1u64, limit)
                 }
             }
         };

@@ -141,10 +141,14 @@ public machine cached(
     forms: @NormalForms,
     term: |facts|::Term
 ) -> Form {
-    transition term.domain {
+    let found: Form = match term.domain {
         |facts|::SCALAR -> cached_at(@forms.scalars, term.handle),
         |facts|::MATH -> cached_at(@forms.maths, term.handle),
         _ -> Form { .. }
+    };
+    transition found.valid && found.start <= forms.coefficients.length && found.length <= (forms.coefficients.length -| found.start) {
+        true -> found,
+        false -> Form { .. }
     }
 }
 

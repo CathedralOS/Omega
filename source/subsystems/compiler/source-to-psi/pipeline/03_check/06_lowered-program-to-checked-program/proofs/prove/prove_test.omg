@@ -1332,3 +1332,266 @@ public machine test_w3a_bitwise_cast_math_nowrap_and_mul_twins()
         }
     };
 }
+
+public machine test_w3a_p3_recursive_query_cast_case_and_disj_elim_twins()
+    satisfies ProveTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sa|::symbolic_arena_create() {
+        |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_in } -> {
+            mutable arena: |sa|::SymbolicPropArena = move arena_in;
+            match |trail|::trail_create() {
+                |trail|::DominatorTrailCreateOutcome::Failed -> {
+                    |sa|::symbolic_arena_release(move arena);
+                    crash Trap;
+                },
+                |trail|::DominatorTrailCreateOutcome::Ok { state as state_in } -> {
+                    mutable state: |trail|::DominatorTrailState = move state_in;
+                    let u8_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 8u16
+                        }
+                    );
+                    let u8_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: |lp_val|::IEEE_FMT_NONE,
+                            int_bits: 8u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let u64_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            bits: 64u16
+                        }
+                    );
+                    let u64_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                            float_format: |lp_val|::IEEE_FMT_NONE,
+                            int_bits: 64u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let i16_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 16u16
+                        }
+                    );
+                    let i16_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            float_format: |lp_val|::IEEE_FMT_NONE,
+                            int_bits: 16u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+                    let i32_ty: u32 = |sa|::symbolic_arena_intern_int_type(
+                        @mutable arena,
+                        |sa|::IntTypeRow {
+                            carrier: |lp_val|::INT_CARRIER_FIXED,
+                            sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            bits: 32u16
+                        }
+                    );
+                    let i32_sc: u32 = |sa|::symbolic_arena_intern_scalar_type(
+                        @mutable arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                            int_sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                            float_format: |lp_val|::IEEE_FMT_NONE,
+                            int_bits: 32u16,
+                            callable_contract_id: 0u64
+                        }
+                    );
+
+                    // --- 1. P3-RC-2 (`[172, 173]`): recursive `DISJUNCTION(CONJUNCTION(...), CONJUNCTION(...))` ---
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    let v_x: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 1u32, i32_sc);
+                    let v_r: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 2u32, i32_sc);
+                    let c_i32_0: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, i32_ty, 0u64, false);
+                    let p_x_lt_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_THAN, v_x, c_i32_0);
+                    let p_x_ge_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, c_i32_0, v_x);
+                    let p_r_eq_x: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_r, v_x);
+                    let p_r_eq_0: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_r, c_i32_0);
+                    let arm_a_parts: [u32; 2] = [p_x_lt_0, p_r_eq_0];
+                    let arm_b_parts: [u32; 2] = [p_x_ge_0, p_r_eq_x];
+                    let conj_a: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @arm_a_parts[..]);
+                    let conj_b: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @arm_b_parts[..]);
+                    let disj_ab_parts: [u32; 2] = [conj_a, conj_b];
+                    let goal_nested: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @disj_ab_parts[..]);
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_x_ge_0, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 2u32, p_r_eq_x, true);
+                    require_true(|trail|::trail_query(@mutable state, @arena, goal_nested).proved);
+                    // Negative twin: without `r == x`, nested disjunction MUST fail closed.
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_x_ge_0, false);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, goal_nested).proved);
+
+                    // --- 2. P3-RC-2 (`[79]`): `embed(INTEGER_EXACT_CAST(i32 -> i16)) == embed(x)` ---
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    let v_res16: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 3u32, i16_sc);
+                    let t_cast16: u32 = |sa|::symbolic_arena_intern_scalar_unary(@mutable arena, |st|::SCALAR_KIND_INTEGER_EXACT_CAST, v_x, i32_ty, i16_ty);
+                    let p_res_def: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_res16, t_cast16);
+                    |trail|::trail_assume_row(@mutable state, @arena, 1u32, p_res_def, true);
+                    let m_res16: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v_res16);
+                    let m_x32: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, v_x);
+                    let m_cast16: u32 = |sa|::symbolic_arena_intern_math_embed(@mutable arena, t_cast16);
+                    let g_le_1: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_res16, m_x32);
+                    let g_le_2: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, m_x32, m_res16);
+                    let g_direct_eq: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_EQUAL, m_cast16, m_x32);
+                    let g_strict_bad: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable arena, |sa|::PROP_NODE_MATH_LESS_THAN, m_res16, m_x32);
+                    let cast_pair: [u32; 2] = [g_le_1, g_le_2];
+                    let g_cast_both: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @cast_pair[..]);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_cast_both).proved);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_direct_eq).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_strict_bad).proved);
+
+                    // --- 3. `#1298` (`[197]`): deferred disjunction elimination on `PROP_NODE_CASE` (`Ready != Empty`) ---
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    let empty_segs: [|sa|::PathSegmentRow; 0] = [];
+                    let f_seg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 0u64 }];
+                    let csubj: u32 = |sa|::symbolic_arena_intern_case_subject(@mutable arena, 10u64, @empty_segs[..]);
+                    let p_empty: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, csubj, 1u64);
+                    let p_ready: u32 = |sa|::symbolic_arena_intern_case_membership(@mutable arena, csubj, 2u64);
+                    let f_out_val: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        0u8,
+                        0u8,
+                        10u64,
+                        u64_ty,
+                        @f_seg[..]
+                    );
+                    let v_payload: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 4u32, u64_sc);
+                    let c_u64_50: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 50u64, false);
+                    let c_u64_49: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 49u64, false);
+                    let c_u64_10: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u64_ty, 10u64, false);
+                    let p_fld_le_50: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, f_out_val, c_u64_50);
+                    let ready_parts: [u32; 2] = [p_ready, p_fld_le_50];
+                    let p_ready_conj: u32 = |sa|::symbolic_arena_intern_conjunction(@mutable arena, @ready_parts[..]);
+                    let outcome_arms: [u32; 2] = [p_empty, p_ready_conj];
+                    let p_outcome_inv: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @outcome_arms[..]);
+                    let p_val_eq_fld: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_payload, f_out_val);
+                    let g_val_le_50: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_payload, c_u64_50);
+                    let g_val_le_49: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_payload, c_u64_49);
+                    // Assume invariant at entry (neither arm refuted yet).
+                    |trail|::trail_assume_row(@mutable state, @arena, 10u32, p_outcome_inv, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 11u32, p_val_eq_fld, true);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_val_le_50).proved);
+                    // Enter `Outcome::Ready` arm under watermark: case disjointness refutes `Empty` -> derives `self.value <= 50` -> `v_payload + 10` safe!
+                    let case_mark: |trail|::TrailWatermark = |trail|::trail_push_watermark(@state);
+                    |trail|::trail_assume_row(@mutable state, @arena, 12u32, p_ready, false);
+                    require_true(|trail|::trail_query(@mutable state, @arena, g_val_le_50).proved);
+                    require_true(|trail|::trail_check_operation_safety(@mutable state, @arena, |st|::SCALAR_KIND_EXACT_ADD, v_payload, c_u64_10).proved);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_val_le_49).proved);
+                    // Pop watermark leaving `Ready` branch -> `v_payload <= 50` MUST no longer hold!
+                    |trail|::trail_pop_watermark(@mutable state, case_mark);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_val_le_50).proved);
+
+                    // --- 4. `#1298` (`[204]`): disjunction premise-vs-goal equality matching (`self.left <= 60 || self.right <= 60`) ---
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    let f_seg_l: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 0u64 }];
+                    let f_seg_r: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: 0u8, payload: 1u64 }];
+                    let f_left: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        0u8,
+                        0u8,
+                        20u64,
+                        u8_ty,
+                        @f_seg_l[..]
+                    );
+                    let f_right: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        @mutable arena,
+                        |st|::SCALAR_KIND_INTEGER_FIELD,
+                        0u8,
+                        0u8,
+                        20u64,
+                        u8_ty,
+                        @f_seg_r[..]
+                    );
+                    let v_arg0: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 5u32, u8_sc);
+                    let v_arg1: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable arena, 6u32, u8_sc);
+                    let c_u8_60: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u8_ty, 60u64, false);
+                    let c_u8_61: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable arena, u8_ty, 61u64, false);
+                    let p_fl_60: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, f_left, c_u8_60);
+                    let p_fl_61: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, f_left, c_u8_61);
+                    let p_fr_60: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, f_right, c_u8_60);
+                    let p_a0_60: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_arg0, c_u8_60);
+                    let p_a1_60: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_LESS_OR_EQUAL, v_arg1, c_u8_60);
+                    let inv_ok_arms: [u32; 2] = [p_fl_60, p_fr_60];
+                    let inv_bad_arms: [u32; 2] = [p_fl_61, p_fr_60];
+                    let goal_call_arms: [u32; 2] = [p_a0_60, p_a1_60];
+                    let p_inv_ok: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @inv_ok_arms[..]);
+                    let p_inv_bad: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @inv_bad_arms[..]);
+                    let g_call_disj: u32 = |sa|::symbolic_arena_intern_disjunction(@mutable arena, @goal_call_arms[..]);
+                    let p_a0_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_arg0, f_left);
+                    let p_a1_eq: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable arena, |sa|::PROP_NODE_EQUAL, v_arg1, f_right);
+
+                    |trail|::trail_assume_row(@mutable state, @arena, 20u32, p_inv_ok, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 21u32, p_a0_eq, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 22u32, p_a1_eq, true);
+                    let q_ok: |trail|::TrailQueryResult = |trail|::trail_query(@mutable state, @arena, g_call_disj);
+                    require_true(q_ok.proved && q_ok.rule == |tb|::TRAIL_RULE_JOIN_ELIM && q_ok.primary_source == 20u32);
+                    // Verify `trail_batch_verify_stream` accepts the emitted `JOIN_ELIM` token!
+                    match |tb|::trail_batch_create() {
+                        |tb|::TrailBatchCreateOutcome::Failed -> {
+                            |trail|::trail_release(move state);
+                            |sa|::symbolic_arena_release(move arena);
+                            crash Trap;
+                        },
+                        |tb|::TrailBatchCreateOutcome::Ok { batch as batch_in } -> {
+                            mutable batch: |tb|::TrailBatch = move batch_in;
+                            require_true(|tb|::trail_batch_record_assumed(@mutable batch, 20u32, p_inv_ok, false));
+                            require_true(|tb|::trail_batch_record_single_step(
+                                @mutable batch,
+                                1u32,
+                                g_call_disj,
+                                q_ok.rule,
+                                q_ok.primary_source,
+                                q_ok.secondary_source,
+                                1u8
+                            ));
+                            let vr: |tb|::StreamVerifyResult = |tb|::trail_batch_verify_stream(@arena, @mutable batch);
+                            require_true(vr.verified_items == 1u64 && vr.rejected_items == 0u64 && !vr.tamper_detected);
+                            |tb|::trail_batch_release(move batch);
+                        }
+                    };
+                    // Negative twin: `self.left <= 61 || self.right <= 60` MUST refuse `arg0 <= 60 || arg1 <= 60`!
+                    require_true(|trail|::trail_begin(@mutable state, 32u64, 128u64, 128u64));
+                    |trail|::trail_assume_row(@mutable state, @arena, 30u32, p_inv_bad, false);
+                    |trail|::trail_assume_row(@mutable state, @arena, 31u32, p_a0_eq, true);
+                    |trail|::trail_assume_row(@mutable state, @arena, 32u32, p_a1_eq, true);
+                    require_true(!|trail|::trail_query(@mutable state, @arena, g_call_disj).proved);
+
+                    |trail|::trail_release(move state);
+                    |sa|::symbolic_arena_release(move arena);
+                }
+            }
+        }
+    };
+}
