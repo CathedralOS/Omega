@@ -51,6 +51,9 @@ const CONTRACT_SELF_PLACE_ID: u64 = 2147483641u64;
 // Matches `symbolic_contracts/terms.omg::LAYOUT_{SIZE,ALIGN}_DECL_BASE`.
 const LAYOUT_SIZE_DECL_BASE: u64 = 4294967296u64;
 const LAYOUT_ALIGN_DECL_BASE: u64 = 8589934592u64;
+const TYPE_PARAM_SIZE_VAL_BASE: u32 = 2147483500u32;
+const TYPE_PARAM_ALIGN_VAL_BASE: u32 = 2147483564u32;
+const TYPE_PARAM_LAYOUT_LIMIT: u64 = 64u64;
 
 // Sentinel flag bits for versioned places so they never collide with real `SEG_CASE` symbols or each other.
 const POST_CALL_PLACE_TAG_BIT: u64 = 4611686018427387904u64;
@@ -9053,6 +9056,179 @@ machine build_machine_with_scratch(
         outcome
     }
 
+    machine transplant_data_invariant_for_type(
+        program: @mutable |lowered_program|::LoweredProgram,
+        row_prop_id: u32,
+        target_place: u32,
+        type_id: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let inner: u32 = peel_ref_type_once(@program.types.pool, type_id);
+        let from_p: [u64; 1] = [CONTRACT_SELF_PLACE_ID];
+        let to_p: [u64; 1] = [target_place as u64];
+        let is_generic: bool8 = |lowered_types|::type_kind(@program.types.pool, inner) == |lowered_types|::TY_KIND_GENERIC_INSTANCE;
+        let args_base: u64 = match is_generic {
+            true -> |lowered_types|::type_data_b(@program.types.pool, inner) as u64,
+            false -> 0u64
+        };
+        let args_count: u64 = match is_generic {
+            true -> |lowered_types|::type_data_c(@program.types.pool, inner) as u64,
+            false -> 0u64
+        };
+        let pool_args_len: u64 = program.types.pool.args.length;
+        let outcome: u32 = match is_generic && args_count > 0u64 && args_base <= pool_args_len && args_count <= pool_args_len - args_base {
+            false -> {
+                let empty_u32: [u32; 0] = [];
+                transplant_prop_between_arenas(
+                    @mutable program.wave_tables.body_props,
+                    @program.symbolic_catalog.contract_props,
+                    row_prop_id,
+                    @empty_u32[..],
+                    @empty_u32[..],
+                    @from_p[..],
+                    @to_p[..]
+                )
+            },
+            true ->
+                match |dynamic_buffer|::allocate::<u32>(args_count *| 2u64) {
+                    |dynamic_buffer|::CreateOutcome::<u32>::Failed -> |sa|::SYMBOLIC_NONE,
+                    |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as from_init } ->
+                        match |dynamic_buffer|::allocate::<u32>(args_count *| 2u64) {
+                            |dynamic_buffer|::CreateOutcome::<u32>::Failed -> {
+                                |dynamic_buffer|::release::<u32>(move from_init);
+                                |sa|::SYMBOLIC_NONE
+                            },
+                            |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as to_init } -> {
+                                mutable from_vals: |dynamic_buffer|::DynamicBuffer<u32> = move from_init;
+                                mutable to_terms: |dynamic_buffer|::DynamicBuffer<u32> = move to_init;
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_sty: u32 = intern_body_scalar_type_for(
+                                    @program.types.pool,
+                                    @mutable program.wave_tables.body_props,
+                                    |typed_side|::TYPE_U64
+                                );
+                                let limit: u64 = match args_count <= TYPE_PARAM_LAYOUT_LIMIT {
+                                    true -> args_count,
+                                    false -> TYPE_PARAM_LAYOUT_LIMIT
+                                };
+                                let built: bool8 = u64_ity != |sa|::SYMBOLIC_NONE && u64_sty != |sa|::SYMBOLIC_NONE && collect_generic_layout_remaps(
+                                    program,
+                                    args_base,
+                                    limit,
+                                    0u64,
+                                    u64_ity,
+                                    u64_sty,
+                                    @mutable from_vals,
+                                    @mutable to_terms
+                                );
+                                let transplanted: u32 = match built && from_vals.length == to_terms.length {
+                                    true ->
+                                        transplant_prop_between_arenas(
+                                            @mutable program.wave_tables.body_props,
+                                            @program.symbolic_catalog.contract_props,
+                                            row_prop_id,
+                                            |dynamic_buffer|::as_slice::<u32>(@from_vals),
+                                            |dynamic_buffer|::as_slice::<u32>(@to_terms),
+                                            @from_p[..],
+                                            @to_p[..]
+                                        ),
+                                    false -> |sa|::SYMBOLIC_NONE
+                                };
+                                |dynamic_buffer|::release::<u32>(move to_terms);
+                                |dynamic_buffer|::release::<u32>(move from_vals);
+                                transplanted
+                            }
+                        }
+                }
+        };
+        outcome
+
+        machine collect_generic_layout_remaps(
+            program: @mutable |lowered_program|::LoweredProgram,
+            args_base: u64,
+            limit: u64,
+            offset: u64,
+            u64_ity: u32,
+            u64_sty: u32,
+            from_vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+            to_terms: @mutable |dynamic_buffer|::DynamicBuffer<u32>
+        ) -> bool8
+            requires offset <= limit && limit <= TYPE_PARAM_LAYOUT_LIMIT
+            reaches |virtual_memory|::OsPageMemory
+            terminates by limit - offset
+        {
+            let outcome: bool8 = match offset == limit {
+                true -> true,
+                false -> {
+                    let args_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.types.pool.args);
+                    let ok: bool8 = match args_base <= args_slice.length && offset < args_slice.length - args_base {
+                        false -> false,
+                        true -> {
+                            let arg_ty: u32 = args_slice[args_base + offset];
+                            let sz: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, false);
+                            let al: |lowered_types|::LayoutQueryResult = |lowered_types|::primitive_layout_query(@program.types.pool, arg_ty, true);
+                            let empty_args: [u32; 0] = [];
+                            let sz_term: u32 = match sz.known {
+                                true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, sz.bytes, false),
+                                false ->
+                                    match arg_ty != 0u32 {
+                                        true ->
+                                            |sa|::symbolic_arena_intern_scalar_decl_app(
+                                                @mutable program.wave_tables.body_props,
+                                                LAYOUT_SIZE_DECL_BASE | (arg_ty as u64),
+                                                u64_sty,
+                                                @empty_args[..]
+                                            ),
+                                        false -> |sa|::SYMBOLIC_NONE
+                                    }
+                            };
+                            let sz_ok: bool8 = match sz_term != |sa|::SYMBOLIC_NONE {
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<u32>(from_vals, TYPE_PARAM_SIZE_VAL_BASE +| (offset as u32)) && |dynamic_buffer|::push_in_place::<u32>(
+                                        to_terms,
+                                        sz_term
+                                    ),
+                                false -> arg_ty == 0u32
+                            };
+                            let al_term: u32 = match sz_ok {
+                                false -> |sa|::SYMBOLIC_NONE,
+                                true ->
+                                    match al.known {
+                                        true -> |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, al.bytes, false),
+                                        false ->
+                                            match arg_ty != 0u32 {
+                                                true ->
+                                                    |sa|::symbolic_arena_intern_scalar_decl_app(
+                                                        @mutable program.wave_tables.body_props,
+                                                        LAYOUT_ALIGN_DECL_BASE | (arg_ty as u64),
+                                                        u64_sty,
+                                                        @empty_args[..]
+                                                    ),
+                                                false -> |sa|::SYMBOLIC_NONE
+                                            }
+                                    }
+                            };
+                            sz_ok && match al_term != |sa|::SYMBOLIC_NONE {
+                                true ->
+                                    |dynamic_buffer|::push_in_place::<u32>(from_vals, TYPE_PARAM_ALIGN_VAL_BASE +| (offset as u32)) && |dynamic_buffer|::push_in_place::<u32>(
+                                        to_terms,
+                                        al_term
+                                    ),
+                                false -> arg_ty == 0u32
+                            }
+                        }
+                    };
+                    match ok {
+                        true -> collect_generic_layout_remaps(program, args_base, limit, offset + 1u64, u64_ity, u64_sty, from_vals, to_terms),
+                        false -> false
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
     machine emit_data_invariants_for_type(
         program: @mutable |lowered_program|::LoweredProgram,
         inst_id: u32,
@@ -9075,18 +9251,7 @@ machine build_machine_with_scratch(
                 let step_ok: bool8 = match row.type_id != data_sym || (row.flags & |sym_tables|::CATALOG_CLAUSE_FLAG_FIELD_DOMAIN_ASSUMPTION) != 0u32 {
                     true -> true,
                     false -> {
-                        let empty_u32: [u32; 0] = [];
-                        let from_p: [u64; 1] = [CONTRACT_SELF_PLACE_ID];
-                        let to_p: [u64; 1] = [struct_place as u64];
-                        let raw_prop_id: u32 = transplant_prop_between_arenas(
-                            @mutable program.wave_tables.body_props,
-                            @program.symbolic_catalog.contract_props,
-                            row.prop_id,
-                            @empty_u32[..],
-                            @empty_u32[..],
-                            @from_p[..],
-                            @to_p[..]
-                        );
+                        let raw_prop_id: u32 = transplant_data_invariant_for_type(program, row.prop_id, struct_place, type_id);
                         let prop_id: u32 = match raw_prop_id != |sa|::SYMBOLIC_NONE || row.prop_id == |sa|::SYMBOLIC_NONE {
                             true -> raw_prop_id,
                             false -> |sa|::symbolic_arena_intern_falsehood(@mutable program.wave_tables.body_props)
@@ -9133,18 +9298,7 @@ machine build_machine_with_scratch(
                 let step_ok: bool8 = match row.type_id != data_sym {
                     true -> true,
                     false -> {
-                        let empty_u32: [u32; 0] = [];
-                        let from_p: [u64; 1] = [CONTRACT_SELF_PLACE_ID];
-                        let to_p: [u64; 1] = [param_place as u64];
-                        let prop_id: u32 = transplant_prop_between_arenas(
-                            @mutable program.wave_tables.body_props,
-                            @program.symbolic_catalog.contract_props,
-                            row.prop_id,
-                            @empty_u32[..],
-                            @empty_u32[..],
-                            @from_p[..],
-                            @to_p[..]
-                        );
+                        let prop_id: u32 = transplant_data_invariant_for_type(program, row.prop_id, param_place, type_id);
                         let empty_prems: [u32; 0] = [];
                         match prop_id == |sa|::SYMBOLIC_NONE {
                             true -> true,
