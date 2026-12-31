@@ -236,13 +236,13 @@ pub(crate) fn publish(
         })
         .collect();
     let mut carried_out = carried;
-    let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
     let parallel = worker_budget::current_workers() > 1;
+    let default_tiles = Default::default();
     let waves = if missing_slots.len() > crate::MACHINE_WAVE {
         carried_out
             .as_ref()
             .map(|bundle| bundle.tiles())
-            .unwrap_or(&Default::default())
+            .unwrap_or(&default_tiles)
             .bottom_up_slot_waves_from_tiles(module, &missing_slots, crate::MACHINE_WAVE)
     } else {
         missing_slots
@@ -250,6 +250,14 @@ pub(crate) fn publish(
             .map(<[usize]>::to_vec)
             .collect()
     };
+    let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+        module,
+        carried_out
+            .as_ref()
+            .map(|bundle| bundle.tiles())
+            .unwrap_or(&default_tiles),
+        &waves,
+    );
     for wave_slots in &waves {
         let (computed, returned_carried): (
             Vec<_>,
@@ -269,9 +277,7 @@ pub(crate) fn publish(
                 wave_slots,
                 plan,
             );
-            if evict_between_waves {
-                walks.evict_storage_wave();
-            }
+            walks.finish_storage_wave(&mut evictor, wave_slots);
             (out, walks.into_reusable())
         };
         carried_out = returned_carried;

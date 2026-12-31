@@ -493,8 +493,12 @@ pub(crate) fn install(
         &mut per_slot_origins,
         &mut first_error,
     )?;
-    let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
     let mut borrowed_waves = analysis_waves(module, &analyses, borrowed_slots, parallel);
+    let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+        module,
+        analyses.tiles(),
+        &borrowed_waves,
+    );
     for batch in super::results::analysis_batches(&analyses, &mut borrowed_waves, true) {
         let graph = analyses
             .descriptor_closure(
@@ -502,7 +506,7 @@ pub(crate) fn install(
                 batch.iter().flatten().map(|&slot| module.machines[slot].id),
             )
             .map_err(no_graph)?;
-        for wave_slots in batch {
+        for wave_slots in &mut *batch {
             run_wave(
                 &analyses,
                 wave_slots,
@@ -514,9 +518,7 @@ pub(crate) fn install(
             )?;
         }
         drop(graph);
-        if evict_between_waves {
-            analyses.evict_storage_wave();
-        }
+        evictor.finish_batch(&mut analyses, batch);
     }
     if let Some((_, error)) = first_error {
         return Err(error);

@@ -232,8 +232,12 @@ pub(crate) fn publish(
                     })
             })
             .collect();
-        let evict_between_waves = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
         let mut waves = analysis_waves(module, &analyses, active_slots, parallel);
+        let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+            module,
+            analyses.tiles(),
+            &waves,
+        );
         let can_share_wave_graph = elaboration.nominal_calls.is_empty()
             && scoped.values().all(|positions| positions.is_empty())
             && dynamic_roots.is_empty();
@@ -257,12 +261,7 @@ pub(crate) fn publish(
         let mut retained_error: Option<Refusal> = None;
         let mut successor_error: Option<Refusal> = None;
         let mut parent_error: Option<Refusal> = None;
-        for (wave_index, batch) in
-            analysis_batches(&analyses, &mut waves, can_share_wave_graph).enumerate()
-        {
-            if evict_between_waves && wave_index != 0 {
-                analyses.evict_storage_wave();
-            }
+        for batch in analysis_batches(&analyses, &mut waves, can_share_wave_graph) {
             let shared_graph = if can_share_wave_graph {
                 let roots = batch.iter().flatten().map(|&slot| module.machines[slot].id);
                 match analyses.descriptor_closure_for_wave(
@@ -279,7 +278,7 @@ pub(crate) fn publish(
             } else {
                 None
             };
-            for wave_slots in batch {
+            for wave_slots in &mut *batch {
                 if !wave_slots.is_sorted() {
                     wave_slots.sort_unstable();
                 }
@@ -347,12 +346,11 @@ pub(crate) fn publish(
                     keep_earlier(&mut parent_error, error);
                 }
             }
+            drop(shared_graph);
+            evictor.finish_batch(&mut analyses, batch);
         }
         if let Some(error) = retained_error.or(successor_error).or(parent_error) {
             return Err(error);
-        }
-        if evict_between_waves {
-            analyses.evict_storage_wave();
         }
         Ok(Some(analyses.into_reusable()))
     })();
@@ -1356,8 +1354,12 @@ fn publish_results(
         .iter()
         .filter_map(|&id| module.machine_position(id))
         .collect();
-    let full_evict = module.machines.len() > crate::KEEP_WARM_STORAGE_MACHINES;
     let mut waves = analysis_waves(module, &analyses, selected_slots, parallel);
+    let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+        module,
+        analyses.tiles(),
+        &waves,
+    );
     let mut results = Vec::new();
     let share = nominal_calls.is_empty() && scoped.values().all(|positions| positions.is_empty());
     for batch in analysis_batches(&analyses, &mut waves, share) {
@@ -1368,7 +1370,7 @@ fn publish_results(
                 &scoped,
             )
             .map_err(|error| graph_unavailable(module, error))?;
-        for wave_slots in batch {
+        for wave_slots in &mut *batch {
             let wave_ids: Vec<MachineId> = wave_slots
                 .iter()
                 .map(|&slot| module.machines[slot].id)
@@ -1383,9 +1385,7 @@ fn publish_results(
             results.extend(wave_slots.iter().copied().zip(wave_out));
         }
         drop(graph);
-        if full_evict {
-            analyses.evict_storage_wave();
-        }
+        evictor.finish_batch(&mut analyses, batch);
     }
     // Publication and refusal priority follow machine order across waves.
     results.sort_unstable_by_key(|(slot, _)| *slot);

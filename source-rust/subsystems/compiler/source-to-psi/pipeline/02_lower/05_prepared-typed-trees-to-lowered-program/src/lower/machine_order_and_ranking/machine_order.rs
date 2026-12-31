@@ -138,14 +138,28 @@ impl<'m> ModuleWalks<'m> {
         }
     }
 
-    pub(crate) fn evict_storage_wave(&mut self) {
+    pub(crate) fn finish_storage_wave(
+        &mut self,
+        evictor: &mut terminal_semantics::module_analyses::WaveSlotEvictor,
+        wave_slots: &[usize],
+    ) {
         if let Some(analyses) = &mut self.analyses {
-            analyses.evict_storage_wave();
+            evictor.finish_wave(analyses, wave_slots);
+        }
+    }
+
+    pub(crate) fn evict_storage_if_over_budget(&mut self) {
+        if let Some(analyses) = &mut self.analyses {
+            analyses.evict_storage_if_over_budget();
         }
     }
 
     pub(crate) fn module(&self) -> &'m TerminalModule {
         self.module
+    }
+
+    pub(crate) fn tiles(&self) -> Option<&terminal_semantics::module_analyses::ModuleSummaryTable> {
+        self.analyses.as_ref().map(|analyses| analyses.tiles())
     }
 
     pub(crate) fn types(
@@ -337,7 +351,6 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let unsettled_slots: Vec<usize> = (0..count)
         .filter(|&slot| pre_settled[slot].is_none())
         .collect();
-    let evict_between_waves = count > crate::KEEP_WARM_STORAGE_MACHINES;
     if unsettled_slots.len() * 4 < count {
         let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
         let mut any_mutated = false;
@@ -361,15 +374,24 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             std::collections::BinaryHeap::new();
         let mut emitted: Vec<bool> = Vec::new();
         while !pending.is_empty() {
+            let default_tiles = Default::default();
             let waves = if pending.len() > crate::MACHINE_WAVE || (parallel && carried.is_some()) {
                 carried
                     .as_ref()
                     .map(|bundle| bundle.tiles())
-                    .unwrap_or(&Default::default())
+                    .unwrap_or(&default_tiles)
                     .bottom_up_slot_waves_from_tiles(module, &pending, crate::PLAN_WAVE)
             } else {
                 vec![pending.clone()]
             };
+            let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+                module,
+                carried
+                    .as_ref()
+                    .map(|bundle| bundle.tiles())
+                    .unwrap_or(&default_tiles),
+                &waves,
+            );
             for wave in waves {
                 wave_plans.clear();
                 wave_plans.resize_with(wave.len(), || None);
@@ -400,9 +422,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     } else {
                         wave_plans.iter_mut().enumerate().for_each(fill);
                     }
-                    if evict_between_waves {
-                        walks.evict_storage_wave();
-                    }
+                    walks.finish_storage_wave(&mut evictor, &wave);
                     walks.into_reusable()
                 };
                 carried = next_carried;
@@ -466,9 +486,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                             let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
                                 (tail, plan(&planning, &module.machines[wave[tail]]))
                             });
-                            if evict_between_waves {
-                                walks.evict_storage_wave();
-                            }
+                            walks.evict_storage_if_over_budget();
                             (refreshed, walks.into_reusable())
                         };
                         carried = next_carried;
@@ -556,15 +574,24 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     }
 
     let all_slots: Vec<usize> = (0..count).collect();
+    let default_tiles = Default::default();
     let waves = if count > crate::MACHINE_WAVE || (parallel && carried.is_some()) {
         carried
             .as_ref()
             .map(|bundle| bundle.tiles())
-            .unwrap_or(&Default::default())
+            .unwrap_or(&default_tiles)
             .bottom_up_slot_waves_from_tiles(module, &all_slots, crate::PLAN_WAVE)
     } else {
         vec![all_slots]
     };
+    let mut evictor = terminal_semantics::module_analyses::WaveSlotEvictor::from_waves(
+        module,
+        carried
+            .as_ref()
+            .map(|bundle| bundle.tiles())
+            .unwrap_or(&default_tiles),
+        &waves,
+    );
     let initial_wave_capacity = count.min(crate::PLAN_WAVE);
     let mut mutated: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_mutated = false;
@@ -624,15 +651,22 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                 } else {
                     wave_plans.iter_mut().enumerate().for_each(fill);
                 }
-                if evict_between_waves {
-                    walks.evict_storage_wave();
-                }
+                walks.finish_storage_wave(&mut evictor, &wave);
                 walks.into_reusable()
             };
             carried = next_carried;
             local_dirty.clear();
             local_is_cleanup_only = apply_local_is_cleanup_only;
             summary_dirty.clear();
+        } else {
+            evictor.record_completed_wave(
+                module,
+                carried
+                    .as_ref()
+                    .map(|bundle| bundle.tiles())
+                    .unwrap_or(&default_tiles),
+                &wave,
+            );
         }
         // Order wave entries callees-first against intra-wave `reads` edges
         // (including settled synthetic dependencies not visible in syntax) with
@@ -724,9 +758,7 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     let refreshed = map_ordered(parallel, &stale_positions, |&tail| {
                         (tail, plan(&planning, &module.machines[wave[tail]]))
                     });
-                    if evict_between_waves {
-                        walks.evict_storage_wave();
-                    }
+                    walks.evict_storage_if_over_budget();
                     (refreshed, walks.into_reusable())
                 };
                 carried = next_carried;

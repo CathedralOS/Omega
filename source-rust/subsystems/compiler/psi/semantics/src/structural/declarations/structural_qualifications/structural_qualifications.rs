@@ -1129,16 +1129,14 @@ fn validate_shape_from_facts_all<'m>(
     // owned `BodyMemberships` now before routed/permission descriptor closures
     // allocate rows.
     drop(memberships);
-    const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
-    // Both checks consume the same frozen descriptor rows. Report errors in declaration order.
+    // Routed replacements, operation permissions, and downstream write-frame
+    // checks share one `BorrowedStorage` row family bounded by
+    // `WARM_DESCRIPTOR_ROW_BYTES` instead of wiping all rows between passes.
     let routed_result = if any_changed_routed {
         validate_routed_replacements_with_declared(rows, &routed_domains, routed_declared)
     } else {
         Ok(())
     };
-    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES {
-        rows.evict_descriptor_rows();
-    }
     let permission_result = if any_changed_permission {
         operation_permissions::validate_all(
             permissions,
@@ -1151,9 +1149,6 @@ fn validate_shape_from_facts_all<'m>(
     } else {
         Ok(())
     };
-    if module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES {
-        rows.evict_descriptor_rows();
-    }
     if let Err(error) = routed_result {
         errors.push(error);
     }
@@ -1572,7 +1567,7 @@ fn validate_routed_replacements_with_declared<'a>(
         crate::borrowed_storage::bottom_up_slot_waves(module, &routed_slots, ROUTED_WAVE_MACHINES);
     let multi_wave = waves.len() > 1;
     let mut earliest_error: Option<(usize, StructuralQualificationError)> = None;
-    for (wave_index, wave_slots) in waves.into_iter().enumerate() {
+    for wave_slots in waves {
         let type_index = rows.type_index();
         let mut wave_items: Vec<(usize, &TerminalMachine, DefaultRequirements<'_>)> =
             Vec::with_capacity(wave_slots.len());
@@ -1652,11 +1647,13 @@ fn validate_routed_replacements_with_declared<'a>(
             }
         }
         drop(graph);
-        if multi_wave {
+        if multi_wave
+            && rows.analyses().is_ok_and(|analyses| {
+                analyses.resident_descriptor_bytes()
+                    > crate::module_analyses::WARM_DESCRIPTOR_ROW_BYTES
+            })
+        {
             rows.evict_descriptor_rows();
-            if module.machines.len() >= 1024 && (wave_index + 1).is_multiple_of(4) {
-                worker_budget::purge_phase_memory();
-            }
         }
     }
     if let Some((_, error)) = earliest_error {

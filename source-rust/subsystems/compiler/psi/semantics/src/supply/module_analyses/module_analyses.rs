@@ -459,6 +459,40 @@ struct SharedRow {
     machine: Arc<DescriptorMachine>,
     callees: Arc<[MachineId]>,
     entry_state: OnceLock<Option<crate::descriptors::dataflow::engine::State>>,
+    estimated_bytes: u32,
+}
+
+fn estimate_descriptor_machine_bytes(machine: &DescriptorMachine) -> u32 {
+    let bytes = std::mem::size_of::<DescriptorMachine>()
+        + machine.places.len() * std::mem::size_of::<crate::descriptor_results::DescriptorPlace>()
+        + machine.place_types.len() * 16
+        + machine.flow.len() * 128
+        + machine.case_constructors.len() * 48
+        + machine.zeroed_case_roots.len() * 32
+        + machine.case_successors.len() * 48
+        + machine.originations.len() * 96
+        + machine.projections.len() * 128
+        + machine.contents_transfers.len() * 64
+        + machine.payload_producers.len() * 24
+        + machine.unsigned_index_literals.len() * 16
+        + machine.payload_scalar_definitions.len() * 48
+        + machine.payload_scalar_postconditions.len() * 96
+        + machine.payload_scalar_parameters.len() * 48
+        + machine.scalar_payload_reads.len() * 96
+        + machine.payload_edge_predicates.len() * 64
+        + machine.payload_scalar_bindings.len() * 64
+        + machine.scalar_payload_writes.len() * 96
+        + machine.payload_invalidations.len() * 64
+        + machine.unresolved_contents_writes.len() * 16
+        + machine.indexed_call_storage.len() * 128
+        + machine.storage_derivations.len() * 96
+        + machine.calls.len() * 128
+        + machine.normal_exits.len() * 16
+        + machine
+            .returns
+            .as_ref()
+            .map_or(0, |returns| returns.len() * 64);
+    u32::try_from(bytes).unwrap_or(u32::MAX)
 }
 
 /// Immutable, lifetime-free borrowed-storage descriptor row and optional
@@ -557,6 +591,137 @@ impl DescriptorRowFamily {
             .iter()
             .filter(|cell| cell.get().is_some())
             .count()
+    }
+
+    /// Sums the estimated heap footprint of all currently resident adapted rows.
+    fn resident_bytes(&self) -> usize {
+        self.by_slot
+            .iter()
+            .filter_map(|cell| cell.get()?.as_ref().ok())
+            .map(|row| row.estimated_bytes as usize)
+            .sum()
+    }
+
+    /// Evicts completed storage slots while preserving `provider_checks` for
+    /// `BorrowedStorage` rows before releasing the heavy adapted bodies.
+    fn evict_storage_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        if self.slot_kind != DescriptorSlotKind::BorrowedStorage {
+            self.evict_slots(slots);
+            return;
+        }
+        if self.provider_checks.is_empty() {
+            self.provider_checks = (0..self.by_slot.len()).map(|_| None).collect();
+        }
+        let mut evicted: Vec<SharedRowResult> = Vec::new();
+        for &slot in slots {
+            if let Some(entry) = self.by_slot.get_mut(slot)
+                && let Some(row_result) = entry.take()
+            {
+                if let Ok(ref row) = row_result
+                    && let Some(checks) = self.provider_checks.get_mut(slot)
+                    && checks.is_none()
+                {
+                    *checks = Some(provider_frame_checks(&row.machine).collect());
+                }
+                evicted.push(row_result);
+            }
+        }
+        if evicted.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted.into_par_iter().for_each(drop);
+        }
+    }
+
+    /// Evicts resident rows until total resident bytes fall to or below
+    /// `target_bytes`, prioritizing completed slots (`remaining_uses == 0`)
+    /// before touching live shared callees with higher remaining caller counts.
+    fn evict_to_byte_budget(&mut self, target_bytes: usize, remaining_uses: &[u32]) -> Vec<usize> {
+        let mut current = self.resident_bytes();
+        if current <= target_bytes {
+            return Vec::new();
+        }
+        if self.slot_kind == DescriptorSlotKind::BorrowedStorage && self.provider_checks.is_empty()
+        {
+            self.provider_checks = (0..self.by_slot.len()).map(|_| None).collect();
+        }
+        let mut evicted_slots: Vec<usize> = Vec::new();
+        let mut evicted_rows: Vec<SharedRowResult> = Vec::new();
+        let mut take_slot = |slot: usize,
+                             by_slot: &mut [OnceLock<SharedRowResult>],
+                             provider_checks: &mut [Option<Box<[ProviderFrameCheck]>>],
+                             slot_kind: DescriptorSlotKind,
+                             current: &mut usize| {
+            if let Some(entry) = by_slot.get_mut(slot)
+                && let Some(row_result) = entry.take()
+            {
+                if let Ok(ref row) = row_result {
+                    *current = current.saturating_sub(row.estimated_bytes as usize);
+                    if slot_kind == DescriptorSlotKind::BorrowedStorage
+                        && let Some(checks) = provider_checks.get_mut(slot)
+                        && checks.is_none()
+                    {
+                        *checks = Some(provider_frame_checks(&row.machine).collect());
+                    }
+                }
+                evicted_slots.push(slot);
+                evicted_rows.push(row_result);
+            }
+        };
+
+        // Pass 1: evict resident slots with zero remaining callers first.
+        for slot in 0..self.by_slot.len() {
+            if current <= target_bytes {
+                break;
+            }
+            let live_uses = remaining_uses.get(slot).copied().unwrap_or(0);
+            if live_uses == 0 && self.by_slot[slot].get().is_some() {
+                take_slot(
+                    slot,
+                    &mut self.by_slot,
+                    &mut self.provider_checks,
+                    self.slot_kind,
+                    &mut current,
+                );
+            }
+        }
+
+        // Pass 2: if an adversarial wide-fanout graph still exceeds the ceiling,
+        // trim lowest-use resident rows first while keeping hot callees warm.
+        if current > target_bytes {
+            let mut candidates: Vec<(u32, usize)> = self
+                .by_slot
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, cell)| {
+                    cell.get().map(|_| {
+                        let uses = remaining_uses.get(slot).copied().unwrap_or(0);
+                        (uses, slot)
+                    })
+                })
+                .collect();
+            candidates.sort_unstable();
+            for (_, slot) in candidates {
+                if current <= target_bytes {
+                    break;
+                }
+                take_slot(
+                    slot,
+                    &mut self.by_slot,
+                    &mut self.provider_checks,
+                    self.slot_kind,
+                    &mut current,
+                );
+            }
+        }
+
+        if evicted_rows.len() >= 64 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            evicted_rows.into_par_iter().for_each(drop);
+        }
+        evicted_slots
     }
 
     /// Drops heavy adapted `DescriptorMachine` rows while preserving
@@ -729,7 +894,258 @@ impl DescriptorRowFamily {
     }
 }
 
-pub(crate) const KEEP_WARM_WRITE_FRAME_MACHINES: usize = 16_384;
+/// Resident byte budget for adapted `DescriptorMachine` rows inside one
+/// `ModuleAnalyses` bundle. Bottom-up passes evict slots once their last direct
+/// caller completes when resident bytes exceed this ceiling, keeping hot shared
+/// callees warm across waves without a binary machine-count cliff.
+pub const WARM_DESCRIPTOR_ROW_BYTES: usize = 128 * 1024 * 1024;
+
+/// Coordinator-side bottom-up last-caller ref-count tracker for wave-based
+/// descriptor row eviction. Uses flat `Box<[u32]>` tables with zero atomics
+/// and zero locks: counts remaining wave uses (self + direct callees) via
+/// `ModuleSummaryTable` CSR and harvests completed slots once resident bytes
+/// exceed `warm_byte_budget`.
+pub struct WaveSlotEvictor {
+    remaining_uses: Box<[u32]>,
+    completed_slots: Box<[u32]>,
+    completed_len: usize,
+    warm_byte_budget: usize,
+    active: bool,
+}
+
+impl WaveSlotEvictor {
+    /// Builds a ref-counted evictor over `waves` using the default
+    /// [`WARM_DESCRIPTOR_ROW_BYTES`] ceiling.
+    pub fn from_waves(
+        module: &TerminalModule,
+        tiles: &ModuleSummaryTable,
+        waves: &[Vec<usize>],
+    ) -> Self {
+        Self::from_waves_with_budget(module, tiles, waves, WARM_DESCRIPTOR_ROW_BYTES)
+    }
+
+    /// Builds a ref-counted evictor with an explicit resident byte ceiling.
+    pub fn from_waves_with_budget(
+        module: &TerminalModule,
+        tiles: &ModuleSummaryTable,
+        waves: &[Vec<usize>],
+        warm_byte_budget: usize,
+    ) -> Self {
+        let machine_count = module.machines.len();
+        if waves.len() <= 1 || machine_count == 0 {
+            return Self {
+                remaining_uses: Box::default(),
+                completed_slots: Box::default(),
+                completed_len: 0,
+                warm_byte_budget,
+                active: false,
+            };
+        }
+        let use_tiles = tiles.get(0).is_some();
+        let mut remaining_uses = vec![0u32; machine_count];
+        let mut seen_callees: Vec<usize> = Vec::new();
+        for wave in waves {
+            for &slot in wave {
+                if slot >= machine_count {
+                    continue;
+                }
+                remaining_uses[slot] = remaining_uses[slot].saturating_add(1);
+                if use_tiles {
+                    for &callee in tiles.callees(slot) {
+                        let callee_slot = callee as usize;
+                        if callee_slot < machine_count && callee_slot != slot {
+                            remaining_uses[callee_slot] =
+                                remaining_uses[callee_slot].saturating_add(1);
+                        }
+                    }
+                } else {
+                    seen_callees.clear();
+                    for call in module.machines[slot].module_invocations() {
+                        if let Some(callee_slot) = module.machine_position(call.inputs.callee)
+                            && callee_slot < machine_count
+                            && callee_slot != slot
+                        {
+                            seen_callees.push(callee_slot);
+                        }
+                    }
+                    if seen_callees.len() > 1 {
+                        seen_callees.sort_unstable();
+                        seen_callees.dedup();
+                    }
+                    for &callee_slot in &seen_callees {
+                        remaining_uses[callee_slot] = remaining_uses[callee_slot].saturating_add(1);
+                    }
+                }
+            }
+        }
+        Self {
+            remaining_uses: remaining_uses.into_boxed_slice(),
+            completed_slots: vec![0u32; machine_count].into_boxed_slice(),
+            completed_len: 0,
+            warm_byte_budget,
+            active: true,
+        }
+    }
+
+    /// Decrements remaining caller counts for `wave_slots` and their direct
+    /// callees, queueing every slot whose ref-count reaches zero.
+    pub fn record_completed_wave(
+        &mut self,
+        module: &TerminalModule,
+        tiles: &ModuleSummaryTable,
+        wave_slots: &[usize],
+    ) {
+        if !self.active {
+            return;
+        }
+        let machine_count = self.remaining_uses.len();
+        let use_tiles = tiles.get(0).is_some();
+        let mut seen_callees: Vec<usize> = Vec::new();
+        let mut decrement = |target: usize| {
+            if target < machine_count && self.remaining_uses[target] > 0 {
+                self.remaining_uses[target] -= 1;
+                if self.remaining_uses[target] == 0
+                    && self.completed_len < self.completed_slots.len()
+                {
+                    self.completed_slots[self.completed_len] = target as u32;
+                    self.completed_len += 1;
+                }
+            }
+        };
+        for &slot in wave_slots {
+            if slot >= machine_count {
+                continue;
+            }
+            decrement(slot);
+            if use_tiles {
+                for &callee in tiles.callees(slot) {
+                    let callee_slot = callee as usize;
+                    if callee_slot != slot {
+                        decrement(callee_slot);
+                    }
+                }
+            } else {
+                seen_callees.clear();
+                for call in module.machines[slot].module_invocations() {
+                    if let Some(callee_slot) = module.machine_position(call.inputs.callee)
+                        && callee_slot != slot
+                    {
+                        seen_callees.push(callee_slot);
+                    }
+                }
+                if seen_callees.len() > 1 {
+                    seen_callees.sort_unstable();
+                    seen_callees.dedup();
+                }
+                for &callee_slot in &seen_callees {
+                    decrement(callee_slot);
+                }
+            }
+        }
+    }
+
+    /// Evicts completed slots (and trims to 75% of budget if still over
+    /// `warm_byte_budget`) only when resident descriptor rows exceed the budget.
+    pub fn evict_if_over_budget(&mut self, analyses: &mut ModuleAnalyses<'_>) -> usize {
+        if !self.active || analyses.resident_descriptor_bytes() <= self.warm_byte_budget {
+            return 0;
+        }
+        let mut evicted_count = 0usize;
+        if self.completed_len > 0 {
+            let slots: Vec<usize> = self.completed_slots[..self.completed_len]
+                .iter()
+                .map(|&slot| slot as usize)
+                .collect();
+            self.completed_len = 0;
+            evicted_count += slots.len();
+            analyses.evict_storage_slots(&slots);
+        }
+        if analyses.resident_descriptor_bytes() > self.warm_byte_budget {
+            let target = self.warm_byte_budget * 3 / 4;
+            let trimmed = analyses.evict_storage_to_budget(target, &self.remaining_uses);
+            evicted_count += trimmed.len();
+        }
+        evicted_count
+    }
+
+    /// Records completion of `wave_slots` and evicts only if resident descriptor
+    /// bytes exceed `warm_byte_budget`.
+    pub fn finish_wave(
+        &mut self,
+        analyses: &mut ModuleAnalyses<'_>,
+        wave_slots: &[usize],
+    ) -> usize {
+        if !self.active {
+            return 0;
+        }
+        self.record_completed_wave(analyses.module(), analyses.tiles(), wave_slots);
+        self.evict_if_over_budget(analyses)
+    }
+
+    /// Records completion of every wave in `batch` and performs at most one
+    /// budget-gated harvest.
+    pub fn finish_batch(
+        &mut self,
+        analyses: &mut ModuleAnalyses<'_>,
+        batch: &[Vec<usize>],
+    ) -> usize {
+        if !self.active {
+            return 0;
+        }
+        for wave_slots in batch {
+            self.record_completed_wave(analyses.module(), analyses.tiles(), wave_slots);
+        }
+        self.evict_if_over_budget(analyses)
+    }
+
+    /// Records completion of `wave_slots` and synchronizes budget-gated eviction
+    /// across `analyses`, `override_cache`, and `affected_summaries`.
+    pub(crate) fn finish_wave_with_overrides(
+        &mut self,
+        analyses: &mut ModuleAnalyses<'_>,
+        wave_slots: &[usize],
+        mut override_cache: Option<&mut WriteFrameOverrideCache>,
+        mut affected_summaries: Option<&mut ModuleSummaries<'_>>,
+    ) -> usize {
+        if !self.active {
+            return 0;
+        }
+        self.record_completed_wave(analyses.module(), analyses.tiles(), wave_slots);
+        if analyses.resident_descriptor_bytes() <= self.warm_byte_budget {
+            return 0;
+        }
+        let mut evicted_count = 0usize;
+        if self.completed_len > 0 {
+            let slots: Vec<usize> = self.completed_slots[..self.completed_len]
+                .iter()
+                .map(|&slot| slot as usize)
+                .collect();
+            self.completed_len = 0;
+            evicted_count += slots.len();
+            analyses.evict_storage_slots(&slots);
+            if let Some(cache) = override_cache.as_mut() {
+                cache.evict_slots(&slots);
+            }
+            if let Some(summaries) = affected_summaries.as_mut() {
+                summaries.evict_validated_graphs_for_slots(&slots);
+            }
+        }
+        if analyses.resident_descriptor_bytes() > self.warm_byte_budget {
+            let target = self.warm_byte_budget * 3 / 4;
+            let trimmed = analyses.evict_storage_to_budget(target, &self.remaining_uses);
+            if !trimmed.is_empty() {
+                if let Some(cache) = override_cache {
+                    cache.evict_slots(&trimmed);
+                }
+                if let Some(summaries) = affected_summaries {
+                    summaries.evict_validated_graphs_for_slots(&trimmed);
+                }
+                evicted_count += trimmed.len();
+            }
+        }
+        evicted_count
+    }
+}
 
 /// One immutable planning round. Only walks needing storage force the graph.
 pub struct AffineWave<'a> {
@@ -769,10 +1185,7 @@ impl<'a> AffineWave<'a> {
     fn prepare(&self) -> Option<AffineGraph> {
         // Dynamic resolution and graph failures must remain root-specific.
         let analyses = self.analyses;
-        if self.roots.len() < 2
-            || !analyses.dynamic_slots().is_empty()
-            || analyses.module.machines.len() > KEEP_WARM_WRITE_FRAME_MACHINES
-        {
+        if self.roots.len() < 2 || !analyses.dynamic_slots().is_empty() {
             return None;
         }
         let rows = analyses
@@ -792,38 +1205,43 @@ impl<'a> AffineWave<'a> {
         else {
             return None;
         };
-        // The ownership walker records every visible machine as a dependency.
-        // Project the union back to exact closures without a BFS or sort per root.
-        let count = analyses.module.machines.len();
-        let mut offsets = vec![0u32; count + 1];
+        // Project over only the dense reached subgraph (`members.len()`) so
+        // masks and SCC propagation scale with the active wave rather than total
+        // module machine count.
+        let local_count = members.len();
+        if local_count == 0 {
+            return None;
+        }
+        let mut offsets = vec![0u32; local_count + 1];
         let mut edges = Vec::new();
-        for &caller in members {
+        for (local_caller, &caller) in members.iter().enumerate() {
             let callees = family.callees_by_slot[caller].get()?.as_ref().ok()?;
             for &callee in callees.iter() {
-                let slot = machine_slots.slot(callee)?;
-                offsets[slot + 1] += 1;
-                edges.push((slot, caller as u32));
+                let callee_slot = machine_slots.slot(callee)?;
+                let local_callee = members.binary_search(&callee_slot).ok()?;
+                offsets[local_callee + 1] += 1;
+                edges.push((local_callee, local_caller as u32));
             }
         }
-        for slot in 0..count {
-            offsets[slot + 1] += offsets[slot];
+        for local_slot in 0..local_count {
+            offsets[local_slot + 1] += offsets[local_slot];
         }
         let mut cursors = offsets.clone();
         let mut callers = vec![0; edges.len()];
-        for (slot, caller) in edges {
-            callers[cursors[slot] as usize] = caller;
-            cursors[slot] += 1;
+        for (local_callee, local_caller) in edges {
+            callers[cursors[local_callee] as usize] = local_caller;
+            cursors[local_callee] += 1;
         }
         let mut slots = Vec::new();
         let mut starts = vec![0];
-        let mut masks = vec![0u64; count * self.roots.len().div_ceil(64)];
+        let mut masks = vec![0u64; local_count * self.roots.len().div_ceil(64)];
         for (position, &root) in self.roots.iter().enumerate() {
-            masks[position / 64 * count + root] |= 1 << (position % 64);
+            let local_root = members.binary_search(&root).ok()?;
+            masks[position / 64 * local_count + local_root] |= 1 << (position % 64);
         }
         ModuleSummaryTable::propagate_roots(&offsets, &callers, &mut masks);
-        for (chunk, masks) in self.roots.chunks(64).zip(masks.chunks_exact(count)) {
-            // Transpose only reached pairs, in module order. A wide level
-            // of independent leaves should take linear space and work.
+        for (chunk, masks) in self.roots.chunks(64).zip(masks.chunks_exact(local_count)) {
+            // Transpose only reached pairs, in ascending module slot order.
             fn visit(mut mask: u64, mut emit: impl FnMut(usize)) {
                 while mask != 0 {
                     emit(mask.trailing_zeros() as usize);
@@ -831,8 +1249,8 @@ impl<'a> AffineWave<'a> {
                 }
             }
             let mut positions = [0usize; 64];
-            for &slot in members {
-                visit(masks[slot], |bit| positions[bit] += 1);
+            for &mask in masks.iter().take(local_count) {
+                visit(mask, |bit| positions[bit] += 1);
             }
             let mut end = slots.len();
             for position in &mut positions[..chunk.len()] {
@@ -842,8 +1260,8 @@ impl<'a> AffineWave<'a> {
                 starts.push(end);
             }
             slots.resize(end, 0);
-            for &slot in members {
-                visit(masks[slot], |bit| {
+            for (local_slot, &slot) in members.iter().enumerate() {
+                visit(masks[local_slot], |bit| {
                     slots[positions[bit]] = slot;
                     positions[bit] += 1;
                 });
@@ -2191,10 +2609,12 @@ impl<'m> ModuleAnalyses<'m> {
                     .callees_by_slot
                     .get(*slot)
                     .map(|callees_cell| callees_cell.set(Ok(Arc::clone(&entry.callees))));
+                let estimated_bytes = estimate_descriptor_machine_bytes(&entry.row);
                 let _ = cell.set(Ok(SharedRow {
                     machine: Arc::clone(&entry.row),
                     callees: Arc::clone(&entry.callees),
                     entry_state: OnceLock::new(),
+                    estimated_bytes,
                 }));
                 if entry.summary.is_some() {
                     has_any_summary = true;
@@ -2276,6 +2696,60 @@ impl<'m> ModuleAnalyses<'m> {
         }
         if let Some(summaries) = self.descriptor_summaries.get_mut() {
             summaries.evict_validated_graphs_for_slots(slots);
+        }
+    }
+
+    /// Total estimated bytes of adapted `DescriptorMachine` rows currently
+    /// resident across all row families in this bundle.
+    pub fn resident_descriptor_bytes(&self) -> usize {
+        self.rows
+            .iter()
+            .filter_map(|family| family.get().map(DescriptorRowFamily::resident_bytes))
+            .sum()
+    }
+
+    /// Evicts completed storage slots while preserving `provider_checks`,
+    /// `callees_by_slot`, and `ModuleSummaries` for still-live callees.
+    pub fn evict_storage_slots(&mut self, slots: &[usize]) {
+        if slots.is_empty() {
+            return;
+        }
+        for family in self.rows.iter_mut().filter_map(OnceLock::get_mut) {
+            family.evict_storage_slots(slots);
+        }
+        if let Some(summaries) = self.descriptor_summaries.get_mut() {
+            summaries.evict_validated_graphs_for_slots(slots);
+        }
+    }
+
+    /// Trims resident descriptor rows down to `target_bytes`, prioritizing
+    /// slots with `remaining_uses == 0`, and returns the evicted slot indices.
+    pub fn evict_storage_to_budget(
+        &mut self,
+        target_bytes: usize,
+        remaining_uses: &[u32],
+    ) -> Vec<usize> {
+        let mut evicted_borrowed = Vec::new();
+        for family in self.rows.iter_mut().filter_map(OnceLock::get_mut) {
+            if family.slot_kind == DescriptorSlotKind::BorrowedStorage {
+                evicted_borrowed = family.evict_to_byte_budget(target_bytes, remaining_uses);
+            } else {
+                family.evict_rows();
+            }
+        }
+        if !evicted_borrowed.is_empty()
+            && let Some(summaries) = self.descriptor_summaries.get_mut()
+        {
+            summaries.evict_validated_graphs_for_slots(&evicted_borrowed);
+        }
+        evicted_borrowed
+    }
+
+    /// Trims resident descriptor rows to 75% of [`WARM_DESCRIPTOR_ROW_BYTES`]
+    /// only when resident bytes exceed [`WARM_DESCRIPTOR_ROW_BYTES`].
+    pub fn evict_storage_if_over_budget(&mut self) {
+        if self.resident_descriptor_bytes() > WARM_DESCRIPTOR_ROW_BYTES {
+            let _ = self.evict_storage_to_budget(WARM_DESCRIPTOR_ROW_BYTES * 3 / 4, &[]);
         }
     }
 
@@ -3043,12 +3517,28 @@ impl<'m> ModuleAnalyses<'m> {
 
     /// Validate the `BorrowedStorage` closure of `roots` in bounded waves of
     /// `wave_size` machines, invoking `on_row` for each reached row and
-    /// evicting batches only for large modules while retaining call edges.
+    /// evicting batches only when resident bytes exceed
+    /// [`WARM_DESCRIPTOR_ROW_BYTES`] while retaining call edges.
     /// Returns sorted member slots or None when dynamic slots require owned rows.
     pub(crate) fn stream_borrowed_storage_closure<E>(
         &mut self,
         roots: impl IntoIterator<Item = MachineId>,
         wave_size: usize,
+        on_row: impl FnMut(&DescriptorMachine) -> Result<(), E>,
+    ) -> Result<Result<Option<Vec<usize>>, DescriptorGraphError>, E> {
+        self.stream_borrowed_storage_closure_with_budget(
+            roots,
+            wave_size,
+            WARM_DESCRIPTOR_ROW_BYTES,
+            on_row,
+        )
+    }
+
+    pub(crate) fn stream_borrowed_storage_closure_with_budget<E>(
+        &mut self,
+        roots: impl IntoIterator<Item = MachineId>,
+        wave_size: usize,
+        budget_bytes: usize,
         mut on_row: impl FnMut(&DescriptorMachine) -> Result<(), E>,
     ) -> Result<Result<Option<Vec<usize>>, DescriptorGraphError>, E> {
         let kind = DescriptorSlotKind::BorrowedStorage;
@@ -3072,7 +3562,6 @@ impl<'m> ModuleAnalyses<'m> {
         let mut pending_callees: Vec<MachineId> = Vec::new();
         let mut reached_slots: Vec<usize> = Vec::new();
         let mut first_error: Option<(usize, DescriptorGraphError)> = None;
-        let mut batch_index = 0usize;
 
         while !queue.is_empty() {
             batch.clear();
@@ -3087,7 +3576,7 @@ impl<'m> ModuleAnalyses<'m> {
                     .iter()
                     .any(|&slot| members_contains(&dynamic_slots, slot))
             {
-                if machine_count > KEEP_WARM_WRITE_FRAME_MACHINES {
+                if self.resident_descriptor_bytes() > budget_bytes {
                     self.evict_descriptor_rows();
                 }
                 return Ok(Ok(None));
@@ -3122,17 +3611,12 @@ impl<'m> ModuleAnalyses<'m> {
                     missing = Some(missing.map_or(callee, |previous| previous.min(callee)));
                 }
             }
-            if machine_count <= KEEP_WARM_WRITE_FRAME_MACHINES {
-                continue;
+            if self.resident_descriptor_bytes() > budget_bytes {
+                self.evict_storage_slots(&batch);
+                if self.resident_descriptor_bytes() > budget_bytes {
+                    let _ = self.evict_storage_to_budget(budget_bytes * 3 / 4, &[]);
+                }
             }
-            self.evict_borrowed_storage_slots(&batch);
-            batch_index += 1;
-            if batch_index.is_multiple_of(4) {
-                worker_budget::purge_phase_memory();
-            }
-        }
-        if machine_count > KEEP_WARM_WRITE_FRAME_MACHINES {
-            worker_budget::purge_phase_memory();
         }
         if let Some((_, error)) = first_error {
             return Ok(Err(error));
@@ -3822,10 +4306,12 @@ impl<'m> ModuleAnalyses<'m> {
                     Ok(Arc::from(callees))
                 })
                 .clone()?;
+            let estimated_bytes = estimate_descriptor_machine_bytes(&machine);
             Ok(SharedRow {
                 machine: Arc::new(machine),
                 callees,
                 entry_state: OnceLock::new(),
+                estimated_bytes,
             })
         })
     }
@@ -4814,27 +5300,198 @@ mod immutable_reuse_tests {
 }
 
 #[test]
-fn storage_stream_respects_warm_module_limit() {
+fn storage_stream_respects_warm_descriptor_byte_budget() {
     let mut module = TerminalModule::declarations();
-    module.machines = (1..=KEEP_WARM_WRITE_FRAME_MACHINES as u64)
+    module.machines = (1..=300u64)
         .map(|identity| tests::machine(identity, Vec::new()))
         .collect();
-    for warm in [true, false] {
-        if !warm {
-            module
-                .machines
-                .push(tests::machine(module.machines.len() as u64 + 1, Vec::new()));
-        }
-        let mut analyses = ModuleAnalyses::new(&module).unwrap();
-        let roots = module.machines.iter().take(257).map(|machine| machine.id);
-        let members = analyses
-            .stream_borrowed_storage_closure(roots, 256, |_| Ok::<_, ()>(()))
-            .unwrap()
-            .unwrap()
+    // Under budget: all streamed slots stay resident for downstream passes.
+    let mut warm_analyses = ModuleAnalyses::new(&module).unwrap();
+    let roots = module.machines.iter().take(257).map(|machine| machine.id);
+    let members = warm_analyses
+        .stream_borrowed_storage_closure_with_budget(
+            roots.clone(),
+            256,
+            WARM_DESCRIPTOR_ROW_BYTES,
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(members, (0..257).collect::<Vec<_>>());
+    let warm_resident = warm_analyses.warm_borrowed_storage_slots();
+    assert!(warm_resident[..257].iter().all(|&kept| kept));
+    assert!(!warm_resident[257..].contains(&true));
+
+    // Over tight budget: completed batches evict smoothly while keeping call edges intact.
+    let mut bounded_analyses = ModuleAnalyses::new(&module).unwrap();
+    let bounded_members = bounded_analyses
+        .stream_borrowed_storage_closure_with_budget(roots, 256, 1, |_| Ok::<_, ()>(()))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(bounded_members, (0..257).collect::<Vec<_>>());
+    assert_eq!(bounded_analyses.resident_descriptor_bytes(), 0);
+    let bounded_resident = bounded_analyses.warm_borrowed_storage_slots();
+    assert!(!bounded_resident.contains(&true));
+}
+
+#[test]
+fn wave_slot_evictor_keeps_live_shared_callee_and_evicts_completed_leaves() {
+    let mut module = TerminalModule::declarations();
+    // Slot 0 (MachineId 1): shared leaf called by slot 1 (wave 1) and slot 2 (wave 2).
+    // Slot 3 (MachineId 4): completed leaf in wave 0 with zero remaining callers.
+    let leaf = tests::machine(1, Vec::new());
+    let call_leaf = |op_id: u64| {
+        terminal_psi::Operation::unsuspended(
+            semantic_vocabulary::OperationId::new(op_id).unwrap(),
+            terminal_psi::OperationResult::Unit,
+            terminal_psi::OperationKind::CallUnit {
+                callee: semantic_vocabulary::MachineId::new(1).unwrap(),
+                arguments: Default::default(),
+                erased_arguments: Default::default(),
+                erased_proof_arguments: Default::default(),
+                structural_arguments: Default::default(),
+                claim_transfers: Default::default(),
+                requirement_obligations: Default::default(),
+                crash_continuations: Default::default(),
+            },
+        )
+    };
+    let caller_a = tests::machine(2, vec![call_leaf(1)]);
+    let caller_b = tests::machine(3, vec![call_leaf(1)]);
+    let orphan_leaf = tests::machine(4, Vec::new());
+    module.machines = vec![leaf, caller_a, caller_b, orphan_leaf];
+
+    let mut analyses = ModuleAnalyses::new_for_storage(&module, false).unwrap();
+    let waves = vec![vec![0usize, 3usize], vec![1usize], vec![2usize]];
+    // Budget smaller than 2 rows but large enough to hold the single live callee (slot 0).
+    let single_row_bytes = {
+        let _ = analyses
+            .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [module.machines[0].id])
             .unwrap();
-        assert_eq!(members, (0..257).collect::<Vec<_>>());
-        let resident = analyses.warm_borrowed_storage_slots();
-        assert!(resident[..257].iter().all(|&kept| kept == warm));
-        assert!(!resident[257..].contains(&true));
+        analyses.resident_descriptor_bytes()
+    };
+    let mut evictor = WaveSlotEvictor::from_waves_with_budget(
+        &module,
+        analyses.tiles(),
+        &waves,
+        single_row_bytes,
+    );
+
+    // Wave 0 adapts slots 0 and 3 -> resident bytes exceed single_row_bytes.
+    let _ = analyses
+        .descriptor_closure(
+            DescriptorSlotKind::BorrowedStorage,
+            [module.machines[0].id, module.machines[3].id],
+        )
+        .unwrap();
+    evictor.finish_wave(&mut analyses, &waves[0]);
+    let after_wave0 = analyses.warm_borrowed_storage_slots();
+    assert!(
+        after_wave0[0],
+        "shared callee with remaining callers must stay warm after wave 0"
+    );
+    assert!(
+        !after_wave0[3],
+        "completed leaf with zero remaining callers must be evicted"
+    );
+
+    // Wave 1 adapts slot 1 (calls slot 0) -> slot 1 completes and evicts; slot 0 STILL has caller_b.
+    let _ = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [module.machines[1].id])
+        .unwrap();
+    evictor.finish_wave(&mut analyses, &waves[1]);
+    let after_wave1 = analyses.warm_borrowed_storage_slots();
+    assert!(
+        after_wave1[0],
+        "shared callee with wave-2 caller still pending must stay warm"
+    );
+    assert!(!after_wave1[1], "completed caller_a must be evicted");
+
+    // Wave 2 finishes final caller of slot 0 -> both slot 2 and slot 0 reach 0 uses and evict.
+    let _ = analyses
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [module.machines[2].id])
+        .unwrap();
+    evictor.finish_wave(&mut analyses, &waves[2]);
+    let after_wave2 = analyses.warm_borrowed_storage_slots();
+    assert!(!after_wave2[0] && !after_wave2[2]);
+}
+
+#[test]
+fn affine_wave_projects_dense_reached_subgraph_and_preserves_dynamic_guard() {
+    let mut module = TerminalModule::declarations();
+    // 17,000 machines (> legacy 16,384 cliff) with two callers near the end calling a leaf.
+    let call_leaf = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Unit,
+        terminal_psi::OperationKind::CallUnit {
+            callee: semantic_vocabulary::MachineId::new(1).unwrap(),
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    );
+    let mut machines = Vec::with_capacity(17_000);
+    for id in 1..=16_998u64 {
+        machines.push(tests::machine(id, Vec::new()));
     }
+    machines.push(tests::machine(16_999, vec![call_leaf.clone()]));
+    machines.push(tests::machine(17_000, vec![call_leaf]));
+    module.machines = machines;
+
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    let wave = analyses.affine_wave([16_998usize, 16_999usize]);
+    let view_a = wave
+        .view(semantic_vocabulary::MachineId::new(16_999).unwrap())
+        .expect("dense AffineWave must project above legacy 16,384 cliff");
+    let view_b = wave
+        .view(semantic_vocabulary::MachineId::new(17_000).unwrap())
+        .expect("dense AffineWave must project second root above legacy 16,384 cliff");
+    let ids_a: Vec<_> = view_a.machine_ids().collect();
+    let ids_b: Vec<_> = view_b.machine_ids().collect();
+    assert_eq!(
+        ids_a,
+        vec![
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+            semantic_vocabulary::MachineId::new(16_999).unwrap(),
+        ]
+    );
+    assert_eq!(
+        ids_b,
+        vec![
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+            semantic_vocabulary::MachineId::new(17_000).unwrap(),
+        ]
+    );
+
+    // Negative twin: adding a dynamic call (`CallMachine`) keeps AffineWave fail-closed (`None`).
+    let dynamic_call = terminal_psi::Operation::unsuspended(
+        semantic_vocabulary::OperationId::new(1).unwrap(),
+        terminal_psi::OperationResult::Unit,
+        terminal_psi::OperationKind::CallMachine {
+            contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+            callee: semantic_vocabulary::ValueId::new(1).unwrap(),
+            arguments: Default::default(),
+            erased_arguments: Default::default(),
+            erased_proof_arguments: Default::default(),
+            structural_arguments: Default::default(),
+            claim_transfers: Default::default(),
+            requirement_obligations: Default::default(),
+            crash_continuations: Default::default(),
+        },
+    );
+    module.machines[5] = tests::machine(6, vec![dynamic_call]);
+    let dynamic_analyses = ModuleAnalyses::new(&module).unwrap();
+    let dynamic_wave = dynamic_analyses.affine_wave([16_998usize, 16_999usize]);
+    assert!(
+        dynamic_wave
+            .view(semantic_vocabulary::MachineId::new(16_999).unwrap())
+            .is_none(),
+        "AffineWave must fail closed to None whenever dynamic_slots is non-empty"
+    );
 }
