@@ -389,6 +389,18 @@ machine core_memory_returns_reference(
     }
 }
 
+machine core_each_erased_borrow_access_matches(
+    binding: CoreExecutionBinding,
+    access: u32
+) -> bool8 {
+    transition {
+        !binding.found || binding.tag != |execution|::CORE_EACH -> false,
+        binding.operation == 14u8 || binding.operation == 23u8 -> access == |types|::REF_ACCESS_SHARED,
+        binding.operation == 15u8 || binding.operation == 24u8 -> access == |types|::REF_ACCESS_MUTABLE,
+        _ -> false
+    }
+}
+
 machine core_memory_returns_slice_view(
     binding: CoreExecutionBinding
 ) -> bool8 {
@@ -954,14 +966,20 @@ public machine emit(
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
             let empty: bool8 = |storage|::is_uninhabited(typed, program, signature_return);
+            let return_type_id: u32 = instruction.type_id as u32;
             let outcome: |calling|::BoundaryCallResultWire = match {
                 shape.storage != 0 -> structural_result(shape),
-                (instruction.type_id as u32) == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, instruction.type_id as u32) ->
+                return_type_id == |types|::TYPE_UNIT || |types|::is_erased_data_type(typed, return_type_id) ->
                     |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             let core_binding: CoreExecutionBinding = lookup_core_memory_execution(@resolved.primitives, row.symbol);
             let core_borrow: bool8 = core_memory_returns_reference(core_binding);
+            let erased_core_each_borrow: bool8 = core_borrow && core_binding.tag == |execution|::CORE_EACH && |types|::type_kind(@typed.pool, return_type_id) == |types|::TY_KIND_REFERENCE
+                && core_each_erased_borrow_access_matches(core_binding, |types|::type_data_b(@typed.pool, return_type_id)) && |types|::is_erased_data_type(
+                typed,
+                return_type_id
+            ) && shape.storage == 0u64 && result.id == 0u64 && outcome.tag == |tags|::CALL_RESULT_UNIT;
             let core_slice_borrow: bool8 = core_memory_returns_slice_view(core_binding);
             let slice_borrow_shape_ok: bool8 = shape.referent == 0u64 && shape.storage != 0u64 && ((shape.access == |tags|::ACCESS_SHARED_BORROW
                 && shape.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) || (shape.access == |tags|::ACCESS_MUTABLE_BORROW && shape.multiplicity == |tags|::MULTIPLICITY_AFFINE));
@@ -972,7 +990,7 @@ public machine emit(
                 selected && !binding && !selecting && !grouping && !recording && (request in |requests|::Request::Unsupported) ->
                     |call_arguments|::Emitted { .. },
                 shape.referent != 0 && (shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) -> |call_arguments|::Emitted { .. },
-                core_borrow && shape.referent == 0 -> |call_arguments|::Emitted { .. },
+                core_borrow && shape.referent == 0 && !erased_core_each_borrow -> |call_arguments|::Emitted { .. },
                 core_slice_borrow && !slice_borrow_shape_ok -> |call_arguments|::Emitted { .. },
                 grouping && (instruction.type_id as u32) != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
                     |call_arguments|::Emitted { .. },
