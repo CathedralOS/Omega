@@ -16,17 +16,24 @@
 use super::super::prepared_conflicts::CachedPhysicalConflicts;
 use super::*;
 
+const NONE_U32: u32 = u32::MAX;
+const SMALL_DOMAIN_LIMIT: usize = 64;
+
 #[derive(Default)]
 pub(crate) struct TreeScan {
     nodes: Vec<Node>,
-    predecessors: Vec<(usize, usize)>,
-    stack: Vec<(usize, bool)>,
-    order: Vec<usize>,
-    uncolored_keys: Vec<(usize, u32, u32)>,
+    pred_counts: Vec<u32>,
+    pred_offsets: Vec<u32>,
+    pred_entries: Vec<u32>,
+    stack: Vec<(u32, bool)>,
+    order: Vec<u32>,
+    uncolored_keys: Vec<(u32, u32, u32)>,
     rank_of: Vec<u32>,
+    row_to_domain: Vec<u32>,
     viable: Vec<RegisterMask>,
     hint_mask: Vec<RegisterMask>,
     entry_masks: Vec<RegisterMask>,
+    entry_singleton_bits: Vec<u64>,
     stolen_mask: Vec<RegisterMask>,
     entry_pending: Vec<usize>,
     fwd_copy_head: Vec<u32>,
@@ -48,6 +55,20 @@ struct ForwardWord {
     bits: u64,
 }
 
+#[inline]
+fn forward_contains(words: &[ForwardWord], mut head: u32, target: u32) -> bool {
+    let target_base = target & !63;
+    let target_bit = 1u64 << (target & 63);
+    while head != NONE_U32 {
+        let word = &words[head as usize];
+        if word.base == target_base && (word.bits & target_bit) != 0 {
+            return true;
+        }
+        head = word.next;
+    }
+    false
+}
+
 fn forward_targets(words: &[ForwardWord], mut head: u32) -> impl Iterator<Item = usize> + '_ {
     std::iter::from_fn(move || {
         let word = words.get(head as usize)?;
@@ -67,28 +88,44 @@ fn forward_targets(words: &[ForwardWord], mut head: u32) -> impl Iterator<Item =
     })
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Node {
-    seen: bool,
-    rank: usize,
-    parent: Option<usize>,
-    child: Option<usize>,
-    sibling: Option<usize>,
-    enter: usize,
-    exit: usize,
+    rank: u32,
+    parent: u32,
+    child: u32,
+    sibling: u32,
+    enter: u32,
+    exit: u32,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self {
+            rank: NONE_U32,
+            parent: NONE_U32,
+            child: NONE_U32,
+            sibling: NONE_U32,
+            enter: 0,
+            exit: 0,
+        }
+    }
 }
 
 impl TreeScan {
     pub(crate) fn clear(&mut self) {
         self.nodes.clear();
+        self.pred_counts.clear();
+        self.pred_offsets.clear();
+        self.pred_entries.clear();
         self.order.clear();
         self.stack.clear();
-        self.predecessors.clear();
         self.uncolored_keys.clear();
         self.rank_of.clear();
+        self.row_to_domain.clear();
         self.viable.clear();
         self.hint_mask.clear();
         self.entry_masks.clear();
+        self.entry_singleton_bits.clear();
         self.stolen_mask.clear();
         self.entry_pending.clear();
         self.fwd_copy_head.clear();
@@ -111,14 +148,17 @@ impl TreeScan {
 
     pub(crate) fn retained_bytes(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>()
-            + (self.order.capacity()
-                + 2 * self.predecessors.capacity()
-                + self.entry_pending.capacity())
-                * size_of::<usize>()
+            + self.entry_pending.capacity() * size_of::<usize>()
+            + self.entry_singleton_bits.capacity() * size_of::<u64>()
             + self.edge_words.capacity() * size_of::<ForwardWord>()
-            + self.stack.capacity() * size_of::<(usize, bool)>()
-            + self.uncolored_keys.capacity() * size_of::<(usize, u32, u32)>()
-            + (self.rank_of.capacity()
+            + self.stack.capacity() * size_of::<(u32, bool)>()
+            + self.uncolored_keys.capacity() * size_of::<(u32, u32, u32)>()
+            + (self.order.capacity()
+                + self.pred_counts.capacity()
+                + self.pred_offsets.capacity()
+                + self.pred_entries.capacity()
+                + self.rank_of.capacity()
+                + self.row_to_domain.capacity()
                 + self.edge_heads.capacity()
                 + self.copy_head.capacity()
                 + self.fwd_copy_head.capacity())
@@ -136,26 +176,30 @@ impl TreeScan {
 
     fn dominators(&mut self, selected: &SelectedFunction, entry: usize) -> Option<()> {
         let count = selected.blocks.len();
-        if count == 0 || entry >= count {
+        if count == 0 || entry >= count || count >= NONE_U32 as usize {
             return None;
         }
         self.nodes.clear();
         self.nodes.resize(count, Node::default());
-        self.predecessors.clear();
+        self.pred_counts.clear();
+        self.pred_counts.resize(count, 0u32);
         self.stack.clear();
         self.order.clear();
-        self.stack.push((entry, false));
-        while let Some((block, done)) = self.stack.pop() {
+        self.order.reserve(count);
+        let mut total_edges = 0usize;
+        self.stack.push((entry as u32, false));
+        while let Some((block_raw, done)) = self.stack.pop() {
+            let block = block_raw as usize;
             if done {
-                self.order.push(block);
+                self.order.push(block_raw);
                 continue;
             }
             let node = self.nodes.get_mut(block)?;
-            if node.seen {
+            if node.rank != NONE_U32 {
                 continue;
             }
-            node.seen = true;
-            self.stack.push((block, true));
+            node.rank = 0;
+            self.stack.push((block_raw, true));
             let row = selected.blocks.get(block)?;
             if row.id.0 as usize != block {
                 return None;
@@ -165,74 +209,121 @@ impl TreeScan {
                 if target >= count {
                     return None;
                 }
-                self.predecessors.push((target, block));
-                self.stack.push((target, false));
+                self.pred_counts[target] += 1;
+                total_edges += 1;
+                self.stack.push((target as u32, false));
             }
         }
         if self.order.len() != count {
             return None;
         }
         self.order.reverse();
-        self.predecessors.sort_unstable();
-        for (rank, &block) in self.order.iter().enumerate() {
-            self.nodes[block].rank = rank;
+        for (rank, &block_raw) in self.order.iter().enumerate() {
+            self.nodes[block_raw as usize].rank = rank as u32;
         }
-        self.nodes[entry].parent = Some(entry);
-        // Cooper-Harvey-Kennedy intersection climbs strictly decreasing RPO ranks.
-        loop {
-            let mut changed = false;
-            for &block in &self.order[1..] {
-                let first = self.predecessors.partition_point(|row| row.0 < block);
-                let mut parent: Option<usize> = None;
-                for &(target, mut right) in &self.predecessors[first..] {
-                    if target != block {
-                        break;
-                    }
-                    if self.nodes[right].parent.is_none() {
-                        continue;
-                    }
-                    if let Some(mut left) = parent {
-                        while left != right {
-                            if self.nodes[left].rank > self.nodes[right].rank {
-                                left = self.nodes[left].parent?;
-                            } else {
-                                right = self.nodes[right].parent?;
+        self.pred_offsets.clear();
+        self.pred_offsets.reserve(count + 1);
+        let mut offset = 0u32;
+        let mut is_tree_cfg = true;
+        self.pred_offsets.push(0);
+        for (block_index, &in_degree) in self.pred_counts.iter().enumerate() {
+            if block_index != entry && in_degree != 1 {
+                is_tree_cfg = false;
+            }
+            offset += in_degree;
+            self.pred_offsets.push(offset);
+        }
+        self.pred_entries.clear();
+        self.pred_entries.resize(total_edges, 0u32);
+        self.pred_counts
+            .copy_from_slice(&self.pred_offsets[..count]);
+        for (block_index, block) in selected.blocks.iter().enumerate() {
+            let source_raw = block_index as u32;
+            for edge in &*selected_instructions::terminator_successors(&block.terminator) {
+                let target = edge.block.0 as usize;
+                let write_slot = self.pred_counts[target] as usize;
+                self.pred_entries[write_slot] = source_raw;
+                self.pred_counts[target] = (write_slot + 1) as u32;
+            }
+        }
+        self.nodes[entry].parent = entry as u32;
+        if is_tree_cfg {
+            for &block_raw in &self.order[1..] {
+                let block = block_raw as usize;
+                self.nodes[block].parent = self.pred_entries[self.pred_offsets[block] as usize];
+            }
+        } else {
+            // Cooper-Harvey-Kennedy intersection climbs strictly decreasing RPO ranks.
+            loop {
+                let mut changed = false;
+                for &block_raw in &self.order[1..] {
+                    let block = block_raw as usize;
+                    let start = self.pred_offsets[block] as usize;
+                    let end = self.pred_offsets[block + 1] as usize;
+                    let mut parent = NONE_U32;
+                    for &pred_raw in &self.pred_entries[start..end] {
+                        let mut right = pred_raw;
+                        if self.nodes[right as usize].parent == NONE_U32 {
+                            continue;
+                        }
+                        if parent != NONE_U32 {
+                            let mut left = parent;
+                            while left != right {
+                                if self.nodes[left as usize].rank > self.nodes[right as usize].rank
+                                {
+                                    left = self.nodes[left as usize].parent;
+                                    if left == NONE_U32 {
+                                        return None;
+                                    }
+                                } else {
+                                    right = self.nodes[right as usize].parent;
+                                    if right == NONE_U32 {
+                                        return None;
+                                    }
+                                }
                             }
                         }
+                        parent = right;
                     }
-                    parent = Some(right);
+                    if parent == NONE_U32 {
+                        return None;
+                    }
+                    if self.nodes[block].parent != parent {
+                        self.nodes[block].parent = parent;
+                        changed = true;
+                    }
                 }
-                parent?;
-                if self.nodes[block].parent != parent {
-                    self.nodes[block].parent = parent;
-                    changed = true;
+                if !changed {
+                    break;
                 }
             }
-            if !changed {
-                break;
+        }
+        for &block_raw in self.order[1..].iter().rev() {
+            let block = block_raw as usize;
+            let parent = self.nodes[block].parent;
+            if parent == NONE_U32 {
+                return None;
             }
+            let parent_idx = parent as usize;
+            self.nodes[block].sibling = self.nodes[parent_idx].child;
+            self.nodes[parent_idx].child = block_raw;
         }
-        for &block in self.order[1..].iter().rev() {
-            let parent = self.nodes[block].parent?;
-            self.nodes[block].sibling = self.nodes[parent].child;
-            self.nodes[parent].child = Some(block);
-        }
-        self.stack.push((entry, false));
-        let mut clock = 0;
-        while let Some((block, done)) = self.stack.pop() {
-            let node = &mut self.nodes[block];
+        self.stack.push((entry as u32, false));
+        let mut clock = 0u32;
+        while let Some((block_raw, done)) = self.stack.pop() {
+            let node = &mut self.nodes[block_raw as usize];
             if done {
                 node.exit = clock;
                 continue;
             }
             node.enter = clock;
             clock += 1;
-            if let Some(sibling) = node.sibling {
-                self.stack.push((sibling, false));
+            if node.sibling != NONE_U32 {
+                self.stack.push((node.sibling, false));
             }
-            self.stack.push((block, true));
-            if let Some(child) = node.child {
-                self.stack.push((child, false));
+            self.stack.push((block_raw, true));
+            if node.child != NONE_U32 {
+                self.stack.push((node.child, false));
             }
         }
         Some(())
@@ -272,8 +363,8 @@ impl TreeScan {
                 let dom_idx = domain_of
                     .get(vrange.virtual_register.0 as usize)
                     .copied()
-                    .unwrap_or(u32::MAX);
-                if dom_idx == u32::MAX {
+                    .unwrap_or(NONE_U32);
+                if dom_idx == NONE_U32 {
                     continue;
                 }
                 let mask = domains[dom_idx as usize].candidates_mask;
@@ -317,6 +408,8 @@ impl TreeScan {
 
         let mut precolored_count = 0u32;
         let mut used_preserved_mask = RegisterMask::EMPTY;
+        let mut block_cursor = 0usize;
+        let block_domains = &ranges.block_domains;
         for (domain_index, domain) in domains.iter().enumerate() {
             let mask = domain.candidates_mask;
             self.viable.push(mask);
@@ -328,10 +421,26 @@ impl TreeScan {
                 used_preserved_mask |= preference.aliases_of(view);
             } else {
                 let dom_enter = if use_dominators {
-                    let block = ranges
-                        .block_domains
-                        .partition_point(|row| row.end <= domain.first_point);
-                    self.nodes.get(block).map_or(usize::MAX, |node| node.enter)
+                    let point = domain.first_point;
+                    let block = if block_cursor < block_count
+                        && block_domains[block_cursor].start <= point
+                        && point < block_domains[block_cursor].end
+                    {
+                        block_cursor
+                    } else if block_cursor + 1 < block_count
+                        && block_domains[block_cursor + 1].start <= point
+                        && point < block_domains[block_cursor + 1].end
+                    {
+                        block_cursor += 1;
+                        block_cursor
+                    } else {
+                        let located = block_domains.partition_point(|row| row.end <= point);
+                        if located < block_count {
+                            block_cursor = located;
+                        }
+                        located
+                    };
+                    self.nodes.get(block).map_or(NONE_U32, |node| node.enter)
                 } else {
                     0
                 };
@@ -353,94 +462,279 @@ impl TreeScan {
         //   - Uncolored vs uncolored: record ONE forward edge `earlier_rank -> later_rank`
         //     (duplicates are idempotent under bitmask AND, so zero sort/dedup needed).
         let has_uncolored = !self.uncolored_keys.is_empty();
+        let use_small_edges = has_uncolored && domain_count <= SMALL_DOMAIN_LIMIT;
+        let mut small_edges = [0u64; SMALL_DOMAIN_LIMIT];
+        let mut has_small_edges = false;
         self.edge_heads.clear();
         self.edge_words.clear();
-        if has_uncolored {
-            self.edge_heads.resize(domain_count, u32::MAX);
+        if has_uncolored && !use_small_edges {
+            self.edge_heads.resize(domain_count, NONE_U32);
         }
-        let mut constrain = |left: u32, right: u32| -> Option<()> {
-            let left_index = left as usize;
-            let right_index = right as usize;
-            let (fixed, other) = match (
-                self.domain_homes[left_index],
-                self.domain_homes[right_index],
-            ) {
-                (Some(view), Some(other)) => {
-                    return (!cached_conflicts
-                        .interference_mask(view)
-                        .contains(usize::from(other.0)))
-                    .then_some(());
+        let mut record_uncolored_edge = |earlier: u32, later: u32| -> Option<()> {
+            if use_small_edges {
+                small_edges[earlier as usize] |= 1u64 << later;
+                has_small_edges = true;
+                return Some(());
+            }
+            let head = &mut self.edge_heads[earlier as usize];
+            let base = later & !63;
+            let bit = 1u64 << (later & 63);
+            if let Some(word) = self.edge_words.get_mut(*head as usize)
+                && word.base == base
+            {
+                word.bits |= bit;
+            } else {
+                let index = u32::try_from(self.edge_words.len()).ok()?;
+                if index == NONE_U32 {
+                    return None;
                 }
-                (Some(view), None) => (view, right_index),
-                (None, Some(view)) => (view, left_index),
-                (None, None) => {
-                    let (earlier, later) = if self.rank_of[left_index] < self.rank_of[right_index] {
-                        (left, right)
-                    } else {
-                        (right, left)
-                    };
-                    let head = &mut self.edge_heads[earlier as usize];
-                    let base = later & !63;
-                    let bit = 1u64 << (later & 63);
-                    if let Some(word) = self.edge_words.get_mut(*head as usize)
-                        && word.base == base
-                    {
-                        word.bits |= bit;
-                    } else {
-                        let index = u32::try_from(self.edge_words.len()).ok()?;
-                        if index == u32::MAX {
-                            return None;
-                        }
-                        self.edge_words.push(ForwardWord {
-                            base,
-                            next: *head,
-                            bits: bit,
-                        });
-                        *head = index;
-                    }
-                    return Some(());
-                }
-            };
-            let remaining = self.viable[other] & !cached_conflicts.interference_mask(fixed);
-            self.viable[other] = remaining;
-            (remaining != RegisterMask::EMPTY).then_some(())
+                self.edge_words.push(ForwardWord {
+                    base,
+                    next: *head,
+                    bits: bit,
+                });
+                *head = index;
+            }
+            Some(())
         };
+
+        let streamed_result = {
+            let rows = interference.rows();
+            let mut domains_identity = !rows.is_empty() && rows.len() == domain_count;
+            if domains_identity {
+                for (row_index, row) in rows.iter().enumerate() {
+                    let register_id = row.virtual_register.0 as usize;
+                    if register_id >= domain_of.len()
+                        || domain_of[register_id] as usize != row_index
+                    {
+                        domains_identity = false;
+                        break;
+                    }
+                }
+            }
+            if !domains_identity && !rows.is_empty() {
+                self.row_to_domain.clear();
+                self.row_to_domain.reserve(rows.len());
+                for row in rows {
+                    let dom = domain_of
+                        .get(row.virtual_register.0 as usize)
+                        .copied()
+                        .unwrap_or(NONE_U32);
+                    self.row_to_domain.push(dom);
+                }
+            }
+            let row_to_domain = &self.row_to_domain;
+            let domain_homes = &self.domain_homes;
+            let rank_of = &self.rank_of;
+            let viable = &mut self.viable;
+            let mut cached_left_row = NONE_U32;
+            let mut cached_left_dom = NONE_U32;
+            let mut cached_left_conflict = None::<RegisterMask>;
+            let mut cached_left_rank = 0u32;
+            interference.try_for_each_word(|row_raw, base, mut bits| -> Result<(), ()> {
+                if row_raw != cached_left_row {
+                    cached_left_row = row_raw;
+                    cached_left_dom = if domains_identity {
+                        row_raw
+                    } else {
+                        row_to_domain[row_raw as usize]
+                    };
+                    if cached_left_dom != NONE_U32 {
+                        let left_index = cached_left_dom as usize;
+                        cached_left_conflict = domain_homes[left_index]
+                            .map(|view| cached_conflicts.interference_mask(view));
+                        cached_left_rank = rank_of[left_index];
+                    }
+                }
+                let left = cached_left_dom;
+                if left == NONE_U32 {
+                    return Ok(());
+                }
+                if let Some(conflict) = cached_left_conflict {
+                    while bits != 0 {
+                        let right_row = base + bits.trailing_zeros();
+                        bits &= bits - 1;
+                        let right = if domains_identity {
+                            right_row
+                        } else {
+                            row_to_domain[right_row as usize]
+                        };
+                        if right == NONE_U32 || right == left {
+                            continue;
+                        }
+                        let right_index = right as usize;
+                        if let Some(other_view) = domain_homes[right_index] {
+                            if conflict.contains(usize::from(other_view.0)) {
+                                return Err(());
+                            }
+                        } else {
+                            let remaining = viable[right_index] & !conflict;
+                            viable[right_index] = remaining;
+                            if remaining == RegisterMask::EMPTY {
+                                return Err(());
+                            }
+                        }
+                    }
+                } else {
+                    let left_index = left as usize;
+                    let left_rank = cached_left_rank;
+                    while bits != 0 {
+                        let right_row = base + bits.trailing_zeros();
+                        bits &= bits - 1;
+                        let right = if domains_identity {
+                            right_row
+                        } else {
+                            row_to_domain[right_row as usize]
+                        };
+                        if right == NONE_U32 || right == left {
+                            continue;
+                        }
+                        let right_index = right as usize;
+                        if let Some(other_view) = domain_homes[right_index] {
+                            let remaining = viable[left_index]
+                                & !cached_conflicts.interference_mask(other_view);
+                            viable[left_index] = remaining;
+                            if remaining == RegisterMask::EMPTY {
+                                return Err(());
+                            }
+                        } else {
+                            let (earlier, later) = if left_rank < rank_of[right_index] {
+                                (left, right)
+                            } else {
+                                (right, left)
+                            };
+                            record_uncolored_edge(earlier, later).ok_or(())?;
+                        }
+                    }
+                }
+                Ok(())
+            })
+        };
+
         let domain = |register: VirtualRegisterId| {
             domain_of
                 .get(register.0 as usize)
                 .copied()
-                .filter(|&index| index != u32::MAX)
+                .filter(|&index| index != NONE_U32)
         };
-        for (lower, higher_ids) in interference.runs() {
-            let Some(left) = domain(lower) else { continue };
-            for higher in higher_ids {
-                if let Some(right) = domain(higher)
-                    && right != left
-                {
-                    constrain(left, right)?;
+        if let Some(result) = streamed_result {
+            result.ok()?;
+        } else {
+            for (lower, higher_ids) in interference.runs() {
+                let Some(left) = domain(lower) else { continue };
+                let left_index = left as usize;
+                if let Some(view) = self.domain_homes[left_index] {
+                    let conflict = cached_conflicts.interference_mask(view);
+                    for higher in higher_ids {
+                        let Some(right) = domain(higher) else {
+                            continue;
+                        };
+                        if right == left {
+                            continue;
+                        }
+                        let right_index = right as usize;
+                        if let Some(other_view) = self.domain_homes[right_index] {
+                            if conflict.contains(usize::from(other_view.0)) {
+                                return None;
+                            }
+                        } else {
+                            let remaining = self.viable[right_index] & !conflict;
+                            self.viable[right_index] = remaining;
+                            if remaining == RegisterMask::EMPTY {
+                                return None;
+                            }
+                        }
+                    }
+                } else {
+                    let left_rank = self.rank_of[left_index];
+                    for higher in higher_ids {
+                        let Some(right) = domain(higher) else {
+                            continue;
+                        };
+                        if right == left {
+                            continue;
+                        }
+                        let right_index = right as usize;
+                        if let Some(other_view) = self.domain_homes[right_index] {
+                            let remaining = self.viable[left_index]
+                                & !cached_conflicts.interference_mask(other_view);
+                            self.viable[left_index] = remaining;
+                            if remaining == RegisterMask::EMPTY {
+                                return None;
+                            }
+                        } else {
+                            let (earlier, later) = if left_rank < self.rank_of[right_index] {
+                                (left, right)
+                            } else {
+                                (right, left)
+                            };
+                            record_uncolored_edge(earlier, later)?;
+                        }
+                    }
                 }
             }
         }
+
         // Full footprint exclusion conservatively covers directional write/read
         // overlap even when the input dies before the ordinary definition point.
         for early in &ranges.early_clobbers {
             let definition = domain(early.def_virtual_register)?;
+            let def_index = definition as usize;
             for used in &early.uses {
                 let input = domain(used.virtual_register)?;
                 if definition == input {
                     return None;
                 }
-                constrain(definition, input)?;
+                let input_index = input as usize;
+                match (self.domain_homes[def_index], self.domain_homes[input_index]) {
+                    (Some(view), Some(other)) => {
+                        if cached_conflicts
+                            .interference_mask(view)
+                            .contains(usize::from(other.0))
+                        {
+                            return None;
+                        }
+                    }
+                    (Some(view), None) => {
+                        let remaining =
+                            self.viable[input_index] & !cached_conflicts.interference_mask(view);
+                        self.viable[input_index] = remaining;
+                        if remaining == RegisterMask::EMPTY {
+                            return None;
+                        }
+                    }
+                    (None, Some(view)) => {
+                        let remaining =
+                            self.viable[def_index] & !cached_conflicts.interference_mask(view);
+                        self.viable[def_index] = remaining;
+                        if remaining == RegisterMask::EMPTY {
+                            return None;
+                        }
+                    }
+                    (None, None) => {
+                        let (earlier, later) =
+                            if self.rank_of[def_index] < self.rank_of[input_index] {
+                                (definition, input)
+                            } else {
+                                (input, definition)
+                            };
+                        record_uncolored_edge(earlier, later)?;
+                    }
+                }
             }
         }
-        let has_forward_edges = !self.edge_words.is_empty();
-        let targets = |domain: usize| forward_targets(&self.edge_words, self.edge_heads[domain]);
+        let has_forward_edges = if use_small_edges {
+            has_small_edges
+        } else {
+            !self.edge_words.is_empty()
+        };
 
         // Step 3: Lightweight copy-affinity hints + incoming entry-argument
         // propagation (matching `PreparedAffinities::prefer_entry_arguments`
         // without building `PreparedConflicts` or `PreparedAffinities` CSR).
         self.hint_mask.clear();
         self.entry_masks.clear();
+        self.entry_singleton_bits.clear();
         self.stolen_mask.clear();
         self.entry_pending.clear();
         self.fwd_copy_head.clear();
@@ -455,20 +749,20 @@ impl TreeScan {
                 .any(|register| register.entry_fixed_view.is_some());
         if has_uncolored && !ranges.copy_affinities.is_empty() {
             self.hint_mask.resize(domain_count, RegisterMask::EMPTY);
-            self.copy_head.resize(domain_count, u32::MAX);
+            self.copy_head.resize(domain_count, NONE_U32);
             if has_entry_fixed {
-                self.fwd_copy_head.resize(domain_count, u32::MAX);
+                self.fwd_copy_head.resize(domain_count, NONE_U32);
             }
             for copy in &ranges.copy_affinities {
                 let src = domain_of
                     .get(copy.source.0 as usize)
                     .copied()
-                    .unwrap_or(u32::MAX);
+                    .unwrap_or(NONE_U32);
                 let dst = domain_of
                     .get(copy.destination.0 as usize)
                     .copied()
-                    .unwrap_or(u32::MAX);
-                if src == u32::MAX || dst == u32::MAX || src == dst {
+                    .unwrap_or(NONE_U32);
+                if src == NONE_U32 || dst == NONE_U32 || src == dst {
                     continue;
                 }
                 let src_idx = src as usize;
@@ -479,17 +773,11 @@ impl TreeScan {
                     self.fwd_copy_head[src_idx] = fwd_idx;
                 }
                 match (self.domain_homes[src_idx], self.domain_homes[dst_idx]) {
-                    (Some(sv), None) => {
-                        let bit = usize::from(sv.0);
-                        if !inputs.avoid_mask.contains(bit) {
-                            self.hint_mask[dst_idx].set(bit);
-                        }
+                    (Some(view), None) => {
+                        self.hint_mask[dst_idx] |= RegisterMask::bit(usize::from(view.0));
                     }
-                    (None, Some(dv)) => {
-                        let bit = usize::from(dv.0);
-                        if !inputs.avoid_mask.contains(bit) {
-                            self.hint_mask[src_idx].set(bit);
-                        }
+                    (None, Some(view)) => {
+                        self.hint_mask[src_idx] |= RegisterMask::bit(usize::from(view.0));
                     }
                     (None, None) => {
                         let (earlier, later) = if self.rank_of[src_idx] < self.rank_of[dst_idx] {
@@ -504,7 +792,6 @@ impl TreeScan {
                     (Some(_), Some(_)) => {}
                 }
             }
-
             if has_entry_fixed {
                 for register in &selected.virtual_registers {
                     let Some(view) = register.entry_fixed_view else {
@@ -530,13 +817,13 @@ impl TreeScan {
                         continue;
                     }
                     self.entry_masks[source] |= bit;
-                    if self.fwd_copy_head[source] == u32::MAX {
+                    if self.fwd_copy_head[source] == NONE_U32 {
                         continue;
                     }
                     self.entry_pending.push(source);
                     while let Some(current) = self.entry_pending.pop() {
                         let mut edge = self.fwd_copy_head[current];
-                        while edge != u32::MAX {
+                        while edge != NONE_U32 {
                             let (next_u32, next_edge) = self.fwd_copy_edges[edge as usize];
                             edge = next_edge;
                             let next = next_u32 as usize;
@@ -564,7 +851,15 @@ impl TreeScan {
                                                 } else {
                                                     (next, current as u32)
                                                 };
-                                            targets(earlier).any(|target| target == later as usize)
+                                            if use_small_edges {
+                                                (small_edges[earlier] & (1u64 << later)) != 0
+                                            } else {
+                                                forward_contains(
+                                                    &self.edge_words,
+                                                    self.edge_heads[earlier],
+                                                    later,
+                                                )
+                                            }
                                         }
                                     }
                                 };
@@ -576,27 +871,85 @@ impl TreeScan {
                     }
                 }
                 if !self.entry_masks.is_empty() && has_forward_edges {
-                    self.stolen_mask.resize(domain_count, RegisterMask::EMPTY);
-                    for earlier in 0..domain_count {
-                        if self.edge_heads[earlier] == u32::MAX {
-                            continue;
+                    let word_count = domain_count.div_ceil(64);
+                    self.entry_singleton_bits.resize(word_count, 0u64);
+                    let mut singleton_count = 0usize;
+                    for (domain_index, &mask) in self.entry_masks.iter().enumerate() {
+                        if mask.is_power_of_two() {
+                            self.entry_singleton_bits[domain_index >> 6] |=
+                                1u64 << (domain_index & 63);
+                            singleton_count += 1;
                         }
-                        let earlier_entry = self.entry_masks[earlier];
-                        let earlier_conflict = earlier_entry.is_power_of_two().then(|| {
-                            cached_conflicts.interference_mask(RegisterViewId(
-                                earlier_entry.trailing_zeros() as u16,
-                            ))
-                        });
-                        for later in targets(earlier) {
-                            if let Some(conflict) = earlier_conflict {
-                                self.stolen_mask[later] |= conflict;
+                    }
+                    if singleton_count > 0 {
+                        self.stolen_mask.resize(domain_count, RegisterMask::EMPTY);
+                        if use_small_edges {
+                            let singleton_u64 = self.entry_singleton_bits[0];
+                            for earlier in 0..domain_count {
+                                let neighbors = small_edges[earlier];
+                                if neighbors == 0 {
+                                    continue;
+                                }
+                                let earlier_entry = self.entry_masks[earlier];
+                                if earlier_entry.is_power_of_two() {
+                                    let conflict = cached_conflicts.interference_mask(
+                                        RegisterViewId(earlier_entry.trailing_zeros() as u16),
+                                    );
+                                    let mut bits = neighbors;
+                                    while bits != 0 {
+                                        let later = bits.trailing_zeros() as usize;
+                                        bits &= bits - 1;
+                                        self.stolen_mask[later] |= conflict;
+                                    }
+                                }
+                                let mut entry_neighbors = neighbors & singleton_u64;
+                                while entry_neighbors != 0 {
+                                    let later = entry_neighbors.trailing_zeros() as usize;
+                                    entry_neighbors &= entry_neighbors - 1;
+                                    let later_entry = self.entry_masks[later];
+                                    self.stolen_mask[earlier] |= cached_conflicts
+                                        .interference_mask(RegisterViewId(
+                                            later_entry.trailing_zeros() as u16,
+                                        ));
+                                }
                             }
-                            let later_entry = self.entry_masks[later];
-                            if later_entry.is_power_of_two() {
-                                let conflict = cached_conflicts.interference_mask(RegisterViewId(
-                                    later_entry.trailing_zeros() as u16,
-                                ));
-                                self.stolen_mask[earlier] |= conflict;
+                        } else {
+                            for earlier in 0..domain_count {
+                                let mut head = self.edge_heads[earlier];
+                                if head == NONE_U32 {
+                                    continue;
+                                }
+                                let earlier_entry = self.entry_masks[earlier];
+                                let earlier_conflict = earlier_entry.is_power_of_two().then(|| {
+                                    cached_conflicts.interference_mask(RegisterViewId(
+                                        earlier_entry.trailing_zeros() as u16,
+                                    ))
+                                });
+                                while head != NONE_U32 {
+                                    let word = &self.edge_words[head as usize];
+                                    head = word.next;
+                                    if let Some(conflict) = earlier_conflict {
+                                        let mut bits = word.bits;
+                                        while bits != 0 {
+                                            let later =
+                                                (word.base + bits.trailing_zeros()) as usize;
+                                            bits &= bits - 1;
+                                            self.stolen_mask[later] |= conflict;
+                                        }
+                                    }
+                                    let mut entry_bits = word.bits
+                                        & self.entry_singleton_bits[(word.base >> 6) as usize];
+                                    while entry_bits != 0 {
+                                        let later =
+                                            (word.base + entry_bits.trailing_zeros()) as usize;
+                                        entry_bits &= entry_bits - 1;
+                                        let later_entry = self.entry_masks[later];
+                                        self.stolen_mask[earlier] |= cached_conflicts
+                                            .interference_mask(RegisterViewId(
+                                                later_entry.trailing_zeros() as u16,
+                                            ));
+                                    }
+                                }
                             }
                         }
                     }
@@ -659,19 +1012,32 @@ impl TreeScan {
 
             if has_forward_edges {
                 let conflict = cached_conflicts.interference_mask(view);
-                for later in targets(domain_index) {
-                    let remaining = self.viable[later] & !conflict;
-                    if remaining == RegisterMask::EMPTY {
-                        return None;
+                if use_small_edges {
+                    let mut bits = small_edges[domain_index];
+                    while bits != 0 {
+                        let later = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let remaining = self.viable[later] & !conflict;
+                        if remaining == RegisterMask::EMPTY {
+                            return None;
+                        }
+                        self.viable[later] = remaining;
                     }
-                    self.viable[later] = remaining;
+                } else {
+                    for later in forward_targets(&self.edge_words, self.edge_heads[domain_index]) {
+                        let remaining = self.viable[later] & !conflict;
+                        if remaining == RegisterMask::EMPTY {
+                            return None;
+                        }
+                        self.viable[later] = remaining;
+                    }
                 }
             }
             if has_hints {
                 let mut edge = self.copy_head[domain_index];
-                if edge != u32::MAX {
+                if edge != NONE_U32 {
                     let view_bit = RegisterMask::bit(usize::from(view.0));
-                    while edge != u32::MAX {
+                    while edge != NONE_U32 {
                         let (partner, next) = self.copy_edges[edge as usize];
                         self.hint_mask[partner as usize] |= view_bit;
                         edge = next;
@@ -706,7 +1072,7 @@ mod tests {
         let words = [
             ForwardWord {
                 base: 0,
-                next: u32::MAX,
+                next: NONE_U32,
                 bits: 1 | (1 << 63),
             },
             ForwardWord {
@@ -724,7 +1090,10 @@ mod tests {
             forward_targets(&words, 2).collect::<Vec<_>>(),
             [1087, 64, 126, 0, 63]
         );
-        assert_eq!(forward_targets(&words, u32::MAX).next(), None);
+        assert_eq!(forward_targets(&words, NONE_U32).next(), None);
+        assert!(forward_contains(&words, 2, 1087));
+        assert!(forward_contains(&words, 2, 63));
+        assert!(!forward_contains(&words, 2, 62));
     }
 
     #[test]
@@ -770,10 +1139,52 @@ mod tests {
                 .iter()
                 .map(|node| node.parent)
                 .collect::<Vec<_>>(),
-            [Some(0), Some(0), Some(0), Some(0), Some(3)]
+            [0, 0, 0, 0, 3]
         );
         blocks[3].terminator = blocks[4].terminator.clone();
         function.blocks = blocks.into();
         assert!(tree.dominators(&function, 0).is_none());
+    }
+
+    #[test]
+    fn dominance_fast_path_handles_tree_shaped_cfg() {
+        let mut function = super::super::tests::synthetic_selected_function(Vec::new());
+        let template = &function.blocks[0];
+        let mut blocks = vec![template.clone(); 4];
+        let successor = |target| SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: semantic_vocabulary::EdgeId::new(1),
+            block: SelectedBlockId(target),
+            source_target: template.source_block(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        for (index, block) in blocks.iter_mut().enumerate() {
+            block.id = SelectedBlockId(index as u32);
+        }
+        let instruction = selected_instructions::terminator_instruction(&template.terminator);
+        blocks[0].terminator = SelectedTerminator::ConditionalBranch {
+            instruction: instruction.clone(),
+            when_nonzero: successor(1),
+            when_zero: successor(2),
+        };
+        blocks[1].terminator = SelectedTerminator::Jump {
+            instruction: instruction.clone(),
+            successor: successor(3),
+        };
+        function.blocks = blocks.into();
+        let mut tree = TreeScan::default();
+        tree.dominators(&function, 0).unwrap();
+        assert_eq!(
+            tree.nodes
+                .iter()
+                .map(|node| node.parent)
+                .collect::<Vec<_>>(),
+            [0, 0, 0, 1]
+        );
+        assert!(tree.nodes[0].enter < tree.nodes[1].enter);
+        assert!(tree.nodes[1].enter < tree.nodes[3].enter);
     }
 }

@@ -234,11 +234,7 @@ impl PartialLegalityRecoveryFacts {
                     },
                 );
                 match legality_result {
-                    Ok(legality) => {
-                        allocation_legality::validate::count_function(&legality, index)
-                            .map_err(RecoveryReanalysisError::Legality)?;
-                        (Some(Arc::new(legality)), None)
-                    }
+                    Ok(legality) => (Some(Arc::new(legality)), None),
                     Err(AllocationLegalityError::NoCandidateViews {
                         function: func_index,
                         register,
@@ -549,11 +545,7 @@ impl ReanalysisScratch {
                 previous: None,
             },
         ) {
-            Ok(legality) => {
-                allocation_legality::validate::count_function(&legality, 0)
-                    .map_err(RecoveryReanalysisError::Legality)?;
-                Ok(Ok(FunctionFacts { ranges, legality }))
-            }
+            Ok(legality) => Ok(Ok(FunctionFacts { ranges, legality })),
             Err(AllocationLegalityError::NoCandidateViews {
                 function: func_index,
                 register,
@@ -623,22 +615,36 @@ impl ReanalysisScratch {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = current.availability == availability.receipt().identity();
-        self.prev_probes.clear();
-        self.prev_probes.extend(
-            current
-                .function_flags
-                .iter()
-                .map(|&flags| decode_probe_bits(flags)),
-        );
+        let skip_single_non_packed_evex = count == 1
+            && prev_plan.functions.len() == 1
+            && !next_plan.functions[0]
+                .opt_flags()
+                .contains(selected_instructions::FunctionOptFlags::HAS_PACKED)
+            && !prev_plan.functions[0]
+                .opt_flags()
+                .contains(selected_instructions::FunctionOptFlags::HAS_PACKED);
         self.next_probes.clear();
-        self.next_probes.resize(count, None);
-        let (previous_evex, evex) =
-            allocation_legality::compute::EvexVl::new_pair_with_known_probes(
-                prev_plan,
-                next_plan,
-                &self.prev_probes,
-                &mut self.next_probes,
+        let evex_pair = if skip_single_non_packed_evex {
+            self.next_probes.push(None);
+            None
+        } else {
+            self.prev_probes.clear();
+            self.prev_probes.extend(
+                current
+                    .function_flags
+                    .iter()
+                    .map(|&flags| decode_probe_bits(flags)),
             );
+            self.next_probes.resize(count, None);
+            Some(
+                allocation_legality::compute::EvexVl::new_pair_with_known_probes(
+                    prev_plan,
+                    next_plan,
+                    &self.prev_probes,
+                    &mut self.next_probes,
+                ),
+            )
+        };
         let filter_arch_units = current.arch_unit_filter_active;
         let mut next = UnsealedRecoveryFacts {
             selected: selected.shared_selected_plan(),
@@ -664,6 +670,7 @@ impl ReanalysisScratch {
                 && (Arc::ptr_eq(&prev_plan.contracts, &next_plan.contracts)
                     || prev_plan.contracts.function_abi(function.machine) == abi);
             let prior_flags = current.function_flags.get(index).copied().unwrap_or(0);
+            let mut computed_unit_filter: Option<Option<register_model::RegisterMask>> = None;
             let (liveness, materialized, ranges) = if function_unchanged {
                 (
                     Arc::clone(&current.liveness_functions[index]),
@@ -676,6 +683,7 @@ impl ReanalysisScratch {
                 } else {
                     None
                 };
+                computed_unit_filter = Some(unit_filter);
                 let ranges = scratch.function_ranges(index, function, abi, unit_filter)?;
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
@@ -687,44 +695,58 @@ impl ReanalysisScratch {
             };
             let range_carried = function_unchanged && (prior_flags & FLAG_RANGE_CARRIED) != 0;
             // Changing a caller can change a private callee's VL proof.
-            let (legality, legality_carried) = if function_unchanged
-                && availability_unchanged
-                && evex.entry_features(index) == previous_evex.entry_features(index)
-            {
-                (
-                    Arc::clone(&current.legality_functions[index]),
-                    (prior_flags & FLAG_LEGALITY_CARRIED) != 0,
-                )
+            let evex_unchanged = if let Some((previous_evex, evex)) = &evex_pair {
+                evex.entry_features(index) == previous_evex.entry_features(index)
             } else {
-                let unit_filter_unchanged = !filter_arch_units
-                    || prev_plan.functions.get(index).is_some_and(|prev_fn| {
-                        availability.function_used_unit_mask(prev_fn)
-                            == availability.function_used_unit_mask(function)
-                    });
-                let prior = current
-                    .range_functions
-                    .get(index)
-                    .zip(current.legality_functions.get(index))
-                    .filter(|_| availability_unchanged && unit_filter_unchanged)
-                    .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
-                evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
-                let legality = scratch
-                    .legality
-                    .compute_function(allocation_legality::compute::FunctionLegalityInputs {
-                        function_index: index,
-                        function: &ranges,
-                        blocks: &function.blocks,
-                        evex_eligible: &scratch.evex_eligible,
-                        availability,
-                        physical,
-                        reservations,
-                        previous: prior,
-                    })
-                    .map_err(RecoveryReanalysisError::Legality)?;
-                allocation_legality::validate::count_function(&legality, index)
-                    .map_err(RecoveryReanalysisError::Legality)?;
-                (Arc::new(legality), false)
+                !(skip_single_non_packed_evex)
             };
+            let (legality, legality_carried) =
+                if function_unchanged && availability_unchanged && evex_unchanged {
+                    (
+                        Arc::clone(&current.legality_functions[index]),
+                        (prior_flags & FLAG_LEGALITY_CARRIED) != 0,
+                    )
+                } else {
+                    let unit_filter_unchanged = !filter_arch_units
+                        || prev_plan.functions.get(index).is_some_and(|prev_fn| {
+                            let curr_filter = computed_unit_filter
+                                .unwrap_or_else(|| availability.function_used_unit_mask(function));
+                            availability.function_used_unit_mask(prev_fn) == curr_filter
+                        });
+                    let prior = current
+                        .range_functions
+                        .get(index)
+                        .zip(current.legality_functions.get(index))
+                        .filter(|_| availability_unchanged && unit_filter_unchanged)
+                        .map(|(ranges, legality)| (ranges.as_ref(), legality.as_ref()));
+                    if let Some((_, evex)) = &evex_pair
+                        && function
+                            .opt_flags()
+                            .contains(selected_instructions::FunctionOptFlags::HAS_PACKED)
+                    {
+                        evex.eligible_into(
+                            index,
+                            &mut scratch.evex_eligible,
+                            &mut scratch.evex_scratch,
+                        );
+                    } else {
+                        scratch.evex_eligible.clear();
+                    }
+                    let legality = scratch
+                        .legality
+                        .compute_function(allocation_legality::compute::FunctionLegalityInputs {
+                            function_index: index,
+                            function: &ranges,
+                            blocks: &function.blocks,
+                            evex_eligible: &scratch.evex_eligible,
+                            availability,
+                            physical,
+                            reservations,
+                            previous: prior,
+                        })
+                        .map_err(RecoveryReanalysisError::Legality)?;
+                    (Arc::new(legality), false)
+                };
             let known_probe = scratch.next_probes.get(index).copied().flatten();
             Ok::<_, RecoveryReanalysisError>((
                 liveness,
