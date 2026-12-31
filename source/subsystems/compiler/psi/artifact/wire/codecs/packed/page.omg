@@ -210,34 +210,6 @@ machine read_literals_readonly(
     outcome
 }
 
-machine verify_literals_readonly(
-    state: @mutable |coder|::Interval,
-    model: @mutable [u32],
-    stream: @[u8],
-    output: @[u8],
-    position: u64,
-    prev_byte: u64,
-    remaining: u64
-)
-    terminates by remaining
-{
-    match {
-        state.failed || remaining == 0 -> {},
-        position >= output.length -> {
-            state.failed = true;
-        },
-        _ -> {
-            let actual: u8 = |coder|::decode_context(state, model, stream, prev_byte);
-            match actual != output[position] {
-                true -> {
-                    state.failed = true;
-                },
-                false -> verify_literals_readonly(state, model, stream, output, position + 1, actual as u64, remaining - 1)
-            }
-        }
-    };
-}
-
 // Copies a back-reference match, using 8-byte word transfers whenever non-overlapping.
 machine copy_run(
     output: @mutable [u8],
@@ -263,6 +235,119 @@ machine copy_run(
     outcome
 }
 
+// The selector compares at most 256 bytes here and at position + 1.
+// After 65 copies (at least four bytes each), the oldest decision has
+// enough lookahead. Only copies need storing: gaps are literal runs.
+data PendingCopy [copy] {
+    position: u64;
+    length: u64;
+    code: u64;
+}
+
+data SelectionWindow {
+    copies: [PendingCopy; 65];
+    head: u64;
+    count: u64;
+    verified: u64;
+    recent: |dict|::Recent;
+    buckets: u64;
+    base: u32;
+}
+
+// Reconstruct the encoder's dictionary in order, using only bytes already
+// decoded. A literal is canonical exactly where the selector found no copy.
+machine verify_literals(
+    output: @[u8],
+    table: @mutable [u32],
+    window: @SelectionWindow,
+    position: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let try_copy: bool8 = remaining != 0 && position <= output.length && output.length - position >= 8;
+    let run: |dict|::CopyRun = match try_copy {
+        true -> |dict|::select_copy_epoch(output, position, window.recent, table, window.buckets, window.base),
+        false -> |dict|::CopyRun { .. }
+    };
+    transition {
+        !try_copy -> true,
+        remaining == 0 || run.distance == 0 || run.length != 0 -> false,
+        _ -> verify_literals(output, table, window, position +% 1u64, remaining - 1)
+    }
+}
+
+machine verify_copy(
+    output: @[u8],
+    table: @mutable [u32],
+    window: @mutable SelectionWindow
+) -> bool8 {
+    let head: u64 = window.head;
+    let expected: PendingCopy = match head < 65 {
+        true -> window.copies[head],
+        false -> PendingCopy { .. }
+    };
+    let position: u64 = expected.position;
+    let start: u64 = window.verified;
+    let end: u64 = position +% expected.length;
+    let valid: bool8 = window.count > 0 && head < 65 && start <= position && position <= output.length && output.length - position >= 8 && end > position
+        && end <= output.length && verify_literals(output, table, window, start, position - start);
+    let run: |dict|::CopyRun = match valid {
+        true -> |dict|::select_copy_epoch(output, position, window.recent, table, window.buckets, window.base),
+        false -> |dict|::CopyRun { .. }
+    };
+    let agrees: bool8 = valid && run.distance != 0 && run.length == expected.length && |dict|::encode(window.recent, run.distance) == expected.code
+        && (output.length -| end < 7 || |dict|::remember_epoch(output, end -% 1u64, table, window.buckets, window.base));
+    match agrees {
+        true -> {
+            window.head = (head +% 1u64) % 65u64;
+            window.count = window.count -% 1u64;
+            window.verified = end;
+            window.recent = |dict|::promote(window.recent, expected.code);
+        },
+        false -> {}
+    };
+    agrees
+}
+
+machine queue_copy(
+    output: @[u8],
+    table: @mutable [u32],
+    window: @mutable SelectionWindow,
+    decision: PendingCopy
+) -> bool8 {
+    let available: bool8 = window.count < 65 || verify_copy(output, table, window);
+    let slot: u64 = (window.head +% window.count) % 65u64;
+    let stored: bool8 = available && window.count < 65 && slot < 65;
+    match stored {
+        true -> {
+            window.copies[slot] = decision;
+            window.count = window.count +% 1u64;
+        },
+        false -> {}
+    };
+    stored
+}
+
+machine finish_selection(
+    output: @[u8],
+    table: @mutable [u32],
+    window: @mutable SelectionWindow,
+    pending: u64
+) -> bool8
+    terminates by pending
+{
+    let start: u64 = window.verified;
+    let complete: bool8 = pending == 0 && window.count == 0 && start <= output.length && verify_literals(output, table, window, start, output.length - start);
+    let advance: bool8 = pending > 0 && verify_copy(output, table, window);
+    transition {
+        pending == 0 -> complete,
+        !advance -> false,
+        _ -> finish_selection(output, table, window, pending - 1)
+    }
+}
+
+// Raw expansion is also used by tests of the interval decoder alone.
 public machine decode(
     stream: @mutable [u8],
     model: @mutable [u32],
@@ -270,15 +355,23 @@ public machine decode(
 ) -> bool8 {
     let readonly_stream: @[u8] = @stream[..];
     mutable state: |coder|::Interval = |coder|::decoder(readonly_stream);
-    output.length <= PAGE && expand_readonly(@mutable state, model, readonly_stream, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
-        state,
-        readonly_stream.length
-    )
+    mutable unused: [u32; 0];
+    mutable raw: SelectionWindow;
+    output.length <= PAGE && expand_readonly(
+        @mutable state,
+        model,
+        readonly_stream,
+        output,
+        |dict|::initial(),
+        0,
+        output.length,
+        @mutable unused[..],
+        @mutable raw
+    ) && |coder|::verify_exact_finish(state, readonly_stream.length)
 }
 
-// Decodes `input` into `output` with exact-finish and canonical recent-offset
-// checks, then verifies canonical LZ match selection directly in lockstep with
-// a read-only interval decoder (no re-encoding or token buffer).
+// Decode each symbol once. Keep the canonical dictionary independent of
+// the decoder's recent distances, and check every copy and literal gap.
 public machine decode_and_verify_page(
     input: @[u8],
     output: @mutable [u8],
@@ -287,154 +380,13 @@ public machine decode_and_verify_page(
     base: u32
 ) -> bool8 {
     let buckets: u64 = |dict|::bucket_count(output.length);
-    let outcome: bool8 = match {
-        output.length > PAGE || table.length < buckets *% 8u64 || (base as u64) >= 4294967295u64 - output.length -> false,
-        !|coder|::reset(model) -> false,
-        _ -> {
-            mutable decode_state: |coder|::Interval = |coder|::decoder(input);
-            let decoded_ok: bool8 = expand_readonly(@mutable decode_state, model, input, output, |dict|::initial(), 0, output.length) && |coder|::verify_exact_finish(
-                decode_state,
-                input.length
-            );
-            match !decoded_ok || !|coder|::reset(model) {
-                true -> false,
-                false -> {
-                    mutable verify_state: |coder|::Interval = |coder|::decoder(input);
-                    verify_runs(@mutable verify_state, model, input, @output[..], table, buckets, |dict|::initial(), 0, 0, 0, output.length, base);
-                    |coder|::verify_exact_finish(verify_state, input.length)
-                }
-            }
-        }
-    };
-    outcome
-}
-
-machine verify_sequence(
-    state: @mutable |coder|::Interval,
-    model: @mutable [u32],
-    stream: @[u8],
-    output: @[u8],
-    start: u64,
-    count: u64,
-    length: u64,
-    distance: u64,
-    last: u64
-) -> u64 {
-    let extra: u64 = match length >= 4 {
-        true -> length - 4,
-        false -> 0u64
-    };
-    let tag: u64 = minimum(extra, 15);
-    let expected_token: u8 = (((minimum(count, 15) <<% 4u64) | tag) & 255u64) as u8;
-    let context: u64 = |coder|::token_context($state, last, start);
-    let actual_token: u8 = match context == |coder|::UNIFORM {
-        true -> |coder|::decode_uniform(state, stream),
-        false -> |coder|::decode_context(state, model, stream, context)
-    };
-    match actual_token != expected_token {
-        true -> {
-            state.failed = true;
-        },
-        false -> {
-            match count >= 15 {
-                true -> {
-                    let extra_lit: u64 = |coder|::number_read(state, model, stream, |coder|::LITERALS);
-                    match extra_lit != count - 15 {
-                        true -> {
-                            state.failed = true;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            match count > 0 {
-                true -> {
-                    verify_literals_readonly(state, model, stream, output, start, previous(output, start), count);
-                },
-                false -> {}
-            };
-            match extra >= 15 {
-                true -> {
-                    let extra_copy: u64 = |coder|::number_read(state, model, stream, |coder|::COPIES);
-                    match extra_copy != extra - 15 {
-                        true -> {
-                            state.failed = true;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            match length > 0 {
-                true -> {
-                    let actual_dist: u64 = |coder|::number_read(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7));
-                    match actual_dist != distance {
-                        true -> {
-                            state.failed = true;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-        }
-    };
-    tag
-}
-
-machine verify_runs(
-    state: @mutable |coder|::Interval,
-    model: @mutable [u32],
-    stream: @[u8],
-    output: @[u8],
-    table: @mutable [u32],
-    buckets: u64,
-    recent: |dict|::Recent,
-    last: u64,
-    start: u64,
-    position: u64,
-    remaining: u64,
-    base: u32
-)
-    terminates by remaining
-{
-    match {
-        state.failed -> {},
-        start > position || position > output.length -> {
-            state.failed = true;
-        },
-        remaining < 8 -> {
-            match start < output.length {
-                true -> {
-                    _ = verify_sequence(state, model, stream, output, start, output.length - start, 0, 0, last);
-                },
-                false -> {}
-            }
-        },
-        _ -> {
-            let run: |dict|::CopyRun = |dict|::select_copy_epoch(output, position, recent, table, buckets, base);
-            let length: u64 = run.length;
-            match {
-                run.distance == 0 || length > remaining -> {
-                    state.failed = true;
-                },
-                length == 0 -> verify_runs(state, model, stream, output, table, buckets, recent, last, start, position +% 1u64, remaining - 1, base),
-                _ -> {
-                    let code: u64 = |dict|::encode(recent, run.distance);
-                    let tag: u64 = verify_sequence(state, model, stream, output, start, position - start, length, code, last);
-                    let next: u64 = position +% length;
-                    match remaining - length >= 7 && !|dict|::remember_epoch(output, next -% 1u64, table, buckets, base) {
-                        true -> {
-                            state.failed = true;
-                        },
-                        false ->
-                            verify_runs(state, model, stream, output, table, buckets, |dict|::promote(recent, code), tag, next, next, remaining - length, base)
-                    }
-                }
-            }
-        }
-    };
+    mutable window: SelectionWindow = SelectionWindow { buckets: buckets, base: base, recent: |dict|::initial(), .. };
+    mutable state: |coder|::Interval = |coder|::decoder(input);
+    let decoded: bool8 = output.length <= PAGE && buckets > 0 && table.length >= buckets *% 8u64 && (base as u64) < 4294967295u64 - output.length
+        && |coder|::reset(model) && expand_readonly(@mutable state, model, input, output, |dict|::initial(), 0, output.length, table, @mutable window)
+        && |coder|::verify_exact_finish(state, input.length);
+    let pending: u64 = window.count;
+    decoded && finish_selection(@output[..], table, @mutable window, pending)
 }
 
 machine expand_readonly(
@@ -444,7 +396,9 @@ machine expand_readonly(
     output: @mutable [u8],
     recent: |dict|::Recent,
     last: u64,
-    remaining: u64
+    remaining: u64,
+    table: @mutable [u32],
+    window: @mutable SelectionWindow
 ) -> bool8
     terminates by remaining
 {
@@ -482,7 +436,9 @@ machine expand_readonly(
                         state.failed || length < 4 || length > 256 || length > available -> false,
                         offset >= 4 && |dict|::contains (recent, distance) -> false,
                         !copy_run(output, position +% count, distance, length) -> false,
-                        _ -> expand_readonly(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
+                        window.buckets > 0 && !queue_copy(@output[..position + count], table, window, PendingCopy { position: position + count, length: length, code: offset }) ->
+                            false,
+                        _ -> expand_readonly(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length, table, window)
                     }
                 }
             }

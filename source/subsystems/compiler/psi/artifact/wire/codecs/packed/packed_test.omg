@@ -231,7 +231,11 @@ machine encode_single_sequence_page(
             let token: u8 = (((lit_count <<% 4u64) | tag) & 255u64) as u8;
             _ = |coder|::symbol(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], 256u64, token);
             emit_lits(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], literal_byte, 0u64, lit_count);
-            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::DISTANCE +% 3u64 *% tag, distance_code);
+            let group: u64 = match tag > 7 {
+                true -> 7u64,
+                false -> tag
+            };
+            _ = |coder|::number(@mutable state, @mutable bufs.model[..], @mutable bufs.stream[..], |coder|::DISTANCE +% 3u64 *% group, distance_code);
             |coder|::finish(@mutable state, @mutable bufs.stream[..]);
             match state.failed {
                 true -> 0u64,
@@ -384,6 +388,55 @@ public machine test_monotonic_dictionary_epoch(
     }
 }
 
+// Eight equal bytes followed by a unique delimiter force more than two
+// turns of the bounded copy-selection window, including a final literal.
+public machine test_copy_selection_rollover(
+    bufs: @mutable PackedTestBufs
+)
+    satisfies PackedCodecTests::run
+    crashes? Trap
+{
+    fill_groups(@mutable bufs.raw[..1440], 1440);
+    let written: u64 = |packed|::write(
+        @bufs.raw[..1440],
+        @mutable bufs.wire[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(written > 0 && written < 1440 && written <= bufs.wire.length);
+    let decoded: |packed|::Read = |packed|::read(
+        @bufs.wire[..written],
+        @mutable bufs.out[..],
+        @mutable bufs.dictionary[..],
+        @mutable bufs.model[..],
+        @mutable bufs.stream[..]
+    );
+    require_ok(decoded.ok && decoded.next == written && decoded.length == 1440 && bytes_same(@bufs.raw[..], @bufs.out[..], 1440));
+
+    machine fill_groups(
+        bytes: @mutable [u8],
+        remaining: u64
+    )
+        terminates by remaining
+    {
+        let index: u64 = remaining -| 1u64;
+        match remaining > 0 && index < bytes.length {
+            true -> {
+                bytes[index] = match index % 9u64 == 8 {
+                    true -> (((index / 9u64) +% 64u64) & 255u64) as u8,
+                    false -> 42u8
+                };
+            },
+            false -> {}
+        };
+        transition remaining == 0 {
+            true -> {},
+            false -> fill_groups(bytes, remaining - 1)
+        }
+    }
+}
+
 public machine test_adversarial_non_canonical_and_tamper(
     bufs: @mutable PackedTestBufs
 )
@@ -407,6 +460,13 @@ public machine test_adversarial_non_canonical_and_tamper(
     let lit_len: u64 = encode_literals_only_page(bufs, 42u8, 129u64);
     require_ok(lit_len >= 4 && lit_len <= bufs.stream.length);
     require_ok(!|packed|::decode_and_verify_page(@bufs.stream[..lit_len], @mutable bufs.out[..129], @mutable bufs.dictionary[..], @mutable bufs.model[..]));
+
+    // This decodes to the same sixteen bytes, but delays the copy by one literal.
+    let delayed: u64 = encode_single_sequence_page(bufs, 42u8, 2u64, 14u64, 0u64);
+    require_ok(delayed >= 4 && delayed <= bufs.stream.length);
+    require_ok(|coder|::reset(@mutable bufs.model[..]));
+    require_ok(|page|::decode(@mutable bufs.stream[..delayed], @mutable bufs.model[..], @mutable bufs.out[..16]));
+    require_ok(!|packed|::decode_and_verify_page(@bufs.stream[..delayed], @mutable bufs.out[..16], @mutable bufs.dictionary[..], @mutable bufs.model[..]));
 
     // Non-canonical distance code (distance=1 is already in recent[0..4], encoded as offset=4) fails BOTH page::decode and decode_and_verify_page.
     let noncanon_dist_len: u64 = encode_single_sequence_page(bufs, 42u8, 1u64, 4u64, 4u64);
