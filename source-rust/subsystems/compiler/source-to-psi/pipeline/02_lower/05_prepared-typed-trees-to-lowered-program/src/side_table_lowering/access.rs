@@ -43,6 +43,7 @@ pub(super) type AccessPolicyPlan =
     prepared_source::view_policies::AccessPolicyPlan<ExpressionHandle>;
 pub(super) type Issuance = prepared_source::view_policies::Issuance<ExpressionHandle>;
 
+#[derive(Clone)]
 pub(crate) struct Issuer {
     pub name: std::sync::Arc<str>,
     pub declaration: Option<std::sync::Arc<str>>,
@@ -53,6 +54,7 @@ pub(crate) struct Issuer {
     pub schema: Option<(std::sync::Arc<str>, Vec<u8>)>, // `(trait_name, v5_schema_bytes)` for non-boundary requirements.
 }
 
+#[derive(Clone)]
 pub(crate) enum RouteKind {
     Exact,
     Boundary {
@@ -513,10 +515,8 @@ fn resolve_issuer(
             if !publishes {
                 return Some(applications);
             }
-            for plan in &context.machine_plans {
-                if plan.state_index == 0
-                    && matches!(plan.source,MachineSource::Item(item) if item == handle)
-                {
+            for plan in context.plans_for_source(MachineSource::Item(handle)) {
+                if plan.state_index == 0 {
                     bodies.push(plan.machine_id);
                 }
             }
@@ -1748,6 +1748,29 @@ pub(super) fn declarations(
             projections(&equation.right, &mut used);
         }
     }
+    used.sort_unstable_by_key(|(domain, carrier)| {
+        let carrier_key = match carrier {
+            Some(ValueType::Record(record, _, _)) => record.get(),
+            _ => 0,
+        };
+        (
+            domain.declaration.arena_index(),
+            domain.declaration.generation(),
+            domain.identity.0,
+            carrier_key,
+        )
+    });
+    used.dedup_by(|left, right| {
+        left.0 == right.0
+            && match (&left.1, &right.1) {
+                (Some(ValueType::Record(l, _, _)), Some(ValueType::Record(r, _, _))) => l == r,
+                (None, None) => true,
+                (Some(l), Some(r)) => {
+                    !matches!(l, ValueType::Record(..)) && !matches!(r, ValueType::Record(..))
+                }
+                _ => false,
+            }
+    });
     let mut entries: Vec<(
         DomainInstance,
         Option<semantic_vocabulary::StructuralTypeId>,
@@ -1799,6 +1822,34 @@ pub(super) fn declarations(
         )
     });
     entries.dedup();
+    type IssuerCacheEntry = (
+        ExpressionHandle,
+        Option<Vec<std::sync::Arc<str>>>,
+        Option<Vec<Issuer>>,
+    );
+    let mut issuer_cache_entries: Vec<IssuerCacheEntry> = Vec::new();
+    let mut issuer_cache_buckets: arena::FlatFnvMap<u64, Vec<usize>> = arena::FlatFnvMap::new();
+    let hash_issuer_key = |route: ExpressionHandle, app: Option<&[std::sync::Arc<str>]>| -> u64 {
+        let mut h = 0xcbf29ce484222325u64;
+        let mut mix = |v: u64| {
+            h ^= v;
+            h = h.wrapping_mul(0x100000001b3);
+        };
+        mix(u64::from(route.arena_index()));
+        mix(u64::from(route.generation()));
+        if let Some(slice) = app {
+            mix(slice.len() as u64 + 1);
+            for item in slice {
+                for &b in item.as_bytes() {
+                    mix(u64::from(b));
+                }
+                mix(0xff);
+            }
+        } else {
+            mix(0);
+        }
+        h
+    };
     for (instance, concrete_record) in entries {
         let handle = context
             .item_for_symbol(instance.declaration.arena_index())
@@ -1884,11 +1935,34 @@ pub(super) fn declarations(
         };
         let application =
             application_index.map(|index| context.generic_access_domains[index].3.as_ref());
-        let issuers = |routes: Vec<ExpressionHandle>| -> Checked<Vec<Issuer>> {
+        let mut lookup_issuer = |route: ExpressionHandle| -> Option<Vec<Issuer>> {
+            let h = hash_issuer_key(route, application);
+            if let Some(bucket) = issuer_cache_buckets.get(h) {
+                for &idx in bucket {
+                    let (cached_route, cached_app, cached_res) = &issuer_cache_entries[idx];
+                    if *cached_route == route && cached_app.as_deref() == application {
+                        return cached_res.clone();
+                    }
+                }
+            }
+            let computed = issuer(context, route, application);
+            let new_idx = issuer_cache_entries.len();
+            issuer_cache_entries.push((
+                route,
+                application.map(|slice| slice.to_vec()),
+                computed.clone(),
+            ));
+            if let Some(bucket) = issuer_cache_buckets.get_mut(h) {
+                bucket.push(new_idx);
+            } else {
+                issuer_cache_buckets.insert(h, vec![new_idx]);
+            }
+            computed
+        };
+        let mut issuers = |routes: Vec<ExpressionHandle>| -> Checked<Vec<Issuer>> {
             let mut resolved = Vec::new();
             for route in routes {
-                let entries =
-                    issuer(context, route, application).ok_or_else(|| unsupported(machine))?;
+                let entries = lookup_issuer(route).ok_or_else(|| unsupported(machine))?;
                 resolved.extend(entries);
             }
             Ok(resolved)
@@ -1898,7 +1972,7 @@ pub(super) fn declarations(
             .resolved
             .type_symbol(context.dense_index, definition.target_type)
             .map(|symbol| symbol.raw());
-        let lower_rules =
+        let mut lower_rules =
             |rules: Vec<(PolicyRegion, Vec<ExpressionHandle>)>| -> Checked<Vec<AccessRule>> {
                 rules
                     .into_iter()
@@ -1929,11 +2003,10 @@ pub(super) fn declarations(
         }
         let readers = lower_rules(plan.readers)?;
         let writers = lower_rules(plan.writers)?;
-        let consumers = plan
-            .consumers
-            .into_iter()
-            .map(issuers)
-            .collect::<Checked<Vec<_>>>()?;
+        let mut consumers = Vec::with_capacity(plan.consumers.len());
+        for group in plan.consumers {
+            consumers.push(issuers(group)?);
+        }
         let auto_cleanup = if let Some(cleanup_expr) = plan.auto_cleanup {
             if let Some(sources) = context.sources
                 && let Some(domain_file) = sources.file_at(definition.name.source_span())
@@ -1960,8 +2033,7 @@ pub(super) fn declarations(
                     "auto_cleanup may only be selected by the carrier's owning package",
                 ));
             }
-            let mut entries =
-                issuer(context, cleanup_expr, application).ok_or_else(|| unsupported(machine))?;
+            let mut entries = lookup_issuer(cleanup_expr).ok_or_else(|| unsupported(machine))?;
             if entries.len() != 1 {
                 return Err(unsupported(machine));
             }

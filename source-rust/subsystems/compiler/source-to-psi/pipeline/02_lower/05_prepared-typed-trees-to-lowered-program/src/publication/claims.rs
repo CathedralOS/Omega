@@ -77,7 +77,9 @@ fn publish_header_claims(
     domains: &[StructuralDomainDeclaration],
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> Checked<()> {
-    use terminal_semantics::content_transformations::entry_claims::publish_declared_entry_contents;
+    use terminal_semantics::content_transformations::entry_claims::{
+        has_content_projection_domains, publish_declared_entry_contents,
+    };
     use terminal_semantics::owned_structure::{ClaimTypes, claim_catalogue};
     let Some(&(first, _)) = headers.first() else {
         return Ok(());
@@ -111,6 +113,49 @@ fn publish_header_claims(
             }
         }
     }
+    let any_content_projection = has_content_projection_domains(domains);
+    let mut domain_content_flags: Vec<(semantic_vocabulary::StructuralDomainId, bool)> =
+        if any_content_projection {
+            domains
+                .iter()
+                .map(|domain| (domain.id, domain.content_projection.is_some()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+    if !domain_content_flags.is_sorted_by_key(|row| row.0) {
+        domain_content_flags.sort_unstable_by_key(|row| row.0);
+    }
+    let needs_content_publish = |contract: &MachineContract| -> bool {
+        if !contract.content_entry_claims.is_empty() {
+            return true;
+        }
+        if !any_content_projection {
+            return false;
+        }
+        contract
+            .structural_parameters
+            .iter()
+            .filter(|formal| formal.access == StructuralAccess::Owned)
+            .any(|formal| {
+                formal
+                    .qualifications
+                    .iter()
+                    .chain(
+                        formal
+                            .projected_qualifications
+                            .iter()
+                            .chain(&formal.additional_input_qualifications)
+                            .map(|row| &row.domain),
+                    )
+                    .any(|domain_id| {
+                        match domain_content_flags.binary_search_by_key(domain_id, |row| row.0) {
+                            Ok(slot) => domain_content_flags[slot].1,
+                            Err(_) => true,
+                        }
+                    })
+            })
+    };
     let parallel = worker_budget::current_workers() > 1 && headers.len() > 1;
     let outcomes =
         crate::lower::machine_order::map_ordered(parallel, headers, |(machine, contract)| {
@@ -145,15 +190,22 @@ fn publish_header_claims(
                 }
             }
             contract.entry_claims = entries;
-            publish_declared_entry_contents(types, domains, identities, contract).map_err(
-                |detail| Refusal {
-                    reason: RefusalReason::ForeignIdentity,
-                    site: terminal_check_tables::RefusalSite::Machine(*machine, Construct::Machine),
-                    source_span: None,
-                    detail: detail.into(),
-                    obligation: None,
-                },
-            )
+            if needs_content_publish(contract) {
+                publish_declared_entry_contents(types, domains, identities, contract).map_err(
+                    |detail| Refusal {
+                        reason: RefusalReason::ForeignIdentity,
+                        site: terminal_check_tables::RefusalSite::Machine(
+                            *machine,
+                            Construct::Machine,
+                        ),
+                        source_span: None,
+                        detail: detail.into(),
+                        obligation: None,
+                    },
+                )
+            } else {
+                Ok(())
+            }
         });
     outcomes.into_iter().collect()
 }
