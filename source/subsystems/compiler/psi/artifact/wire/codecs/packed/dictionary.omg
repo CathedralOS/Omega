@@ -181,87 +181,98 @@ machine common(
     outcome
 }
 
+// Reject misses on the first four bytes before extending a candidate.
+// A tie keeps the earlier distance, including the recent-distance preference.
+machine consider(
+    input: @[u8],
+    position: u64,
+    head: u32,
+    distance: u64,
+    best: CopyRun,
+    threshold: u64
+) -> CopyRun {
+    let source: u64 = position -| distance;
+    let matched: u64 = match {
+        distance == 0 || distance > position || input.length < 4 || source > input.length - 4 -> 0u64,
+        |words|::load_u32_le(input, source) != head -> 0u64,
+        threshold >= 4 && (position >= input.length || threshold >= input.length - position || source >= input.length || threshold >= input.length - source || input[position + threshold] != input[source + threshold]) ->
+            0u64,
+        _ -> common(input, position, distance, 4)
+    };
+    transition matched > threshold {
+        true -> CopyRun { distance: distance, length: matched },
+        false -> best
+    }
+}
+
+// Recent distances are already known: they need no bucket loads. Probe in
+// code order so an equal length never displaces a cheaper recent code.
+machine recent_match(
+    input: @[u8],
+    position: u64,
+    head: u32,
+    recent: Recent
+) -> CopyRun {
+    let empty: CopyRun = CopyRun { distance: 1, length: 0 };
+    let first: CopyRun = consider(input, position, head, recent.first, empty, 0);
+    let second: CopyRun = match first.length == 256 {
+        true -> first,
+        false -> consider(input, position, head, recent.second, first, first.length)
+    };
+    let third: CopyRun = match second.length == 256 {
+        true -> second,
+        false -> consider(input, position, head, recent.third, second, second.length)
+    };
+    transition third.length == 256 {
+        true -> third,
+        false -> consider(input, position, head, recent.fourth, third, third.length)
+    }
+}
+
+// A bucket hit must beat a recent match by more than one byte. Once a
+// bucket wins, subsequent candidates only need to beat its length. For
+// lookahead we need only the first winner over the supplied threshold.
 machine search(
     input: @[u8],
     position: u64,
-    head4: u32,
-    has_head4: bool8,
-    recent: Recent,
+    head: u32,
     table: @[u32],
     slots: Keys,
     best: CopyRun,
+    threshold: u64,
     probe: u64,
     ahead: bool8,
-    base: u32
+    base: u32,
+    current: u32
 ) -> CopyRun
-    requires probe <= 12
-    terminates by 12u64 - probe
+    requires probe <= 8
+    terminates by 8u64 - probe
 {
-    let start: u64 = match probe < 8 {
+    let start: u64 = match probe < 4 {
         true -> slots.short,
         false -> slots.long
     };
     let slot: u64 = start +% (probe & 3u64);
-    let outcome: CopyRun = match {
-        probe == 12 || best.length == 256 -> best,
-        slot >= table.length -> best,
-        _ -> {
-            let entry: u32 = table[slot];
-            match probe >= 4 && entry <= base {
-                true -> {
-                    let next_probe: u64 = match probe < 8 {
-                        true -> 8u64,
-                        false -> 12u64
-                    };
-                    search(input, position, head4, has_head4, recent, table, slots, best, next_probe, ahead, base)
-                },
-                false -> {
-                    let current_entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
-                    let candidate: u64 = match probe < 4 {
-                        true -> decode(recent, probe),
-                        false -> (current_entry -% entry) as u64
-                    };
-                    let bonus: u64 = match !ahead && probe >= 4 && best.length >= 4 && encode(recent, best.distance) < 4 {
-                        true -> 1u64,
-                        false -> 0u64
-                    };
-                    let matched: u64 = match candidate > 0 && candidate <= position {
-                        false -> 0u64,
-                        true -> {
-                            let src_pos: u64 = position - candidate;
-                            match has_head4 && input.length >= 4u64 && src_pos <= input.length - 4u64 {
-                                true ->
-                                    match |words|::load_u32_le(input, src_pos) != head4 {
-                                        true -> 0u64,
-                                        false -> {
-                                            let threshold: u64 = best.length +% bonus;
-                                            let pos_tail: u64 = position +% threshold;
-                                            let src_tail: u64 = src_pos +% threshold;
-                                            let tail_mismatch: bool8 = match best.length >= 4u64 && pos_tail >= position && src_tail >= src_pos
-                                                    && pos_tail < input.length && src_tail < input.length {
-                                                true -> input[pos_tail] != input[src_tail],
-                                                false -> false
-                                            };
-                                            match tail_mismatch {
-                                                true -> 0u64,
-                                                false -> common(input, position, candidate, 4u64)
-                                            }
-                                        }
-                                    },
-                                false -> common(input, position, candidate, 0u64)
-                            }
-                        }
-                    };
-                    let next: CopyRun = match matched > best.length +% bonus {
-                        true -> CopyRun { distance: candidate, length: matched },
-                        false -> best
-                    };
-                    search(input, position, head4, has_head4, recent, table, slots, next, probe + 1, ahead, base)
-                }
-            }
-        }
+    let done: bool8 = probe == 8 || threshold >= 256 || slot >= table.length || (ahead && best.distance != 0);
+    let entry: u32 = match !done && slot < table.length {
+        true -> table[slot],
+        false -> base
     };
-    outcome
+    let distance: u64 = (current -% entry) as u64;
+    let next: CopyRun = match entry <= base || (distance == best.distance && best.length != 0) {
+        true -> best,
+        false -> consider(input, position, head, distance, best, threshold)
+    };
+    let required: u64 = match next.length > threshold {
+        true -> next.length,
+        false -> threshold
+    };
+    transition {
+        done || probe == 8 -> best,
+        entry <= base && probe < 4 -> search(input, position, head, table, slots, best, threshold, 4, ahead, base, current),
+        entry <= base -> best,
+        _ -> search(input, position, head, table, slots, next, required, probe + 1, ahead, base, current)
+    }
 }
 
 machine insert(
@@ -309,8 +320,19 @@ public machine select_copy_epoch(
         true -> |words|::load_u32_le(input, position),
         false -> 0u32
     };
-    let best: CopyRun = search(input, position, head4, has_head4, recent, table, slots, empty, 0, false, base);
     let entry: u32 = base +% (((position +% 1u64) & 4294967295u64) as u32);
+    let known: CopyRun = match has_head4 {
+        true -> recent_match(input, position, head4, recent),
+        false -> empty
+    };
+    let threshold: u64 = match known.length == 0 {
+        true -> 0u64,
+        false -> known.length +% 1u64
+    };
+    let best: CopyRun = match has_head4 {
+        true -> search(input, position, head4, table, slots, known, threshold, 0, false, base, entry),
+        false -> empty
+    };
     let outcome: CopyRun = match {
         !insert(table, slots.short, entry) || !insert(table, slots.long, entry) -> CopyRun { distance: 0, length: 0 },
         best.length < 4 -> empty,
@@ -322,8 +344,20 @@ public machine select_copy_epoch(
                 true -> |words|::load_u32_le(input, next),
                 false -> 0u32
             };
-            let ahead: CopyRun = search(input, next, next4, has_next4, recent, table, keys(input, next, buckets), empty, 4, true, base);
-            match ahead.length > best.length +% 1u64 {
+            let ahead: CopyRun = search(
+                input,
+                next,
+                next4,
+                table,
+                keys(input, next, buckets),
+                CopyRun { .. },
+                best.length +% 1u64,
+                0,
+                true,
+                base,
+                entry +% 1u32
+            );
+            match ahead.distance != 0 {
                 true -> empty,
                 false -> best
             }
