@@ -4,7 +4,8 @@
 use super::*;
 
 pub(super) fn publish_services_and_primitives(
-    context: &mut SideTableContext<'_>,
+    detached: &context::DetachedSideTableContext,
+    pre: &pre_extract::PreExtractedPostElaboration,
     entry: MachineId,
     signatures: &arena::IdTable<MachineId, crate::body::Signature>,
     domains: &[access::IssuedDomain],
@@ -83,7 +84,7 @@ pub(super) fn publish_services_and_primitives(
         )
         .collect();
     // An untaken readiness call can be the service's only use.
-    required_services.extend(context.build_selections.iter().filter_map(|selection| {
+    required_services.extend(detached.build_selections.iter().filter_map(|selection| {
         if let terminal_check_tables::program::LoweredBuildSelection::Declaration {
             readiness_service,
             ..
@@ -108,132 +109,12 @@ pub(super) fn publish_services_and_primitives(
             .iter()
             .any(|decl| decl.id == service_id)
         {
-            let service_decl_info = context
-                .service_keys
+            let service_decl_info = pre
+                .service_decls
                 .get((service_id.get() as usize).saturating_sub(1))
-                .and_then(|key| match key {
-                    context::ServiceKey::Declaration(owner) => {
-                        let item = context.item_for_symbol(owner.raw())?;
-                        match context.syntax.items.item(item) {
-                            syntax_trees::item::Item::Trait(definition) => {
-                                let name = definition.name.as_str(context.syntax).to_owned();
-                                let revision = context.sources.and_then(|sources| {
-                                    core_marker_revision(
-                                        sources,
-                                        definition.name.source_span().source_id,
-                                        &name,
-                                    )
-                                });
-                                let trait_param_names: Vec<&str> = context
-                                    .syntax
-                                    .items
-                                    .type_parameters(definition.type_parameters)
-                                    .iter()
-                                    .map(|param| param.name.as_str(context.syntax))
-                                    .collect();
-                                let parent_keys: Vec<_> = context
-                                    .syntax
-                                    .type_references
-                                    .type_reference_handles(definition.parents)
-                                    .iter()
-                                    .filter_map(|&parent_ref| {
-                                        context.parent_service_key(
-                                            parent_ref,
-                                            &trait_param_names,
-                                            &[],
-                                        )
-                                    })
-                                    .collect();
-                                let package_owner = context
-                                    .sources
-                                    .and_then(|sources| {
-                                        sources.get(definition.name.source_span().source_id)
-                                    })
-                                    .and_then(|file| file.package_identity);
-                                let core_revision = context
-                                    .sources
-                                    .and_then(|sources| {
-                                        sources.bundled_core_file(
-                                            definition.name.source_span().source_id,
-                                        )
-                                    })
-                                    .and_then(|file| file.core_revision_digest());
-                                let build_companion = context.sources.is_some_and(|sources| {
-                                    sources
-                                        .build_companion_file(
-                                            definition.name.source_span().source_id,
-                                        )
-                                        .is_some()
-                                });
-                                Some((
-                                    name,
-                                    revision,
-                                    parent_keys,
-                                    package_owner,
-                                    core_revision,
-                                    build_companion,
-                                ))
-                            }
-                            _ => None,
-                        }
-                    }
-                    context::ServiceKey::Applied(owner, type_args) => {
-                        let item = context.item_for_symbol(owner.raw())?;
-                        match context.syntax.items.item(item) {
-                            syntax_trees::item::Item::Trait(definition) => {
-                                let base_name = definition.name.as_str(context.syntax);
-                                let args_suffix = type_args
-                                    .iter()
-                                    .map(|arg| arg.identity_fragment())
-                                    .collect::<Vec<_>>()
-                                    .join(",");
-                                let name = format!("{base_name}<{args_suffix}>");
-                                let trait_param_names: Vec<&str> = context
-                                    .syntax
-                                    .items
-                                    .type_parameters(definition.type_parameters)
-                                    .iter()
-                                    .map(|param| param.name.as_str(context.syntax))
-                                    .collect();
-                                let parent_keys: Vec<_> = context
-                                    .syntax
-                                    .type_references
-                                    .type_reference_handles(definition.parents)
-                                    .iter()
-                                    .filter_map(|&parent_ref| {
-                                        context.parent_service_key(
-                                            parent_ref,
-                                            &trait_param_names,
-                                            type_args,
-                                        )
-                                    })
-                                    .collect();
-                                let package_owner = context
-                                    .sources
-                                    .and_then(|sources| {
-                                        sources.get(definition.name.source_span().source_id)
-                                    })
-                                    .and_then(|file| file.package_identity);
-                                Some((name, None, parent_keys, package_owner, None, false))
-                            }
-                            _ => None,
-                        }
-                    }
-                    context::ServiceKey::Intrinsic(service) => Some((
-                        service.name().to_owned(),
-                        language_core::bundled_files::BundledFile::CoreAssembly
-                            .core_revision_digest(),
-                        Vec::new(),
-                        None,
-                        None,
-                        false,
-                    )),
-                    context::ServiceKey::Unresolved(_) => None,
-                });
+                .and_then(|slot| slot.as_ref());
             let is_core_assembly_service = matches!(
-                service_decl_info
-                    .as_ref()
-                    .map(|(name, revision, _, _, _, _)| (name.as_str(), revision.is_some())),
+                service_decl_info.map(|info| (info.name.as_ref(), info.revision_opt.is_some())),
                 Some((
                     "MachineControl"
                         | "PortIo"
@@ -243,47 +124,34 @@ pub(super) fn publish_services_and_primitives(
                     false
                 ))
             );
-            if let Some((ref name, revision_opt, ref parent_keys, _, _, _)) = service_decl_info
-                && (revision_opt.is_some() || is_core_assembly_service)
+            if let Some(info) = service_decl_info
+                && (info.revision_opt.is_some() || is_core_assembly_service)
             {
                 use application_identity::type_identity::encoding::{
                     CoordinateTag, atom, byte_atom, compound,
                 };
                 use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
-                let app_str = terminal_psi::core_marker_service_application(name.as_str());
-                let decl_str = if let Some(revision) = revision_opt {
+                let name = info.name.as_ref();
+                let app_str = terminal_psi::core_marker_service_application(name);
+                let decl_str = if let Some(revision) = info.revision_opt {
                     compound(
                         NameForm::Nominal,
                         [
-                            byte_atom(OwnerForm::ToolchainSource, revision),
-                            atom(CoordinateTag::Path, name.as_str()),
+                            byte_atom(OwnerForm::ToolchainSource, &revision),
+                            atom(CoordinateTag::Path, name),
                         ],
                     )
                 } else {
-                    compound(
-                        NameForm::Nominal,
-                        [atom(CoordinateTag::Path, name.as_str())],
-                    )
+                    compound(NameForm::Nominal, [atom(CoordinateTag::Path, name)])
                 };
                 let identity = identities.intern(&app_str);
                 let declaration_id = identities.intern(&decl_str);
-                let mut parents = Vec::new();
-                let mut parent_names: Vec<String> = Vec::new();
-                for (parent_sym, parent_key) in parent_keys {
-                    let parent_id = context.intern_service_key(parent_key.clone());
-                    parents.push(parent_id);
+                let parents = info.parents.clone();
+                for &parent_id in &parents {
                     if !service_queue.contains(&parent_id) {
                         service_queue.push(parent_id);
                     }
-                    if let Some(parent_item) = context.item_for_symbol(parent_sym.raw())
-                        && let syntax_trees::item::Item::Trait(parent_trait) =
-                            context.syntax.items.item(parent_item)
-                    {
-                        parent_names.push(parent_trait.name.as_str(context.syntax).to_owned());
-                    }
                 }
-                parents.sort_unstable();
-                parents.dedup();
                 elaboration
                     .module
                     .interfaces
@@ -302,7 +170,7 @@ pub(super) fn publish_services_and_primitives(
                 {
                     let mut surface = service_surface::ServiceSurface::default();
                     let app_surface_id = surface.identities.intern(&app_str);
-                    let trait_name_id = surface.identities.intern(name.as_str());
+                    let trait_name_id = surface.identities.intern(name);
                     surface.trait_name = trait_name_id;
                     surface.receiver_applications.push(
                         service_surface::ServiceReceiverApplication {
@@ -314,11 +182,11 @@ pub(super) fn publish_services_and_primitives(
                             requirement_identities: Vec::new(),
                         },
                     );
-                    for parent_name in parent_names {
+                    for parent_name in &info.parent_names {
                         let parent_app_str =
-                            terminal_psi::core_marker_service_application(parent_name.as_str());
+                            terminal_psi::core_marker_service_application(parent_name.as_ref());
                         let parent_app_id = surface.identities.intern(&parent_app_str);
-                        let parent_trait_id = surface.identities.intern(parent_name.as_str());
+                        let parent_trait_id = surface.identities.intern(parent_name.as_ref());
                         surface.receiver_applications.push(
                             service_surface::ServiceReceiverApplication {
                                 application: parent_app_id,
@@ -339,12 +207,8 @@ pub(super) fn publish_services_and_primitives(
                     );
                 }
             } else {
-                let service_name = service_decl_info
-                    .as_ref()
-                    .map(|(name, _, _, _, _, _)| name.as_str());
-                let package_owner = service_decl_info
-                    .as_ref()
-                    .and_then(|(_, _, _, pkg, _, _)| *pkg);
+                let service_name = service_decl_info.map(|info| info.name.as_ref());
+                let package_owner = service_decl_info.and_then(|info| info.package_owner);
                 let identity = service_name
                     .map(|name| identities.intern(name))
                     .filter(|&candidate| {
@@ -358,18 +222,14 @@ pub(super) fn publish_services_and_primitives(
                     .unwrap_or_else(|| {
                         identities.intern(&format!("side_table::service#{}", service_id.get()))
                     });
-                let mut parents = Vec::new();
-                if let Some((_, _, ref parent_keys, _, _, _)) = service_decl_info {
-                    for (_, parent_key) in parent_keys {
-                        let parent_id = context.intern_service_key(parent_key.clone());
-                        parents.push(parent_id);
-                        if !service_queue.contains(&parent_id) {
-                            service_queue.push(parent_id);
-                        }
+                let parents = service_decl_info
+                    .map(|info| info.parents.clone())
+                    .unwrap_or_default();
+                for &parent_id in &parents {
+                    if !service_queue.contains(&parent_id) {
+                        service_queue.push(parent_id);
                     }
                 }
-                parents.sort_unstable();
-                parents.dedup();
                 elaboration
                     .module
                     .interfaces
@@ -379,12 +239,8 @@ pub(super) fn publish_services_and_primitives(
                         identity,
                         parents,
                     });
-                let core_revision = service_decl_info
-                    .as_ref()
-                    .and_then(|(_, _, _, _, revision, _)| *revision);
-                let is_build_companion = service_decl_info
-                    .as_ref()
-                    .is_some_and(|(_, _, _, _, _, companion)| *companion);
+                let core_revision = service_decl_info.and_then(|info| info.core_revision);
+                let is_build_companion = service_decl_info.is_some_and(|info| info.build_companion);
                 if let Some(name) = service_name
                     && (package_owner.is_some() || core_revision.is_some() || is_build_companion)
                 {
@@ -407,7 +263,7 @@ pub(super) fn publish_services_and_primitives(
                             let decl_str = compound(
                                 NameForm::Nominal,
                                 [
-                                    byte_atom(OwnerForm::ToolchainSource, digest),
+                                    byte_atom(OwnerForm::ToolchainSource, &digest),
                                     atom(CoordinateTag::Path, name),
                                 ],
                             );
@@ -509,10 +365,10 @@ pub(super) fn publish_services_and_primitives(
         if boundary.numeric_intrinsic.is_some() {
             continue;
         }
-        let Some(source) = context.boundaries.row(boundary.id) else {
+        let Some(source) = detached.boundaries.row(boundary.id) else {
             continue;
         };
-        let Some(&(_, declaration)) = context
+        let Some(&(_, declaration)) = detached
             .numeric_boundaries
             .iter()
             .find(|(id, _)| *id == boundary.id)
@@ -552,16 +408,27 @@ pub(super) fn publish_services_and_primitives(
             qualified.qualifications = qual;
         }
     }
-    queue_checked_numeric(context, elaboration, &mut identities)
+    queue_checked_numeric(detached, elaboration, &mut identities)
         .map_err(|reason| Unserved::Declaration(reason).at_machine(entry))?;
     attach_side_table_hosted_process_exit_primitive(
-        context,
+        detached,
         &mut elaboration.module,
         &mut identities,
     );
-    access::publish_conformers(context, &mut elaboration.module, &mut identities, domains)?;
+    access::publish_conformers(
+        &pre.conformers,
+        &mut elaboration.module,
+        &mut identities,
+        domains,
+    )?;
     elaboration.module.identities = identities.build();
-    views::publish(context, entry, signatures, &mut elaboration.module)?;
+    views::publish(
+        detached,
+        &pre.views,
+        entry,
+        signatures,
+        &mut elaboration.module,
+    )?;
     // The initial outcome predates assembly and boundary reach propagation.
     // Publish the final inferred entry row for closed roots. Open installation
     // dependencies retain their separate bounds.

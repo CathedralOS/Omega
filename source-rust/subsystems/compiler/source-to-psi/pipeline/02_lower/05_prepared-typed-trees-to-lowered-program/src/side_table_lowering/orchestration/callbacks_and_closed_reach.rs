@@ -3,7 +3,7 @@
 use super::*;
 
 pub(in crate::side_table_lowering) fn attach_side_table_hosted_process_exit_primitive(
-    context: &self::context::SideTableContext<'_>,
+    detached: &self::context::DetachedSideTableContext,
     module: &mut terminal_psi::TerminalModule,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
 ) {
@@ -60,7 +60,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_hosted_process_exit_prim
     let primitive_id = module.interfaces.boundary_machines[primitive_index].id;
 
     let service_identity = identities.intern("ProcessExit");
-    let Some(service_id) = context
+    let Some(service_id) = detached
         .lowered_requirements
         .iter()
         .find(|row| row.boundary == canonical_id)
@@ -431,11 +431,9 @@ pub(in crate::side_table_lowering) fn pre_extract_written_callback_binders(
     extracted
 }
 
-pub(in crate::side_table_lowering) fn prepare_callback_plans(
+pub(in crate::side_table_lowering) fn pre_extract_callback_plan_candidates(
     context: &context::SideTableContext<'_>,
-    written_callback_binders: &[(MachineId, std::sync::Arc<[u32]>)],
-    module: &mut terminal_psi::TerminalModule,
-) -> std::collections::VecDeque<CallbackPlan> {
+) -> Vec<CallbackPlan> {
     use syntax_trees::item::TypeParameterKind;
     context
         .machine_plans
@@ -458,7 +456,6 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
                     TypeParameterKind::Const { .. } => {
                         let callee = context
                             .callback_machine(*arguments.get(arg_offset + index)?, arguments)?;
-                        module.machine(callee)?.declaration.as_ref()?;
                         selected.push(Some(callee));
                     }
                     _ => return None,
@@ -467,7 +464,28 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
             if selected.iter().all(Option::is_none) {
                 return None;
             }
-            let slot = module.machine_position(plan.machine_id)?;
+            Some(CallbackPlan {
+                owner: *plan,
+                parameters: std::sync::Arc::from(selected),
+            })
+        })
+        .collect()
+}
+
+pub(in crate::side_table_lowering) fn prepare_callback_plans(
+    candidates: &[CallbackPlan],
+    written_callback_binders: &[(MachineId, std::sync::Arc<[u32]>)],
+    module: &mut terminal_psi::TerminalModule,
+) -> std::collections::VecDeque<CallbackPlan> {
+    candidates
+        .iter()
+        .filter_map(|candidate| {
+            for maybe_callee in candidate.parameters.iter() {
+                if let Some(callee) = *maybe_callee {
+                    module.machine(callee)?.declaration.as_ref()?;
+                }
+            }
+            let slot = module.machine_position(candidate.owner.machine_id)?;
             let machine = &mut module.machines[slot];
             machine.declaration.as_ref()?;
             // Find the exact binder index for each direct callback call: when
@@ -475,18 +493,19 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
             // in `run_right` calling `Right(v)`), use the written callee order pre-extracted
             // before frontend body arenas were released.
             let written_binder_order: &[u32] = written_callback_binders
-                .binary_search_by_key(&plan.machine_id, |(machine_id, _)| *machine_id)
+                .binary_search_by_key(&candidate.owner.machine_id, |(machine_id, _)| *machine_id)
                 .ok()
                 .map_or(&[], |index| written_callback_binders[index].1.as_ref());
             let mut binder_cursor = 0usize;
             for block in &mut machine.blocks {
                 for operation in &mut block.operations {
                     if let Some(callee) = operation.kind.direct_callee()
-                        && selected.contains(&Some(callee))
+                        && candidate.parameters.contains(&Some(callee))
                     {
                         let matched = written_binder_order.get(binder_cursor).copied().filter(
                             |&binder_index| {
-                                selected.get(binder_index as usize) == Some(&Some(callee))
+                                candidate.parameters.get(binder_index as usize)
+                                    == Some(&Some(callee))
                             },
                         );
                         if let Some(binder) = matched {
@@ -497,8 +516,8 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
                 }
             }
             Some(CallbackPlan {
-                owner: *plan,
-                parameters: std::sync::Arc::from(selected),
+                owner: candidate.owner,
+                parameters: std::sync::Arc::clone(&candidate.parameters),
             })
         })
         .collect()

@@ -132,16 +132,21 @@ fn resolve_callable_signature_handle(
     }
 }
 
-pub(in crate::side_table_lowering) fn extract_post_storage(
-    context: &mut context::SideTableContext<'_>,
-    callback_plans: VecDeque<CallbackPlan>,
-    wasm_members: Vec<wasm_providers::Member>,
+pub(in crate::side_table_lowering) struct PreExtractedPostStorageSources {
+    pub native_callbacks: Vec<PreExtractedNativeCallback>,
+    pub candidate_static_callback_bounds: Vec<(MachineId, Vec<PreExtractedStaticCallbackBound>)>,
+    pub always_static_callback_bounds: Vec<PreExtractedStaticCallbackBound>,
+    pub candidate_callback_plans: Vec<(MachineId, PreExtractedCallbackPlan)>,
+    pub boundary_slot_specs: Vec<PreExtractedBoundarySlotSpec>,
+}
+
+pub(in crate::side_table_lowering) fn pre_extract_post_storage_sources(
+    context: &context::SideTableContext<'_>,
+    candidate_callback_plans: &[CallbackPlan],
     native_callbacks: &[context::LoweredNativeCallback],
     conformance_members: &[SideTableLoweredConformanceMember],
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    policy_selections: Vec<OwnedProviderPolicySelection>,
-    native_boundaries: Vec<BoundaryMachineId>,
-) -> PreExtractedPostStorage {
+) -> PreExtractedPostStorageSources {
     use syntax_trees::item::{Item, TypeParameterKind};
 
     let conformance_member_index: Vec<(MachineId, usize)> = if native_callbacks.is_empty() {
@@ -210,9 +215,9 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
         .collect();
 
     // Pre-extract all static callback conformance bound checks across direct
-    // callback plans, synthetic provider specializations, and polymorphic binders.
-    let mut static_callback_bounds = Vec::new();
-    for plan in &callback_plans {
+    // callback plan candidates, synthetic provider specializations, and polymorphic binders.
+    let mut candidate_static_callback_bounds = Vec::with_capacity(candidate_callback_plans.len());
+    for plan in candidate_callback_plans {
         let Some(declaration) = context.machine_decl(plan.owner.source) else {
             continue;
         };
@@ -222,6 +227,7 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
             .type_parameters(declaration.type_parameters);
         let owner_name = declaration.name.as_str(context.syntax);
         let owner_span = declaration.name.source_span();
+        let mut bounds = Vec::new();
         for (index, maybe_callee) in plan.parameters.iter().enumerate() {
             let Some(callee) = *maybe_callee else {
                 continue;
@@ -244,7 +250,7 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
                 .service_reach_keyword_source_spans
                 .is_empty()
                 && state_signature.service_reaches.is_empty();
-            static_callback_bounds.push(PreExtractedStaticCallbackBound {
+            bounds.push(PreExtractedStaticCallbackBound {
                 owner_machine: plan.owner.machine_id,
                 owner_span,
                 owner_name: Box::from(owner_name),
@@ -258,7 +264,9 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
                 queue_conformance: true,
             });
         }
+        candidate_static_callback_bounds.push((plan.owner.machine_id, bounds));
     }
+    let mut static_callback_bounds = Vec::new();
     for plan in &context.machine_plans {
         if plan.state_index != 0 || plan.synthetic_spec.is_none() {
             continue;
@@ -415,9 +423,8 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
     }
 
     // Pre-extract closed-reach callback plans and per-machine `type_args` end slots.
-    let mut extracted_callback_plans = VecDeque::with_capacity(callback_plans.len());
-    let mut callback_slot_ends = Vec::with_capacity(callback_plans.len());
-    for callback in callback_plans {
+    let mut extracted_callback_plans = Vec::with_capacity(candidate_callback_plans.len());
+    for callback in candidate_callback_plans {
         let plan = callback.owner;
         let Some(machine_decl) = context.machine_decl(plan.source) else {
             continue;
@@ -429,9 +436,6 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
             .spec_id
             .and_then(|spec| context.prepared.specialization(spec))
             .map(|entry| entry.type_args.as_usize_range().end);
-        if let Some(end) = type_args_end {
-            callback_slot_ends.push((plan.machine_id, end));
-        }
         let parameters = callback
             .parameters
             .iter()
@@ -453,14 +457,16 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
                 None => PreExtractedCallbackParameter::Type,
             })
             .collect();
-        extracted_callback_plans.push_back(PreExtractedCallbackPlan {
-            owner_machine: plan.machine_id,
-            machine_name: Box::from(machine_decl.name.as_str(context.syntax)),
-            type_args_end,
-            parameters,
-        });
+        extracted_callback_plans.push((
+            plan.machine_id,
+            PreExtractedCallbackPlan {
+                owner_machine: plan.machine_id,
+                machine_name: Box::from(machine_decl.name.as_str(context.syntax)),
+                type_args_end,
+                parameters,
+            },
+        ));
     }
-    callback_slot_ends.sort_unstable_by_key(|&(machine, _)| machine);
 
     // Pre-extract boundary-slot specialization telescopes.
     let mut boundary_slot_specs = Vec::new();
@@ -567,16 +573,57 @@ pub(in crate::side_table_lowering) fn extract_post_storage(
         });
     }
 
+    PreExtractedPostStorageSources {
+        native_callbacks: extracted_native_callbacks,
+        candidate_static_callback_bounds,
+        always_static_callback_bounds: static_callback_bounds,
+        candidate_callback_plans: extracted_callback_plans,
+        boundary_slot_specs,
+    }
+}
+
+pub(in crate::side_table_lowering) fn assemble_post_storage(
+    pre: PreExtractedPostStorageSources,
+    surviving_callback_plans: &VecDeque<CallbackPlan>,
+    wasm_members: Vec<wasm_providers::Member>,
+    callback_dependencies: declarations::CallbackDependencies,
+    policy_selections: Vec<OwnedProviderPolicySelection>,
+    native_boundaries: Vec<BoundaryMachineId>,
+) -> PreExtractedPostStorage {
+    let mut surviving_owners = arena::IdSet::new();
+    for plan in surviving_callback_plans {
+        surviving_owners.insert(plan.owner.machine_id);
+    }
+    let mut static_callback_bounds = Vec::new();
+    for (owner_machine, bounds) in pre.candidate_static_callback_bounds {
+        if surviving_owners.contains(owner_machine) {
+            static_callback_bounds.extend(bounds);
+        }
+    }
+    static_callback_bounds.extend(pre.always_static_callback_bounds);
+
+    let mut callback_plans = VecDeque::with_capacity(surviving_callback_plans.len());
+    let mut callback_slot_ends = Vec::with_capacity(surviving_callback_plans.len());
+    for (owner_machine, plan) in pre.candidate_callback_plans {
+        if surviving_owners.contains(owner_machine) {
+            if let Some(end) = plan.type_args_end {
+                callback_slot_ends.push((owner_machine, end));
+            }
+            callback_plans.push_back(plan);
+        }
+    }
+    callback_slot_ends.sort_unstable_by_key(|&(machine, _)| machine);
+
     PreExtractedPostStorage {
         policy_selections,
         native_boundaries,
         wasm_members,
-        native_callbacks: extracted_native_callbacks,
+        native_callbacks: pre.native_callbacks,
         static_callback_bounds,
-        callback_plans: extracted_callback_plans,
+        callback_plans,
         callback_slot_ends,
-        callback_dependencies: std::mem::take(&mut context.callback_dependencies),
-        boundary_slot_specs,
+        callback_dependencies,
+        boundary_slot_specs: pre.boundary_slot_specs,
     }
 }
 
@@ -1672,13 +1719,12 @@ fn static_callback_bounds_follow_linear_binder_and_plan_order() {
             }
         }
     }
-    let output = extract_post_storage(
-        &mut context,
-        VecDeque::new(),
+    let pre_sources = pre_extract_post_storage_sources(&context, &[], &[], &[], None);
+    let output = assemble_post_storage(
+        pre_sources,
+        &VecDeque::new(),
         Vec::new(),
-        &[],
-        &[],
-        None,
+        std::mem::take(&mut context.callback_dependencies),
         Vec::new(),
         Vec::new(),
     );
@@ -1737,13 +1783,13 @@ fn sorted_conformance_member_index_preserves_first_match_order() {
         make_callback(machine_second),
         make_callback(MachineId::new(9).unwrap()),
     ];
-    let output = extract_post_storage(
-        &mut context,
-        VecDeque::new(),
+    let pre_sources =
+        pre_extract_post_storage_sources(&context, &[], &callbacks, &conformance_members, None);
+    let output = assemble_post_storage(
+        pre_sources,
+        &VecDeque::new(),
         Vec::new(),
-        &callbacks,
-        &conformance_members,
-        None,
+        std::mem::take(&mut context.callback_dependencies),
         Vec::new(),
         Vec::new(),
     );

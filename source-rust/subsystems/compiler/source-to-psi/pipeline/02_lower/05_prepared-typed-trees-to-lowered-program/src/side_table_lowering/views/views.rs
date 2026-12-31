@@ -355,38 +355,211 @@ pub(super) fn placed(
     Ok(Some(carrier))
 }
 
+pub(super) struct PreExtractedLifecycleFixedLayout {
+    pub(super) target: terminal_psi::TargetLayoutInput,
+    pub(super) policy_identity: Box<str>,
+    pub(super) plan_identity: Box<str>,
+    pub(super) byte_size: u64,
+    pub(super) byte_alignment: u64,
+    pub(super) field_storages: Vec<(u32, semantic_vocabulary::AuthoredFieldStorage)>,
+}
+
+pub(super) struct PreExtractedViews {
+    pub(super) machine_parameters: arena::IdTable<MachineId, Vec<(Box<str>, bool, bool)>>,
+    pub(super) lifecycle_profile_supplies:
+        Vec<Result<Vec<semantic_vocabulary::BoundaryMachineId>, &'static str>>,
+    pub(super) lifecycle_fixed_layouts: Vec<Vec<PreExtractedLifecycleFixedLayout>>,
+}
+
+pub(super) fn pre_extract(context: &SideTableContext<'_>) -> PreExtractedViews {
+    if context.views.is_empty() && context.access_lifecycles.is_empty() {
+        return PreExtractedViews {
+            machine_parameters: arena::IdTable::default(),
+            lifecycle_profile_supplies: Vec::new(),
+            lifecycle_fixed_layouts: Vec::new(),
+        };
+    }
+    let items = &context.syntax.items;
+    let mut machine_parameters: arena::IdTable<MachineId, Vec<(Box<str>, bool, bool)>> =
+        arena::IdTable::default();
+    for plan in &context.machine_plans {
+        let params = context
+            .machine_decl(plan.source)
+            .and_then(|declaration| {
+                let state = items.state(
+                    *items
+                        .state_handles(declaration.states)
+                        .get(plan.state_index)?,
+                );
+                Some(
+                    items
+                        .state_parameters(state.parameters)
+                        .iter()
+                        .map(|&param_handle| {
+                            let parameter = items.state_parameter(param_handle);
+                            (
+                                Box::from(parameter.name.as_str(context.syntax)),
+                                parameter.is_const,
+                                parameter.is_mutable,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
+        machine_parameters.push(params);
+    }
+
+    let is_profile_supply_requirement = |req: super::BoundaryRequirement| -> bool {
+        let Some(trait_item) = context.item_for_symbol(req.owner.raw()) else {
+            return false;
+        };
+        let Item::Trait(trait_decl) = context.syntax.items.item(trait_item) else {
+            return false;
+        };
+        if trait_decl.name.as_str(context.syntax) != "ResourceProfileSupply" {
+            return false;
+        }
+        if context
+            .sources
+            .and_then(|sources| sources.bundled_core_file(trait_decl.name.source_span().source_id))
+            != Some(language_core::bundled_files::BundledFile::CoreLayout)
+        {
+            return false;
+        }
+        let method_signature = context.syntax.items.state_signature(req.signature);
+        method_signature.name.as_str(context.syntax) == "profile"
+    };
+
+    let mut lifecycle_profile_supplies = Vec::with_capacity(context.access_lifecycles.len());
+    let mut lifecycle_fixed_layouts = Vec::with_capacity(context.access_lifecycles.len());
+    for lifecycle in &context.access_lifecycles {
+        let crate::read::access_views::ReadAccessLifecycleTarget::Resident {
+            extent_carrier,
+            schema,
+        } = lifecycle.target;
+        let supplies = if let Some((_, [mode])) =
+            context.data_instances.find_by_record(extent_carrier)
+        {
+            let mut resolved_ids = Vec::with_capacity(lifecycle.role_types.len());
+            let mut supply_err: Option<&'static str> = None;
+            for &role_type in &lifecycle.role_types {
+                let mut ids = context
+                    .specialized_boundary_methods
+                    .iter()
+                    .filter_map(|method| {
+                        let [role, argument] = method.type_args.as_ref() else {
+                            return None;
+                        };
+                        if *role != role_type || !is_profile_supply_requirement(method.requirement)
+                        {
+                            return None;
+                        }
+                        let (actual, _) = context.canonicalize_generic_arg(*argument, &[], 0);
+                        (actual == *mode).then_some(method.boundary_id)
+                    })
+                    .collect::<Vec<_>>();
+                ids.sort_unstable();
+                ids.dedup();
+                match ids.as_slice() {
+                    [id] => resolved_ids.push(*id),
+                    [] => {
+                        supply_err =
+                            Some("access lifecycle has no profile boundary for its role and mode");
+                        break;
+                    }
+                    [_, _, ..] => {
+                        supply_err = Some(
+                            "access lifecycle matched multiple profile boundaries for its role and mode",
+                        );
+                        break;
+                    }
+                }
+            }
+            match supply_err {
+                Some(message) => Err(message),
+                None => Ok(resolved_ids),
+            }
+        } else {
+            Err("access lifecycle lost its backing mode")
+        };
+        lifecycle_profile_supplies.push(supplies);
+
+        let fixed = if lifecycle.operation == terminal_psi::TerminalAccessLifecycleOperation::View
+            && let Some(layout_row) = context
+                .layout_storage_records
+                .iter()
+                .find(|row| row.record_id == schema)
+        {
+            let mut matching_entries: Vec<_> = context
+                .prepared
+                .fixed_layouts
+                .iter()
+                .filter(|entry| {
+                    entry.value_symbol_id == layout_row.value_symbol_id
+                        && entry.policy_symbol_id == layout_row.policy_symbol_id
+                        && entry.policy_const_args.as_slice()
+                            == layout_row.policy_const_args.as_ref()
+                })
+                .collect();
+            matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));
+            matching_entries.dedup_by(|left, right| left.target_name == right.target_name);
+            matching_entries
+                .into_iter()
+                .map(|layout_entry| PreExtractedLifecycleFixedLayout {
+                    target: terminal_psi::TargetLayoutInput {
+                        target: layout_entry.target_name.as_ref().into(),
+                        pointer_size: layout_entry.pointer_size,
+                        pointer_alignment: layout_entry.pointer_alignment,
+                        case_tag_size: layout_entry.case_tag_size,
+                        case_tag_alignment: layout_entry.case_tag_alignment,
+                        little_endian: layout_entry.little_endian,
+                    },
+                    policy_identity: layout_entry.policy_identity.clone(),
+                    plan_identity: layout_entry.plan_identity.clone(),
+                    byte_size: layout_entry.byte_size,
+                    byte_alignment: layout_entry.byte_alignment,
+                    field_storages: layout_entry
+                        .field_storages
+                        .iter()
+                        .map(|fp| (fp.declaration_position, fp.storage.clone()))
+                        .collect(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        lifecycle_fixed_layouts.push(fixed);
+    }
+
+    PreExtractedViews {
+        machine_parameters,
+        lifecycle_profile_supplies,
+        lifecycle_fixed_layouts,
+    }
+}
+
 pub(super) fn publish(
-    context: &SideTableContext<'_>,
+    detached: &super::context::DetachedSideTableContext,
+    pre: &PreExtractedViews,
     entry: MachineId,
     signatures: &arena::IdTable<MachineId, Signature>,
     module: &mut terminal_psi::TerminalModule,
 ) -> Checked<()> {
-    if context.views.is_empty() && context.access_lifecycles.is_empty() {
+    if detached.views.is_empty() && detached.access_lifecycles.is_empty() {
         return Ok(());
     }
-    if !context.views.is_empty() {
-        publication::publish_access_view_storage(&context.views, entry, module)?;
-        publication::publish_access_view_plans(&context.views, module);
+    if !detached.views.is_empty() {
+        publication::publish_access_view_storage(&detached.views, entry, module)?;
+        publication::publish_access_view_plans(&detached.views, module);
     }
-    publish_access_lifecycles(context, entry, module)?;
+    publish_access_lifecycles(detached, pre, entry, module)?;
     publication::publish_access_view_inputs(
         signatures,
         |machine, position| {
-            let items = &context.syntax.items;
-            let plan = context.machine_plan(machine)?;
-            let declaration = context.machine_decl(plan.source)?;
-            let state = items.state(
-                *items
-                    .state_handles(declaration.states)
-                    .get(plan.state_index)?,
-            );
-            let parameter =
-                items.state_parameter(*items.state_parameters(state.parameters).get(position)?);
-            Some((
-                parameter.name.as_str(context.syntax).to_owned(),
-                parameter.is_const,
-                parameter.is_mutable,
-            ))
+            let (name, is_const, is_mutable) =
+                pre.machine_parameters.get(machine)?.get(position)?;
+            Some((name.to_string(), *is_const, *is_mutable))
         },
         entry,
         module,
@@ -1042,7 +1215,8 @@ fn boundary_reachable_from_entry(
 }
 
 fn publish_access_lifecycles(
-    context: &SideTableContext<'_>,
+    detached: &super::context::DetachedSideTableContext,
+    pre: &PreExtractedViews,
     entry: MachineId,
     module: &mut terminal_psi::TerminalModule,
 ) -> Checked<()> {
@@ -1053,77 +1227,27 @@ fn publish_access_lifecycles(
         TerminalAccessStorage,
     };
 
-    if context.access_lifecycles.is_empty() {
+    if detached.access_lifecycles.is_empty() {
         return Ok(());
     }
     let malformed = |detail: &'static str| crate::publication::identity(entry, detail);
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     let result = (|| -> Checked<()> {
-        let mut plans = Vec::with_capacity(context.access_lifecycles.len());
-        for lifecycle in &context.access_lifecycles {
+        let mut plans = Vec::with_capacity(detached.access_lifecycles.len());
+        for (lifecycle_index, lifecycle) in detached.access_lifecycles.iter().enumerate() {
             let boundary_decl = module
                 .boundary_machine(lifecycle.boundary)
                 .ok_or_else(|| malformed("access lifecycle boundary was not published"))?;
-            let is_profile_supply_requirement = |req: super::BoundaryRequirement| -> bool {
-                let Some(trait_item) = context.item_for_symbol(req.owner.raw()) else {
-                    return false;
-                };
-                let Item::Trait(trait_decl) = context.syntax.items.item(trait_item) else {
-                    return false;
-                };
-                if trait_decl.name.as_str(context.syntax) != "ResourceProfileSupply" {
-                    return false;
-                }
-                if context.sources.and_then(|sources| {
-                    sources.bundled_core_file(trait_decl.name.source_span().source_id)
-                }) != Some(language_core::bundled_files::BundledFile::CoreLayout)
-                {
-                    return false;
-                }
-                let method_signature = context.syntax.items.state_signature(req.signature);
-                method_signature.name.as_str(context.syntax) == "profile"
-            };
             let crate::read::access_views::ReadAccessLifecycleTarget::Resident {
                 extent_carrier,
                 schema,
             } = lifecycle.target;
-            let Some((_, [mode])) = context.data_instances.find_by_record(extent_carrier) else {
-                return Err(malformed("access lifecycle lost its backing mode"));
+            let supply_ids = match &pre.lifecycle_profile_supplies[lifecycle_index] {
+                Ok(ids) => ids,
+                Err(message) => return Err(malformed(message)),
             };
-            let mut profile_requirements = Vec::with_capacity(lifecycle.role_types.len());
-            for &role_type in &lifecycle.role_types {
-                // A role may serve several modes in one product. Bind the
-                // receipt to the specialization for this exact backing.
-                let mut ids = context
-                    .specialized_boundary_methods
-                    .iter()
-                    .filter_map(|method| {
-                        let [role, argument] = method.type_args.as_ref() else {
-                            return None;
-                        };
-                        if *role != role_type || !is_profile_supply_requirement(method.requirement)
-                        {
-                            return None;
-                        }
-                        let (actual, _) = context.canonicalize_generic_arg(*argument, &[], 0);
-                        (actual == *mode).then_some(method.boundary_id)
-                    })
-                    .collect::<Vec<_>>();
-                ids.sort_unstable();
-                ids.dedup();
-                let supply_id = match ids.as_slice() {
-                    [id] => *id,
-                    [] => {
-                        return Err(malformed(
-                            "access lifecycle has no profile boundary for its role and mode",
-                        ));
-                    }
-                    [_, _, ..] => {
-                        return Err(malformed(
-                            "access lifecycle matched multiple profile boundaries for its role and mode",
-                        ));
-                    }
-                };
+            let mut profile_requirements = Vec::with_capacity(supply_ids.len());
+            for &supply_id in supply_ids {
                 let supply_declaration = module
                     .boundary_machine(supply_id)
                     .ok_or_else(|| malformed("profile supply boundary was not published"))?;
@@ -1138,7 +1262,7 @@ fn publish_access_lifecycles(
                     "only borrowed view lifecycles are supported on backing ranges",
                 ));
             }
-            let matched_view = context
+            let matched_view = detached
                 .views
                 .iter()
                 .find(|view| view.schema == schema || view.carrier == schema);
@@ -1146,7 +1270,7 @@ fn publish_access_lifecycles(
                 .structural_parameters
                 .first()
                 .ok_or_else(|| malformed("access lifecycle lost its backing parameter"))?;
-            let extent_record = context
+            let extent_record = detached
                 .records
                 .get(extent_carrier)
                 .ok_or_else(|| malformed("access lifecycle backing carrier is absent"))?;
@@ -1223,24 +1347,12 @@ fn publish_access_lifecycles(
                     placement: view.placement.clone(),
                 });
             } else if lifecycle.operation == TerminalAccessLifecycleOperation::View
-                && let Some(layout_row) = context
+                && let Some(layout_row) = detached
                     .layout_storage_records
                     .iter()
                     .find(|row| row.record_id == schema)
             {
-                let mut matching_entries: Vec<_> = context
-                    .prepared
-                    .fixed_layouts
-                    .iter()
-                    .filter(|entry| {
-                        entry.value_symbol_id == layout_row.value_symbol_id
-                            && entry.policy_symbol_id == layout_row.policy_symbol_id
-                            && entry.policy_const_args.as_slice()
-                                == layout_row.policy_const_args.as_ref()
-                    })
-                    .collect();
-                matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));
-                matching_entries.dedup_by(|left, right| left.target_name == right.target_name);
+                let matching_entries = &pre.lifecycle_fixed_layouts[lifecycle_index];
                 if matching_entries.is_empty() {
                     if !boundary_reachable_from_entry(module, entry, lifecycle.boundary) {
                         continue;
@@ -1249,8 +1361,8 @@ fn publish_access_lifecycles(
                         "access lifecycle has no fixed layout realization",
                     ));
                 }
-                let schema_meta = context.record_metadata.get(schema);
-                let schema_identity_text = context
+                let schema_meta = detached.record_metadata.get(schema);
+                let schema_identity_text = detached
                     .records
                     .get(schema)
                     .map(|rec| rec.identity.as_ref())
@@ -1264,8 +1376,8 @@ fn publish_access_lifecycles(
                 for layout_entry in matching_entries {
                     let mut entries = Vec::with_capacity(layout_entry.field_storages.len());
                     let mut offsets = Vec::with_capacity(layout_entry.field_storages.len());
-                    for fp in &layout_entry.field_storages {
-                        let offset = match &fp.storage {
+                    for (declaration_position, field_storage) in &layout_entry.field_storages {
+                        let offset = match field_storage {
                             semantic_vocabulary::AuthoredFieldStorage::Scalar {
                                 byte_offset,
                                 ..
@@ -1284,9 +1396,9 @@ fn publish_access_lifecycles(
                             }
                         };
                         let field_name: std::sync::Arc<str> = schema_meta
-                            .and_then(|meta| meta.field_names.get(fp.declaration_position as usize))
+                            .and_then(|meta| meta.field_names.get(*declaration_position as usize))
                             .map(std::sync::Arc::clone)
-                            .unwrap_or_else(|| format!("field_{}", fp.declaration_position).into());
+                            .unwrap_or_else(|| format!("field_{declaration_position}").into());
                         offsets.push(offset);
                         entries.push(layout_plans::LayoutFieldEntryReport {
                             field: field_name,
@@ -1314,14 +1426,7 @@ fn publish_access_lifecycles(
                         identities.intern(&layout_entry.plan_identity);
                     plans.push(TerminalAccessLifecyclePlan {
                         boundary: lifecycle.boundary,
-                        target: Some(terminal_psi::TargetLayoutInput {
-                            target: layout_entry.target_name.as_ref().into(),
-                            pointer_size: layout_entry.pointer_size,
-                            pointer_alignment: layout_entry.pointer_alignment,
-                            case_tag_size: layout_entry.case_tag_size,
-                            case_tag_alignment: layout_entry.case_tag_alignment,
-                            little_endian: layout_entry.little_endian,
-                        }),
+                        target: Some(layout_entry.target.clone()),
                         operation: lifecycle.operation,
                         execution: TerminalAccessLifecycleExecution::CompilerPrimitive {
                             profile_type: Some(lifecycle.profile_carrier),

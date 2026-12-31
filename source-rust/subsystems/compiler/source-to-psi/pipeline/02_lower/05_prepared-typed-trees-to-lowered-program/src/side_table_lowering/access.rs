@@ -617,40 +617,21 @@ fn requirement_schema(name: &str, parameters: &[String], result: &str) -> Option
     Some(bytes)
 }
 
-pub(super) fn publish_conformers(
-    context: &SideTableContext<'_>,
-    module: &mut terminal_psi::TerminalModule,
-    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
-    domains: &[IssuedDomain],
-) -> Checked<()> {
-    for issuer in domains.iter().flat_map(|domain| {
-        domain.routes.iter().chain(
-            domain
-                .readers
-                .iter()
-                .chain(&domain.writers)
-                .flat_map(|rule| &rule.callers),
-        )
-    }) {
-        let Some((owner, schema)) = &issuer.schema else {
-            continue;
-        };
-        for &body in &issuer.bodies {
-            publish_realization(
-                module,
-                identities,
-                body,
-                &issuer.name,
-                owner,
-                schema,
-                Vec::new(),
-            )?;
-        }
-    }
+pub(super) struct PreExtractedConformer {
+    pub(super) machine_id: MachineId,
+    pub(super) name: Box<str>,
+    pub(super) owner: Box<str>,
+    pub(super) schema: Vec<u8>,
+    pub(super) arguments: Vec<std::sync::Arc<str>>,
+}
 
+pub(super) fn pre_extract_conformers(
+    context: &SideTableContext<'_>,
+) -> Checked<Vec<PreExtractedConformer>> {
     // The enclosing trait's arguments are fixed before the method telescope
     // opens. A selected default with no local binders has one empty tuple.
     let syntax = context.syntax;
+    let mut conformers = Vec::new();
     for plan in &context.machine_plans {
         let MachineSource::TraitDefault {
             index,
@@ -702,14 +683,57 @@ pub(super) fn publish_conformers(
             .iter()
             .map(|&reference| context.format_schema_type_reference(reference).into())
             .collect();
+        conformers.push(PreExtractedConformer {
+            machine_id: plan.machine_id,
+            name: name.into_boxed_str(),
+            owner: Box::from(owner),
+            schema,
+            arguments,
+        });
+    }
+    Ok(conformers)
+}
+
+pub(super) fn publish_conformers(
+    conformers: &[PreExtractedConformer],
+    module: &mut terminal_psi::TerminalModule,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    domains: &[IssuedDomain],
+) -> Checked<()> {
+    for issuer in domains.iter().flat_map(|domain| {
+        domain.routes.iter().chain(
+            domain
+                .readers
+                .iter()
+                .chain(&domain.writers)
+                .flat_map(|rule| &rule.callers),
+        )
+    }) {
+        let Some((owner, schema)) = &issuer.schema else {
+            continue;
+        };
+        for &body in &issuer.bodies {
+            publish_realization(
+                module,
+                identities,
+                body,
+                &issuer.name,
+                owner,
+                schema,
+                Vec::new(),
+            )?;
+        }
+    }
+
+    for conformer in conformers {
         publish_realization(
             module,
             identities,
-            plan.machine_id,
-            &name,
-            owner,
-            &schema,
-            arguments,
+            conformer.machine_id,
+            &conformer.name,
+            &conformer.owner,
+            &conformer.schema,
+            conformer.arguments.clone(),
         )?;
     }
     Ok(())
