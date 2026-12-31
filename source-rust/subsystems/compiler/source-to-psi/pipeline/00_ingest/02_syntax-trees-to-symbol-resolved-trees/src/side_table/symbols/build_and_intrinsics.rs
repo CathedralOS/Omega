@@ -354,6 +354,9 @@ impl SideTableSymbolIndex {
                         "open_box" => Intrinsic::ProofOpenBox,
                         "squash" => Intrinsic::ProofSquashIntro,
                         "open_squash" => Intrinsic::ProofOpenSquash,
+                        "reflexivity" => Intrinsic::ProofReflexivity,
+                        "eliminate_identity" => Intrinsic::ProofEliminateIdentity,
+                        "maximum_level" => Intrinsic::ProofMaximumLevel,
                         _ => continue,
                     }
                 }

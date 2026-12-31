@@ -266,12 +266,16 @@ public machine decl_id_core_decls_and_retained_symbol_names()
         && |builtin|::core_decl_from_foundation_member("Empty") == |builtin|::CORE_EMPTY && |builtin|::core_decl_from_foundation_member("absurd") == |builtin|::CORE_ABSURD
         && |builtin|::core_decl_from_foundation_member("box") == |builtin|::CORE_BOX_INTRO && |builtin|::core_decl_from_foundation_member("unbox") == |builtin|::CORE_UNBOX
         && |builtin|::core_decl_from_foundation_member("open_box") == |builtin|::CORE_OPEN_BOX && |builtin|::core_decl_from_foundation_member("squash") == |builtin|::CORE_SQUASH_INTRO
-        && |builtin|::core_decl_from_foundation_member("open_squash") == |builtin|::CORE_OPEN_SQUASH && |builtin|::core_decl_from_foundation_member("Missing") == |builtin|::CORE_DECL_NONE
-        && |builtin|::core_decl_from_ordinal(4u64) == |builtin|::CORE_IDENTITY && |builtin|::core_decl_from_ordinal(13u64) == |builtin|::CORE_DECL_NONE
-        && slice_eq(|builtin|::core_decl_identity(|builtin|::CORE_IDENTITY), "proof-identity") && slice_eq(
-        |builtin|::core_decl_name(|builtin|::CORE_BOX),
-        "core::Box"
-    ) && slice_eq(|builtin|::core_decl_name(|builtin|::CORE_OPEN_SQUASH), "core::open_squash") && |builtin|::atom_same(
+        && |builtin|::core_decl_from_foundation_member("open_squash") == |builtin|::CORE_OPEN_SQUASH && |builtin|::core_decl_from_foundation_member("reflexivity") == |builtin|::CORE_REFLEXIVITY
+        && |builtin|::core_decl_from_foundation_member("eliminate_identity") == |builtin|::CORE_ELIMINATE_IDENTITY && |builtin|::core_decl_from_foundation_member("maximum_level") == |builtin|::CORE_MAXIMUM_LEVEL
+        && |builtin|::core_decl_from_foundation_member("Missing") == |builtin|::CORE_DECL_NONE && |builtin|::core_decl_from_ordinal(4u64) == |builtin|::CORE_IDENTITY
+        && |builtin|::core_decl_from_ordinal(16u64) == |builtin|::CORE_DECL_NONE && slice_eq(
+        |builtin|::core_decl_identity(|builtin|::CORE_IDENTITY),
+        "proof-identity"
+    ) && slice_eq(|builtin|::core_decl_name(|builtin|::CORE_BOX), "core::Box") && slice_eq(
+        |builtin|::core_decl_name(|builtin|::CORE_OPEN_SQUASH),
+        "core::open_squash"
+    ) && slice_eq(|builtin|::core_decl_name(|builtin|::CORE_MAXIMUM_LEVEL), "core::maximum_level") && |builtin|::atom_same(
         |builtin|::builtin_member_owner(|builtin|::MEMBER_ADDRESS_BOUND),
         |builtin|::atom_simple(|builtin|::ATOM_ADDRESS)
     ) && |builtin|::builtin_member_ordinal(|builtin|::MEMBER_ADDRESS_BOUND) == 0u64;

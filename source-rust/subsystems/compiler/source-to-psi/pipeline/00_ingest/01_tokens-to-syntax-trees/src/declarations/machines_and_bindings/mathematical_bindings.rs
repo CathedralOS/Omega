@@ -225,7 +225,30 @@ fn parse_arrow_domain<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, (Option<Identifier>, MathematicalTypeHandle)> {
     if !input.at_punctuation(PunctuationKind::LeftParen) {
-        let (type_reference, rest) = parse_type_reference_handle(syntax_trees, input)?;
+        let checkpoint = syntax_trees.append_checkpoint();
+        let (mut type_reference, mut rest) = parse_type_reference_handle(syntax_trees, input)?;
+        if rest.at_expression_arguments() {
+            syntax_trees.rewind_appended(checkpoint);
+            if let Some((selection, selection_rest)) =
+                crate::expressions::postfix::parse_name_selection(
+                    syntax_trees,
+                    input,
+                    crate::expressions::postfix::SelectionPosition::Argument,
+                )?
+            {
+                type_reference = syntax_trees.type_references.insert(
+                    syntax_trees::types::TypeReferenceNode::StaticSelection(std::sync::Arc::new(
+                        selection,
+                    )),
+                );
+                rest = selection_rest;
+            } else {
+                let (fallback_reference, fallback_rest) =
+                    parse_type_reference_handle(syntax_trees, input)?;
+                type_reference = fallback_reference;
+                rest = fallback_rest;
+            }
+        }
         let handle = syntax_trees
             .items
             .insert_mathematical_type(MathematicalTypeNode::Ordinary(type_reference));

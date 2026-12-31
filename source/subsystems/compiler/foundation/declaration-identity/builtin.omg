@@ -662,9 +662,9 @@ public machine atom_symbol_name(
     outcome
 }
 
-// --- FixedCoreDeclaration (`core::Level` .. `core::open_squash`) ------------
+// --- FixedCoreDeclaration (`core::Level` .. `core::maximum_level`) ----------
 
-public const CORE_DECL_COUNT: u64 = 13u64;
+public const CORE_DECL_COUNT: u64 = 16u64;
 public const CORE_DECL_NONE: u8 = 255u8;
 public const CORE_LEVEL: u8 = 0u8;
 public const CORE_TYPE: u8 = 1u8;
@@ -679,6 +679,9 @@ public const CORE_UNBOX: u8 = 9u8;
 public const CORE_OPEN_BOX: u8 = 10u8;
 public const CORE_SQUASH_INTRO: u8 = 11u8;
 public const CORE_OPEN_SQUASH: u8 = 12u8;
+public const CORE_REFLEXIVITY: u8 = 13u8;
+public const CORE_ELIMINATE_IDENTITY: u8 = 14u8;
+public const CORE_MAXIMUM_LEVEL: u8 = 15u8;
 
 public machine core_decl_identity(
     declaration: u8
@@ -699,6 +702,9 @@ public machine core_decl_identity(
         10u8 -> "proof-open-box",
         11u8 -> "proof-squash-intro",
         12u8 -> "proof-open-squash",
+        13u8 -> "proof-reflexivity",
+        14u8 -> "proof-eliminate-identity",
+        15u8 -> "proof-maximum-level",
         _ -> ""
     }
 }
@@ -722,6 +728,9 @@ public machine core_decl_name(
         10u8 -> "core::open_box",
         11u8 -> "core::squash",
         12u8 -> "core::open_squash",
+        13u8 -> "core::reflexivity",
+        14u8 -> "core::eliminate_identity",
+        15u8 -> "core::maximum_level",
         _ -> ""
     }
 }
@@ -731,7 +740,7 @@ public machine core_decl_ordinal(
 ) -> OrdinalResult
     reaches none
 {
-    transition decl < 13u8 {
+    transition decl < 16u8 {
         true -> OrdinalResult { found: true, ordinal: decl as u64 },
         false -> OrdinalResult { found: false, ordinal: 0u64 }
     }
@@ -810,6 +819,20 @@ public machine core_decl_from_foundation_member(
         11u64 ->
             match str_eq(member, "open_squash") {
                 true -> CORE_OPEN_SQUASH,
+                false ->
+                    match str_eq(member, "reflexivity") {
+                        true -> CORE_REFLEXIVITY,
+                        false -> CORE_DECL_NONE
+                    }
+            },
+        13u64 ->
+            match str_eq(member, "maximum_level") {
+                true -> CORE_MAXIMUM_LEVEL,
+                false -> CORE_DECL_NONE
+            },
+        18u64 ->
+            match str_eq(member, "eliminate_identity") {
+                true -> CORE_ELIMINATE_IDENTITY,
                 false -> CORE_DECL_NONE
             },
         _ -> CORE_DECL_NONE

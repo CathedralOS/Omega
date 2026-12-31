@@ -1702,6 +1702,9 @@ pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<
             | Intrinsic::ProofOpenBox
             | Intrinsic::ProofSquashIntro
             | Intrinsic::ProofOpenSquash
+            | Intrinsic::ProofReflexivity
+            | Intrinsic::ProofEliminateIdentity
+            | Intrinsic::ProofMaximumLevel
             | Intrinsic::Boolean
             | Intrinsic::Accessor
             | Intrinsic::LayoutStorage

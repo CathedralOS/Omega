@@ -489,6 +489,20 @@ impl<'input> SideTableTyper<'input> {
                 MissingOperator::QualifiedArithmetic,
             );
         }
+        if (self.in_contract || self.in_mathematical_definition || self.type_argument_depth > 0)
+            && operator == BinaryOperator::Add
+            && matches!(
+                self.ast.expressions.expression(right_handle),
+                ExpressionNode::Integer(_)
+            )
+            && self.typed.type_pool.row(left_type).is_some_and(|row| {
+                row.kind == TypeKind::Data
+                    && self.resolved.intrinsic(row.data_first)
+                        == Some(IntrinsicDeclaration::UniverseLevel)
+            })
+        {
+            return Some(left_type);
+        }
         let is_bitwise = matches!(
             operator,
             BinaryOperator::BitwiseAnd

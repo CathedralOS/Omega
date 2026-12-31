@@ -52,7 +52,64 @@ fn is_proof_foundation_operation(intrinsic: IntrinsicDeclaration) -> bool {
             | IntrinsicDeclaration::ProofOpenBox
             | IntrinsicDeclaration::ProofSquashIntro
             | IntrinsicDeclaration::ProofOpenSquash
+            | IntrinsicDeclaration::ProofReflexivity
+            | IntrinsicDeclaration::ProofEliminateIdentity
+            | IntrinsicDeclaration::ProofMaximumLevel
     )
+}
+
+fn type_reference_uses_proof_foundation(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    let references = &context.syntax.type_references;
+    match references.type_reference(reference) {
+        TypeReferenceNode::ConstExpression(expression) => {
+            expression_uses_proof_foundation(context, *expression)
+        }
+        TypeReferenceNode::Generic { arguments, .. } => references
+            .type_reference_handles(*arguments)
+            .iter()
+            .any(|&arg| type_reference_uses_proof_foundation(context, arg)),
+        TypeReferenceNode::StaticSelection(selection) => {
+            selection.application.as_ref().is_some_and(|application| {
+                application.arguments.iter().any(|arg| {
+                    arg.type_reference.is_valid()
+                        && type_reference_uses_proof_foundation(context, arg.type_reference)
+                })
+            })
+        }
+        _ => false,
+    }
+}
+
+fn mathematical_type_uses_proof_foundation(
+    context: &SideTableContext<'_>,
+    handle: MathematicalTypeHandle,
+) -> bool {
+    match context.syntax.items.mathematical_type(handle) {
+        MathematicalTypeNode::Ordinary(reference) => {
+            type_reference_uses_proof_foundation(context, *reference)
+        }
+        MathematicalTypeNode::Arrow {
+            domain, codomain, ..
+        } => {
+            mathematical_type_uses_proof_foundation(context, *domain)
+                || mathematical_type_uses_proof_foundation(context, *codomain)
+        }
+        MathematicalTypeNode::Application { callee, arguments } => {
+            mathematical_type_uses_proof_foundation(context, *callee)
+                || context
+                    .syntax
+                    .expressions
+                    .expression_handles(*arguments)
+                    .iter()
+                    .any(|&arg| expression_uses_proof_foundation(context, arg))
+        }
+    }
 }
 
 fn expression_uses_proof_foundation(
@@ -61,14 +118,23 @@ fn expression_uses_proof_foundation(
 ) -> bool {
     let expressions = &context.syntax.expressions;
     match expressions.expression(expression) {
-        ExpressionNode::Name { .. } => context
-            .resolved
-            .expression_symbol(context.dense_index, expression)
-            .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
-            .is_some_and(|intrinsic| {
-                intrinsic == IntrinsicDeclaration::ProofEmpty
-                    || is_proof_foundation_operation(intrinsic)
-            }),
+        ExpressionNode::Name { application, .. } => {
+            let symbol_uses = context
+                .resolved
+                .expression_symbol(context.dense_index, expression)
+                .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
+                .is_some_and(|intrinsic| {
+                    intrinsic == IntrinsicDeclaration::ProofEmpty
+                        || is_proof_foundation_operation(intrinsic)
+                });
+            let static_args_use = application.as_ref().is_some_and(|app| {
+                app.arguments.iter().any(|arg| {
+                    arg.type_reference.is_valid()
+                        && type_reference_uses_proof_foundation(context, arg.type_reference)
+                })
+            });
+            symbol_uses || static_args_use
+        }
         ExpressionNode::Call(call) => {
             let callee_uses = call.callee.is_valid()
                 && context
@@ -76,13 +142,22 @@ fn expression_uses_proof_foundation(
                     .expression_symbol(context.dense_index, call.callee)
                     .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
                     .is_some_and(is_proof_foundation_operation);
+            let static_args_use = call.machine_arguments.iter().any(|arg| {
+                arg.type_reference.is_valid()
+                    && type_reference_uses_proof_foundation(context, arg.type_reference)
+            });
             callee_uses
+                || static_args_use
                 || (call.callee.is_valid()
                     && expression_uses_proof_foundation(context, call.callee))
                 || expressions
                     .expression_handles(call.arguments)
                     .iter()
                     .any(|&arg| expression_uses_proof_foundation(context, arg))
+        }
+        ExpressionNode::Binary(binary) => {
+            expression_uses_proof_foundation(context, binary.left)
+                || expression_uses_proof_foundation(context, binary.right)
         }
         ExpressionNode::StructLiteral(literal_handle) => expressions
             .struct_fields(expressions.struct_literal(*literal_handle).fields)
@@ -265,9 +340,18 @@ pub(in crate::side_table_lowering) fn append(
             }
             MathematicalDefinitionBody::Assumption => false,
         };
+        let uses_proof_foundation_types =
+            mathematical_type_uses_proof_foundation(context, definition.result)
+                || parameters.iter().any(|&parameter| {
+                    mathematical_type_uses_proof_foundation(
+                        context,
+                        syntax.items.mathematical_parameter(parameter).ty,
+                    )
+                });
         if !parameters::has_sort_or_level_parameter(context, generics_params)
             && !is_pure_nullary_strict
             && !uses_proof_foundation_body
+            && !uses_proof_foundation_types
             && !parameters.iter().any(|&parameter| {
                 let domain = syntax.items.mathematical_parameter(parameter).ty;
                 matches!(syntax.items.mathematical_type(domain),
@@ -840,6 +924,53 @@ impl<'syntax> Reader<'_, 'syntax> {
                 Some(self.signature.arena.insert(Term::Pi { domain, codomain }))
             }
             MathematicalTypeNode::Application { callee, arguments } => {
+                if let MathematicalTypeNode::Ordinary(reference) =
+                    syntax.items.mathematical_type(*callee)
+                    && let Some(symbol) = context
+                        .resolved
+                        .type_symbol(context.dense_index, *reference)
+                    && context.resolved.intrinsic(symbol.raw())
+                        == Some(IntrinsicDeclaration::Identity)
+                {
+                    let carrier = match syntax.type_references.type_reference(*reference) {
+                        TypeReferenceNode::Generic {
+                            arguments: type_args,
+                            lifetime_arguments,
+                            ..
+                        } if lifetime_arguments.is_empty() => {
+                            let [carrier_ref] =
+                                syntax.type_references.type_reference_handles(*type_args)
+                            else {
+                                return None;
+                            };
+                            self.reference_ty(binders, *carrier_ref)?
+                        }
+                        TypeReferenceNode::StaticSelection(selection) => {
+                            let application = selection.application.as_ref()?;
+                            if !application.lifetime_arguments.is_empty()
+                                || application.member.is_valid()
+                            {
+                                return None;
+                            }
+                            let [carrier_arg] = application.arguments.as_ref() else {
+                                return None;
+                            };
+                            self.static_carrier_type(binders, carrier_arg)?
+                        }
+                        _ => return None,
+                    };
+                    let [left_expr, right_expr] = syntax.expressions.expression_handles(*arguments)
+                    else {
+                        return None;
+                    };
+                    let left = self.term(binders, *left_expr, Some(carrier), None).ok()?;
+                    let right = self.term(binders, *right_expr, Some(carrier), None).ok()?;
+                    return Some(self.signature.arena.insert(Term::Id {
+                        ty: carrier,
+                        left,
+                        right,
+                    }));
+                }
                 let function = self.ty(binders, *callee)?;
                 self.apply(
                     binders,
@@ -1455,6 +1586,174 @@ impl<'syntax> Reader<'_, 'syntax> {
                     scrutinee,
                 }))
             }
+            IntrinsicDeclaration::ProofReflexivity => {
+                let [value_expression] = arguments else {
+                    return Err(
+                        Unserved::Expression("reflexivity requires one value argument")
+                            .at_machine(self.entry),
+                    );
+                };
+                let explicit_carrier = match static_arguments {
+                    [] => None,
+                    [type_argument] => Some(
+                        self.static_carrier_type(binders, type_argument)
+                            .ok_or_else(|| {
+                                Unserved::Expression(
+                                    "reflexivity carrier type is not a mathematical type",
+                                )
+                                .at_machine(self.entry)
+                            })?,
+                    ),
+                    _ => {
+                        return Err(Unserved::Expression(
+                            "reflexivity accepts at most one explicit carrier type argument",
+                        )
+                        .at_machine(self.entry));
+                    }
+                };
+                let expected_carrier = explicit_carrier.or_else(|| {
+                    let expected_ty = expected?;
+                    let normalized = self.whnf_in_context(binders, expected_ty)?;
+                    match self.signature.arena.get(normalized) {
+                        Term::Id { ty, .. } => Some(ty),
+                        _ => None,
+                    }
+                });
+                let value = self.term(binders, *value_expression, expected_carrier, None)?;
+                let carrier_type = match expected_carrier {
+                    Some(carrier) => carrier,
+                    None => self.infer_type_in_context(binders, value).ok_or_else(|| {
+                        Unserved::Expression(
+                            "reflexivity needs an explicit or inferable carrier type",
+                        )
+                        .at_machine(self.entry)
+                    })?,
+                };
+                Ok(self.signature.arena.insert(Term::Refl {
+                    ty: carrier_type,
+                    value,
+                }))
+            }
+            IntrinsicDeclaration::ProofEliminateIdentity => {
+                if !static_arguments.is_empty() {
+                    return Err(Unserved::Expression(
+                        "eliminate_identity does not accept explicit type arguments",
+                    )
+                    .at_machine(self.entry));
+                }
+                let [equality_expression, motive_expression, base_expression] = arguments else {
+                    return Err(Unserved::Expression(
+                        "eliminate_identity requires equality, motive, and base arguments",
+                    )
+                    .at_machine(self.entry));
+                };
+                let equality = self.term(binders, *equality_expression, None, None)?;
+                let equality_type = self
+                    .infer_whnf_type_in_context(binders, equality)
+                    .ok_or_else(|| {
+                        Unserved::Expression("eliminate_identity requires an Identity proof")
+                            .at_machine(self.entry)
+                    })?;
+                let Term::Id {
+                    ty: carrier,
+                    left: start,
+                    right: endpoint,
+                } = self.signature.arena.get(equality_type)
+                else {
+                    return Err(Unserved::Expression(
+                        "eliminate_identity requires an Identity proof",
+                    )
+                    .at_machine(self.entry));
+                };
+                let motive = self.term(binders, *motive_expression, None, None)?;
+                let refl_start = self.signature.arena.insert(Term::Refl {
+                    ty: carrier,
+                    value: start,
+                });
+                let motive_at_start = self.signature.arena.insert(Term::Apply {
+                    function: motive,
+                    argument: start,
+                });
+                let base_expected = self.signature.arena.insert(Term::Apply {
+                    function: motive_at_start,
+                    argument: refl_start,
+                });
+                let base = self.term(binders, *base_expression, Some(base_expected), None)?;
+                let is_strict_motive = self
+                    .infer_whnf_type_in_context(binders, base_expected)
+                    .is_some_and(|sort_term| {
+                        matches!(
+                            self.signature.arena.get(sort_term),
+                            Term::Sort(Sort::Strict(_))
+                        )
+                    });
+                if is_strict_motive {
+                    let carrier_at_target =
+                        mathematical_kernel::shift(&mut self.signature.arena, carrier, 0, 1);
+                    let start_at_target =
+                        mathematical_kernel::shift(&mut self.signature.arena, start, 0, 1);
+                    let target_var_at_1 = self.signature.arena.insert(Term::Variable(0));
+                    let proof_domain = self.signature.arena.insert(Term::Id {
+                        ty: carrier_at_target,
+                        left: start_at_target,
+                        right: target_var_at_1,
+                    });
+                    let motive_at_inner =
+                        mathematical_kernel::shift(&mut self.signature.arena, motive, 0, 2);
+                    let target_var_at_2 = self.signature.arena.insert(Term::Variable(1));
+                    let proof_var_at_2 = self.signature.arena.insert(Term::Variable(0));
+                    let applied_target = self.signature.arena.insert(Term::Apply {
+                        function: motive_at_inner,
+                        argument: target_var_at_2,
+                    });
+                    let applied_proof = self.signature.arena.insert(Term::Apply {
+                        function: applied_target,
+                        argument: proof_var_at_2,
+                    });
+                    let boxed_body = self.signature.arena.insert(Term::Box { ty: applied_proof });
+                    let inner_lambda = self.signature.arena.insert(Term::Lambda {
+                        domain: proof_domain,
+                        body: boxed_body,
+                    });
+                    let boxed_motive = self.signature.arena.insert(Term::Lambda {
+                        domain: carrier,
+                        body: inner_lambda,
+                    });
+                    let boxed_base = self.signature.arena.insert(Term::BoxIntro {
+                        ty: base_expected,
+                        value: base,
+                    });
+                    let boxed_elim = self.signature.arena.insert(Term::IdEliminate {
+                        motive: boxed_motive,
+                        base: boxed_base,
+                        endpoint,
+                        proof: equality,
+                    });
+                    let motive_at_endpoint = self.signature.arena.insert(Term::Apply {
+                        function: motive,
+                        argument: endpoint,
+                    });
+                    let result_at_endpoint = self.signature.arena.insert(Term::Apply {
+                        function: motive_at_endpoint,
+                        argument: equality,
+                    });
+                    let boxed_result = self.signature.arena.insert(Term::Box {
+                        ty: result_at_endpoint,
+                    });
+                    Ok(self.open_strict_result(result_at_endpoint, boxed_result, boxed_elim))
+                } else {
+                    Ok(self.signature.arena.insert(Term::IdEliminate {
+                        motive,
+                        base,
+                        endpoint,
+                        proof: equality,
+                    }))
+                }
+            }
+            IntrinsicDeclaration::ProofMaximumLevel => Err(Unserved::Expression(
+                "maximum_level is only valid in universe level positions",
+            )
+            .at_machine(self.entry)),
             _ => Err(
                 Unserved::Expression("unsupported proof foundation operation")
                     .at_machine(self.entry),

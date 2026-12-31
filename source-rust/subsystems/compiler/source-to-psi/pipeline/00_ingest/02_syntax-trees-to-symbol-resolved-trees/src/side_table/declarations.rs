@@ -123,6 +123,9 @@ pub(super) fn index_scoped_aliases(
             "open_box",
             "squash",
             "open_squash",
+            "reflexivity",
+            "eliminate_identity",
+            "maximum_level",
         ];
         let prelude_root = source_admission::source_identity::BUILD_PRELUDE_ROOT;
         let mut user_build_files: Vec<&source_admission::SourceFile> = Vec::new();

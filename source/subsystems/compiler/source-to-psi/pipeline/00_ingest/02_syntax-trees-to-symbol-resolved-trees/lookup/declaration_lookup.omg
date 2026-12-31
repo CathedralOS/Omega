@@ -3020,7 +3020,8 @@ public machine resolve_named_path(
                         let foundation_decl: u8 = |builtin|::core_decl_from_foundation_member(member);
                         let is_foundation_call: bool8 = foundation_decl == |builtin|::CORE_IDENTITY || foundation_decl == |builtin|::CORE_ABSURD
                             || foundation_decl == |builtin|::CORE_BOX_INTRO || foundation_decl == |builtin|::CORE_UNBOX || foundation_decl == |builtin|::CORE_OPEN_BOX
-                            || foundation_decl == |builtin|::CORE_SQUASH_INTRO || foundation_decl == |builtin|::CORE_OPEN_SQUASH;
+                            || foundation_decl == |builtin|::CORE_SQUASH_INTRO || foundation_decl == |builtin|::CORE_OPEN_SQUASH || foundation_decl == |builtin|::CORE_REFLEXIVITY
+                            || foundation_decl == |builtin|::CORE_ELIMINATE_IDENTITY || foundation_decl == |builtin|::CORE_MAXIMUM_LEVEL;
                         match {
                             owner > 0 && owner <= resolved.module_is_foundation.length && |resolved_syntax_side_table|::module_is_foundation_get(resolved, owner - 1) && is_foundation_call ->
                                 fixed_member(resolved, foundation_decl),

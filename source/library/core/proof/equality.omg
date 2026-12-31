@@ -33,3 +33,86 @@ public trait IdentityImpliesEqual<T>: Equatable<T> {
         requires |proof|::Identity::<T>(left, right)
         ensures equals(@left, @right);
 }
+
+let symmetry_motive < carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<carrier_level> = |proof|::Identity::<Carrier>(target, start);
+
+public let symmetry < carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end)
+): |proof|::Identity::<Carrier>(end, start) = |proof|::eliminate_identity(
+    equality,
+    symmetry_motive::<carrier_level, Carrier>(start),
+    |proof|::reflexivity(start)
+);
+
+let transitivity_motive < carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    start: Carrier,
+    middle: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(middle, target)
+): |proof|::Type<carrier_level> = |proof|::Identity::<Carrier>(start, target);
+
+public let transitivity < carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    start: Carrier,
+    middle: Carrier,
+    end: Carrier,
+    left_equality: |proof|::Identity::<Carrier>(start, middle),
+    right_equality: |proof|::Identity::<Carrier>(middle, end)
+): |proof|::Identity::<Carrier>(start, end) = |proof|::eliminate_identity(
+    right_equality,
+    transitivity_motive::<carrier_level, Carrier>(start, middle),
+    left_equality
+);
+
+let congruence_motive < domain_level: |proof|::Level, codomain_level: |proof|::Level, Domain: |proof|::Type<domain_level>, Codomain: |proof|::Type<codomain_level>>(
+    function: Domain -> Codomain,
+    start: Domain,
+    target: Domain,
+    evidence: |proof|::Identity::<Domain>(start, target)
+): |proof|::Type<codomain_level> = |proof|::Identity::<Codomain>(function(start), function(target));
+
+public let congruence < domain_level: |proof|::Level, codomain_level: |proof|::Level, Domain: |proof|::Type<domain_level>, Codomain: |proof|::Type<codomain_level>>(
+    function: Domain -> Codomain,
+    start: Domain,
+    end: Domain,
+    equality: |proof|::Identity::<Domain>(start, end)
+): |proof|::Identity::<Codomain>(function(start), function(end)) = |proof|::eliminate_identity(
+    equality,
+    congruence_motive::<domain_level, codomain_level, Domain, Codomain>(function, start),
+    |proof|::reflexivity(function(start))
+);
+
+let transport_motive < carrier_level: |proof|::Level, family_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    family: Carrier -> |proof|::Type<family_level>,
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Type<family_level> = family(target);
+
+public let transport < carrier_level: |proof|::Level, family_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    family: Carrier -> |proof|::Type<family_level>,
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end),
+    witness: family(start)
+): family(end) = |proof|::eliminate_identity(equality, transport_motive::<carrier_level, family_level, Carrier>(family, start), witness);
+
+let transport_strict_motive < carrier_level: |proof|::Level, predicate_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    target: Carrier,
+    evidence: |proof|::Identity::<Carrier>(start, target)
+): |proof|::Strict<predicate_level> = predicate(target);
+
+public let transport_strict < carrier_level: |proof|::Level, predicate_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    predicate: Carrier -> |proof|::Strict<predicate_level>,
+    start: Carrier,
+    end: Carrier,
+    equality: |proof|::Identity::<Carrier>(start, end),
+    evidence: predicate(start)
+): predicate(end) = |proof|::eliminate_identity(equality, transport_strict_motive::<carrier_level, predicate_level, Carrier>(predicate, start), evidence);

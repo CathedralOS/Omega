@@ -1227,6 +1227,9 @@ impl<'a> SideTableContext<'a> {
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofOpenBox
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofSquashIntro
                     | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofOpenSquash
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofReflexivity
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofEliminateIdentity
+                    | symbol_resolved_trees::side_table::IntrinsicDeclaration::ProofMaximumLevel
             )
         ) {
             return Ok(Some(None));

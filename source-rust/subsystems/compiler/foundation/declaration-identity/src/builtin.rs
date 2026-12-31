@@ -359,10 +359,16 @@ pub enum FixedCoreDeclaration {
     SquashIntro,
     /* `core::open_squash` — eliminates `Squash<Carrier>` into a strict proposition. */
     OpenSquash,
+    /* `core::reflexivity` — introduces `Identity<T>(value, value)`. */
+    Reflexivity,
+    /* `core::eliminate_identity` — dependent elimination of `Identity<T>(start, end)`. */
+    EliminateIdentity,
+    /* `core::maximum_level` — least upper bound of two universe levels. */
+    MaximumLevel,
 }
 
 impl FixedCoreDeclaration {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 16;
 
     /// The fixed vocabulary in root-child order: every member's
     /// [`ordinal`](Self::ordinal) is its index here.
@@ -380,6 +386,9 @@ impl FixedCoreDeclaration {
         Self::OpenBox,
         Self::SquashIntro,
         Self::OpenSquash,
+        Self::Reflexivity,
+        Self::EliminateIdentity,
+        Self::MaximumLevel,
     ];
 
     /// Stable atoms for qualified type identities. Only sealed declarations
@@ -399,6 +408,9 @@ impl FixedCoreDeclaration {
             Self::OpenBox => "proof-open-box",
             Self::SquashIntro => "proof-squash-intro",
             Self::OpenSquash => "proof-open-squash",
+            Self::Reflexivity => "proof-reflexivity",
+            Self::EliminateIdentity => "proof-eliminate-identity",
+            Self::MaximumLevel => "proof-maximum-level",
         }
     }
 
@@ -418,6 +430,9 @@ impl FixedCoreDeclaration {
             Self::OpenBox => "core::open_box",
             Self::SquashIntro => "core::squash",
             Self::OpenSquash => "core::open_squash",
+            Self::Reflexivity => "core::reflexivity",
+            Self::EliminateIdentity => "core::eliminate_identity",
+            Self::MaximumLevel => "core::maximum_level",
         }
     }
 
@@ -441,6 +456,9 @@ impl FixedCoreDeclaration {
             Self::OpenBox => 10,
             Self::SquashIntro => 11,
             Self::OpenSquash => 12,
+            Self::Reflexivity => 13,
+            Self::EliminateIdentity => 14,
+            Self::MaximumLevel => 15,
         }
     }
 
@@ -468,6 +486,9 @@ impl FixedCoreDeclaration {
             "open_box" => Some(Self::OpenBox),
             "squash" => Some(Self::SquashIntro),
             "open_squash" => Some(Self::OpenSquash),
+            "reflexivity" => Some(Self::Reflexivity),
+            "eliminate_identity" => Some(Self::EliminateIdentity),
+            "maximum_level" => Some(Self::MaximumLevel),
             _ => None,
         }
     }
