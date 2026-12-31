@@ -2,8 +2,7 @@
 // equivalences over proof-only recursive data into the `MathematicalSignature`
 // checked by Stage 06.
 use mathematical_kernel::{
-    Declaration, Level, PlainData, PlainField, QuotientFamily, Sort, Term, TermHandle,
-    quotient_scheme, shift,
+    Declaration, Level, PlainData, PlainField, QuotientFamily, Sort, Term, TermHandle, shift,
 };
 use symbols::SymbolHandle;
 use terminal_check_tables::mathematics::{
@@ -1169,28 +1168,11 @@ pub(super) fn lower<'syntax>(
     Ok(true)
 }
 
-pub(super) fn append_quotient_scheme(
-    context: &SideTableContext<'_>,
-    signature: &mut MathematicalSignature,
-) {
-    let has_quotient = !context.resolved.quotient_carriers.is_empty();
-    if has_quotient && signature.declarations.is_empty() {
-        for declaration in quotient_scheme(&mut signature.arena) {
-            signature.entries.push(SignatureEntry {
-                kind: SignatureEntryKind::Scheme,
-                name: Box::from(""),
-            });
-            signature.declarations.push(declaration);
-        }
-    }
-}
-
 pub(super) fn append(
     context: &SideTableContext<'_>,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     signature: &mut MathematicalSignature,
 ) -> Checked<()> {
-    append_quotient_scheme(context, signature);
     let mut fuel_ctx = FuelContext::default();
 
     // Order source files topologically by import edges (dependencies before

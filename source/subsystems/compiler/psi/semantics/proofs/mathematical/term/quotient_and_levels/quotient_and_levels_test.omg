@@ -219,29 +219,45 @@ public machine test_quotient_family_laws_and_effective()
     satisfies QuotientAndLevelsTests::run
     crashes? Trap
 {
+    // Allocate the quotient scheme at a non-zero offset (e.g. after an integer theory at 0..14).
+    let relocated: |quotient_family_laws|::QuotientSchemeOutcome = |quotient_family_laws|::quotient_scheme_at(14u32);
+    require_true(relocated.valid && relocated.scheme.is_set == 14u32 && relocated.scheme.quotient == 15u32 && relocated.scheme.lift_beta == 33u32);
+    require_true(!|quotient_family_laws|::quotient_scheme_at(4294967290u32).valid);
+    let scheme: |quotient_family_laws|::QuotientScheme = relocated.scheme;
+
     let family: |quotient_family_laws|::QuotientFamily = |quotient_family_laws|::QuotientFamily {
+        scheme: scheme,
         level_u: 10u32,
         level_v: 11u32,
         carrier: 100u32,
         relation: 101u32
     };
 
-    // QUOTIENT (1): 2 levels, 0 extra args -> [carrier, relation]
+    // scheme.quotient (15): 2 levels, 0 extra args -> [carrier, relation]
     let empty: [u32; 0] = [];
-    let q_app: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_quotient_law_application(family, 1u32, false, 0u32, @empty[..]);
-    require_true(q_app.ok && q_app.level_count == 2u8 && q_app.arg_count == 2u8);
+    let q_app: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_quotient_law_application(family, scheme.quotient, false, 0u32, @empty[..]);
+    require_true(q_app.ok && q_app.declaration == 15u32 && q_app.level_count == 2u8 && q_app.arg_count == 2u8);
     require_true(q_app.levels[0u64] == 10u32 && q_app.levels[1u64] == 11u32);
     require_true(q_app.args[0u64] == 100u32 && q_app.args[1u64] == 101u32);
 
-    // QUOTIENT_ELIM (7): 3 levels (requires motive level), 5 extra args -> 7 total args
+    // Negative twin: slot 1 belongs to the prior unrelated theory (0..14) and must fail closed.
+    require_true(!|quotient_family_laws|::build_quotient_law_application(family, 1u32, false, 0u32, @empty[..]).ok);
+
+    // scheme.elim (21): 3 levels (requires motive level), 5 extra args -> 7 total args
     let elim_args: [u32; 5] = [201u32, 202u32, 203u32, 204u32, 205u32];
-    let elim_ok: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_quotient_law_application(family, 7u32, true, 12u32, @elim_args[..]);
-    require_true(elim_ok.ok && elim_ok.level_count == 3u8 && elim_ok.levels[2u64] == 12u32 && elim_ok.arg_count == 7u8);
+    let elim_ok: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_quotient_law_application(
+        family,
+        scheme.elim,
+        true,
+        12u32,
+        @elim_args[..]
+    );
+    require_true(elim_ok.ok && elim_ok.declaration == 21u32 && elim_ok.level_count == 3u8 && elim_ok.levels[2u64] == 12u32 && elim_ok.arg_count == 7u8);
     require_true(elim_ok.args[6u64] == 205u32);
     // Missing motive level must be rejected
-    require_true(!|quotient_family_laws|::build_quotient_law_application(family, 7u32, false, 0u32, @elim_args[..]).ok);
+    require_true(!|quotient_family_laws|::build_quotient_law_application(family, scheme.elim, false, 0u32, @elim_args[..]).ok);
 
-    // QUOTIENT_EFFECTIVE (5): packs EquivalenceProofs + left, right, proof after [carrier, relation]
+    // scheme.effective (19): packs EquivalenceProofs + left, right, proof after [carrier, relation]
     let proofs: |quotient_family_laws|::EquivalenceProofs = |quotient_family_laws|::EquivalenceProofs {
         propositional: 301u32,
         reflexive: 302u32,
@@ -249,14 +265,16 @@ public machine test_quotient_family_laws_and_effective()
         transitive: 304u32
     };
     let eff: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_effective_application(family, proofs, 305u32, 306u32, 307u32);
-    require_true(eff.ok && eff.declaration == 5u32 && eff.level_count == 2u8 && eff.arg_count == 9u8);
+    require_true(eff.ok && eff.declaration == 19u32 && eff.level_count == 2u8 && eff.arg_count == 9u8);
     require_true(eff.args[0u64] == 100u32 && eff.args[2u64] == 301u32 && eff.args[8u64] == 307u32);
 
-    // Identity law QUOTIENT_ID_SYM (12): 1 level, 4 args, no carrier/relation
+    // Identity law scheme.id_sym (26): 1 level, 4 args, no carrier/relation
     let sym_args: [u32; 4] = [401u32, 402u32, 403u32, 404u32];
-    let sym: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_identity_law_application(12u32, 7u32, @sym_args[..]);
-    require_true(sym.ok && sym.level_count == 1u8 && sym.levels[0u64] == 7u32 && sym.arg_count == 4u8);
-    // Out-of-range declaration ID 20 must fail closed
+    let sym: |quotient_family_laws|::LawApplication = |quotient_family_laws|::build_identity_law_application(scheme, scheme.id_sym, 7u32, @sym_args[..]);
+    require_true(sym.ok && sym.declaration == 26u32 && sym.level_count == 1u8 && sym.levels[0u64] == 7u32 && sym.arg_count == 4u8);
+    // Unrelated theory slot 12 and out-of-range slot 34 must fail closed
+    require_true(!|quotient_family_laws|::build_identity_law_application(scheme, 12u32, 7u32, @sym_args[..]).ok);
+    require_true(!|quotient_family_laws|::quotient_law_spec_in_scheme(scheme, 34u32).valid);
     require_true(!|quotient_family_laws|::quotient_law_spec(20u32).valid);
 }
 

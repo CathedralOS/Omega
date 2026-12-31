@@ -1,22 +1,20 @@
-// Unit tests for the quotient scheme declarations, propositional beta, lift congruences, and admitted assumption set.
+// Unit tests for the quotient scheme declarations, propositional beta, lift congruences, relocated theory composition, and admitted assumption set.
 
 use crate::unit_tests::{
     apply, constant, default_budget, id, is_set_zero, lambda, pi, quotient_signature, two,
     two_identity, two_quotient, type_sort, variable,
 };
 use crate::{
-    Context, CoreError, Declaration, Level, QUOTIENT, QUOTIENT_BETA, QUOTIENT_EFFECTIVE,
-    QUOTIENT_ELIM, QUOTIENT_IS_SET, QUOTIENT_LIFT, QUOTIENT_LIFT_BETA, QUOTIENT_PROJECT,
-    QUOTIENT_SET, QUOTIENT_SOUND, QUOTIENT_TRANSPORT, TermArena, check_signature, check_type,
-    infer_type, quotient_scheme,
+    Context, CoreError, Declaration, Level, PlainData, QuotientScheme, TermArena,
+    assumption_closure, check_signature, check_type, infer_type,
 };
 
 #[test]
 fn quotient_beta_is_propositional_evidence_not_conversion() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let family_type = {
@@ -30,7 +28,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
         let family_ref = variable(&mut arena, 1);
         let applied = apply(&mut arena, family_ref, bound);
         let codomain = {
-            let is_set = constant(&mut arena, QUOTIENT_IS_SET, vec![Level::Constant(0)]);
+            let is_set = constant(&mut arena, scheme.is_set, vec![Level::Constant(0)]);
             apply(&mut arena, is_set, applied)
         };
         pi(&mut arena, domain, codomain)
@@ -61,7 +59,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
             let p = variable(&mut arena, 5);
             let transported = family.law(
                 &mut arena,
-                QUOTIENT_TRANSPORT,
+                scheme.transport,
                 vec![zero.clone()],
                 &[p, a, b, r, case_at_a],
             );
@@ -90,7 +88,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
     let a = variable(&mut arena, 0);
     let point = family.law(
         &mut arena,
-        QUOTIENT_BETA,
+        scheme.beta,
         vec![zero.clone()],
         &[p, sets, d, c, a],
     );
@@ -107,7 +105,7 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
         let projected = family.project(&mut arena, a);
         let section = family.law(
             &mut arena,
-            QUOTIENT_ELIM,
+            scheme.elim,
             vec![zero],
             &[p, sets, d, c, projected],
         );
@@ -123,12 +121,12 @@ fn quotient_beta_is_propositional_evidence_not_conversion() {
 fn quotient_lift_rejects_a_malformed_congruence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let two_type = two(&mut arena);
-    let set_b = is_set_zero(&mut arena, two_type);
+    let set_b = is_set_zero(&mut arena, scheme, two_type);
     let operation = {
         let domain = two(&mut arena);
         let codomain = two(&mut arena);
@@ -165,7 +163,7 @@ fn quotient_lift_rejects_a_malformed_congruence() {
     let result_type = two(&mut arena);
     let wrong = family.law(
         &mut arena,
-        QUOTIENT_LIFT,
+        scheme.lift,
         vec![zero.clone()],
         &[result_type, set_b, operation, flipped, element],
     );
@@ -175,7 +173,7 @@ fn quotient_lift_rejects_a_malformed_congruence() {
         "a flipped congruence is a different theorem: {error:?}"
     );
 
-    let lift = constant(&mut arena, QUOTIENT_LIFT, vec![zero.clone(); 3]);
+    let lift = constant(&mut arena, scheme.lift, vec![zero.clone(); 3]);
     let applied = apply(&mut arena, lift, family.carrier);
     let applied = apply(&mut arena, applied, family.relation);
     let result_type = two(&mut arena);
@@ -199,25 +197,18 @@ fn quotient_assumption_closure_records_the_admitted_interface() {
     // assumptions; every other quotient declaration must carry a
     // checked body, so the kernel cannot grow an unlisted axiom.
     let mut arena = TermArena::new();
-    let declarations = quotient_scheme(&mut arena);
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
     let assumed: Vec<u32> = declarations
         .iter()
         .enumerate()
         .filter(|(_, declaration)| declaration.is_assumption())
         .map(|(index, _)| u32::try_from(index).unwrap())
         .collect();
-    let mut admitted: Vec<u32> = vec![
-        QUOTIENT,
-        QUOTIENT_PROJECT,
-        QUOTIENT_SET,
-        QUOTIENT_SOUND,
-        QUOTIENT_EFFECTIVE,
-        QUOTIENT_ELIM,
-        QUOTIENT_BETA,
-    ];
+    let mut admitted: Vec<u32> = scheme.assumptions().to_vec();
     admitted.sort_unstable();
     assert_eq!(assumed, admitted);
-    assert_eq!(declarations.len(), QUOTIENT_LIFT_BETA as usize + 1);
+    assert_eq!(declarations.len(), QuotientScheme::COUNT as usize);
 }
 
 #[test]
@@ -228,11 +219,12 @@ fn lift_computes_at_a_class_only_by_beta() {
     // assumption and does not compute at a class.
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let declarations = quotient_scheme(&mut arena);
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
     check_signature(&mut arena, &declarations, &mut budget).unwrap();
 
     let mut forged = declarations.clone();
-    let beta = &declarations[QUOTIENT_LIFT_BETA as usize];
+    let beta = &declarations[scheme.lift_beta as usize];
     let (arity, ty) = (beta.level_arity, beta.ty);
     // Under `A R B setB f respect a`, `refl B (f a)`.
     let mut body = {
@@ -254,7 +246,7 @@ fn lift_computes_at_a_class_only_by_beta() {
     for domain in binder_types.into_iter().rev() {
         body = lambda(&mut arena, domain, body);
     }
-    forged[QUOTIENT_LIFT_BETA as usize] = Declaration::definition(arity, ty, body);
+    forged[scheme.lift_beta as usize] = Declaration::definition(arity, ty, body);
     assert!(
         check_signature(&mut arena, &forged, &mut budget).is_err(),
         "lift has no definitional computation at a class"
@@ -265,10 +257,11 @@ fn lift_computes_at_a_class_only_by_beta() {
 fn quotient_scheme_rejects_a_wrong_derived_body() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let mut declarations = quotient_scheme(&mut arena);
+    let mut declarations = Vec::new();
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
 
-    let sound_arity = declarations[QUOTIENT_SOUND as usize].level_arity;
-    let sound_type = declarations[QUOTIENT_SOUND as usize].ty;
+    let sound_arity = declarations[scheme.sound as usize].level_arity;
+    let sound_type = declarations[scheme.sound as usize].ty;
     let wrong_body = {
         let a_ty = type_sort(&mut arena, 0);
         let rel_type = {
@@ -294,7 +287,7 @@ fn quotient_scheme_rejects_a_wrong_derived_body() {
         let inner = lambda(&mut arena, rel_type, inner);
         lambda(&mut arena, a_ty, inner)
     };
-    declarations[QUOTIENT_SOUND as usize] =
+    declarations[scheme.sound as usize] =
         Declaration::definition(sound_arity, sound_type, wrong_body);
     let error = check_signature(&mut arena, &declarations, &mut budget).unwrap_err();
     assert!(
@@ -307,8 +300,8 @@ fn quotient_scheme_rejects_a_wrong_derived_body() {
 fn quotient_elim_rejects_missing_set_evidence() {
     let mut arena = TermArena::new();
     let mut budget = default_budget();
-    let family = two_quotient(&mut arena);
-    let signature = quotient_signature(&mut arena);
+    let (scheme, signature) = quotient_signature(&mut arena);
+    let family = two_quotient(&mut arena, scheme);
     let zero = Level::Constant(0);
 
     let context = Context::empty()
@@ -320,7 +313,7 @@ fn quotient_elim_rejects_missing_set_evidence() {
         let codomain = two(&mut arena);
         lambda(&mut arena, domain, codomain)
     };
-    let elim = constant(&mut arena, QUOTIENT_ELIM, vec![zero; 3]);
+    let elim = constant(&mut arena, scheme.elim, vec![zero; 3]);
     let applied = apply(&mut arena, elim, family.carrier);
     let applied = apply(&mut arena, applied, family.relation);
     let applied = apply(&mut arena, applied, premise_family);
@@ -330,5 +323,79 @@ fn quotient_elim_rejects_missing_set_evidence() {
     assert!(
         matches!(error, CoreError::ArgumentTypeMismatch { .. }),
         "elimination without the setness obligation rejects: {error:?}"
+    );
+}
+
+#[test]
+fn relocated_quotient_scheme_composes_after_prior_theories_and_rejects_unrelated_handles() {
+    let mut arena = TermArena::new();
+    let mut budget = default_budget();
+    // Install a prior recursive plain-data theory (`Nat`: slots 0..4) before
+    // declaring the set-quotient scheme, so the quotient scheme sits at 4..24.
+    let nat = PlainData::recursive(vec![0, 1]).unwrap();
+    let mut declarations = nat.declarations(&mut arena, 0);
+    let base = u32::try_from(declarations.len()).unwrap();
+    assert!(base > 0, "prior theory must occupy non-zero prefix");
+
+    let scheme = QuotientScheme::declare(&mut arena, &mut declarations).unwrap();
+    assert_eq!(scheme.is_set, base);
+    assert_eq!(scheme.quotient, base + 1);
+    assert_eq!(scheme.lift_beta, base + 19);
+
+    let signature = check_signature(&mut arena, &declarations, &mut budget).unwrap();
+    assert!(scheme.verify(&mut arena, &declarations));
+    assert_eq!(
+        QuotientScheme::locate(&mut arena, &declarations),
+        Some(scheme)
+    );
+
+    // A handle pointing at slot 0 (the unrelated `Nat` theory) must fail closed.
+    let unrelated = QuotientScheme::at(0).unwrap();
+    assert!(
+        !unrelated.verify(&mut arena, &declarations),
+        "unrelated theory at slot 0 must not verify as a quotient scheme"
+    );
+
+    // Derived theorems (`coverage`, `lift_beta`) work through the relocated handles
+    // and report relocated assumption closures.
+    let family = two_quotient(&mut arena, scheme);
+    let element = family.quotient(&mut arena);
+    let context = Context::empty()
+        .with_signature(signature.clone())
+        .extend(element);
+    let z = variable(&mut arena, 0);
+    let covered = family.coverage(&mut arena, z);
+    infer_type(&mut arena, &context, covered, &mut budget).unwrap();
+
+    let mut coverage_closure = assumption_closure(&arena, &signature, &[scheme.coverage]);
+    coverage_closure.sort_unstable();
+    let mut expected_closure = vec![scheme.quotient, scheme.project, scheme.sound, scheme.elim];
+    expected_closure.sort_unstable();
+    assert_eq!(coverage_closure, expected_closure);
+
+    // An independent declaration in the same signature (`Nat` at slot 0) keeps
+    // an empty assumption closure.
+    assert!(assumption_closure(&arena, &signature, &[0]).is_empty());
+
+    // Negative twin 1: applying an unrelated-theory slot as a quotient former fails.
+    let wrong_family = two_quotient(&mut arena, unrelated);
+    let bogus_quotient = wrong_family.quotient(&mut arena);
+    assert!(
+        infer_type(&mut arena, &context, bogus_quotient, &mut budget).is_err(),
+        "applying an unrelated theory handle as quotient must fail closed"
+    );
+
+    // Negative twin 2: mismatched universe level arity on a relocated handle fails.
+    let bad_levels = constant(&mut arena, scheme.quotient, vec![Level::Constant(0)]);
+    assert!(
+        matches!(
+            infer_type(&mut arena, &context, bad_levels, &mut budget),
+            Err(CoreError::DeclarationArityMismatch {
+                declaration,
+                expected: 2,
+                supplied: 1
+            }) if declaration == scheme.quotient
+        ),
+        "mismatched level application on relocated quotient scheme must fail closed"
     );
 }

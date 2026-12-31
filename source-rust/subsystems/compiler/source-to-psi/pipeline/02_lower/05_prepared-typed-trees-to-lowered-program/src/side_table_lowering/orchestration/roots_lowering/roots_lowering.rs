@@ -556,10 +556,6 @@ pub(in crate::side_table_lowering) fn extract_side_table_bodies_internal(
         (entry, None)
     };
 
-    // Install the set-quotient scheme prefix at `0..20` whenever any quotient
-    // declaration is present so indexed declarations, mathematical definitions,
-    // and structural laws all share one consistent declaration numbering.
-    structural_laws::append_quotient_scheme(&context, &mut mathematics);
     if !context.indexed.records.is_empty() || !context.structural_laws.is_empty() {
         if !collect_mathematics {
             return Err(Unserved::Type(

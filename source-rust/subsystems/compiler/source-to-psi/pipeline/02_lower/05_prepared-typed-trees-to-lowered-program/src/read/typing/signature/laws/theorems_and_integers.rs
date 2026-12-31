@@ -50,12 +50,38 @@ where
         }
     }
 
-    /// Declares the integer vocabulary, once: for the indices of indexed
-    /// data, or for a fixed-width payload or formal, which is the integer it
-    /// holds.
+    /// Declares (or resumes) the integer vocabulary, once: for the indices of
+    /// indexed data, or for a fixed-width payload or formal, which is the
+    /// integer it holds.
     pub(super) fn declare_integers(&mut self, id: MachineId) -> Checked<u32> {
         if let Some(theory) = &self.integers {
             return Ok(theory.positions().vocabulary.carrier);
+        }
+        if let Some(existing) = self.signature.integers {
+            let source = proof_admission::SourceIntegerPositions {
+                vocabulary: proof_admission::SourceIntegerVocabulary {
+                    carrier: existing.carrier,
+                    less_than: existing.less_than,
+                    less_or_equal: existing.less_or_equal,
+                    add: existing.add,
+                    subtract: existing.subtract,
+                    multiply: existing.multiply,
+                },
+                numeral_zero: existing.numeral_zero,
+                numeral_double: existing.numeral_double,
+                numeral_odd: existing.numeral_odd,
+                numeral_negate: existing.numeral_negate,
+            };
+            let theory = proof_admission::SourceIntegerTheory::resume(
+                &mut self.signature.arena,
+                &mut self.signature.declarations,
+                source,
+            )
+            .map_err(|_| {
+                foreign_signature(id, "integer vocabulary handles do not match signature")
+            })?;
+            self.integers = Some(theory);
+            return Ok(existing.carrier);
         }
         let theory = proof_admission::SourceIntegerTheory::new(
             &mut self.signature.arena,

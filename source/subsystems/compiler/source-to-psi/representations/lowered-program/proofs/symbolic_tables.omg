@@ -188,6 +188,29 @@ public data MathSigTermRow [copy] {
     third: u32;
 }
 
+public data MathQuotientSchemeRow [copy] {
+    is_set: u32;
+    quotient: u32;
+    project: u32;
+    set: u32;
+    sound: u32;
+    effective: u32;
+    transport: u32;
+    elim: u32;
+    beta: u32;
+    id_trans: u32;
+    transport_const: u32;
+    lift: u32;
+    id_sym: u32;
+    id_cancel: u32;
+    prop_is_set: u32;
+    box_prop: u32;
+    ind_prop: u32;
+    coverage: u32;
+    unique: u32;
+    lift_beta: u32;
+}
+
 public data MathematicalSignatureArena [linear] {
     declarations: |dynamic_buffer|::DynamicBuffer<MathDeclarationRow>;
     entries: |dynamic_buffer|::DynamicBuffer<MathSignatureEntryRow>;
@@ -199,6 +222,8 @@ public data MathematicalSignatureArena [linear] {
     handle_pool: |dynamic_buffer|::DynamicBuffer<u32>;
     has_integers: bool8;
     integers: MathIntegerPositionsRow;
+    has_quotients: bool8;
+    quotients: MathQuotientSchemeRow;
 }
 
 public data MathematicalSignatureCreateOutcome {
@@ -466,6 +491,64 @@ public machine math_integer_positions_empty(
     }
 }
 
+public machine math_quotient_scheme_empty(
+) -> MathQuotientSchemeRow
+    reaches none
+{
+    MathQuotientSchemeRow {
+        is_set: 0u32,
+        quotient: 0u32,
+        project: 0u32,
+        set: 0u32,
+        sound: 0u32,
+        effective: 0u32,
+        transport: 0u32,
+        elim: 0u32,
+        beta: 0u32,
+        id_trans: 0u32,
+        transport_const: 0u32,
+        lift: 0u32,
+        id_sym: 0u32,
+        id_cancel: 0u32,
+        prop_is_set: 0u32,
+        box_prop: 0u32,
+        ind_prop: 0u32,
+        coverage: 0u32,
+        unique: 0u32,
+        lift_beta: 0u32
+    }
+}
+
+public machine math_quotient_scheme_at(
+    base: u32
+) -> MathQuotientSchemeRow
+    requires base <= 4294967276u32
+    reaches none
+{
+    MathQuotientSchemeRow {
+        is_set: base,
+        quotient: base + 1u32,
+        project: base + 2u32,
+        set: base + 3u32,
+        sound: base + 4u32,
+        effective: base + 5u32,
+        transport: base + 6u32,
+        elim: base + 7u32,
+        beta: base + 8u32,
+        id_trans: base + 9u32,
+        transport_const: base + 10u32,
+        lift: base + 11u32,
+        id_sym: base + 12u32,
+        id_cancel: base + 13u32,
+        prop_is_set: base + 14u32,
+        box_prop: base + 15u32,
+        ind_prop: base + 16u32,
+        coverage: base + 17u32,
+        unique: base + 18u32,
+        lift_beta: base + 19u32
+    }
+}
+
 public machine math_signature_create(
 ) -> MathematicalSignatureCreateOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -503,7 +586,9 @@ public machine math_signature_create(
                         term_nodes: move term_nodes,
                         handle_pool: move handle_pool,
                         has_integers: false,
-                        integers: math_integer_positions_empty()
+                        integers: math_integer_positions_empty(),
+                        has_quotients: false,
+                        quotients: math_quotient_scheme_empty()
                     }
                 }
             }
@@ -527,7 +612,9 @@ public machine math_signature_release(
         term_nodes,
         handle_pool,
         has_integers as _,
-        integers as _
+        integers as _,
+        has_quotients as _,
+        quotients as _
     } = move signature;
     |dynamic_buffer|::release::<u32>(move handle_pool);
     |dynamic_buffer|::release::<MathSigTermRow>(move term_nodes);
@@ -554,6 +641,8 @@ public machine math_signature_clear(
     |dynamic_buffer|::clear::<u32>(@mutable signature.handle_pool);
     signature.has_integers = false;
     signature.integers = math_integer_positions_empty();
+    signature.has_quotients = false;
+    signature.quotients = math_quotient_scheme_empty();
 }
 
 // ---------------------------------------------------------------------------
@@ -1745,6 +1834,29 @@ public machine math_signature_set_integers(
         true -> {
             signature.integers = positions;
             signature.has_integers = true;
+        },
+        false -> {}
+    };
+    valid
+}
+
+public machine math_signature_set_quotients(
+    signature: @mutable MathematicalSignatureArena,
+    scheme: MathQuotientSchemeRow
+) -> bool8
+    reaches none
+{
+    let entry_count: u64 = signature.entries.length;
+    let base: u32 = scheme.is_set;
+    let valid: bool8 = base <= 4294967276u32 && (base as u64) + 20u64 <= entry_count && scheme.quotient == base + 1u32 && scheme.project == base + 2u32
+        && scheme.set == base + 3u32 && scheme.sound == base + 4u32 && scheme.effective == base + 5u32 && scheme.transport == base + 6u32 && scheme.elim == base + 7u32
+        && scheme.beta == base + 8u32 && scheme.id_trans == base + 9u32 && scheme.transport_const == base + 10u32 && scheme.lift == base + 11u32
+        && scheme.id_sym == base + 12u32 && scheme.id_cancel == base + 13u32 && scheme.prop_is_set == base + 14u32 && scheme.box_prop == base + 15u32
+        && scheme.ind_prop == base + 16u32 && scheme.coverage == base + 17u32 && scheme.unique == base + 18u32 && scheme.lift_beta == base + 19u32;
+    match valid {
+        true -> {
+            signature.quotients = scheme;
+            signature.has_quotients = true;
         },
         false -> {}
     };

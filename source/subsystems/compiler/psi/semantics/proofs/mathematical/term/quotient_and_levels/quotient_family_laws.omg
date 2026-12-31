@@ -1,3 +1,33 @@
+public const QUOTIENT_SCHEME_COUNT: u32 = 20u32;
+
+public data QuotientScheme [copy] {
+    is_set: u32;
+    quotient: u32;
+    project: u32;
+    set: u32;
+    sound: u32;
+    effective: u32;
+    transport: u32;
+    elim: u32;
+    beta: u32;
+    id_trans: u32;
+    transport_const: u32;
+    lift: u32;
+    id_sym: u32;
+    id_cancel: u32;
+    prop_is_set: u32;
+    box_prop: u32;
+    ind_prop: u32;
+    coverage: u32;
+    unique: u32;
+    lift_beta: u32;
+}
+
+public data QuotientSchemeOutcome [copy] {
+    valid: bool8;
+    scheme: QuotientScheme;
+}
+
 public data QuotientLawSpec [copy] {
     valid: bool8;
     takes_carrier_relation: bool8;
@@ -13,6 +43,7 @@ public data EquivalenceProofs [copy] {
 }
 
 public data QuotientFamily [copy] {
+    scheme: QuotientScheme;
     level_u: u32;
     level_v: u32;
     carrier: u32;
@@ -28,15 +59,96 @@ public data LawApplication [copy] {
     args: [u32; 9];
 }
 
-// Declaration IDs 0..=19 mirror source-rust/.../mathematical/quotient/quotient.rs:
-// 0=IS_SET, 1=QUOTIENT, 2=PROJECT, 3=SET, 4=SOUND, 5=EFFECTIVE, 6=TRANSPORT,
-// 7=ELIM, 8=BETA, 9=ID_TRANS, 10=TRANSPORT_CONST, 11=LIFT, 12=ID_SYM,
-// 13=ID_CANCEL, 14=PROP_IS_SET, 15=BOX_PROP, 16=IND_PROP, 17=COVERAGE,
-// 18=UNIQUE, 19=LIFT_BETA.
-public machine quotient_law_spec(
+public machine quotient_scheme_empty(
+) -> QuotientScheme {
+    QuotientScheme {
+        is_set: 0u32,
+        quotient: 0u32,
+        project: 0u32,
+        set: 0u32,
+        sound: 0u32,
+        effective: 0u32,
+        transport: 0u32,
+        elim: 0u32,
+        beta: 0u32,
+        id_trans: 0u32,
+        transport_const: 0u32,
+        lift: 0u32,
+        id_sym: 0u32,
+        id_cancel: 0u32,
+        prop_is_set: 0u32,
+        box_prop: 0u32,
+        ind_prop: 0u32,
+        coverage: 0u32,
+        unique: 0u32,
+        lift_beta: 0u32
+    }
+}
+
+public machine quotient_scheme_at(
+    base: u32
+) -> QuotientSchemeOutcome {
+    let max_base: u32 = 4294967295u32 - (QUOTIENT_SCHEME_COUNT - 1u32);
+    let outcome: QuotientSchemeOutcome = match base <= max_base {
+        false -> QuotientSchemeOutcome { valid: false, scheme: quotient_scheme_empty() },
+        true ->
+            QuotientSchemeOutcome {
+                valid: true,
+                scheme: QuotientScheme {
+                    is_set: base,
+                    quotient: base + 1u32,
+                    project: base + 2u32,
+                    set: base + 3u32,
+                    sound: base + 4u32,
+                    effective: base + 5u32,
+                    transport: base + 6u32,
+                    elim: base + 7u32,
+                    beta: base + 8u32,
+                    id_trans: base + 9u32,
+                    transport_const: base + 10u32,
+                    lift: base + 11u32,
+                    id_sym: base + 12u32,
+                    id_cancel: base + 13u32,
+                    prop_is_set: base + 14u32,
+                    box_prop: base + 15u32,
+                    ind_prop: base + 16u32,
+                    coverage: base + 17u32,
+                    unique: base + 18u32,
+                    lift_beta: base + 19u32
+                }
+            }
+    };
+    outcome
+}
+
+public machine quotient_scheme_is_contiguous(
+    scheme: QuotientScheme
+) -> bool8 {
+    let expected: QuotientSchemeOutcome = quotient_scheme_at(scheme.is_set);
+    expected.valid && scheme.quotient == expected.scheme.quotient && scheme.project == expected.scheme.project && scheme.set == expected.scheme.set
+        && scheme.sound == expected.scheme.sound && scheme.effective == expected.scheme.effective && scheme.transport == expected.scheme.transport
+        && scheme.elim == expected.scheme.elim && scheme.beta == expected.scheme.beta && scheme.id_trans == expected.scheme.id_trans && scheme.transport_const == expected.scheme.transport_const
+        && scheme.lift == expected.scheme.lift && scheme.id_sym == expected.scheme.id_sym && scheme.id_cancel == expected.scheme.id_cancel && scheme.prop_is_set == expected.scheme.prop_is_set
+        && scheme.box_prop == expected.scheme.box_prop && scheme.ind_prop == expected.scheme.ind_prop && scheme.coverage == expected.scheme.coverage
+        && scheme.unique == expected.scheme.unique && scheme.lift_beta == expected.scheme.lift_beta
+}
+
+public machine quotient_scheme_contains(
+    scheme: QuotientScheme,
     declaration: u32
+) -> bool8 {
+    quotient_scheme_is_contiguous(scheme) && declaration >= scheme.is_set && declaration <= scheme.lift_beta
+}
+
+// Relative offsets 0..=19 inside one allocated `QuotientScheme`:
+// 0=is_set, 1=quotient, 2=project, 3=set, 4=sound, 5=effective, 6=transport,
+// 7=elim, 8=beta, 9=id_trans, 10=transport_const, 11=lift, 12=id_sym,
+// 13=id_cancel, 14=prop_is_set, 15=box_prop, 16=ind_prop, 17=coverage,
+// 18=unique, 19=lift_beta.
+public machine quotient_law_spec(
+    offset: u32
 ) -> QuotientLawSpec {
-    transition declaration {
+    transition offset {
         0u32 -> QuotientLawSpec {
                 valid: true,
                 takes_carrier_relation: false,
@@ -166,6 +278,22 @@ public machine quotient_law_spec(
     }
 }
 
+public machine quotient_law_spec_in_scheme(
+    scheme: QuotientScheme,
+    declaration: u32
+) -> QuotientLawSpec {
+    let outcome: QuotientLawSpec = match declaration >= scheme.is_set && declaration <= scheme.lift_beta && quotient_scheme_is_contiguous(scheme) {
+        false -> QuotientLawSpec {
+                valid: false,
+                takes_carrier_relation: false,
+                level_arity: 0u8,
+                extra_arg_count: 0u8
+            },
+        true -> quotient_law_spec(declaration - scheme.is_set)
+    };
+    outcome
+}
+
 machine empty_application(
     declaration: u32
 ) -> LawApplication {
@@ -200,11 +328,12 @@ machine copy_extra_args(
 }
 
 public machine build_identity_law_application(
+    scheme: QuotientScheme,
     declaration: u32,
     level: u32,
     args: @[u32]
 ) -> LawApplication {
-    let spec: QuotientLawSpec = quotient_law_spec(declaration);
+    let spec: QuotientLawSpec = quotient_law_spec_in_scheme(scheme, declaration);
     let outcome: LawApplication = match spec.valid && !spec.takes_carrier_relation && spec.level_arity == 1u8 && args.length == (spec.extra_arg_count as u64) {
         false -> empty_application(declaration),
         true -> {
@@ -235,7 +364,7 @@ public machine build_quotient_law_application(
     motive_level: u32,
     extra_args: @[u32]
 ) -> LawApplication {
-    let spec: QuotientLawSpec = quotient_law_spec(declaration);
+    let spec: QuotientLawSpec = quotient_law_spec_in_scheme(family.scheme, declaration);
     let wants_motive: bool8 = spec.level_arity == 3u8;
     let outcome: LawApplication = match spec.valid && spec.takes_carrier_relation && has_motive_level == wants_motive && extra_args.length == (spec.extra_arg_count as u64) {
         false -> empty_application(declaration),
@@ -290,5 +419,5 @@ public machine build_effective_application(
         right,
         proof
     ];
-    build_quotient_law_application(family, 5u32, false, 0u32, @extra[..])
+    build_quotient_law_application(family, family.scheme.effective, false, 0u32, @extra[..])
 }

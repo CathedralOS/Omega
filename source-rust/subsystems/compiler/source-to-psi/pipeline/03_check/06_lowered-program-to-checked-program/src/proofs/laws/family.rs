@@ -501,6 +501,7 @@ pub(super) fn source_positions(
 /// integer vocabulary is, and each indexed family as it was declared.
 pub(super) struct Extras<'s> {
     pub(super) integers: Option<IntegerPositions>,
+    pub(super) quotients: Option<proof_admission::QuotientScheme>,
     pub(super) families: &'s [mathematical_kernel::DeclaredIndexedData],
 }
 

@@ -9,6 +9,7 @@ use super::*;
 pub(crate) fn projected_representatives(
     arena: &mut TermArena,
     signature: &Signature,
+    scheme: proof_admission::QuotientScheme,
     quotient: TermHandle,
     left: TermHandle,
     right: TermHandle,
@@ -30,16 +31,20 @@ pub(crate) fn projected_representatives(
     }
     let (head, arguments) = super::super::equality::spine(arena, body);
     let Term::Constant {
-        declaration: proof_admission::QUOTIENT,
+        declaration: head_declaration,
         levels,
     } = arena.get(head)
     else {
         return None;
     };
+    if head_declaration != scheme.quotient {
+        return None;
+    }
     let [carrier, relation] = arguments.as_slice() else {
         return None;
     };
     let family = proof_admission::QuotientFamily {
+        scheme,
         levels: levels.try_into().ok()?,
         carrier: *carrier,
         relation: *relation,

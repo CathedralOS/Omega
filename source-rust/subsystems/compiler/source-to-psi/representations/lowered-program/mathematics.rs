@@ -19,12 +19,37 @@ pub struct MathematicalSignature {
     pub licenses: Vec<OperandLicense>,
     /// Positions of the integer vocabulary declarations for integer-indexed data.
     pub integers: Option<IntegerPositions>,
+    /// Positions of the set-quotient scheme declarations, when declared.
+    pub quotients: Option<mathematical_kernel::QuotientScheme>,
     /// Value-indexed data declarations built for the kernel, indexed by laws.
     pub families: Vec<mathematical_kernel::DeclaredIndexedData>,
     /// Shared `Identity` tables for generic check forms with const record
     /// parameters: trait operation types, operations, and laws. Stage 06 checks
     /// each table once and starts every `Identity` proof check from it.
     pub identities: Vec<IdentityTable>,
+}
+
+impl MathematicalSignature {
+    /// Ensures the 20-declaration set-quotient scheme is declared in this
+    /// signature at its allocated position, regardless of what prior theories
+    /// or definitions already occupy earlier slots.
+    pub fn ensure_quotient_scheme(&mut self) -> Option<mathematical_kernel::QuotientScheme> {
+        if let Some(scheme) = self.quotients {
+            return Some(scheme);
+        }
+        let scheme =
+            mathematical_kernel::QuotientScheme::declare(&mut self.arena, &mut self.declarations)?;
+        self.entries
+            .reserve(mathematical_kernel::QuotientScheme::COUNT as usize);
+        for _ in 0..mathematical_kernel::QuotientScheme::COUNT {
+            self.entries.push(SignatureEntry {
+                kind: SignatureEntryKind::Scheme,
+                name: Box::from("quotient"),
+            });
+        }
+        self.quotients = Some(scheme);
+        Some(scheme)
+    }
 }
 
 /// A scope is a link to its innermost binder. Sharing prefixes avoids

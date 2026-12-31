@@ -1465,11 +1465,13 @@ public machine test_symbolic_catalog_projections_and_math_signature_twins()
                     numeral_negate: 0u32
                 }
             );
+            // Negative twin: quotient scheme out of entry bounds fails closed.
+            let bad_quots: bool8 = !|sym_tables|::math_signature_set_quotients(@mutable cat.math_signature, |sym_tables|::math_quotient_scheme_at(0u32));
 
             |sym_tables|::symbolic_catalog_release(move cat);
             p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && pushed_bad_raw && pushed_bad_span && ok_iv && !bad_iv.valid && !miss_iv.valid && ok_field
                 && !f_bad.ok && ok_dom && !dom_miss.valid && ok_cg && !cg_bad.ok && ok_rk && ok_req_wire && ok_ens_wire && t_sort.ok && d_nat.ok
-                && d_add.ok && d_mul.ok && ok_comm && found_mul.found && found_mul.entry_index == d_mul.index && !bad_lic.ok && bad_ints
+                && d_add.ok && d_mul.ok && ok_comm && found_mul.found && found_mul.entry_index == d_mul.index && !bad_lic.ok && bad_ints && bad_quots
         }
     };
     require_true(all_ok);

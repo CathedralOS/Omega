@@ -243,6 +243,7 @@ pub(super) fn prove_law(
     entries: &[SignatureEntry],
     laws: &[Law],
     granted: &[OperandLicense],
+    quotients: Option<proof_admission::QuotientScheme>,
     policy: crate::ProofWorkPolicy,
     law: &Law,
 ) -> Result<LawJudgment, Failure> {
@@ -289,6 +290,7 @@ pub(super) fn prove_law(
         licenses,
         entries,
         laws,
+        quotients,
         law,
     };
     let body = match &law.proof {

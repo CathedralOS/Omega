@@ -4,16 +4,11 @@
 // mathematical `let` definitions (`wiki/spec/proofs/quotients.md`, `#30681`).
 //
 // Builds directly on the kernel's 20-declaration set-quotient scheme
-// (`QUOTIENT`, `QUOTIENT_PROJECT`, `QUOTIENT_SET`, `QUOTIENT_SOUND`,
-// `QUOTIENT_EFFECTIVE`, `QUOTIENT_ELIM`, `QUOTIENT_BETA`, `QUOTIENT_BOX_PROP`,
-// `QUOTIENT_ID_SYM`, `QUOTIENT_ID_TRANS`) without adding any kernel rules,
-// conversion rules, or executable code.
+// (`QuotientScheme`: `quotient`, `project`, `set`, `sound`, `effective`,
+// `elim`, `beta`, `box_prop`, `id_sym`, `id_trans`) through allocated handles
+// without adding any kernel rules, conversion rules, or executable code.
 use super::*;
-use mathematical_kernel::{
-    QUOTIENT, QUOTIENT_BETA, QUOTIENT_BOX_PROP, QUOTIENT_EFFECTIVE, QUOTIENT_ELIM, QUOTIENT_ID_SYM,
-    QUOTIENT_ID_TRANS, QUOTIENT_PROJECT, QUOTIENT_SET, QUOTIENT_SOUND, infer_sort, infer_type,
-    shift, weak_head_normalize,
-};
+use mathematical_kernel::{QuotientScheme, infer_sort, infer_type, shift, weak_head_normalize};
 use syntax_trees::item::TypeParameterKind;
 
 #[derive(Clone)]
@@ -91,15 +86,8 @@ pub(super) fn is_quotient_data(context: &SideTableContext<'_>, symbol: SymbolId)
 }
 
 impl<'a, 'syntax> Reader<'a, 'syntax> {
-    fn has_quotient_scheme(&self) -> bool {
-        self.signature.declarations.len() >= 20
-            && matches!(
-                self.signature.entries.first(),
-                Some(SignatureEntry {
-                    kind: SignatureEntryKind::Scheme,
-                    name,
-                }) if name.is_empty()
-            )
+    fn ensure_quotient_scheme(&mut self) -> Option<QuotientScheme> {
+        self.signature.ensure_quotient_scheme()
     }
 
     fn apply_scheme(
@@ -182,14 +170,12 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         data_symbol: SymbolId,
         args: &[QuotientStaticArg<'_>],
     ) -> Option<AppliedQuotient> {
-        if !self.has_quotient_scheme() {
-            return None;
-        }
         let item_handle = self.context.item_for_symbol(data_symbol.raw())?;
         let Item::Data(data) = self.context.syntax.items.item(item_handle) else {
             return None;
         };
         let quotient = data.quotient.as_ref()?;
+        self.ensure_quotient_scheme()?;
         let syntax = self.context.syntax;
         let type_params = syntax.items.type_parameters(data.type_parameters);
         if type_params.len() != args.len() {
@@ -405,8 +391,11 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
     }
 
     pub(super) fn quotient_type_term(&mut self, applied: &AppliedQuotient) -> TermHandle {
+        let scheme = self
+            .ensure_quotient_scheme()
+            .expect("quotient scheme allocation fits in u32");
         self.apply_scheme(
-            QUOTIENT,
+            scheme.quotient,
             vec![
                 applied.carrier_level.clone(),
                 applied.relation_level.clone(),
@@ -549,9 +538,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         binders: &[Binder<'syntax>],
         ty_term: TermHandle,
     ) -> Option<AppliedQuotient> {
-        if !self.has_quotient_scheme() {
-            return None;
-        }
+        let scheme = self.signature.quotients?;
         let kernel_ctx = self.checked_kernel_context(binders)?;
         let mut budget = Default::default();
         let reduced = weak_head_normalize(
@@ -582,7 +569,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         else {
             return None;
         };
-        if declaration != QUOTIENT {
+        if declaration != scheme.quotient {
             return None;
         }
         let [carrier_level, relation_level] = levels.as_slice() else {
@@ -611,9 +598,13 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
                 Unserved::Expression("cast in mathematical definition must target a quotient type")
                     .at_machine(self.entry)
             })?;
+        let scheme = self.ensure_quotient_scheme().ok_or_else(|| {
+            Unserved::Expression("quotient operations require the set-quotient scheme")
+                .at_machine(self.entry)
+        })?;
         let representative = self.term(binders, cast.value, Some(applied.carrier_ty), None)?;
         Ok(self.apply_scheme(
-            QUOTIENT_PROJECT,
+            scheme.project,
             vec![applied.carrier_level, applied.relation_level],
             &[applied.carrier_ty, applied.relation_ty, representative],
         ))
@@ -749,9 +740,13 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
                 Unserved::Expression("Quotient::effective could not normalize squashed relation")
                     .at_machine(self.entry)
             })?;
-            // `propositional := λa b. QUOTIENT_BOX_PROP[relation_level] strict_inner`
+            // `propositional := λa b. scheme.box_prop[relation_level] strict_inner`
+            let scheme = self.ensure_quotient_scheme().ok_or_else(|| {
+                Unserved::Expression("quotient operations require the set-quotient scheme")
+                    .at_machine(self.entry)
+            })?;
             let box_prop = self.apply_scheme(
-                QUOTIENT_BOX_PROP,
+                scheme.box_prop,
                 vec![applied.relation_level.clone()],
                 &[strict_inner],
             );
@@ -832,8 +827,12 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
                 )
                 .at_machine(self.entry));
             };
+            let scheme = self.ensure_quotient_scheme().ok_or_else(|| {
+                Unserved::Expression("quotient operations require the set-quotient scheme")
+                    .at_machine(self.entry)
+            })?;
             let set_term = self.apply_scheme(
-                QUOTIENT_SET,
+                scheme.set,
                 vec![inner_q.carrier_level, inner_q.relation_level],
                 &[inner_q.carrier_ty, inner_q.relation_ty, id_left, id_right],
             );
@@ -876,6 +875,10 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         id_left: TermHandle,
         id_right: TermHandle,
     ) -> Checked<(TermHandle, TermHandle, TermHandle)> {
+        let scheme = self.ensure_quotient_scheme().ok_or_else(|| {
+            Unserved::Expression("quotient operations require the set-quotient scheme")
+                .at_machine(self.entry)
+        })?;
         // Under `(a: A, b: A)`: `id_left` uses `Var(1)=a`, `id_right` uses `Var(0)=b`.
         // For `reflexive(a: A)`: substitute `b := a` (`Var(0)` under 1 binder).
         let a_var = self.signature.arena.insert(Term::Variable(0));
@@ -891,7 +894,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         });
 
         // For `symmetric(a: A, b: A, r: R a b)`:
-        // `QUOTIENT_ID_SYM[id_level] id_ty id_left id_right r` (under 3 binders: a=2, b=1, r=0).
+        // `scheme.id_sym[id_level] id_ty id_left id_right r` (under 3 binders: a=2, b=1, r=0).
         let r_ab = {
             let r2 = shift(&mut self.signature.arena, relation_ty, 0, 2);
             let va = self.signature.arena.insert(Term::Variable(1));
@@ -910,7 +913,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let id_right_3 = shift(&mut self.signature.arena, id_right, 0, 1);
         let r_var = self.signature.arena.insert(Term::Variable(0));
         let sym_body = self.apply_scheme(
-            QUOTIENT_ID_SYM,
+            scheme.id_sym,
             vec![id_level.clone()],
             &[id_ty_3, id_left_3, id_right_3, r_var],
         );
@@ -952,7 +955,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let r1_var = self.signature.arena.insert(Term::Variable(1));
         let r2_var = self.signature.arena.insert(Term::Variable(0));
         let trans_body = self.apply_scheme(
-            QUOTIENT_ID_TRANS,
+            scheme.id_trans,
             vec![id_level],
             &[id_ty_5, fa_5, fb_5, fc_5, r1_var, r2_var],
         );
@@ -1078,8 +1081,12 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let fb_4 = shift(&mut self.signature.arena, fb_3, 0, 1);
         let id_ba_4 = shift(&mut self.signature.arena, id_ba_3, 0, 1);
         let e_var = self.signature.arena.insert(Term::Variable(0));
+        let scheme = self.ensure_quotient_scheme().ok_or_else(|| {
+            Unserved::Expression("quotient operations require the set-quotient scheme")
+                .at_machine(self.entry)
+        })?;
         let sym_id = self.apply_scheme(
-            QUOTIENT_ID_SYM,
+            scheme.id_sym,
             vec![id_level.clone()],
             &[id_ty_4, fa_4, fb_4, e_var],
         );
@@ -1174,7 +1181,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let e1_var = self.signature.arena.insert(Term::Variable(1));
         let e2_var = self.signature.arena.insert(Term::Variable(0));
         let trans_id = self.apply_scheme(
-            QUOTIENT_ID_TRANS,
+            scheme.id_trans,
             vec![id_level],
             &[id_ty_7, fa_7, fb_7, fc_7, e1_var, e2_var],
         );
@@ -1295,12 +1302,12 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         call: &syntax_trees::expression::TableCallExpression,
     ) -> Option<Checked<TermHandle>> {
         let op = recognize_quotient_op(self.context, call)?;
-        if !self.has_quotient_scheme() {
+        let Some(scheme) = self.ensure_quotient_scheme() else {
             return Some(Err(Unserved::Expression(
                 "quotient operations require the set-quotient scheme",
             )
             .at_machine(self.entry)));
-        }
+        };
         let expressions = &self.context.syntax.expressions;
         let static_args: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
@@ -1318,20 +1325,25 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let args = expressions.expression_handles(call.arguments);
 
         match op {
-            QuotientOp::Sound => Some(self.lower_quotient_sound(binders, static_args, args)),
+            QuotientOp::Sound => {
+                Some(self.lower_quotient_sound(scheme, binders, static_args, args))
+            }
             QuotientOp::Effective => {
-                Some(self.lower_quotient_effective(binders, static_args, args))
+                Some(self.lower_quotient_effective(scheme, binders, static_args, args))
             }
-            QuotientOp::SetProof => Some(self.lower_quotient_set_proof(binders, static_args, args)),
+            QuotientOp::SetProof => {
+                Some(self.lower_quotient_set_proof(scheme, binders, static_args, args))
+            }
             QuotientOp::Eliminate => {
-                Some(self.lower_quotient_eliminate(binders, static_args, args))
+                Some(self.lower_quotient_eliminate(scheme, binders, static_args, args))
             }
-            QuotientOp::Beta => Some(self.lower_quotient_beta(binders, static_args, args)),
+            QuotientOp::Beta => Some(self.lower_quotient_beta(scheme, binders, static_args, args)),
         }
     }
 
     fn lower_quotient_sound(
         &mut self,
+        scheme: QuotientScheme,
         binders: &[Binder<'syntax>],
         static_args: &[syntax_trees::expression::StaticMachineArgument],
         args: &[ExpressionHandle],
@@ -1358,7 +1370,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let b_term = self.term(binders, *b_expr, Some(applied.carrier_ty), None)?;
         let rel_term = self.term(binders, *rel_expr, None, None)?;
         Ok(self.apply_scheme(
-            QUOTIENT_SOUND,
+            scheme.sound,
             vec![applied.carrier_level, applied.relation_level],
             &[
                 applied.carrier_ty,
@@ -1372,6 +1384,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
 
     fn lower_quotient_set_proof(
         &mut self,
+        scheme: QuotientScheme,
         binders: &[Binder<'syntax>],
         static_args: &[syntax_trees::expression::StaticMachineArgument],
         args: &[ExpressionHandle],
@@ -1395,7 +1408,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
                     .at_machine(self.entry)
             })?;
         Ok(self.apply_scheme(
-            QUOTIENT_SET,
+            scheme.set,
             vec![applied.carrier_level, applied.relation_level],
             &[applied.carrier_ty, applied.relation_ty],
         ))
@@ -1403,6 +1416,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
 
     fn lower_quotient_effective(
         &mut self,
+        scheme: QuotientScheme,
         binders: &[Binder<'syntax>],
         static_args: &[syntax_trees::expression::StaticMachineArgument],
         args: &[ExpressionHandle],
@@ -1431,7 +1445,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let b_term = self.term(binders, *b_expr, Some(applied.carrier_ty), None)?;
         let same_term = self.term(binders, *same_expr, None, None)?;
         Ok(self.apply_scheme(
-            QUOTIENT_EFFECTIVE,
+            scheme.effective,
             vec![applied.carrier_level, applied.relation_level],
             &[
                 applied.carrier_ty,
@@ -1449,6 +1463,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
 
     fn lower_quotient_eliminate(
         &mut self,
+        scheme: QuotientScheme,
         binders: &[Binder<'syntax>],
         static_args: &[syntax_trees::expression::StaticMachineArgument],
         args: &[ExpressionHandle],
@@ -1529,7 +1544,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let on_rep_term = self.term(binders, *on_rep_expr, None, None)?;
         let coherence_term = self.term(binders, *coherence_expr, None, None)?;
         Ok(self.apply_scheme(
-            QUOTIENT_ELIM,
+            scheme.elim,
             vec![applied.carrier_level, applied.relation_level, motive_level],
             &[
                 applied.carrier_ty,
@@ -1545,6 +1560,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
 
     fn lower_quotient_beta(
         &mut self,
+        scheme: QuotientScheme,
         binders: &[Binder<'syntax>],
         static_args: &[syntax_trees::expression::StaticMachineArgument],
         args: &[ExpressionHandle],
@@ -1582,7 +1598,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         let on_rep_term = self.term(binders, *on_rep_expr, None, None)?;
         let coherence_term = self.term(binders, *coherence_expr, None, None)?;
         Ok(self.apply_scheme(
-            QUOTIENT_BETA,
+            scheme.beta,
             vec![applied.carrier_level, applied.relation_level, motive_level],
             &[
                 applied.carrier_ty,

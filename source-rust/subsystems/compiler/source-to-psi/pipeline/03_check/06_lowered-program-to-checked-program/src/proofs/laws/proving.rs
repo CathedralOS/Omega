@@ -48,6 +48,7 @@ pub(super) struct Proving<'p> {
     pub(super) licenses: Licenses<'p>,
     pub(super) entries: &'p [SignatureEntry],
     pub(super) laws: &'p [Law],
+    pub(super) quotients: Option<proof_admission::QuotientScheme>,
     pub(super) law: &'p Law, // The law currently being proved (replaced per member during mutual induction).
 }
 
@@ -222,6 +223,9 @@ impl Proving<'_> {
     /// none: the search then fails on it as before.
     pub(super) fn lift_points(&mut self, context: &Context, goal: TermHandle) -> Vec<TermHandle> {
         let mut points = Vec::new();
+        let Some(scheme) = self.quotients else {
+            return points;
+        };
         if !self
             .entries
             .iter()
@@ -229,13 +233,14 @@ impl Proving<'_> {
         {
             return points;
         }
-        let _ = self.collect_lift_points(context, goal, &mut points, 0);
+        let _ = self.collect_lift_points(context, scheme, goal, &mut points, 0);
         points
     }
 
     fn collect_lift_points(
         &mut self,
         context: &Context,
+        scheme: proof_admission::QuotientScheme,
         raw_term: TermHandle,
         points: &mut Vec<TermHandle>,
         depth: usize,
@@ -256,9 +261,10 @@ impl Proving<'_> {
         };
         let (head, arguments) = super::super::equality::spine(self.arena, term);
         if let Term::Constant {
-            declaration: proof_admission::QUOTIENT_LIFT,
+            declaration,
             levels,
         } = self.arena.get(head)
+            && declaration == scheme.lift
             && arguments.len() >= 7
         {
             let [carrier, relation, result, sets, operation, respect, class] = [
@@ -273,11 +279,11 @@ impl Proving<'_> {
             let extra = &arguments[7..];
             // Reduce the quotient-class argument bottom-up first so nested
             // lifted operations like `neg(neg(x))` or `add(add(x, y), z)`
-            // expose their inner `QUOTIENT_PROJECT` representative to the
-            // enclosing `QUOTIENT_LIFT`.
-            let class_reduced = self.collect_lift_points(context, class, points, depth + 1);
+            // expose their inner `scheme.project` representative to the
+            // enclosing `scheme.lift`.
+            let class_reduced = self.collect_lift_points(context, scheme, class, points, depth + 1);
             for &arg in extra {
-                let _ = self.collect_lift_points(context, arg, points, depth + 1);
+                let _ = self.collect_lift_points(context, scheme, arg, points, depth + 1);
             }
             let class_whnf = proof_admission::weak_head_normalize_retaining(
                 self.arena,
@@ -290,16 +296,17 @@ impl Proving<'_> {
             let (projected, projection) = super::super::equality::spine(self.arena, class_whnf);
             if let (
                 Term::Constant {
-                    declaration: proof_admission::QUOTIENT_PROJECT,
+                    declaration: proj_decl,
                     ..
                 },
                 [over, by, representative],
             ) = (self.arena.get(projected), projection.as_slice())
+                && proj_decl == scheme.project
                 && self.arena.structurally_equal(*over, carrier)
                 && self.arena.structurally_equal(*by, relation)
             {
                 let point = self.arena.insert(Term::Constant {
-                    declaration: proof_admission::QUOTIENT_LIFT_BETA,
+                    declaration: scheme.lift_beta,
                     levels,
                 });
                 let beta = self.arena.apply_arguments(
@@ -323,12 +330,12 @@ impl Proving<'_> {
                 // What the point computes to may apply a lifted operation
                 // again: an operation on k classes is a chain of hoisted
                 // `lift` levels, and its reduced form may itself be a
-                // `QUOTIENT_PROJECT` consumed by an outer `QUOTIENT_LIFT`.
+                // `scheme.project` consumed by an outer `scheme.lift`.
                 let mut computed = self.arena.apply_arguments(operation, &[*representative]);
                 if !extra.is_empty() {
                     computed = self.arena.apply_arguments(computed, extra);
                 }
-                return self.collect_lift_points(context, computed, points, depth + 1);
+                return self.collect_lift_points(context, scheme, computed, points, depth + 1);
             }
             return term;
         }
@@ -340,7 +347,7 @@ impl Proving<'_> {
             .map(|(child, _)| child)
             .collect();
         for child in children {
-            let _ = self.collect_lift_points(context, child, points, depth + 1);
+            let _ = self.collect_lift_points(context, scheme, child, points, depth + 1);
         }
         term
     }
@@ -369,8 +376,11 @@ impl Proving<'_> {
         ) {
             return Ok(None);
         }
+        let Some(scheme) = self.quotients else {
+            return Ok(None);
+        };
         let Some((family, [left, right])) =
-            projected_representatives(self.arena, context.signature(), ty, left, right)
+            projected_representatives(self.arena, context.signature(), scheme, ty, left, right)
         else {
             return Ok(None);
         };
@@ -453,13 +463,14 @@ impl Proving<'_> {
         self.mere_proof(context, prop, &[])
     }
 
-    /// Reads the checked `QuotientFamily` (`levels`, `carrier`, `relation`) of
-    /// a `SignatureEntryKind::Quotient` declaration.
+    /// Reads the checked `QuotientFamily` (`scheme`, `levels`, `carrier`,
+    /// `relation`) of a `SignatureEntryKind::Quotient` declaration.
     pub(super) fn quotient_family(
         &mut self,
         signature: &Signature,
         quotient_entry: u32,
     ) -> Option<proof_admission::QuotientFamily> {
+        let scheme = self.quotients?;
         if !matches!(
             self.entries
                 .get(quotient_entry as usize)
@@ -472,16 +483,20 @@ impl Proving<'_> {
         let body = definition.body?;
         let (head, arguments) = super::super::equality::spine(self.arena, body);
         let Term::Constant {
-            declaration: proof_admission::QUOTIENT,
+            declaration,
             levels,
         } = self.arena.get(head)
         else {
             return None;
         };
+        if declaration != scheme.quotient {
+            return None;
+        }
         let [carrier, relation] = arguments.as_slice() else {
             return None;
         };
         Some(proof_admission::QuotientFamily {
+            scheme,
             levels: levels.try_into().ok()?,
             carrier: *carrier,
             relation: *relation,
@@ -490,8 +505,8 @@ impl Proving<'_> {
 
     /// Constructs a checked kernel proof of `IsMere(prop)`
     /// (`(p q : prop) -> Id prop p q`) without UIP or function extensionality:
-    /// - `Box<S>` via `QUOTIENT_BOX_PROP`
-    /// - `Id Q x y` via `QUOTIENT_SET`
+    /// - `Box<S>` via `scheme.box_prop`
+    /// - `Id Q x y` via `scheme.set`
     /// - `Id D x y` via `PlainData::is_set` (Hedberg) or `SourceIntegerTheory::set_proof`
     /// - or an explicit `IsMere(prop)` witness already in `evidence`.
     ///
@@ -510,10 +525,13 @@ impl Proving<'_> {
             &mut Budget::new(SEARCH_COMPUTING),
             &retain,
         )?;
-        // Any two boxes of one strict type are equal (`QUOTIENT_BOX_PROP`,
+        // Any two boxes of one strict type are equal (`scheme.box_prop`,
         // from the quotient scheme, which every signature with a quotient
         // carries), so a boxed squash relation is a mere proposition.
         if let Term::Box { ty: strict } = self.arena.get(prop_normal) {
+            let Some(scheme) = self.quotients else {
+                return Ok(None);
+            };
             if !self
                 .entries
                 .iter()
@@ -531,7 +549,7 @@ impl Proving<'_> {
                 return Ok(None);
             };
             let mere = self.arena.insert(Term::Constant {
-                declaration: proof_admission::QUOTIENT_BOX_PROP,
+                declaration: scheme.box_prop,
                 levels: vec![level],
             });
             return Ok(Some(self.arena.apply_arguments(mere, &[strict])));
@@ -548,12 +566,7 @@ impl Proving<'_> {
                         set_proof =
                             self.quotient_family(context.signature(), declaration)
                                 .map(|family| {
-                                    family.law(
-                                        self.arena,
-                                        proof_admission::QUOTIENT_SET,
-                                        Vec::new(),
-                                        &[],
-                                    )
+                                    family.law(self.arena, family.scheme.set, Vec::new(), &[])
                                 });
                     }
                     Some(SignatureEntryKind::Data { shape, .. }) => {
@@ -586,25 +599,23 @@ impl Proving<'_> {
                 )?;
                 let (head, arguments) = super::super::equality::spine(self.arena, carrier);
                 if let (
+                    Some(scheme),
                     Term::Constant {
-                        declaration: proof_admission::QUOTIENT,
+                        declaration,
                         levels,
                     },
                     [carrier_arg, relation_arg],
-                ) = (self.arena.get(head), arguments.as_slice())
+                ) = (self.quotients, self.arena.get(head), arguments.as_slice())
+                    && declaration == scheme.quotient
                 {
                     if let Ok(levels) = levels.try_into() {
                         let family = proof_admission::QuotientFamily {
+                            scheme,
                             levels,
                             carrier: *carrier_arg,
                             relation: *relation_arg,
                         };
-                        set_proof = Some(family.law(
-                            self.arena,
-                            proof_admission::QUOTIENT_SET,
-                            Vec::new(),
-                            &[],
-                        ));
+                        set_proof = Some(family.law(self.arena, scheme.set, Vec::new(), &[]));
                     }
                 } else if let (Term::Constant { declaration, .. }, []) =
                     (self.arena.get(head), arguments.as_slice())
@@ -673,6 +684,9 @@ impl Proving<'_> {
         goal: TermHandle,
         evidence: &[TermHandle],
     ) -> Result<Option<TermHandle>, SearchError> {
+        let Some(scheme) = self.quotients else {
+            return Ok(None);
+        };
         let mut budget = Budget::new(SEARCH_COMPUTING);
         let goal_normal = normal(self.arena, context, self.definitions, goal, &mut budget)?;
         for &item in evidence {
@@ -697,7 +711,7 @@ impl Proving<'_> {
                 continue;
             };
             let Some((family, [left_rep, right_rep])) =
-                projected_representatives(self.arena, context.signature(), ty, left, right)
+                projected_representatives(self.arena, context.signature(), scheme, ty, left, right)
             else {
                 continue;
             };
@@ -1200,6 +1214,7 @@ impl Proving<'_> {
                     licenses: self.licenses,
                     entries: self.entries,
                     laws: self.laws,
+                    quotients: self.quotients,
                     law,
                 };
                 let mut body = proving.case(inner, script, reported)?;
@@ -1400,7 +1415,7 @@ impl Proving<'_> {
                 let subject_handle = variable(self.arena, subject_var as usize);
                 let inducted = family.law(
                     self.arena,
-                    proof_admission::QUOTIENT_IND_PROP,
+                    family.scheme.ind_prop,
                     vec![motive_level],
                     &[motive, on_rep, subject_handle],
                 );
@@ -1444,7 +1459,7 @@ impl Proving<'_> {
                 };
                 let sets_body = family.identity_law(
                     self.arena,
-                    proof_admission::QUOTIENT_PROP_IS_SET,
+                    family.scheme.prop_is_set,
                     motive_level.clone(),
                     &[motive_body, mere_at_z],
                 );
@@ -1496,7 +1511,7 @@ impl Proving<'_> {
                     codomain: inner_goal,
                 });
 
-                // Bind `f := on_rep` once via `(λf. QUOTIENT_ELIM(..., f, coherence(f), subject)) on_rep`
+                // Bind `f := on_rep` once via `(λf. scheme.elim(..., f, coherence(f), subject)) on_rep`
                 // so multi-argument quotient induction stays O(k) instead of O(3^k) when
                 // typechecked by the kernel.
                 let motive_1 = shift(self.arena, motive, 0, 1);
@@ -1522,7 +1537,7 @@ impl Proving<'_> {
                 });
                 let transported = family.law(
                     self.arena,
-                    proof_admission::QUOTIENT_TRANSPORT,
+                    family.scheme.transport,
                     vec![motive_level.clone()],
                     &[motive_4, var_a, var_b, var_r, d_a],
                 );
@@ -1555,7 +1570,7 @@ impl Proving<'_> {
 
                 let elim_body = family.law(
                     self.arena,
-                    proof_admission::QUOTIENT_ELIM,
+                    family.scheme.elim,
                     vec![motive_level],
                     &[motive_1, sets_1, f_var, coherence, subject_1],
                 );
