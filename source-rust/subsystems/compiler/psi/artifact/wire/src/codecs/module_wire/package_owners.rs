@@ -21,7 +21,10 @@ fn coordinate(name: &str) -> Option<(u32, PackageKey, &str)> {
     })?;
     let tail = value.get(64..)?.strip_prefix(PATH)?;
     let mut owner = [0; 32];
-    for (byte, pair) in owner.iter_mut().zip(value.as_bytes()[..64].chunks_exact(2)) {
+    for (byte, pair) in owner
+        .iter_mut()
+        .zip(value.as_bytes()[..64].as_chunks::<2>().0)
+    {
         *byte = digit(pair[0])? << 4 | digit(pair[1])?;
     }
     Some((form, owner, tail))

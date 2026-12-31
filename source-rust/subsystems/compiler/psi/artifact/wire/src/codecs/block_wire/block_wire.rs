@@ -680,7 +680,6 @@ fn read_operation_fields(
     let result = match flags & 3 {
         0 => ResultFields::Unit,
         1 => ResultFields::Scalar(terminal_psi::ValueDeclaration {
-            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
             id: semantic_vocabulary::ValueId::new(columns.widths.read(
                 reader,
                 &mut columns.observed,
@@ -693,6 +692,7 @@ fn read_operation_fields(
                     .widths
                     .read(reader, &mut columns.observed, Family::Qualification)?,
             ),
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
         }),
         2 => ResultFields::Structural(std::borrow::Cow::Owned(columns.projections.read(
             reader,
