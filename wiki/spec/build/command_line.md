@@ -68,6 +68,8 @@ omega packages <install|update> --discard-review
 
 With no explicit root, `omega --check` searches the current directory and its ancestors for `build.omg`. One match selects that entry; zero matches report a missing enclosing entry; multiple matches require an explicit path before anything runs. Passing a workspace catalog checks every declared member as a [validation subject](validation_subjects.md), while passing one member's entry checks only that member. `--verify` withholds trust acceptance and re-verifies without widening the subject set.
 
+`--verbose` is a global CLI flag accepted in any non-value argument position outside forwarded sections (such as after `--`, after an option taking a value, or in guest arguments forwarded to `omega run`). By default, long diagnostic messages are shortened and repeated diagnostics with the same cause are grouped under one representative with a count of omitted entries; passing `--verbose` prints every diagnostic in full, including every grouped member. It skips no checks, alters no semantics, and preserves the command's exit status.
+
 Locator audit inspects a package source rather than editable program text. `--kind` selects locator inspection and is required with a locator; `--rev` applies only to locator mode. The CLI rejects combinations that mix locator flags with project-audit-only flags. Without a locator, audit inspects the named project or defaults to the current directory. Inspection never accepts package changes.
 
 Each operation has exactly one public spelling, with no compatibility aliases.
