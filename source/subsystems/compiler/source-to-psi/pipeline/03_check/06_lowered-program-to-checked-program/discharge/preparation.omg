@@ -2545,7 +2545,8 @@ machine populate_join_plan_from_wave(
     let val_start: u64 = wave_span.value_start as u64;
     let val_len: u64 = wave_span.value_len as u64;
     let outcome: bool8 = match obl_start > obl_rows.length || obl_len > obl_rows.length - obl_start || edge_start > edge_rows.length || edge_len > edge_rows.length - edge_start
-            || val_start > val_rows.length || val_len > val_rows.length - val_start || ordered_count > rpo_order.length {
+            || val_start > val_rows.length || val_len > val_rows.length - val_start || block_start > blocks.length || block_count > blocks.length - block_start
+            || ordered_count > rpo_order.length {
         true -> false,
         false ->
             match |dynamic_buffer|::allocate::<u32>(0u64) {
@@ -2624,12 +2625,52 @@ machine populate_join_plan_from_wave(
     };
     outcome
 
+    machine find_owner_block_for_inst(
+        blocks: @[|lp_ir|::LoweredBlock],
+        block_start: u64,
+        block_count: u64,
+        hint_blk_id: u64,
+        inst_slot: u64,
+        offset: u64
+    ) -> u64
+        requires block_start <=
+        blocks.length && block_count <=
+        blocks.length - block_start && offset <= block_count
+        reaches none
+        terminates by block_count - offset
+    {
+        let hint_hit: bool8 = match offset == 0u64 && hint_blk_id > 0u64 && (hint_blk_id - 1u64) < blocks.length {
+            false -> false,
+            true -> {
+                let hb: |lp_ir|::LoweredBlock = blocks[hint_blk_id - 1u64];
+                let hs: u64 = hb.inst_start as u64;
+                let hc: u64 = hb.inst_count as u64;
+                inst_slot >= hs && (inst_slot - hs) < hc
+            }
+        };
+        let outcome: u64 = match {
+            hint_hit -> hint_blk_id,
+            offset >= block_count -> 0u64,
+            _ -> {
+                let b: |lp_ir|::LoweredBlock = blocks[block_start + offset];
+                let bs: u64 = b.inst_start as u64;
+                let bc: u64 = b.inst_count as u64;
+                match inst_slot >= bs && (inst_slot - bs) < bc {
+                    true -> block_start + offset +| 1u64,
+                    false -> find_owner_block_for_inst(blocks, block_start, block_count, 0u64, inst_slot, offset + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
     machine find_val_id_for_inst(
         val_rows: @[|lp_val|::ValueRow],
         val_start: u64,
         val_len: u64,
         insts: @[|lp_ir|::LoweredInst],
         inst_id: u64,
+        owner_blk_id: u64,
         cursor: u64
     ) -> u32
         requires val_start <= val_rows.length && val_len <= val_rows.length - val_start && cursor <= val_len
@@ -2640,12 +2681,17 @@ machine populate_join_plan_from_wave(
             true -> 0u32,
             false -> {
                 let row: |lp_val|::ValueRow = val_rows[val_start + cursor];
+                let has_inst: bool8 = (inst_id - 1u64) < insts.length;
                 let hit_op: bool8 = row.origin.kind == |lp_val|::ORIGIN_OPERATION && row.origin.primary_id == inst_id;
-                let hit_param: bool8 = !hit_op && row.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && (inst_id - 1u64) < insts.length && insts[inst_id - 1u64].op == |lp_ir|::OP_PARAM
+                let hit_param: bool8 = !hit_op && row.origin.kind == |lp_val|::ORIGIN_MACHINE_PARAMETER && has_inst && insts[inst_id - 1u64].op == |lp_ir|::OP_PARAM
                     && row.origin.primary_id == (insts[inst_id - 1u64].arg_a as u64);
-                match hit_op || hit_param {
+                let hit_bparam: bool8 = !hit_op && !hit_param && row.origin.kind == |lp_val|::ORIGIN_BLOCK_PARAMETER && has_inst && insts[inst_id - 1u64].op == |lp_ir|::OP_BLOCK_PARAM
+                    && owner_blk_id != 0u64 && row.origin.primary_id == owner_blk_id && row.origin.secondary_id == (insts[inst_id - 1u64].arg_a as u64);
+                let hit_load: bool8 = !hit_op && !hit_param && !hit_bparam && row.origin.kind == |lp_val|::ORIGIN_STORAGE_CONTENT && has_inst
+                    && insts[inst_id - 1u64].op == |lp_ir|::OP_LOAD_LOCAL && row.origin.secondary_id == inst_id;
+                match hit_op || hit_param || hit_bparam || hit_load {
                     true -> u64_to_u32_clamped(val_start + cursor +| 1u64),
-                    false -> find_val_id_for_inst(val_rows, val_start, val_len, insts, inst_id, cursor + 1u64)
+                    false -> find_val_id_for_inst(val_rows, val_start, val_len, insts, inst_id, owner_blk_id, cursor + 1u64)
                 }
             }
         };
@@ -2727,6 +2773,8 @@ machine populate_join_plan_from_wave(
     machine build_edge_param_substs(
         blocks: @[|lp_ir|::LoweredBlock],
         insts: @[|lp_ir|::LoweredInst],
+        block_start: u64,
+        block_count: u64,
         arena: @|sa|::SymbolicPropArena,
         val_rows: @[|lp_val|::ValueRow],
         val_start: u64,
@@ -2734,6 +2782,9 @@ machine populate_join_plan_from_wave(
         edge_row: |lp_edges|::EdgeRow,
         out_substs: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>
     ) -> bool8
+        requires block_start <=
+        blocks.length && block_count <=
+        blocks.length - block_start
         requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
         reaches |virtual_memory|::OsPageMemory
     {
@@ -2757,7 +2808,12 @@ machine populate_join_plan_from_wave(
                             true -> true,
                             false -> {
                                 let formal_val_id: u32 = find_block_param_val_id(val_rows, val_start, val_len, dst_blk_id, param_inst_id, 0u64);
-                                let actual_val_id: u32 = find_val_id_for_inst(val_rows, val_start, val_len, insts, edge_row.source_site as u64, 0u64);
+                                let actual_inst_id: u64 = edge_row.source_site as u64;
+                                let actual_owner_blk: u64 = match actual_inst_id > 0u64 && (actual_inst_id - 1u64) < insts.length && insts[actual_inst_id - 1u64].op == |lp_ir|::OP_BLOCK_PARAM {
+                                    true -> find_owner_block_for_inst(blocks, block_start, block_count, src_blk_id, actual_inst_id - 1u64, 0u64),
+                                    false -> 0u64
+                                };
+                                let actual_val_id: u32 = find_val_id_for_inst(val_rows, val_start, val_len, insts, actual_inst_id, actual_owner_blk, 0u64);
                                 let actual_term_id: u32 = find_scalar_term_for_value(arena, actual_val_id, 0u64, |sa|::symbolic_arena_scalar_len(arena));
                                 match formal_val_id == 0u32 || actual_term_id == |sa|::SYMBOLIC_NONE || formal_val_id == actual_val_id {
                                     true -> true,
@@ -2892,6 +2948,9 @@ machine populate_join_plan_from_wave(
         invariant_blocks_out: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         plan: @mutable |joins|::JoinPlan
     ) -> bool8
+        requires block_start <=
+        blocks.length && block_count <=
+        blocks.length - block_start
         requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
         requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start
         requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start && cursor <= obl_len
@@ -2987,6 +3046,8 @@ machine populate_join_plan_from_wave(
                                         let subst_ok: bool8 = block_added && build_edge_param_substs(
                                             blocks,
                                             insts,
+                                            block_start,
+                                            block_count,
                                             arena,
                                             val_rows,
                                             val_start,
@@ -3058,6 +3119,9 @@ machine populate_join_plan_from_wave(
         subst_buf: @mutable |dynamic_buffer|::DynamicBuffer<|joins|::ParamSubstitutionRow>,
         plan: @mutable |joins|::JoinPlan
     ) -> bool8
+        requires block_start <=
+        blocks.length && block_count <=
+        blocks.length - block_start
         requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
         requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start && cursor <= edge_len
         reaches |virtual_memory|::OsPageMemory
@@ -3075,7 +3139,18 @@ machine populate_join_plan_from_wave(
                     false -> {
                         let global_edge_id: u32 = u64_to_u32_clamped(edge_start + cursor +| 1u64);
                         let local_source_block: u32 = u64_to_u32_clamped(raw_src - block_start);
-                        let subst_ok: bool8 = build_edge_param_substs(blocks, insts, arena, val_rows, val_start, val_len, edge_row, subst_buf);
+                        let subst_ok: bool8 = build_edge_param_substs(
+                            blocks,
+                            insts,
+                            block_start,
+                            block_count,
+                            arena,
+                            val_rows,
+                            val_start,
+                            val_len,
+                            edge_row,
+                            subst_buf
+                        );
                         match subst_ok {
                             false -> false,
                             true ->
@@ -3140,6 +3215,9 @@ machine populate_join_plan_from_wave(
         enrolled_buf: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
         plan: @mutable |joins|::JoinPlan
     ) -> bool8
+        requires block_start <=
+        blocks.length && block_count <=
+        blocks.length - block_start
         requires ordered_count <= rpo_order.length && rpo_cursor <= ordered_count
         requires val_start <= val_rows.length && val_len <= val_rows.length - val_start
         requires edge_start <= edge_rows.length && edge_len <= edge_rows.length - edge_start
@@ -3642,6 +3720,11 @@ public machine prepare_machine_structure(
                                     @mutable scratch.invariant_blocks,
                                     @mutable scratch.join_plan
                                 );
+                                match join_ok {
+                                    true ->
+                                        |joins|::join_plan_order_blocks_by_rpo(@mutable scratch.join_plan, |dynamic_buffer|::as_slice::<u64>(@scratch.rpo_pos)),
+                                    false -> {}
+                                };
                                 scratch.block_count = block_count;
                                 scratch.entry_slot = entry_slot;
                                 scratch.op_count = op_total;
