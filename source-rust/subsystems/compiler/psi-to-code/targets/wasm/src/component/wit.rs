@@ -309,9 +309,10 @@ pub fn to_kebab_ident(raw: &str, fallback: &str) -> String {
     }
 }
 
-pub fn scalar_to_wit_type(scalar: ScalarType, is_memory64: bool) -> WitType {
-    match scalar {
-        ScalarType::UnsizedBoolean | ScalarType::BooleanBits(_) => WitType::Bool,
+pub fn scalar_to_wit_type(scalar: ScalarType, is_memory64: bool) -> Option<WitType> {
+    Some(match scalar {
+        ScalarType::UnsizedBoolean => return None,
+        ScalarType::BooleanBits(_) => WitType::Bool,
         ScalarType::IeeeFloat(fmt) => match fmt {
             semantic_vocabulary::IeeeFloatFormat::Binary32 => WitType::F32,
             semantic_vocabulary::IeeeFloatFormat::Binary64 => WitType::F64,
@@ -335,7 +336,7 @@ pub fn scalar_to_wit_type(scalar: ScalarType, is_memory64: bool) -> WitType {
                 (false, _) => WitType::U64,
             }
         }
-    }
+    })
 }
 
 pub fn structural_to_wit_type(
@@ -355,7 +356,7 @@ pub fn structural_to_wit_type(
         .unwrap_or("record");
 
     match &layout.kind {
-        WasmTypeLayoutKind::Scalar(sc) => Some(scalar_to_wit_type(*sc, is_memory64)),
+        WasmTypeLayoutKind::Scalar(sc) => scalar_to_wit_type(*sc, is_memory64),
         // A pointer and length alone do not establish a UTF-8 contract.
         WasmTypeLayoutKind::FatDescriptor => match &declaration?.shape {
             StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
@@ -427,7 +428,13 @@ pub fn structural_to_wit_type(
                     used_names.insert(fname.clone());
                 }
                 let fty = if let Some(sc) = fl.field_type.scalar_type() {
-                    scalar_to_wit_type(sc, is_memory64)
+                    match scalar_to_wit_type(sc, is_memory64) {
+                        Some(t) => t,
+                        None => {
+                            visiting.pop();
+                            return None;
+                        }
+                    }
                 } else {
                     match &fl.field_type {
                         terminal_psi::StructuralFieldType::Structural(sub_id) => {
@@ -594,13 +601,18 @@ pub(crate) fn prepare_wit_exports(
             match kind {
                 BoundaryParameterKind::Scalar => {
                     let p = &abs_fn.parameters[scalar_index];
-                    wit_parameters.push(WitParamSpec {
-                        name: format!("p{arg_pos}").into(),
-                        ty: scalar_to_wit_type(p.scalar_type, is_memory64),
-                        is_structural: false,
-                        structural_type: None,
-                        group_index: scalar_index,
-                    });
+                    if let Some(wty) = scalar_to_wit_type(p.scalar_type, is_memory64) {
+                        wit_parameters.push(WitParamSpec {
+                            name: format!("p{arg_pos}").into(),
+                            ty: wty,
+                            is_structural: false,
+                            structural_type: None,
+                            group_index: scalar_index,
+                        });
+                    } else {
+                        unsupported = true;
+                        break;
+                    }
                     scalar_index += 1;
                 }
                 BoundaryParameterKind::Structural => {
@@ -632,7 +644,12 @@ pub(crate) fn prepare_wit_exports(
         let wit_result: Option<(WitType, bool)> = match &abs_fn.result {
             AbstractFunctionResult::Unit => None,
             AbstractFunctionResult::Scalar(r) => {
-                Some((scalar_to_wit_type(r.scalar_type, is_memory64), false))
+                if let Some(wty) = scalar_to_wit_type(r.scalar_type, is_memory64) {
+                    Some((wty, false))
+                } else {
+                    unsupported = true;
+                    None
+                }
             }
             AbstractFunctionResult::Structural(s) => {
                 let mut visiting = Vec::new();
