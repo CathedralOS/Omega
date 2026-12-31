@@ -1,0 +1,644 @@
+// Positive and negative twin unit tests for `retained_stage_inputs.omg`:
+// - Hosted ELF64 x86-64, PE64 x86-64, Mach-O 64 ARM64 positive twins
+// - Scalar RISC-V ELF64 positive twin (TargetOperation passes, FixedFrame and
+//   FactTransport report inapplicable)
+// - Negative twin 1: tampered emitted object bytes -> all 3 validators fail closed
+// - Negative twin 2: corrupted target-operation count / ISA mismatch / digest tamper
+// - Negative twin 3: misaligned / mismatched frame size / backing geometry / code tamper
+// - Negative twin 4: dropped / unbacked / substituted / forged fact-transport entry
+// - Negative twin 5: empty / unretained inputs & unknown request mask bits fail closed
+
+use containers/obj_verify.omg;
+use retained_stage_inputs.omg as retained;
+
+public trait RetainedStageInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data RetainedStageInputsTestFn = machine() crashes? Trap;
+
+public machine run_retained_stage_inputs_test<const Test: RetainedStageInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine write_u8(
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u8
+) {
+    match offset < buffer.length {
+        true -> {
+            buffer[offset] = value;
+        },
+        false -> {}
+    };
+}
+
+machine write_u16_le(
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u16
+) {
+    write_u8(buffer, offset, (value & 255u16) as u8);
+    write_u8(buffer, offset +| 1u64, ((value >> 8u16) & 255u16) as u8);
+}
+
+machine write_u32_le(
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
+) {
+    write_u8(buffer, offset, (value & 255u32) as u8);
+    write_u8(buffer, offset +| 1u64, ((value >> 8u32) & 255u32) as u8);
+    write_u8(buffer, offset +| 2u64, ((value >> 16u32) & 255u32) as u8);
+    write_u8(buffer, offset +| 3u64, ((value >> 24u32) & 255u32) as u8);
+}
+
+machine write_u64_le(
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
+) {
+    write_u32_le(buffer, offset, (value & 4294967295u64) as u32);
+    write_u32_le(buffer, offset +| 4u64, ((value >> 32u64) & 4294967295u64) as u32);
+}
+
+// Builds a minimal valid ELF64 image with a 64-byte `.text` at file offset 4096.
+machine build_minimal_elf64(
+    image: @mutable [u8; 8192],
+    elf_machine: u16
+) {
+    image[0u64] = 127u8;
+    image[1u64] = 69u8;
+    image[2u64] = 76u8;
+    image[3u64] = 70u8;
+    image[4u64] = 2u8;
+    image[5u64] = 1u8;
+    image[6u64] = 1u8;
+    write_u16_le(@mutable image[..], 16u64, 2u16);
+    write_u16_le(@mutable image[..], 18u64, elf_machine);
+    write_u64_le(@mutable image[..], 24u64, 4198400u64); // 0x401000
+    write_u64_le(@mutable image[..], 32u64, 64u64);
+    write_u16_le(@mutable image[..], 54u64, 56u16);
+    write_u16_le(@mutable image[..], 56u64, 1u16);
+    // PHDR 0: RX text at offset 4096, vaddr 0x401000, size 64, align 4096
+    write_u32_le(@mutable image[..], 64u64, 1u32);
+    write_u32_le(@mutable image[..], 68u64, 5u32);
+    write_u64_le(@mutable image[..], 72u64, 4096u64);
+    write_u64_le(@mutable image[..], 80u64, 4198400u64);
+    write_u64_le(@mutable image[..], 96u64, 64u64);
+    write_u64_le(@mutable image[..], 104u64, 64u64);
+    write_u64_le(@mutable image[..], 112u64, 4096u64);
+    // Non-zero machine code bytes inside `.text` [4096..4160]
+    image[4096u64] = 0x55u8;
+    image[4097u64] = 0x48u8;
+    image[4098u64] = 0x89u8;
+    image[4099u64] = 0xe5u8;
+    image[4100u64] = 0xc3u8;
+    image[4128u64] = 0xb8u8;
+    image[4129u64] = 0x2au8;
+    image[4130u64] = 0x00u8;
+    image[4131u64] = 0x00u8;
+    image[4132u64] = 0x00u8;
+    image[4133u64] = 0xc3u8;
+}
+
+machine make_hosted_x64_fixture(
+    image: @[u8; 8192],
+    target_bodies: @mutable [|retained|::RetainedTargetOperationBody; 2],
+    frame_bodies: @mutable [|retained|::RetainedFixedFrameBody; 2],
+    fact_bodies: @mutable [|retained|::RetainedFactTransportBody; 2]
+) -> |retained|::RetainedStageInputs {
+    let empty_digest: [u8; 32];
+    let obl_digest_fn1: [u8; 32] = |retained|::multiset_digest_add_obligation(empty_digest, 1u32, 10u32, 77u32);
+    let obl_digest_fn2: [u8; 32] = |retained|::multiset_digest_add_obligation(empty_digest, 2u32, 20u32, 88u32);
+    let obl_total_fn1: [u8; 32] = |retained|::multiset_digest_add_obligation(obl_digest_fn1, 2u32, 0u32, 88u32);
+
+    mutable target_body_0: |retained|::RetainedTargetOperationBody = |retained|::RetainedTargetOperationBody {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        target_arch: |retained|::RETAINED_ARCH_X86_64,
+        abi: |retained|::RETAINED_ABI_SYSV_AMD64,
+        parameter_count: 0u64,
+        abstract_block_count: 1u64,
+        selected_block_count: 1u64,
+        admitted_operation_count: 4u64,
+        abstract_operation_count: 4u64,
+        pre_rewrite_selected_instruction_count: 6u64,
+        selected_instruction_count: 5u64,
+        direct_call_count: 1u64,
+        external_call_count: 0u64,
+        memory_op_count: 1u64,
+        branch_terminator_count: 0u64,
+        jump_terminator_count: 0u64,
+        return_terminator_count: 1u64,
+        crash_terminator_count: 0u64,
+        encoded_instruction_count: 8u64,
+        code_byte_length: 32u64,
+        body_summary_digest: empty_digest
+    };
+    target_body_0.body_summary_digest = |retained|::compute_target_op_body_digest(@target_body_0);
+
+    mutable target_body_1: |retained|::RetainedTargetOperationBody = |retained|::RetainedTargetOperationBody {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        target_arch: |retained|::RETAINED_ARCH_X86_64,
+        abi: |retained|::RETAINED_ABI_SYSV_AMD64,
+        parameter_count: 1u64,
+        abstract_block_count: 1u64,
+        selected_block_count: 1u64,
+        admitted_operation_count: 3u64,
+        abstract_operation_count: 3u64,
+        pre_rewrite_selected_instruction_count: 4u64,
+        selected_instruction_count: 4u64,
+        direct_call_count: 0u64,
+        external_call_count: 0u64,
+        memory_op_count: 0u64,
+        branch_terminator_count: 0u64,
+        jump_terminator_count: 0u64,
+        return_terminator_count: 1u64,
+        crash_terminator_count: 0u64,
+        encoded_instruction_count: 5u64,
+        code_byte_length: 32u64,
+        body_summary_digest: empty_digest
+    };
+    target_body_1.body_summary_digest = |retained|::compute_target_op_body_digest(@target_body_1);
+    target_bodies[0u64] = target_body_0;
+    target_bodies[1u64] = target_body_1;
+
+    mutable frame_body_0: |retained|::RetainedFixedFrameBody = |retained|::RetainedFixedFrameBody {
+        machine_id: 1u64,
+        target_arch: |retained|::RETAINED_ARCH_X86_64,
+        abi: |retained|::RETAINED_ABI_SYSV_AMD64,
+        frame_protocol_codec: |retained|::RETAINED_CODEC_X86_64,
+        return_custody_kind: |retained|::RETAINED_CUSTODY_CALLER_STACK_SLOT,
+        is_entry_function: true,
+        is_linux_x64_profile: true,
+        has_calls: true,
+        allocated_frame_bytes: 32u64,
+        emitted_frame_bytes: 0u64,
+        local_stack_extent_kind: |retained|::RETAINED_STACK_EXTENT_FINITE,
+        spill_slot_count: 2u64,
+        vec_spill_slot_count: 0u64,
+        outgoing_storage_bytes: 0u16,
+        callee_saved_gpr_mask: 8u32, // rbx (bit 3)
+        callee_saved_gpr_count: 1u64,
+        callee_saved_vec_mask: 0u32,
+        callee_saved_vec_count: 0u64,
+        code_offset: 0u64,
+        code_byte_length: 32u64,
+        encoded_instruction_count: 8u64,
+        code_digest: |retained|::digest_bytes(@image[4096u64..4128u64])
+    };
+    frame_body_0.emitted_frame_bytes = |retained|::compute_expected_emitted_frame_bytes(@frame_body_0);
+
+    mutable frame_body_1: |retained|::RetainedFixedFrameBody = |retained|::RetainedFixedFrameBody {
+        machine_id: 2u64,
+        target_arch: |retained|::RETAINED_ARCH_X86_64,
+        abi: |retained|::RETAINED_ABI_SYSV_AMD64,
+        frame_protocol_codec: |retained|::RETAINED_CODEC_X86_64,
+        return_custody_kind: |retained|::RETAINED_CUSTODY_CALLER_STACK_SLOT,
+        is_entry_function: false,
+        is_linux_x64_profile: true,
+        has_calls: false,
+        allocated_frame_bytes: 16u64,
+        emitted_frame_bytes: 0u64,
+        local_stack_extent_kind: |retained|::RETAINED_STACK_EXTENT_FINITE,
+        spill_slot_count: 1u64,
+        vec_spill_slot_count: 0u64,
+        outgoing_storage_bytes: 0u16,
+        callee_saved_gpr_mask: 0u32,
+        callee_saved_gpr_count: 0u64,
+        callee_saved_vec_mask: 0u32,
+        callee_saved_vec_count: 0u64,
+        code_offset: 32u64,
+        code_byte_length: 32u64,
+        encoded_instruction_count: 5u64,
+        code_digest: |retained|::digest_bytes(@image[4128u64..4160u64])
+    };
+    frame_body_1.emitted_frame_bytes = |retained|::compute_expected_emitted_frame_bytes(@frame_body_1);
+    frame_bodies[0u64] = frame_body_0;
+    frame_bodies[1u64] = frame_body_1;
+
+    fact_bodies[0u64] = |retained|::RetainedFactTransportBody {
+        machine_id: 1u64,
+        admitted_parameter_count: 0u64,
+        selected_parameter_count: 0u64,
+        bound_parameter_count: 0u64,
+        admitted_block_count: 1u64,
+        selected_block_count: 1u64,
+        bound_block_count: 1u64,
+        selected_instruction_count: 5u64,
+        bound_instruction_count: 5u64,
+        selected_call_count: 1u64,
+        bound_call_count: 1u64,
+        selected_return_count: 1u64,
+        bound_return_count: 1u64,
+        selected_branch_count: 0u64,
+        bound_branch_count: 0u64,
+        selected_jump_count: 0u64,
+        bound_jump_count: 0u64,
+        selected_crash_count: 0u64,
+        bound_crash_count: 0u64,
+        selected_trapping_count: 1u64,
+        bound_trapping_count: 1u64,
+        admitted_local_obligation_count: 1u64,
+        selected_local_obligation_count: 1u64,
+        bound_local_obligation_count: 1u64,
+        selected_inlined_obligation_count: 1u64,
+        selected_total_obligation_count: 2u64,
+        bound_total_obligation_count: 2u64,
+        unbacked_admitted_fact_count: 0u64,
+        unbacked_inlined_obligation_count: 0u64,
+        dropped_fact_count: 0u64,
+        substituted_fact_count: 0u64,
+        admitted_local_obligation_digest: obl_digest_fn1,
+        selected_local_obligation_digest: obl_digest_fn1,
+        bound_local_obligation_digest: obl_digest_fn1,
+        selected_total_obligation_digest: obl_total_fn1,
+        bound_total_obligation_digest: obl_total_fn1
+    };
+    fact_bodies[1u64] = |retained|::RetainedFactTransportBody {
+        machine_id: 2u64,
+        admitted_parameter_count: 1u64,
+        selected_parameter_count: 1u64,
+        bound_parameter_count: 1u64,
+        admitted_block_count: 1u64,
+        selected_block_count: 1u64,
+        bound_block_count: 1u64,
+        selected_instruction_count: 4u64,
+        bound_instruction_count: 4u64,
+        selected_call_count: 0u64,
+        bound_call_count: 0u64,
+        selected_return_count: 1u64,
+        bound_return_count: 1u64,
+        selected_branch_count: 0u64,
+        bound_branch_count: 0u64,
+        selected_jump_count: 0u64,
+        bound_jump_count: 0u64,
+        selected_crash_count: 0u64,
+        bound_crash_count: 0u64,
+        selected_trapping_count: 0u64,
+        bound_trapping_count: 0u64,
+        admitted_local_obligation_count: 1u64,
+        selected_local_obligation_count: 1u64,
+        bound_local_obligation_count: 1u64,
+        selected_inlined_obligation_count: 0u64,
+        selected_total_obligation_count: 1u64,
+        bound_total_obligation_count: 1u64,
+        unbacked_admitted_fact_count: 0u64,
+        unbacked_inlined_obligation_count: 0u64,
+        dropped_fact_count: 0u64,
+        substituted_fact_count: 0u64,
+        admitted_local_obligation_digest: obl_digest_fn2,
+        selected_local_obligation_digest: obl_digest_fn2,
+        bound_local_obligation_digest: obl_digest_fn2,
+        selected_total_obligation_digest: obl_digest_fn2,
+        bound_total_obligation_digest: obl_digest_fn2
+    };
+
+    let roster_step_1: [u8; 32] = |retained|::multiset_digest_add_machine_id(empty_digest, 1u64);
+    let roster_digest: [u8; 32] = |retained|::multiset_digest_add_machine_id(roster_step_1, 2u64);
+
+    |retained|::RetainedStageInputs {
+        retained: true,
+        pipeline_mode: |retained|::PIPELINE_MODE_HOSTED_NATIVE,
+        target_profile: 2u8,
+        target_arch: |retained|::RETAINED_ARCH_X86_64,
+        object_format: |retained|::RETAINED_FORMAT_ELF64,
+        abi: |retained|::RETAINED_ABI_SYSV_AMD64,
+        entry_machine_id: 1u64,
+        function_count: 2u64,
+        entry_address: 4198400u64,
+        image_byte_length: 8192u64,
+        text_file_offset: 4096u64,
+        text_byte_length: 64u64,
+        pcc_text_byte_length: 64u64,
+        object_digest: |retained|::digest_bytes(@image[..]),
+        text_digest: |retained|::digest_bytes(@image[4096u64..4160u64]),
+        body_roster_digest: roster_digest,
+        total_abstract_operations: 7u64,
+        total_selected_instructions: 10u64,
+        total_post_rewrite_instructions: 9u64,
+        total_encoded_instructions: 13u64,
+        total_allocated_frame_bytes: 48u64,
+        total_admitted_local_obligations: 2u64,
+        total_bound_total_obligations: 3u64,
+        target_op_body_count: 2u64,
+        fixed_frame_body_count: 2u64,
+        fact_transport_body_count: 2u64
+    }
+}
+
+public machine test_hosted_elf64_positive_and_object_tamper_twin()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_X86_64);
+    mutable target_bodies: [|retained|::RetainedTargetOperationBody; 2];
+    mutable frame_bodies: [|retained|::RetainedFixedFrameBody; 2];
+    mutable fact_bodies: [|retained|::RetainedFactTransportBody; 2];
+    let inputs: |retained|::RetainedStageInputs = make_hosted_x64_fixture(@image, @mutable target_bodies, @mutable frame_bodies, @mutable fact_bodies);
+
+    // Positive twin: all 3 validators pass on untouched image + genuine retained snapshots.
+    let summary: |retained|::RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+        @image[..],
+        @inputs,
+        @target_bodies[..],
+        @frame_bodies[..],
+        @fact_bodies[..],
+        |retained|::VALIDATOR_MASK_ALL
+    );
+    assert_true(summary.available);
+    assert_true(summary.available_target_op);
+    assert_true(summary.available_fixed_frame);
+    assert_true(summary.available_fact_transport);
+    assert_true(summary.object_binding_ok);
+    assert_true(summary.object_binding_error == |retained|::CHECK_OK);
+    assert_true(summary.executed_mask == |retained|::VALIDATOR_MASK_ALL);
+    assert_true(summary.root_target_op_ok);
+    assert_true(summary.root_fixed_frame_ok);
+    assert_true(summary.root_fact_transport_ok);
+    assert_true(summary.target_op_result.checked_bodies == 2u64);
+    assert_true(summary.fixed_frame_result.checked_bodies == 2u64);
+    assert_true(summary.fact_transport_result.checked_bodies == 2u64);
+
+    // Negative twin 1: tamper 1 byte outside `.text` -> object BLAKE3 mismatch fails all 3 validators.
+    image[7000u64] = image[7000u64] ^ 1u8;
+    let tampered_summary: |retained|::RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+        @image[..],
+        @inputs,
+        @target_bodies[..],
+        @frame_bodies[..],
+        @fact_bodies[..],
+        |retained|::VALIDATOR_MASK_ALL
+    );
+    assert_true(!tampered_summary.object_binding_ok);
+    assert_true(tampered_summary.object_binding_error == |retained|::CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+    assert_true(!tampered_summary.root_target_op_ok);
+    assert_true(!tampered_summary.root_fixed_frame_ok);
+    assert_true(!tampered_summary.root_fact_transport_ok);
+    assert_true(tampered_summary.target_op_result.error_code == |retained|::CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+    assert_true(tampered_summary.fixed_frame_result.error_code == |retained|::CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+    assert_true(tampered_summary.fact_transport_result.error_code == |retained|::CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+}
+
+public machine test_target_operation_negative_twins()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_X86_64);
+    mutable target_bodies: [|retained|::RetainedTargetOperationBody; 2];
+    mutable frame_bodies: [|retained|::RetainedFixedFrameBody; 2];
+    mutable fact_bodies: [|retained|::RetainedFactTransportBody; 2];
+    let inputs: |retained|::RetainedStageInputs = make_hosted_x64_fixture(@image, @mutable target_bodies, @mutable frame_bodies, @mutable fact_bodies);
+
+    // Negative twin 2a: corrupted operation count without recomputing digest -> digest mismatch.
+    mutable bad_digest_bodies: [|retained|::RetainedTargetOperationBody; 2] = target_bodies;
+    bad_digest_bodies[0u64].admitted_operation_count = 99u64;
+    let res_digest: |retained|::ValidatorCheckResult = |retained|::verify_retained_target_operations(@image[..], @inputs, @bad_digest_bodies[..]);
+    assert_true(!res_digest.ok);
+    assert_true(res_digest.error_code == |retained|::CHECK_ERR_TARGET_OP_DIGEST_MISMATCH);
+
+    // Negative twin 2b: corrupted count WITH recomputed body digest -> totals mismatch.
+    bad_digest_bodies[0u64].body_summary_digest = |retained|::compute_target_op_body_digest(@bad_digest_bodies[0u64]);
+    let res_totals: |retained|::ValidatorCheckResult = |retained|::verify_retained_target_operations(@image[..], @inputs, @bad_digest_bodies[..]);
+    assert_true(!res_totals.ok);
+    assert_true(res_totals.error_code == |retained|::CHECK_ERR_TARGET_OP_TOTALS_MISMATCH);
+
+    // Negative twin 2c: target ISA mismatch on a body -> fails closed.
+    mutable bad_isa_bodies: [|retained|::RetainedTargetOperationBody; 2] = target_bodies;
+    bad_isa_bodies[1u64].target_arch = |retained|::RETAINED_ARCH_AARCH64;
+    bad_isa_bodies[1u64].body_summary_digest = |retained|::compute_target_op_body_digest(@bad_isa_bodies[1u64]);
+    let res_isa: |retained|::ValidatorCheckResult = |retained|::verify_retained_target_operations(@image[..], @inputs, @bad_isa_bodies[..]);
+    assert_true(!res_isa.ok);
+    assert_true(res_isa.error_code == |retained|::CHECK_ERR_TARGET_IDENTITY_MISMATCH);
+}
+
+public machine test_fixed_frame_negative_twins()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_X86_64);
+    mutable target_bodies: [|retained|::RetainedTargetOperationBody; 2];
+    mutable frame_bodies: [|retained|::RetainedFixedFrameBody; 2];
+    mutable fact_bodies: [|retained|::RetainedFactTransportBody; 2];
+    let inputs: |retained|::RetainedStageInputs = make_hosted_x64_fixture(@image, @mutable target_bodies, @mutable frame_bodies, @mutable fact_bodies);
+
+    // Negative twin 3a: misaligned allocated frame size (not 16-byte aligned).
+    mutable bad_align: [|retained|::RetainedFixedFrameBody; 2] = frame_bodies;
+    bad_align[0u64].allocated_frame_bytes = 24u64;
+    let res_align: |retained|::ValidatorCheckResult = |retained|::verify_retained_fixed_frames(@image[..], @inputs, @bad_align[..]);
+    assert_true(!res_align.ok);
+    assert_true(res_align.error_code == |retained|::CHECK_ERR_FIXED_FRAME_ALIGNMENT);
+
+    // Negative twin 3b: mismatched emitted frame bytes vs Stage 03 geometry.
+    mutable bad_geom: [|retained|::RetainedFixedFrameBody; 2] = frame_bodies;
+    bad_geom[0u64].emitted_frame_bytes = 16u64;
+    let res_geom: |retained|::ValidatorCheckResult = |retained|::verify_retained_fixed_frames(@image[..], @inputs, @bad_geom[..]);
+    assert_true(!res_geom.ok);
+    assert_true(res_geom.error_code == |retained|::CHECK_ERR_FIXED_FRAME_GEOMETRY_MISMATCH);
+
+    // Negative twin 3c: callee-saved GPR mask/count mismatch (setting RSP bit 4).
+    mutable bad_callee: [|retained|::RetainedFixedFrameBody; 2] = frame_bodies;
+    bad_callee[0u64].callee_saved_gpr_mask = 16u32; // reserved RSP bit
+    let res_callee: |retained|::ValidatorCheckResult = |retained|::verify_retained_fixed_frames(@image[..], @inputs, @bad_callee[..]);
+    assert_true(!res_callee.ok);
+    assert_true(res_callee.error_code == |retained|::CHECK_ERR_FIXED_FRAME_CALLEE_SAVED_MISMATCH);
+
+    // Negative twin 3d: overlapping code spans across consecutive functions.
+    mutable bad_span: [|retained|::RetainedFixedFrameBody; 2] = frame_bodies;
+    bad_span[1u64].code_offset = 16u64;
+    let res_span: |retained|::ValidatorCheckResult = |retained|::verify_retained_fixed_frames(@image[..], @inputs, @bad_span[..]);
+    assert_true(!res_span.ok);
+    assert_true(res_span.error_code == |retained|::CHECK_ERR_FIXED_FRAME_CODE_SPAN_INVALID);
+
+    // Negative twin 3e: mismatched per-function machine-code digest.
+    mutable bad_code_digest: [|retained|::RetainedFixedFrameBody; 2] = frame_bodies;
+    bad_code_digest[1u64].code_digest[0u64] = bad_code_digest[1u64].code_digest[0u64] ^ 1u8;
+    let res_code_digest: |retained|::ValidatorCheckResult = |retained|::verify_retained_fixed_frames(@image[..], @inputs, @bad_code_digest[..]);
+    assert_true(!res_code_digest.ok);
+    assert_true(res_code_digest.error_code == |retained|::CHECK_ERR_FIXED_FRAME_CODE_DIGEST_MISMATCH);
+}
+
+public machine test_fact_transport_negative_twins()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_X86_64);
+    mutable target_bodies: [|retained|::RetainedTargetOperationBody; 2];
+    mutable frame_bodies: [|retained|::RetainedFixedFrameBody; 2];
+    mutable fact_bodies: [|retained|::RetainedFactTransportBody; 2];
+    let inputs: |retained|::RetainedStageInputs = make_hosted_x64_fixture(@image, @mutable target_bodies, @mutable frame_bodies, @mutable fact_bodies);
+
+    // Negative twin 4a: silently dropped obligation between Stage 01/02 and Stage 03.
+    mutable bad_stage_drop: [|retained|::RetainedFactTransportBody; 2] = fact_bodies;
+    bad_stage_drop[0u64].bound_local_obligation_count = 0u64;
+    let res_drop: |retained|::ValidatorCheckResult = |retained|::verify_retained_fact_transport(@image[..], @inputs, @bad_stage_drop[..]);
+    assert_true(!res_drop.ok);
+    assert_true(res_drop.error_code == |retained|::CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH);
+
+    // Negative twin 4b: substituted obligation identity (same counts, altered digest).
+    mutable bad_subst: [|retained|::RetainedFactTransportBody; 2] = fact_bodies;
+    bad_subst[1u64].bound_local_obligation_digest[3u64] = bad_subst[1u64].bound_local_obligation_digest[3u64] ^ 1u8;
+    let res_subst: |retained|::ValidatorCheckResult = |retained|::verify_retained_fact_transport(@image[..], @inputs, @bad_subst[..]);
+    assert_true(!res_subst.ok);
+    assert_true(res_subst.error_code == |retained|::CHECK_ERR_FACT_TRANSPORT_DIGEST_MISMATCH);
+
+    // Negative twin 4c: unbacked admitted obligation fact reported by capture.
+    mutable bad_unbacked: [|retained|::RetainedFactTransportBody; 2] = fact_bodies;
+    bad_unbacked[0u64].unbacked_admitted_fact_count = 1u64;
+    let res_unbacked: |retained|::ValidatorCheckResult = |retained|::verify_retained_fact_transport(@image[..], @inputs, @bad_unbacked[..]);
+    assert_true(!res_unbacked.ok);
+    assert_true(res_unbacked.error_code == |retained|::CHECK_ERR_FACT_TRANSPORT_DROPPED_OR_UNBACKED);
+}
+
+public machine test_riscv64_scalar_positive_twin()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_RISCV);
+    let empty_digest: [u8; 32];
+    // 64 bytes text = 16 RV64 words: 4 `_start` words + 12 words in entry body.
+    mutable rv_body: |retained|::RetainedTargetOperationBody = |retained|::RetainedTargetOperationBody {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        target_arch: |retained|::RETAINED_ARCH_RISCV64,
+        abi: |retained|::RETAINED_ABI_RISCV_LP64D,
+        parameter_count: 0u64,
+        abstract_block_count: 1u64,
+        selected_block_count: 1u64,
+        admitted_operation_count: 2u64,
+        abstract_operation_count: 2u64,
+        pre_rewrite_selected_instruction_count: 12u64,
+        selected_instruction_count: 12u64,
+        direct_call_count: 0u64,
+        external_call_count: 0u64,
+        memory_op_count: 0u64,
+        branch_terminator_count: 0u64,
+        jump_terminator_count: 0u64,
+        return_terminator_count: 1u64,
+        crash_terminator_count: 0u64,
+        encoded_instruction_count: 12u64,
+        code_byte_length: 48u64,
+        body_summary_digest: empty_digest
+    };
+    rv_body.body_summary_digest = |retained|::compute_target_op_body_digest(@rv_body);
+    let rv_targets: [|retained|::RetainedTargetOperationBody; 1] = [rv_body];
+    let empty_frames: [|retained|::RetainedFixedFrameBody; 0] = [];
+    let empty_facts: [|retained|::RetainedFactTransportBody; 0] = [];
+
+    let rv_inputs: |retained|::RetainedStageInputs = |retained|::RetainedStageInputs {
+        retained: true,
+        pipeline_mode: |retained|::PIPELINE_MODE_SCALAR_RISCV64,
+        target_profile: 16u8,
+        target_arch: |retained|::RETAINED_ARCH_RISCV64,
+        object_format: |retained|::RETAINED_FORMAT_ELF64,
+        abi: |retained|::RETAINED_ABI_RISCV_LP64D,
+        entry_machine_id: 1u64,
+        function_count: 1u64,
+        entry_address: 4198400u64,
+        image_byte_length: 8192u64,
+        text_file_offset: 4096u64,
+        text_byte_length: 64u64,
+        pcc_text_byte_length: 0u64,
+        object_digest: |retained|::digest_bytes(@image[..]),
+        text_digest: |retained|::digest_bytes(@image[4096u64..4160u64]),
+        body_roster_digest: |retained|::multiset_digest_add_machine_id(empty_digest, 1u64),
+        total_abstract_operations: 2u64,
+        total_selected_instructions: 12u64,
+        total_post_rewrite_instructions: 12u64,
+        total_encoded_instructions: 16u64,
+        total_allocated_frame_bytes: 0u64,
+        total_admitted_local_obligations: 0u64,
+        total_bound_total_obligations: 0u64,
+        target_op_body_count: 1u64,
+        fixed_frame_body_count: 0u64,
+        fact_transport_body_count: 0u64
+    };
+
+    let rv_summary: |retained|::RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+        @image[..],
+        @rv_inputs,
+        @rv_targets[..],
+        @empty_frames[..],
+        @empty_facts[..],
+        |retained|::VALIDATOR_MASK_ALL
+    );
+    assert_true(rv_summary.available);
+    assert_true(rv_summary.available_target_op);
+    assert_true(!rv_summary.available_fixed_frame);
+    assert_true(!rv_summary.available_fact_transport);
+    assert_true(rv_summary.object_binding_ok);
+    assert_true(rv_summary.executed_mask == |retained|::VALIDATOR_BIT_TARGET_OPERATION);
+    assert_true(rv_summary.root_target_op_ok);
+    assert_true(!rv_summary.root_fixed_frame_ok);
+    assert_true(!rv_summary.root_fact_transport_ok);
+    assert_true(!rv_summary.fixed_frame_result.applicable);
+    assert_true(rv_summary.fixed_frame_result.error_code == |retained|::CHECK_INAPPLICABLE);
+    assert_true(!rv_summary.fact_transport_result.applicable);
+    assert_true(rv_summary.fact_transport_result.error_code == |retained|::CHECK_INAPPLICABLE);
+}
+
+public machine test_missing_inputs_and_unknown_mask_negative_twins()
+    satisfies RetainedStageInputsTests::run
+    crashes? Trap
+{
+    mutable image: [u8; 8192];
+    build_minimal_elf64(@mutable image, |obj_verify|::ELF_MACHINE_RISCV);
+    let empty_targets: [|retained|::RetainedTargetOperationBody; 0] = [];
+    let empty_frames: [|retained|::RetainedFixedFrameBody; 0] = [];
+    let empty_facts: [|retained|::RetainedFactTransportBody; 0] = [];
+
+    // Negative twin 5a: empty/unretained inputs fail closed when validators are requested.
+    let missing_inputs: |retained|::RetainedStageInputs = |retained|::empty_retained_stage_inputs();
+    let missing_summary: |retained|::RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+        @image[..],
+        @missing_inputs,
+        @empty_targets[..],
+        @empty_frames[..],
+        @empty_facts[..],
+        |retained|::VALIDATOR_MASK_ALL
+    );
+    assert_true(!missing_summary.available);
+    assert_true(!missing_summary.object_binding_ok);
+    assert_true(missing_summary.object_binding_error == |retained|::CHECK_ERR_NOT_RETAINED);
+    assert_true(!missing_summary.root_target_op_ok);
+    assert_true(!missing_summary.root_fixed_frame_ok);
+    assert_true(!missing_summary.root_fact_transport_ok);
+
+    // Negative twin 5b: unknown request mask bits fail closed.
+    let unknown_mask_summary: |retained|::RetainedStageVerdictSummary = |retained|::evaluate_retained_stage_validators(
+        @image[..],
+        @missing_inputs,
+        @empty_targets[..],
+        @empty_frames[..],
+        @empty_facts[..],
+        8u8
+    );
+    assert_true(!unknown_mask_summary.available);
+    assert_true(!unknown_mask_summary.object_binding_ok);
+    assert_true(unknown_mask_summary.object_binding_error == |retained|::CHECK_ERR_UNKNOWN_REQUEST_BITS);
+}

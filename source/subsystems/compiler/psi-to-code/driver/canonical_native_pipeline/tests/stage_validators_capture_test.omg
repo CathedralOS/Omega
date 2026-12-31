@@ -1,0 +1,654 @@
+// End-to-end positive and negative twin tests for `RetainedStageInputs` capture
+// and independent stage-validator execution across real hosted native pipelines
+// (`linux_x86_64`, `windows_x86_64`, `linux_arm64`, `macos_arm64`) and the
+// scalar RISC-V pipeline (`linux_riscv64`).
+
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
+use {function_identity}/function_identity.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use canonical_native_pipeline.omg as driver;
+
+const TEST_SV_FUNCTION_CAPACITY: u64 = 16u64;
+const TEST_SV_BLOCK_CAPACITY: u64 = 32u64;
+const TEST_SV_OPERATION_CAPACITY: u64 = 128u64;
+const TEST_SV_ARGUMENT_CAPACITY: u64 = 64u64;
+const TEST_SV_EVIDENCE_CAPACITY: u64 = 32u64;
+
+public data StageValidatorsCaptureTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline_workspace: |driver|::CanonicalNativeWorkspace;
+    ad_types: [u8; 4096];
+    ad_bindings: [|abstract_ir|::ScalarBinding; TEST_SV_OPERATION_CAPACITY];
+    ad_args: [u32; TEST_SV_ARGUMENT_CAPACITY];
+    ad_ev_idx: [u32; TEST_SV_OPERATION_CAPACITY];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; TEST_SV_EVIDENCE_CAPACITY];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; TEST_SV_FUNCTION_CAPACITY];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; TEST_SV_BLOCK_CAPACITY];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; TEST_SV_OPERATION_CAPACITY];
+    image_output: [u8; 131072];
+    captured_inputs: [|driver|::RetainedStageInputs; 1];
+    captured_targets: [|driver|::RetainedTargetOperationBody; 4];
+    captured_frames: [|driver|::RetainedFixedFrameBody; 4];
+    captured_facts: [|driver|::RetainedFactTransportBody; 4];
+}
+
+public data StageValidatorsCaptureTestFn = machine(bufs: @mutable StageValidatorsCaptureTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+
+public machine with_stage_validator_capture_bufs<const Test: StageValidatorsCaptureTestFn>()
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    match |vm_pages|::allocate_zeroed::<StageValidatorsCaptureTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<StageValidatorsCaptureTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [StageValidatorsCaptureTestBufs] = |vm_pages|::as_mut_slice::<StageValidatorsCaptureTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<StageValidatorsCaptureTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<StageValidatorsCaptureTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    };
+}
+
+public trait StageValidatorsCaptureTests {
+    machine run(
+        bufs: @mutable StageValidatorsCaptureTestBufs
+    )
+        reaches |vm|::OsPageMemory
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
+}
+
+machine no_inline_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections {
+        mask: |catalog|::OPT_ALL_MASK ^ |catalog|::opt_bit(|catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING)
+    }
+}
+
+// Seeds a real 2-function program:
+//   machine 1 (entry): v1 = 19u64; v2 = call machine 2(v1); v3 = v2 + 23u64 (with checked obligation 42); return v3
+//   machine 2 (callee, param v1: u64): v2 = 5u64; v3 = v1 + v2 (with checked obligation 43); return v3
+machine seed_two_function_obligated_program(
+    bufs: @mutable StageValidatorsCaptureTestBufs,
+    target_arch: u8,
+    selected_profile: u8,
+    with_obligations: bool8
+)
+    crashes? Trap
+{
+    mutable fp: [u8; 32];
+    fp[0u64] = 0x5au8;
+    fp[31u64] = 0xa5u8;
+    mutable bundle_fp: [u8; 32];
+    bundle_fp[0u64] = 0x3cu8;
+    bundle_fp[15u64] = 0xc3u8;
+
+    let terminal_id: |function_identity|::TerminalPsiIdentity = |function_identity|::TerminalPsiIdentity { vocabulary_marker: 4u16, program_fingerprint: fp };
+    let published_entry: |publication|::PublishedEntry = |publication|::PublishedEntry { terminal: terminal_id, target_profile: selected_profile, .. };
+
+    bufs.input_program = |abstract_ir|::AdmittedNativeInputProgram {
+        target_arch: target_arch,
+        entry_machine_id: 1u64,
+        entry: |abstract_ir|::EntryInput::Published { entry: published_entry },
+        function_count: 2u64,
+        block_count: 2u64,
+        operation_count: 6u64,
+        ..
+    };
+    // Parameter type for machine 2: [SCALAR_TYPE_U64] at offset 0.
+    bufs.ad_types[0u64] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.input_program.scalar_types.count = 1u64;
+    // Call argument for machine 1 -> machine 2: [v1] at offset 0.
+    bufs.ad_args[0u64] = 1u32;
+    bufs.input_program.arguments.count = 1u64;
+    bufs.ad_ev_idx[0u64] = 0u32;
+    bufs.ad_ev_idx[1u64] = 0u32;
+    bufs.ad_ev_idx[2u64] = 0u32;
+    bufs.ad_ev_idx[3u64] = 0u32;
+    bufs.ad_ev_idx[4u64] = 0u32;
+    bufs.ad_ev_idx[5u64] = 0u32;
+
+    // Machine 1 (entry, 0 params, calls machine 2)
+    bufs.ad_fns[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 0u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    // Machine 2 (callee, 1 u64 param)
+    bufs.ad_fns[1u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 2u64,
+        entry_block_id: 2u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_types: |abstract_ir|::scalar_type_span(0u32, 1u32),
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        ..
+    };
+
+    // Block 0 (machine 1): ops 0..4 -> returns v4
+    bufs.ad_blks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        operations_start: 0u32,
+        operations_len: 4u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 4u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+    // Block 1 (machine 2): ops 4..6 -> returns v3
+    bufs.ad_blks[1u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 2u64,
+        operations_start: 4u32,
+        operations_len: 2u32,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u32,
+        terminator_return_kind: 1u8,
+        ..
+    };
+
+    // Machine 1 ops:
+    // op 0: v1 = 19u64
+    bufs.ad_ops[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 1u64,
+        psi_operation: 10u64,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 19u64,
+        ..
+    };
+    // op 1: v2 = call machine 2(v1)
+    bufs.ad_ops[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        psi_machine: 1u64,
+        psi_operation: 11u64,
+        result_value_id: 2u64,
+        call_target_id: 2u64,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0u32, count: 1u32 },
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        ..
+    };
+    // op 2: v3 = 23u64
+    bufs.ad_ops[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 1u64,
+        psi_operation: 12u64,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 23u64,
+        ..
+    };
+    // op 3: v4 = v2 + v3 (checked obligation 42 when enabled)
+    let obl_main: u64 = match with_obligations {
+        true -> 42u64,
+        false -> 0u64
+    };
+    let policy_main: u8 = match with_obligations {
+        true -> 1u8,
+        false -> 0u8
+    };
+    bufs.ad_ops[3u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 1u64,
+        psi_operation: 13u64,
+        obligation: obl_main,
+        result_value_id: 4u64,
+        left_value_id: 2u64,
+        right_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: policy_main,
+        ..
+    };
+
+    // Machine 2 ops (param v1: u64):
+    // op 4: v2 = 5u64
+    bufs.ad_ops[4u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        psi_machine: 2u64,
+        psi_operation: 20u64,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 5u64,
+        ..
+    };
+    // op 5: v3 = v1 + v2 (checked obligation 43 when enabled)
+    let obl_helper: u64 = match with_obligations {
+        true -> 43u64,
+        false -> 0u64
+    };
+    let policy_helper: u8 = match with_obligations {
+        true -> 1u8,
+        false -> 0u8
+    };
+    bufs.ad_ops[5u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        psi_machine: 2u64,
+        psi_operation: 21u64,
+        obligation: obl_helper,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: policy_helper,
+        ..
+    };
+
+    match with_obligations {
+        true -> {
+            let fact_main: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 1u64, 13u64, 42u64);
+            let fact_helper: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(terminal_id, bundle_fp, 2u64, 21u64, 43u64);
+            require_ok(|abstract_ir|::set_integer_evidence(
+                @mutable bufs.input_program,
+                @mutable bufs.ad_ev_idx[..],
+                @mutable bufs.ad_ev_rows[..],
+                3u64,
+                |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_main.identity }
+            ));
+            require_ok(|abstract_ir|::set_integer_evidence(
+                @mutable bufs.input_program,
+                @mutable bufs.ad_ev_idx[..],
+                @mutable bufs.ad_ev_rows[..],
+                5u64,
+                |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle_fp, identity: fact_helper.identity }
+            ));
+        },
+        false -> {}
+    };
+}
+
+machine run_hosted_profile_check(
+    bufs: @mutable StageValidatorsCaptureTestBufs,
+    target_arch: u8,
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    config: |driver|::StageValidatorCaptureConfig
+) -> |driver|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_two_function_obligated_program(bufs, target_arch, selected_profile, true);
+    let empty_literals: [u8; 0] = [];
+    |driver|::run_canonical_native_pipeline_with_stage_validators(
+        @empty_literals[..],
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        selected_profile,
+        selections,
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..],
+        config,
+        @mutable bufs.captured_inputs[..],
+        @mutable bufs.captured_targets[..],
+        @mutable bufs.captured_frames[..],
+        @mutable bufs.captured_facts[..]
+    )
+}
+
+public machine test_hosted_x64_and_arm64_positive_and_default_twins(
+    bufs: @mutable StageValidatorsCaptureTestBufs
+)
+    satisfies StageValidatorsCaptureTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Default build (`retain_stage_inputs = false, validator_mask = 0`): zero overhead, unavailable verdicts.
+    let default_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        |driver|::disabled_stage_validator_config()
+    );
+    require_ok(default_res.admitted);
+    require_ok(!default_res.stage_validators.available);
+    require_ok(!default_res.stage_validators.root_target_op_ok);
+    require_ok(!default_res.stage_validators.root_fixed_frame_ok);
+    require_ok(!default_res.stage_validators.root_fact_transport_ok);
+
+    // 2. Validators requested with `retain_stage_inputs = false`: fails closed.
+    let unretained_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        |driver|::stage_validator_config(false, |driver|::VALIDATOR_MASK_ALL)
+    );
+    require_ok(unretained_res.admitted);
+    require_ok(!unretained_res.stage_validators.available);
+    require_ok(!unretained_res.stage_validators.object_binding_ok);
+    require_ok(unretained_res.stage_validators.object_binding_error == |driver|::STAGE_CHECK_ERR_NOT_RETAINED);
+    require_ok(!unretained_res.stage_validators.root_target_op_ok);
+    require_ok(!unretained_res.stage_validators.root_fixed_frame_ok);
+    require_ok(!unretained_res.stage_validators.root_fact_transport_ok);
+
+    // 3. Linux x86-64 ELF64 (with inlining ON so both local + inlined obligation accounting are exercised!).
+    let linux_x64_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        |driver|::all_stage_validators_config()
+    );
+    require_ok(linux_x64_res.admitted);
+    require_ok(linux_x64_res.stage_validators.available);
+    require_ok(linux_x64_res.stage_validators.available_target_op);
+    require_ok(linux_x64_res.stage_validators.available_fixed_frame);
+    require_ok(linux_x64_res.stage_validators.available_fact_transport);
+    require_ok(linux_x64_res.stage_validators.object_binding_ok);
+    require_ok(linux_x64_res.stage_validators.executed_mask == |driver|::VALIDATOR_MASK_ALL);
+    require_ok(linux_x64_res.stage_validators.root_target_op_ok);
+    require_ok(linux_x64_res.stage_validators.root_fixed_frame_ok);
+    require_ok(linux_x64_res.stage_validators.root_fact_transport_ok);
+    require_ok(linux_x64_res.stage_validators.checked_target_op_bodies == 2u64);
+    require_ok(linux_x64_res.stage_validators.checked_fixed_frame_bodies == 2u64);
+    require_ok(linux_x64_res.stage_validators.checked_fact_transport_bodies == 2u64);
+    require_ok(bufs.captured_inputs[0u64].total_admitted_local_obligations == 2u64);
+    require_ok(bufs.captured_inputs[0u64].total_bound_total_obligations >= 2u64);
+
+    // 4. Windows x86-64 PE64 (without inlining so direct-call frame alignment is exercised!).
+    let win_x64_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        no_inline_opt_selections(),
+        |driver|::all_stage_validators_config()
+    );
+    require_ok(win_x64_res.admitted);
+    require_ok(win_x64_res.stage_validators.available);
+    require_ok(win_x64_res.stage_validators.object_binding_ok);
+    require_ok(win_x64_res.stage_validators.root_target_op_ok);
+    require_ok(win_x64_res.stage_validators.root_fixed_frame_ok);
+    require_ok(win_x64_res.stage_validators.root_fact_transport_ok);
+
+    // 5. Linux ARM64 ELF64 (with direct calls -> AAPCS64 saved LR custody!).
+    let linux_arm64_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_AARCH64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        no_inline_opt_selections(),
+        |driver|::all_stage_validators_config()
+    );
+    require_ok(linux_arm64_res.admitted);
+    require_ok(linux_arm64_res.stage_validators.available);
+    require_ok(linux_arm64_res.stage_validators.object_binding_ok);
+    require_ok(linux_arm64_res.stage_validators.root_target_op_ok);
+    require_ok(linux_arm64_res.stage_validators.root_fixed_frame_ok);
+    require_ok(linux_arm64_res.stage_validators.root_fact_transport_ok);
+
+    // 6. macOS ARM64 Mach-O 64.
+    let macos_arm64_res: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_AARCH64,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opt_selections(),
+        |driver|::all_stage_validators_config()
+    );
+    require_ok(macos_arm64_res.admitted);
+    require_ok(macos_arm64_res.stage_validators.available);
+    require_ok(macos_arm64_res.stage_validators.object_binding_ok);
+    require_ok(macos_arm64_res.stage_validators.root_target_op_ok);
+    require_ok(macos_arm64_res.stage_validators.root_fixed_frame_ok);
+    require_ok(macos_arm64_res.stage_validators.root_fact_transport_ok);
+}
+
+public machine test_hosted_real_snapshot_tamper_negative_twins(
+    bufs: @mutable StageValidatorsCaptureTestBufs
+)
+    satisfies StageValidatorsCaptureTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let compiled: |driver|::CanonicalNativeResult = run_hosted_profile_check(
+        bufs,
+        |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        no_inline_opt_selections(),
+        |driver|::all_stage_validators_config()
+    );
+    require_ok(compiled.admitted);
+    require_ok(compiled.image_byte_length > 0u64 && compiled.image_byte_length <= bufs.image_output.length);
+    require_ok(compiled.stage_validators.root_target_op_ok);
+    require_ok(compiled.stage_validators.root_fixed_frame_ok);
+    require_ok(compiled.stage_validators.root_fact_transport_ok);
+
+    let img_len: u64 = compiled.image_byte_length;
+    let inputs: |driver|::RetainedStageInputs = bufs.captured_inputs[0u64];
+
+    // Baseline direct re-evaluation on genuine captured snapshot passes all 3.
+    let baseline: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @inputs,
+        @bufs.captured_targets[..2u64],
+        @bufs.captured_frames[..2u64],
+        @bufs.captured_facts[..2u64],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(baseline.object_binding_ok);
+    require_ok(baseline.root_target_op_ok);
+    require_ok(baseline.root_fixed_frame_ok);
+    require_ok(baseline.root_fact_transport_ok);
+
+    // Negative twin 1: tamper 1 byte of the real emitted ELF64 binary -> all 3 fail closed.
+    let tamper_pos: u64 = img_len - 1u64;
+    bufs.image_output[tamper_pos] = bufs.image_output[tamper_pos] ^ 1u8;
+    let tampered_img: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @inputs,
+        @bufs.captured_targets[..2u64],
+        @bufs.captured_frames[..2u64],
+        @bufs.captured_facts[..2u64],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(!tampered_img.object_binding_ok);
+    require_ok(tampered_img.object_binding_error == |driver|::STAGE_CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+    require_ok(!tampered_img.root_target_op_ok);
+    require_ok(!tampered_img.root_fixed_frame_ok);
+    require_ok(!tampered_img.root_fact_transport_ok);
+    // Restore original byte.
+    bufs.image_output[tamper_pos] = bufs.image_output[tamper_pos] ^ 1u8;
+
+    // Negative twin 2: corrupt target-operation count in real captured body -> target_op fails, others stay independent.
+    let saved_ops: u64 = bufs.captured_targets[0u64].admitted_operation_count;
+    bufs.captured_targets[0u64].admitted_operation_count = saved_ops +| 1u64;
+    let bad_target: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @inputs,
+        @bufs.captured_targets[..2u64],
+        @bufs.captured_frames[..2u64],
+        @bufs.captured_facts[..2u64],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(bad_target.object_binding_ok);
+    require_ok(!bad_target.root_target_op_ok);
+    require_ok(bad_target.target_op_result.error_code == |driver|::STAGE_CHECK_ERR_TARGET_OP_DIGEST_MISMATCH);
+    require_ok(bad_target.root_fixed_frame_ok);
+    require_ok(bad_target.root_fact_transport_ok);
+    bufs.captured_targets[0u64].admitted_operation_count = saved_ops;
+
+    // Negative twin 3: corrupt fixed-frame alignment & emitted frame geometry -> fixed_frame fails.
+    let saved_alloc_frame: u64 = bufs.captured_frames[0u64].allocated_frame_bytes;
+    bufs.captured_frames[0u64].allocated_frame_bytes = saved_alloc_frame +| 8u64;
+    let bad_frame: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @inputs,
+        @bufs.captured_targets[..2u64],
+        @bufs.captured_frames[..2u64],
+        @bufs.captured_facts[..2u64],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(!bad_frame.root_fixed_frame_ok);
+    require_ok(bad_frame.fixed_frame_result.error_code == |driver|::STAGE_CHECK_ERR_FIXED_FRAME_ALIGNMENT);
+    require_ok(bad_frame.root_target_op_ok);
+    require_ok(bad_frame.root_fact_transport_ok);
+    bufs.captured_frames[0u64].allocated_frame_bytes = saved_alloc_frame;
+
+    // Negative twin 4: drop an obligation in real captured fact-transport body -> fact_transport fails.
+    let saved_bound_obl: u64 = bufs.captured_facts[0u64].bound_local_obligation_count;
+    require_ok(saved_bound_obl == 1u64);
+    bufs.captured_facts[0u64].bound_local_obligation_count = 0u64;
+    let bad_fact: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @inputs,
+        @bufs.captured_targets[..2u64],
+        @bufs.captured_frames[..2u64],
+        @bufs.captured_facts[..2u64],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(!bad_fact.root_fact_transport_ok);
+    require_ok(bad_fact.fact_transport_result.error_code == |driver|::STAGE_CHECK_ERR_FACT_TRANSPORT_STAGE_MISMATCH);
+    require_ok(bad_fact.root_target_op_ok);
+    require_ok(bad_fact.root_fixed_frame_ok);
+    bufs.captured_facts[0u64].bound_local_obligation_count = saved_bound_obl;
+}
+
+public machine test_riscv64_real_pipeline_positive_and_tamper_twins(
+    bufs: @mutable StageValidatorsCaptureTestBufs
+)
+    satisfies StageValidatorsCaptureTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    seed_two_function_obligated_program(bufs, |target_profile_mod|::ARCH_RISCV64, |target_profile_mod|::PROFILE_LINUX_RISCV64, false);
+    let empty_literals: [u8; 0] = [];
+
+    // Positive twin: RISC-V passes TargetOperationCorrespondence; FixedFrame & FactTransport report inapplicable.
+    let rv_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_stage_validators(
+        @empty_literals[..],
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_RISCV64,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..],
+        |driver|::all_stage_validators_config(),
+        @mutable bufs.captured_inputs[..],
+        @mutable bufs.captured_targets[..],
+        @mutable bufs.captured_frames[..],
+        @mutable bufs.captured_facts[..]
+    );
+    require_ok(rv_res.admitted);
+    require_ok(rv_res.image_byte_length > 0u64 && rv_res.image_byte_length <= bufs.image_output.length);
+    require_ok(rv_res.stage_validators.available);
+    require_ok(rv_res.stage_validators.available_target_op);
+    require_ok(!rv_res.stage_validators.available_fixed_frame);
+    require_ok(!rv_res.stage_validators.available_fact_transport);
+    require_ok(rv_res.stage_validators.object_binding_ok);
+    require_ok(rv_res.stage_validators.executed_mask == |driver|::VALIDATOR_BIT_TARGET_OPERATION);
+    require_ok(rv_res.stage_validators.root_target_op_ok);
+    require_ok(!rv_res.stage_validators.root_fixed_frame_ok);
+    require_ok(!rv_res.stage_validators.root_fact_transport_ok);
+    require_ok(rv_res.stage_validators.fixed_frame_error_code == |driver|::STAGE_CHECK_INAPPLICABLE);
+    require_ok(rv_res.stage_validators.fact_transport_error_code == |driver|::STAGE_CHECK_INAPPLICABLE);
+    require_ok(rv_res.stage_validators.checked_target_op_bodies == 2u64);
+
+    // Negative twin 1: tamper 1 byte of real emitted RISC-V ELF64 binary -> fails closed.
+    let img_len: u64 = rv_res.image_byte_length;
+    let rv_inputs: |driver|::RetainedStageInputs = bufs.captured_inputs[0u64];
+    let empty_frames: [|driver|::RetainedFixedFrameBody; 0] = [];
+    let empty_facts: [|driver|::RetainedFactTransportBody; 0] = [];
+    bufs.image_output[img_len - 1u64] = bufs.image_output[img_len - 1u64] ^ 1u8;
+    let tampered_rv: |driver|::RetainedStageVerdictSummary = |driver|::evaluate_stage_validators_direct(
+        @bufs.image_output[..img_len],
+        @rv_inputs,
+        @bufs.captured_targets[..2u64],
+        @empty_frames[..],
+        @empty_facts[..],
+        |driver|::VALIDATOR_MASK_ALL
+    );
+    require_ok(!tampered_rv.object_binding_ok);
+    require_ok(tampered_rv.object_binding_error == |driver|::STAGE_CHECK_ERR_OBJECT_DIGEST_MISMATCH);
+    require_ok(!tampered_rv.root_target_op_ok);
+
+    // Negative twin 2: requesting validators with `retain_stage_inputs = false` fails closed.
+    let unretained_rv: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline_with_stage_validators(
+        @empty_literals[..],
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_RISCV64,
+        all_opt_selections(),
+        @mutable bufs.pipeline_workspace,
+        @mutable bufs.image_output[..],
+        |driver|::stage_validator_config(false, |driver|::VALIDATOR_MASK_ALL),
+        @mutable bufs.captured_inputs[..],
+        @mutable bufs.captured_targets[..],
+        @mutable bufs.captured_frames[..],
+        @mutable bufs.captured_facts[..]
+    );
+    require_ok(unretained_rv.admitted);
+    require_ok(!unretained_rv.stage_validators.available);
+    require_ok(!unretained_rv.stage_validators.object_binding_ok);
+    require_ok(unretained_rv.stage_validators.object_binding_error == |driver|::STAGE_CHECK_ERR_NOT_RETAINED);
+    require_ok(!unretained_rv.stage_validators.root_target_op_ok);
+}

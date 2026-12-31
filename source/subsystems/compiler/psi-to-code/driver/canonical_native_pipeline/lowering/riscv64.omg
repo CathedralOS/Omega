@@ -25,6 +25,7 @@ use {emit_native_pipeline}/emit_pipeline.omg as stage04_emit;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
 use canonical_native_pipeline.omg as pipeline;
+use stage_validator_capture.omg as sv_capture;
 
 // True RV64 LP64D ABI / ISA hardware bounds (not arbitrary buffer capacities).
 const RV64_LP64D_ARG_REGISTERS: u64 = 8u64;
@@ -5564,15 +5565,22 @@ machine emit_encoded_text_rv64(
     literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
     selected_profile: u8,
     fingerprint: [u8; 32],
     text_bytes: @[u8],
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    validator_config: |sv_capture|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+    out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
 ) -> |pipeline|::CanonicalNativeResult
     requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
     requires state.word_count <= state.words.count
     requires state.max_frame_size >= 0i64
     requires text_bytes.length >= state.word_count * 4u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let text_len: u64 = state.word_count * 4u64;
     let has_literals: bool8 = state.literal_fixup_count > 0u64 && input.literals.count > 0u64;
@@ -5604,9 +5612,33 @@ machine emit_encoded_text_rv64(
         false -> |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION
     };
     let fail_status: RvStatus = status_err(|pipeline|::STAGE_EMIT, emit_err_code, 0u64);
-    transition emitted.status != |elf|::ELF_OK {
+    let outcome: |pipeline|::CanonicalNativeResult = match emitted.status != |elf|::ELF_OK {
         true -> fail_result(selected_profile, input.entry_machine_id, input.function_count, fingerprint, fail_status),
-        false ->
+        false -> {
+            let stage_verdicts: |sv_capture|::StageValidatorVerdicts = match validator_config.validator_mask == |sv_capture|::VALIDATOR_MASK_NONE {
+                true -> |sv_capture|::empty_stage_validator_verdicts(),
+                false ->
+                    |sv_capture|::evaluate_riscv64_stage_validators(
+                        validator_config,
+                        selected_profile,
+                        input.entry_machine_id,
+                        input.function_count,
+                        state.total_op_count,
+                        state.word_count,
+                        emitted.entry_address,
+                        emitted.sections.text_offset,
+                        text_len,
+                        emitted.total_bytes,
+                        ad_fns,
+                        ad_blks,
+                        ad_ops,
+                        |vm_pages|::as_slice::<u64>(@state.function_offsets),
+                        @text_bytes[..text_len],
+                        @image_output[..],
+                        out_inputs,
+                        out_target_bodies
+                    )
+            };
             |pipeline|::CanonicalNativeResult {
                 admitted: true,
                 failed_stage: |pipeline|::STAGE_NONE,
@@ -5628,34 +5660,50 @@ machine emit_encoded_text_rv64(
                 image_byte_length: emitted.total_bytes,
                 wit_byte_length: 0u64,
                 program_fingerprint: fingerprint,
+                stage_validators: stage_verdicts,
                 ..
             }
-    }
+        }
+    };
+    outcome
 }
 
 machine emit_encoded_text_page_rv64(
     literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
     selected_profile: u8,
     fingerprint: [u8; 32],
     text_page: @|vm_pages|::PageBuffer<u8>,
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    validator_config: |sv_capture|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+    out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
 ) -> |pipeline|::CanonicalNativeResult
     requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
     requires state.word_count <= state.words.count
     requires state.max_frame_size >= 0i64
     requires text_page.count >= state.word_count * 4u64
+    reaches |virtual_memory|::OsPageMemory
 {
     let text_slice: @[u8] = |vm_pages|::as_slice::<u8>(text_page);
     let emitted: |pipeline|::CanonicalNativeResult = emit_encoded_text_rv64(
         literal_bytes,
         state,
         input,
+        ad_fns,
+        ad_blks,
+        ad_ops,
         selected_profile,
         fingerprint,
         text_slice,
-        image_output
+        image_output,
+        validator_config,
+        out_inputs,
+        out_target_bodies
     );
     emitted
 }
@@ -5664,9 +5712,15 @@ machine finish_elf_rv64(
     literal_bytes: @[u8],
     state: @RvState,
     input: @|ir|::AdmittedNativeInputProgram,
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
     selected_profile: u8,
     fingerprint: [u8; 32],
-    image_output: @mutable [u8]
+    image_output: @mutable [u8],
+    validator_config: |sv_capture|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+    out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
 ) -> |pipeline|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
@@ -5681,16 +5735,36 @@ machine finish_elf_rv64(
                 |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
                 0u64
             ),
-        false -> emit_static_elf_rv64(literal_bytes, state, input, selected_profile, fingerprint, image_output)
+        false ->
+            emit_static_elf_rv64(
+                literal_bytes,
+                state,
+                input,
+                ad_fns,
+                ad_blks,
+                ad_ops,
+                selected_profile,
+                fingerprint,
+                image_output,
+                validator_config,
+                out_inputs,
+                out_target_bodies
+            )
     }
 
     machine emit_static_elf_rv64(
         literal_bytes: @[u8],
         state: @RvState,
         input: @|ir|::AdmittedNativeInputProgram,
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
         requires state.word_count <= state.words.count
@@ -5715,7 +5789,22 @@ machine finish_elf_rv64(
                     0u64
                 ),
             |vm_pages|::ZeroedAllocation::Ready { storage as raw_text } ->
-                finish_with_text_page(literal_bytes, move raw_text, text_len, state, input, selected_profile, fingerprint, image_output)
+                finish_with_text_page(
+                    literal_bytes,
+                    move raw_text,
+                    text_len,
+                    state,
+                    input,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    selected_profile,
+                    fingerprint,
+                    image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies
+                )
         }
     }
 
@@ -5725,9 +5814,15 @@ machine finish_elf_rv64(
         text_len: u64,
         state: @RvState,
         input: @|ir|::AdmittedNativeInputProgram,
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
         requires state.word_count <= state.words.count
@@ -5739,7 +5834,22 @@ machine finish_elf_rv64(
         let encoded_ok: bool8 = encode_text_page_words(state, @mutable text_page);
         transition !encoded_ok || text_page.count < text_len {
             true -> release_text_and_fail(move text_page, selected_profile, input.entry_machine_id, input.function_count, fingerprint),
-            false -> emit_and_release_text(literal_bytes, move text_page, state, input, selected_profile, fingerprint, image_output)
+            false ->
+                emit_and_release_text(
+                    literal_bytes,
+                    move text_page,
+                    state,
+                    input,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    selected_profile,
+                    fingerprint,
+                    image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies
+                )
         }
     }
 
@@ -5761,9 +5871,15 @@ machine finish_elf_rv64(
         text_page: |vm_pages|::PageBuffer<u8>,
         state: @RvState,
         input: @|ir|::AdmittedNativeInputProgram,
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires state.word_count <= RV64_TEXT_WORDS_U64_SAFE
         requires state.word_count <= state.words.count
@@ -5775,10 +5891,16 @@ machine finish_elf_rv64(
             literal_bytes,
             state,
             input,
+            ad_fns,
+            ad_blks,
+            ad_ops,
             selected_profile,
             fingerprint,
             @text_page,
-            image_output
+            image_output,
+            validator_config,
+            out_inputs,
+            out_target_bodies
         );
         |vm_pages|::release_plain::<u8>(move text_page);
         emitted
@@ -5799,6 +5921,9 @@ machine run_single_rv64_attempt(
     selected_profile: u8,
     fingerprint: [u8; 32],
     image_output: @mutable [u8],
+    validator_config: |sv_capture|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+    out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody],
     words_cap: u64,
     slots_cap: u64,
     locals_cap: u64,
@@ -5840,7 +5965,10 @@ machine run_single_rv64_attempt(
                 ad_ops,
                 selected_profile,
                 fingerprint,
-                image_output
+                image_output,
+                validator_config,
+                out_inputs,
+                out_target_bodies
             )
     }
 
@@ -5925,7 +6053,10 @@ machine run_single_rv64_attempt(
         ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> RvAttemptOutcome
         requires fn_count <= ad_fns.length
         requires entry_fn_index < fn_count
@@ -5943,7 +6074,21 @@ machine run_single_rv64_attempt(
         let grow_literal_fixups: bool8 = state.grow_literal_fixups;
         let final_status: RvStatus = state.status;
         transition lits_ok {
-            true -> finish_and_release_ok(literal_bytes, move state, input, selected_profile, fingerprint, image_output),
+            true ->
+                finish_and_release_ok(
+                    literal_bytes,
+                    move state,
+                    input,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    selected_profile,
+                    fingerprint,
+                    image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies
+                ),
             false ->
                 release_and_fail(
                     move state,
@@ -5968,13 +6113,32 @@ machine run_single_rv64_attempt(
         literal_bytes: @[u8],
         state: RvState,
         input: @|ir|::AdmittedNativeInputProgram,
+        ad_fns: @[|ir|::AdmittedFunctionInput],
+        ad_blks: @[|ir|::AdmittedBlockInput],
+        ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> RvAttemptOutcome
         reaches |virtual_memory|::OsPageMemory
     {
-        let attempt_result: |pipeline|::CanonicalNativeResult = finish_elf_rv64(literal_bytes, @state, input, selected_profile, fingerprint, image_output);
+        let attempt_result: |pipeline|::CanonicalNativeResult = finish_elf_rv64(
+            literal_bytes,
+            @state,
+            input,
+            ad_fns,
+            ad_blks,
+            ad_ops,
+            selected_profile,
+            fingerprint,
+            image_output,
+            validator_config,
+            out_inputs,
+            out_target_bodies
+        );
         release_rv_state(move state);
         RvAttemptOutcome {
             result: attempt_result,
@@ -6036,6 +6200,42 @@ machine compile_riscv64(
 ) -> |pipeline|::CanonicalNativeResult
     reaches |virtual_memory|::OsPageMemory
 {
+    mutable no_inputs: [|sv_capture|::RetainedStageInputs; 0];
+    mutable no_targets: [|sv_capture|::RetainedTargetOperationBody; 0];
+    compile_riscv64_with_stage_validators(
+        literal_bytes,
+        input,
+        ad_types,
+        ad_bindings,
+        ad_args,
+        ad_fns,
+        ad_blks,
+        ad_ops,
+        selected_profile,
+        image_output,
+        |sv_capture|::disabled_stage_validator_config(),
+        @mutable no_inputs[..],
+        @mutable no_targets[..]
+    )
+}
+
+machine compile_riscv64_with_stage_validators(
+    literal_bytes: @[u8],
+    input: @|ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_fns: @[|ir|::AdmittedFunctionInput],
+    ad_blks: @[|ir|::AdmittedBlockInput],
+    ad_ops: @[|ir|::AdmittedOpInput],
+    selected_profile: u8,
+    image_output: @mutable [u8],
+    validator_config: |sv_capture|::StageValidatorCaptureConfig,
+    out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+    out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
+) -> |pipeline|::CanonicalNativeResult
+    reaches |virtual_memory|::OsPageMemory
+{
     let published: |publication|::PublishedEntry = match input.entry {
         |ir|::EntryInput::Published { entry } -> entry,
         _ -> |publication|::PublishedEntry { .. }
@@ -6066,7 +6266,10 @@ machine compile_riscv64(
                 ad_ops,
                 selected_profile,
                 fingerprint,
-                image_output
+                image_output,
+                validator_config,
+                out_inputs,
+                out_target_bodies
             )
     }
 
@@ -6082,7 +6285,10 @@ machine compile_riscv64(
         ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
         reaches |virtual_memory|::OsPageMemory
@@ -6107,7 +6313,10 @@ machine compile_riscv64(
                     ad_ops,
                     selected_profile,
                     fingerprint,
-                    image_output
+                    image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies
                 )
         }
     }
@@ -6125,7 +6334,10 @@ machine compile_riscv64(
         ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
         requires entry_fn_index < fn_count
@@ -6156,7 +6368,10 @@ machine compile_riscv64(
                     ad_ops,
                     selected_profile,
                     fingerprint,
-                    image_output
+                    image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies
                 )
         }
     }
@@ -6216,7 +6431,10 @@ machine compile_riscv64(
         ad_ops: @[|ir|::AdmittedOpInput],
         selected_profile: u8,
         fingerprint: [u8; 32],
-        image_output: @mutable [u8]
+        image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody]
     ) -> |pipeline|::CanonicalNativeResult
         requires fn_count <= ad_fns.length
         requires entry_fn_index < fn_count
@@ -6241,6 +6459,9 @@ machine compile_riscv64(
             selected_profile,
             fingerprint,
             image_output,
+            validator_config,
+            out_inputs,
+            out_target_bodies,
             RV64_SEED_WORDS,
             RV64_SEED_SLOTS,
             RV64_SEED_LOCALS,
@@ -6267,6 +6488,9 @@ machine compile_riscv64(
         selected_profile: u8,
         fingerprint: [u8; 32],
         image_output: @mutable [u8],
+        validator_config: |sv_capture|::StageValidatorCaptureConfig,
+        out_inputs: @mutable [|sv_capture|::RetainedStageInputs],
+        out_target_bodies: @mutable [|sv_capture|::RetainedTargetOperationBody],
         words_cap: u64,
         slots_cap: u64,
         locals_cap: u64,
@@ -6296,6 +6520,9 @@ machine compile_riscv64(
             selected_profile,
             fingerprint,
             image_output,
+            validator_config,
+            out_inputs,
+            out_target_bodies,
             words_cap,
             slots_cap,
             locals_cap,
@@ -6330,6 +6557,9 @@ machine compile_riscv64(
                     selected_profile,
                     fingerprint,
                     image_output,
+                    validator_config,
+                    out_inputs,
+                    out_target_bodies,
                     next_words,
                     next_slots,
                     next_locals,
