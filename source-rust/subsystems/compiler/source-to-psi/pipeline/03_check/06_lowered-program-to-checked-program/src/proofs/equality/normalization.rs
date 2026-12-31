@@ -116,7 +116,8 @@ impl Definitions {
                 | SignatureEntryKind::Quotient { .. }
                 | SignatureEntryKind::Statement { .. }
                 | SignatureEntryKind::BodyGuarantee { .. }
-                | SignatureEntryKind::Proof { .. } => Definition::Opaque,
+                | SignatureEntryKind::Proof { .. }
+                | SignatureEntryKind::Assumption { .. } => Definition::Opaque,
                 SignatureEntryKind::Constructor { data, case } => match shape(*data) {
                     Some(shape) => Definition::Constructor {
                         data: *data,
@@ -158,6 +159,7 @@ impl Definitions {
                     | SignatureEntryKind::Statement { .. }
                     | SignatureEntryKind::BodyGuarantee { .. }
                     | SignatureEntryKind::Proof { .. }
+                    | SignatureEntryKind::Assumption { .. }
                     | SignatureEntryKind::Scheme
                     | SignatureEntryKind::Quotient { .. } => None,
                 })

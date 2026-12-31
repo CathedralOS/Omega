@@ -170,3 +170,61 @@ fn direct_recursion_cannot_hide_a_negative_function_field() {
         );
     }
 }
+
+#[test]
+fn choice_boundary_let_cannot_materialize_or_drive_constant_arm_control_flow() {
+    let source = r#"use {omega}/language/core/proof/foundation.omg as proof;
+
+public data Flag {
+    case No;
+    case Yes;
+}
+
+public boundary let choose<
+    u: |proof|::Level,
+    Carrier: |proof|::Type<u>
+>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier;
+
+public let choose_flag(): Flag = choose::<0, Flag>(|proof|::squash::<Flag>(Flag::Yes));
+
+machine main() {
+    transition true { true -> yes(), _ -> no() }
+    machine yes() {}
+    machine no() {}
+}
+"#;
+    // Declaring a mathematical `boundary let` (and a checked proof-side `let`
+    // calling it) with no executable demand compiles cleanly in both Psi and
+    // native builds with zero provider lookup.
+    checked_image(source, true);
+
+    for replacement in [
+        "let picked: Flag = choose_flag(); transition picked { Flag::Yes -> yes(), Flag::No -> no() }",
+        // Choice-driven control flow with identical constant arms must still reject.
+        "let constant_out: i32 = match choose_flag() { Flag::Yes -> 1, Flag::No -> 1 }; transition constant_out == 1 { true -> yes(), _ -> no() }",
+        "let picked: Flag = choose_flag(); transition picked { Flag::Yes -> yes(), Flag::No -> yes() }",
+    ] {
+        let report =
+            rejected(&source.replace("transition true { true -> yes(), _ -> no() }", replacement));
+        assert!(
+            report.contains("mathematical binding has no executable realization"),
+            "expected no-executable-realization rejection, got:\n{report}"
+        );
+        assert!(
+            !report.to_ascii_lowercase().contains("provider"),
+            "mathematical axiom must never trigger executable provider lookup:\n{report}"
+        );
+    }
+
+    // Direct runtime call to `choose` also rejects cleanly with zero provider lookup.
+    let direct_runtime = rejected(&source.replace(
+        "transition true { true -> yes(), _ -> no() }",
+        "let picked: Flag = choose::<0, Flag>(|proof|::squash::<Flag>(Flag::Yes)); transition picked { Flag::Yes -> yes(), Flag::No -> no() }",
+    ));
+    assert!(
+        !direct_runtime.to_ascii_lowercase().contains("provider"),
+        "direct runtime use of mathematical axiom must never trigger provider lookup:\n{direct_runtime}"
+    );
+}

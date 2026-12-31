@@ -353,6 +353,9 @@ pub enum SignatureEntryKind {
     /// Proof cited by `machine`'s definition (for example, quotient lifting
     /// respects the relation). Checked once and kept folded by name.
     Proof { machine: SymbolHandle },
+    /// Declared mathematical assumption (`boundary let`) carrying its exact
+    /// source declaration identity (`wiki/spec/proofs/mathematical_bindings.md`).
+    Assumption { declaration: SymbolHandle },
     /// Declaration from `mathematical_kernel::quotient_scheme` (placed first, from 0).
     Scheme,
     /// Kernel quotient of `carrier` by `relation`; uses scheme assumptions
