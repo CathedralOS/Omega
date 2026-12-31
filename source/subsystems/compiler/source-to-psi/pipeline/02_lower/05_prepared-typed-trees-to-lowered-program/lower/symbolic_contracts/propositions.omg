@@ -2391,6 +2391,7 @@ machine lower_comparison_proposition(
                     "embed"
                 ))
             },
+            |exprs|::ExpressionNode::Name { .. } -> |terms|::is_address_bound_symbol(resolved, |sc|::expr_symbol_at(resolved, slot)),
             _ -> false
         };
         outcome

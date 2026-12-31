@@ -6207,3 +6207,198 @@ public machine test_const_generic_param_substituted_in_scalar_and_math_contracts
             }
     };
 }
+
+public machine test_address_bound_lowers_to_wide_math_literal_twins()
+    satisfies SymbolicContractsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } ->
+            match |resolved_side|::resolved_syntax_side_table_create() {
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables_init);
+                    crash Trap;
+                },
+                |resolved_side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } ->
+                    match |typed_side|::typed_syntax_side_table_create() {
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                            |trees|::syntax_tree_tables_release(move tables_init);
+                            crash Trap;
+                        },
+                        |typed_side|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } ->
+                            match |prepared_side|::prepared_syntax_side_table_create() {
+                                |prepared_side|::PreparedCreateOutcome::Failed -> {
+                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                    crash Trap;
+                                },
+                                |prepared_side|::PreparedCreateOutcome::Ok { prepared as prepared_init } ->
+                                    match |lowered_program|::lowered_program_create() {
+                                        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                            crash Trap;
+                                        },
+                                        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as program_init } ->
+                                            match |sc|::clause_scope_create() {
+                                                |sc|::ClauseScopeCreateOutcome::Failed -> {
+                                                    |lowered_program|::lowered_program_release(move program_init);
+                                                    |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                    |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                    |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                    |trees|::syntax_tree_tables_release(move tables_init);
+                                                    crash Trap;
+                                                },
+                                                |sc|::ClauseScopeCreateOutcome::Ok { scope as scope_init } ->
+                                                    match |sc|::symbolic_contract_scratch_create() {
+                                                        |sc|::SymbolicContractScratchCreateOutcome::Failed -> {
+                                                            |sc|::clause_scope_release(move scope_init);
+                                                            |lowered_program|::lowered_program_release(move program_init);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared_init);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed_init);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved_init);
+                                                            |trees|::syntax_tree_tables_release(move tables_init);
+                                                            crash Trap;
+                                                        },
+                                                        |sc|::SymbolicContractScratchCreateOutcome::Ok { scratch as scratch_init } -> {
+                                                            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+                                                            mutable resolved: |resolved_side|::ResolvedSyntaxSideTable = move resolved_init;
+                                                            mutable typed: |typed_side|::TypedSyntaxSideTable = move typed_init;
+                                                            mutable prepared: |prepared_side|::PreparedSyntaxSideTable = move prepared_init;
+                                                            mutable program: |lowered_program|::LoweredProgram = move program_init;
+                                                            mutable scope: |sc|::ClauseScope = move scope_init;
+                                                            mutable scratch: |sc|::SymbolicContractScratch = move scratch_init;
+                                                            |resolved_side|::init_side_table(@mutable resolved);
+                                                            |typed_side|::init_typed_side_table(@mutable typed);
+                                                            |prepared_side|::init_prepared_side_table(@mutable prepared);
+                                                            |lowered_program|::init_lowered_program(@mutable program);
+
+                                                            let math_int_ty: u32 = |typed_side|::intern_type(
+                                                                @mutable typed.pool,
+                                                                |typed_side|::TY_KIND_MATHEMATICAL_INTEGER,
+                                                                0u32,
+                                                                0u32,
+                                                                0u32
+                                                            );
+                                                            |resolved_side|::rebuild_symbol_index(@mutable resolved);
+                                                            let addr_name_id: u32 = |resolved_side|::lookup_name_id(@resolved.names, "address");
+                                                            let addr_sym: u32 = |resolved_side|::lookup_lexical(
+                                                                @resolved,
+                                                                |resolved_side|::ROOT_SYMBOL,
+                                                                addr_name_id,
+                                                                |resolved_side|::NS_TYPE
+                                                            );
+                                                            assert_true(addr_sym != 0u32);
+                                                            let bound_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                addr_sym,
+                                                                "Bound",
+                                                                |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+                                                                2u32,
+                                                                math_int_ty
+                                                            );
+                                                            let other_sym: u32 = register_test_symbol(
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                addr_sym,
+                                                                "Other",
+                                                                |resolved_side|::KIND_MATHEMATICAL_DEFINITION,
+                                                                3u32,
+                                                                math_int_ty
+                                                            );
+
+                                                            assert_true(|terms|::is_address_bound_symbol(@resolved, bound_sym));
+                                                            assert_true(!|terms|::is_address_bound_symbol(@resolved, other_sym));
+                                                            assert_true(!|terms|::is_address_bound_symbol(@resolved, 0u32));
+
+                                                            let h_bound: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                bound_sym,
+                                                                math_int_ty
+                                                            );
+                                                            let h_other: |reloc|::PageHandle = push_name_expr(
+                                                                @mutable tables,
+                                                                @mutable resolved,
+                                                                @mutable typed,
+                                                                @mutable prepared,
+                                                                other_sym,
+                                                                math_int_ty
+                                                            );
+                                                            scope.generation = 1u32;
+
+                                                            // Positive twin: `address::Bound` lowers to wide math literal `1 << 64` ([0u64, 1u64]).
+                                                            let m_bound: |terms|::MathLowerResult = |terms|::lower_integer_math_term(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @mutable scope,
+                                                                @mutable scratch,
+                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                h_bound
+                                                            );
+                                                            assert_true(m_bound.ok && m_bound.math_id != |sa|::SYMBOLIC_NONE);
+                                                            let b_lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(
+                                                                @program.symbolic_catalog.contract_props,
+                                                                m_bound.math_id
+                                                            );
+                                                            assert_true(b_lk.found && b_lk.node.kind == |st|::MATH_KIND_LITERAL && b_lk.node.flags == |sa|::MATH_LIT_WIDE
+                                                                && b_lk.node.a != |sa|::SYMBOLIC_NONE);
+                                                            let wides_ro: @[|sa|::WideIntRow] = |dynamic_buffer|::as_slice::<|sa|::WideIntRow>(@program.symbolic_catalog.contract_props.scalars.wide_integers);
+                                                            let wide_slot: u64 = (b_lk.node.a - 1u32) as u64;
+                                                            assert_true(wide_slot < wides_ro.length);
+                                                            let wide_row: |sa|::WideIntRow = wides_ro[wide_slot];
+                                                            assert_true(!wide_row.is_negative && wide_row.limb_len == 2u32);
+                                                            let limbs_ro: @[u64] = |dynamic_buffer|::as_slice::<u64>(@program.symbolic_catalog.contract_props.scalars.wide_limbs);
+                                                            let start_idx: u64 = wide_row.limb_start as u64;
+                                                            assert_true(start_idx < limbs_ro.length && start_idx + 1u64 < limbs_ro.length && limbs_ro[start_idx] == 0u64
+                                                                && limbs_ro[start_idx + 1u64] == 1u64);
+
+                                                            // Negative twin: `address::Other` does NOT lower to a wide math literal.
+                                                            let m_other: |terms|::MathLowerResult = |terms|::lower_integer_math_term(
+                                                                @tables,
+                                                                @resolved,
+                                                                @typed,
+                                                                @prepared,
+                                                                @mutable scope,
+                                                                @mutable scratch,
+                                                                @mutable program.symbolic_catalog.contract_props,
+                                                                h_other
+                                                            );
+                                                            assert_true(m_other.ok && m_other.math_id != |sa|::SYMBOLIC_NONE);
+                                                            let o_lk: |sa|::MathNodeLookup = |sa|::symbolic_arena_get_math(
+                                                                @program.symbolic_catalog.contract_props,
+                                                                m_other.math_id
+                                                            );
+                                                            assert_true(o_lk.found && o_lk.node.kind == |st|::MATH_KIND_VALUE);
+
+                                                            |sc|::symbolic_contract_scratch_release(move scratch);
+                                                            |sc|::clause_scope_release(move scope);
+                                                            |lowered_program|::lowered_program_release(move program);
+                                                            |prepared_side|::prepared_syntax_side_table_release(move prepared);
+                                                            |typed_side|::typed_syntax_side_table_release(move typed);
+                                                            |resolved_side|::resolved_syntax_side_table_release(move resolved);
+                                                            |trees|::syntax_tree_tables_release(move tables);
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+}

@@ -390,7 +390,7 @@ machine scalar_expression_with_nowrap(
     let nowrap_add: bool8 = kind == |kinds|::SCALAR_KIND_WRAPPING_ADD && (handle as u64) < nowrap_scalars.length && nowrap_scalars[handle as u64] != 0u8
         && |terms|::same(carrier, |terms|::carrier(storage, node.a)) && |terms|::same(carrier, |terms|::carrier(storage, node.b));
     let outcome: Expression = match {
-        !lookup.found || !carrier.valid || carrier.kind != |terms|::INTEGER || carrier.integer.carrier == |terms|::ADDRESS -> Expression { .. },
+        !lookup.found || !carrier.valid || carrier.kind != |terms|::INTEGER -> Expression { .. },
         kind == |kinds|::SCALAR_KIND_VALUE && node.a != 0u32 -> Expression {
                 operation: VALUE,
                 key: atom_key(0u8, node.a, carrier.integer),
@@ -399,7 +399,9 @@ machine scalar_expression_with_nowrap(
         |terms|::integer_literal(kind) -> literal_expression(|terms|::literal(storage, handle), key),
         cast -> {
             let source: |terms|::Carrier = |terms|::from_int_type(storage, node.b);
-            let compatible: bool8 = |terms|::same(source, |terms|::carrier(storage, node.a)) && source.integer.carrier != |terms|::ADDRESS;
+            let allow_address: bool8 = kind == |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST;
+            let carrier_ok: bool8 = allow_address || (carrier.integer.carrier != |terms|::ADDRESS && source.integer.carrier != |terms|::ADDRESS);
+            let compatible: bool8 = carrier_ok && |terms|::same(source, |terms|::carrier(storage, node.a));
             match compatible {
                 true -> Expression {
                         operation: EMBED,
@@ -409,6 +411,7 @@ machine scalar_expression_with_nowrap(
                 false -> Expression { .. }
             }
         },
+        carrier.integer.carrier == |terms|::ADDRESS && (exact || nowrap_add) -> Expression { .. },
         exact && (!|terms|::same(carrier, |terms|::carrier(storage, node.a)) || !|terms|::same(carrier, |terms|::carrier(storage, node.b))) -> Expression { .. },
         kind == |kinds|::SCALAR_KIND_EXACT_ADD || nowrap_add -> binary_expression(ADD, |facts|::SCALAR, node.a, node.b, key),
         kind == |kinds|::SCALAR_KIND_EXACT_SUBTRACT -> binary_expression(SUBTRACT, |facts|::SCALAR, node.a, node.b, key),
@@ -440,7 +443,7 @@ machine math_expression(
         !entry.found -> Expression { .. },
         node.kind == |kinds|::MATH_KIND_VALUE -> {
             let carrier: |terms|::Carrier = |terms|::from_int_type(storage, node.a);
-            match carrier.valid && carrier.integer.carrier != |terms|::ADDRESS && node.b != 0u32 {
+            match carrier.valid && node.b != 0u32 {
                 true -> Expression {
                         operation: VALUE,
                         key: atom_key(0u8, node.b, carrier.integer),

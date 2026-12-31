@@ -7,6 +7,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
 use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as kinds;
 use {stage06_proof_known}/facts.omg;
+use {stage06_proof_known}/limbs.omg;
 use {stage06_proof_known}/terms.omg;
 use {stage06_proof_known}/transport.omg as substitution;
 use affine.omg;
@@ -1131,10 +1132,7 @@ public machine lift_integer_relation(
         _ -> {
             let left: |terms|::Carrier = |terms|::carrier(@$storage, node.a);
             let right: |terms|::Carrier = |terms|::carrier(@$storage, node.b);
-            let liftable: bool8 = |terms|::same(left, right) && left.kind == |terms|::INTEGER && left.integer.carrier != |terms|::ADDRESS && |terms|::valid_relation(
-                @$storage,
-                node
-            );
+            let liftable: bool8 = |terms|::same(left, right) && left.kind == |terms|::INTEGER && |terms|::valid_relation(@$storage, node);
             match liftable {
                 false -> 0u32,
                 true -> {
@@ -2298,6 +2296,63 @@ machine endpoints_prove(
     outcome
 }
 
+machine wide_literal_endpoints_prove(
+    storage: @|arena|::SymbolicPropArena,
+    domain: u8,
+    left_handle: u32,
+    right_handle: u32,
+    left: IntegerAffineBound,
+    right: IntegerAffineBound,
+    kind: u8
+) -> bool8 {
+    let base_ok: bool8 = endpoints_prove(left, right, kind);
+    let outcome: bool8 = match base_ok || domain != |facts|::MATH || !order_relation(kind) || equality_relation(kind) {
+        true -> base_ok,
+        false -> {
+            let strict: bool8 = strict_relation(kind);
+            let right_wide_ok: bool8 = match left.upper.valid {
+                false -> false,
+                true -> {
+                    let right_num: |limbs|::Number = |terms|::math_number(storage, right_handle);
+                    match right_num.valid {
+                        false -> false,
+                        true -> {
+                            let left_num: |limbs|::Number = |limbs|::small(0u32, left.upper.negative, left.upper.magnitude);
+                            let cmp: u8 = |limbs|::compare(storage, left_num, right_num);
+                            match strict {
+                                true -> cmp == |limbs|::LESS,
+                                false -> cmp == |limbs|::LESS || cmp == |limbs|::EQUAL
+                            }
+                        }
+                    }
+                }
+            };
+            match right_wide_ok {
+                true -> true,
+                false ->
+                    match right.lower.valid {
+                        false -> false,
+                        true -> {
+                            let left_num: |limbs|::Number = |terms|::math_number(storage, left_handle);
+                            match left_num.valid {
+                                false -> false,
+                                true -> {
+                                    let right_num: |limbs|::Number = |limbs|::small(0u32, right.lower.negative, right.lower.magnitude);
+                                    let cmp: u8 = |limbs|::compare(storage, left_num, right_num);
+                                    match strict {
+                                        true -> cmp == |limbs|::LESS,
+                                        false -> cmp == |limbs|::LESS || cmp == |limbs|::EQUAL
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    };
+    outcome
+}
+
 machine literal_from_i64(
     value: i64
 ) -> |terms|::Literal {
@@ -2683,7 +2738,8 @@ machine graph_reduced_bound(
 machine try_single_premise_bound(
     storage: @|arena|::SymbolicPropArena,
     cache: @mutable OrderScratch,
-    node_kind: u8,
+    node: |arena|::PropositionNode,
+    domain: u8,
     lhs_form: |affine|::Form,
     rhs_form: |affine|::Form,
     left_bound: IntegerAffineBound,
@@ -2693,6 +2749,7 @@ machine try_single_premise_bound(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
+    let node_kind: u8 = node.kind;
     let goal_strict: bool8 = strict_relation(node_kind);
     let prem_strict: bool8 = premise.strict && sign > 0i64;
     let saved_len: u64 = cache.forms.coefficients.length;
@@ -2707,13 +2764,8 @@ machine try_single_premise_bound(
         within_carrier: upper_raw.within_carrier,
         ..
     };
-    let upper_ok: bool8 = (upper_form.valid && endpoints_prove(upper_b, right_bound, node_kind)) || (upper_form.valid && rhs_form.valid && |paths|::proves(
-        @mutable cache.graph,
-        @cache.forms,
-        upper_form,
-        rhs_form,
-        goal_strict && !prem_strict
-    ));
+    let upper_ok: bool8 = (upper_form.valid && wide_literal_endpoints_prove(storage, domain, node.a, node.b, upper_b, right_bound, node_kind))
+        || (upper_form.valid && rhs_form.valid && |paths|::proves(@mutable cache.graph, @cache.forms, upper_form, rhs_form, goal_strict && !prem_strict));
     |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
     let outcome: bool8 = match upper_ok {
         true -> true,
@@ -2733,8 +2785,8 @@ machine try_single_premise_bound(
                 within_carrier: lower_raw.within_carrier,
                 ..
             };
-            let lower_ok: bool8 = (lower_form.valid && endpoints_prove(left_bound, lower_b, node_kind)) || (lower_form.valid && lhs_form.valid
-                && |paths|::proves(@mutable cache.graph, @cache.forms, lhs_form, lower_form, goal_strict && !prem_strict));
+            let lower_ok: bool8 = (lower_form.valid && wide_literal_endpoints_prove(storage, domain, node.a, node.b, left_bound, lower_b, node_kind))
+                || (lower_form.valid && lhs_form.valid && |paths|::proves(@mutable cache.graph, @cache.forms, lhs_form, lower_form, goal_strict && !prem_strict));
             |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_len);
             match lower_ok {
                 true -> true,
@@ -2786,7 +2838,7 @@ machine affine_premise_bound_proves(
             let direct_dist_b: IntegerAffineBound = graph_reduced_bound(storage, cache, goal_dist, false);
             let direct_ok: bool8 = goal_dist.valid && form_proves_nonnegative(direct_dist_b, strict_relation(node.kind));
             |db|::truncate::<|affine|::Coefficient>(@mutable cache.forms.coefficients, saved_dist_len);
-            direct_ok || scan_orders(storage, cache, node.kind, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
+            direct_ok || scan_orders(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, cache.orders.length)
         }
     };
     outcome
@@ -2794,7 +2846,8 @@ machine affine_premise_bound_proves(
     machine scan_orders(
         storage: @|arena|::SymbolicPropArena,
         cache: @mutable OrderScratch,
-        node_kind: u8,
+        node: |arena|::PropositionNode,
+        domain: u8,
         lhs_form: |affine|::Form,
         rhs_form: |affine|::Form,
         left_bound: IntegerAffineBound,
@@ -2809,11 +2862,12 @@ machine affine_premise_bound_proves(
             false -> {
                 let idx: u64 = remaining - 1u64;
                 let premise: TranslatedOrderFact = |db|::as_slice::<TranslatedOrderFact>(@cache.orders)[idx];
-                let ok_pos: bool8 = try_single_premise_bound(storage, cache, node_kind, lhs_form, rhs_form, left_bound, right_bound, premise, 1i64);
+                let ok_pos: bool8 = try_single_premise_bound(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, premise, 1i64);
                 let ok_neg: bool8 = !ok_pos && premise.equality && try_single_premise_bound(
                     storage,
                     cache,
-                    node_kind,
+                    node,
+                    domain,
                     lhs_form,
                     rhs_form,
                     left_bound,
@@ -2823,7 +2877,7 @@ machine affine_premise_bound_proves(
                 );
                 match ok_pos || ok_neg {
                     true -> true,
-                    false -> scan_orders(storage, cache, node_kind, lhs_form, rhs_form, left_bound, right_bound, remaining - 1u64)
+                    false -> scan_orders(storage, cache, node, domain, lhs_form, rhs_form, left_bound, right_bound, remaining - 1u64)
                 }
             }
         };
@@ -3556,19 +3610,20 @@ machine direct_policy_or_divide_bound_mode(
     let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
     let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
     let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
-    ready && (endpoints_prove(left, right, node.kind) || (full && (affine_premise_bound_proves(storage, cache, node, domain, left, right) || unsigned_multiply_monotonicity_proves(
+    ready && (wide_literal_endpoints_prove(storage, domain, node.a, node.b, left, right, node.kind) || (full && (affine_premise_bound_proves(
         storage,
-        context,
-        @$cache,
+        cache,
         node,
-        domain
-    ) || exact_remainder_congruence_proves(storage, context, cache, node, domain))) || (!full && floor_strict_offset_proves(
+        domain,
+        left,
+        right
+    ) || unsigned_multiply_monotonicity_proves(storage, context, @$cache, node, domain) || exact_remainder_congruence_proves(
         storage,
         context,
         cache,
         node,
         domain
-    )))
+    ))) || (!full && floor_strict_offset_proves(storage, context, cache, node, domain)))
 }
 
 public machine direct_policy_or_divide_bound(
@@ -3588,7 +3643,14 @@ public machine direct_policy_or_divide_bound(
     let ready: bool8 = entry.found && compatible && prepare_bounds(storage, cache);
     let left: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.a });
     let right: IntegerAffineBound = integer_affine_bound(@$cache, |facts|::Term { domain: domain, handle: node.b });
-    ready && (endpoints_prove(left, right, node.kind) || affine_premise_bound_proves(storage, cache, node, domain, left, right))
+    ready && (wide_literal_endpoints_prove(storage, domain, node.a, node.b, left, right, node.kind) || affine_premise_bound_proves(
+        storage,
+        cache,
+        node,
+        domain,
+        left,
+        right
+    ))
 }
 
 public machine inconsistent_orders(

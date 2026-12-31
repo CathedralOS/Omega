@@ -3031,3 +3031,121 @@ public machine test_exact_remainder_congruence_across_cast_and_multiple_twins()
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
 }
+
+public machine test_address_exact_cast_and_wide_address_bound_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable storage: |arena|::SymbolicPropArena = new_arena();
+    mutable scratch: |splitting|::SearchScratch = |splitting|::create_search_scratch();
+    let full_opts: |splitting|::SearchOptions = |splitting|::default_options();
+    let cases: [u64; 0] = [];
+    let none: [u32; 0] = [];
+
+    let u64_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::FIXED,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let addr_ty: u32 = |arena|::symbolic_arena_intern_int_type(
+        @mutable storage,
+        |arena|::IntTypeRow {
+            carrier: |terms|::ADDRESS,
+            sign: |terms|::UNSIGNED,
+            bits: 64u16
+        }
+    );
+    let u64_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::FIXED,
+            int_bits: 64u16,
+            ..
+        }
+    );
+    let addr_sc: u32 = |arena|::symbolic_arena_intern_scalar_type(
+        @mutable storage,
+        |arena|::ScalarTypeRow {
+            kind: |terms|::INTEGER,
+            int_carrier: |terms|::ADDRESS,
+            int_bits: 64u16,
+            ..
+        }
+    );
+
+    let v_base_u64: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 501u32, u64_sc);
+    let v_aligned: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 502u32, u64_sc);
+    let v_base_addr: u32 = |arena|::symbolic_arena_intern_scalar_value(@mutable storage, 503u32, addr_sc);
+    let cast_addr: u32 = |arena|::symbolic_arena_intern_scalar_unary(@mutable storage, |kinds|::SCALAR_KIND_INTEGER_EXACT_CAST, v_base_u64, u64_ty, addr_ty);
+    let lit_u64_max: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 18446744073709551615u64, false);
+    let lit_1000: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 1000u64, false);
+    let lit_1001: u32 = |arena|::symbolic_arena_intern_scalar_int(@mutable storage, u64_ty, 1001u64, false);
+
+    let sub_max_aligned: u32 = |arena|::symbolic_arena_intern_scalar_binary(
+        @mutable storage,
+        |kinds|::SCALAR_KIND_EXACT_SUBTRACT,
+        lit_u64_max,
+        v_aligned,
+        u64_ty
+    );
+    let sub_1000_aligned: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SUBTRACT, lit_1000, v_aligned, u64_ty);
+    let sub_1001_aligned: u32 = |arena|::symbolic_arena_intern_scalar_binary(@mutable storage, |kinds|::SCALAR_KIND_EXACT_SUBTRACT, lit_1001, v_aligned, u64_ty);
+
+    let p_cast_eq: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_EQUAL, v_base_addr, cast_addr);
+    let p_base_le_max_sub: u32 = |arena|::symbolic_arena_intern_scalar_relation(@mutable storage, |arena|::PROP_NODE_LESS_OR_EQUAL, v_base_u64, sub_max_aligned);
+    let p_base_le_1000_sub: u32 = |arena|::symbolic_arena_intern_scalar_relation(
+        @mutable storage,
+        |arena|::PROP_NODE_LESS_OR_EQUAL,
+        v_base_u64,
+        sub_1000_aligned
+    );
+    let p_base_le_1001_sub: u32 = |arena|::symbolic_arena_intern_scalar_relation(
+        @mutable storage,
+        |arena|::PROP_NODE_LESS_OR_EQUAL,
+        v_base_u64,
+        sub_1001_aligned
+    );
+
+    let m_base_addr: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_base_addr);
+    let m_aligned: u32 = |arena|::symbolic_arena_intern_math_embed(@mutable storage, v_aligned);
+    let m_sum: u32 = |arena|::symbolic_arena_intern_math_binary(@mutable storage, |kinds|::MATH_KIND_ADD, m_base_addr, m_aligned);
+    let bound_limbs: [u64; 2] = [0u64, 1u64];
+    let m_addr_bound: u32 = |arena|::symbolic_arena_intern_math_literal_wide(@mutable storage, false, @bound_limbs[..]);
+    let m_u64_max: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 18446744073709551615u64, false);
+    let m_1000: u32 = |arena|::symbolic_arena_intern_math_literal_inline(@mutable storage, 1000u64, false);
+
+    let g_no_wrap: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum, m_addr_bound);
+    let g_le_1000: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_OR_EQUAL, m_sum, m_1000);
+    let g_lt_u64_max: u32 = |arena|::symbolic_arena_intern_math_relation(@mutable storage, |arena|::PROP_NODE_MATH_LESS_THAN, m_sum, m_u64_max);
+
+    // Positive 1: `base_u64 <= u64::MAX - aligned && base_addr == ExactCast(base_u64) |- embed(base_addr) + embed(aligned) <= 2^64`.
+    let pre_nowrap: [u32; 2] = [p_base_le_max_sub, p_cast_eq];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_nowrap[..], @none[..], g_no_wrap, full_opts, @cases[..]).proved);
+
+    // Positive 2: `base_u64 <= 1000 - aligned && base_addr == ExactCast(base_u64) |- embed(base_addr) + embed(aligned) <= 1000`.
+    let pre_1000: [u32; 2] = [p_base_le_1000_sub, p_cast_eq];
+    expect(|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_1000[..], @none[..], g_le_1000, full_opts, @cases[..]).proved);
+
+    // Negative twin 1: missing `base_u64 <= u64::MAX - aligned` MUST refuse `<= 2^64`.
+    let pre_cast_only: [u32; 1] = [p_cast_eq];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_cast_only[..], @none[..], g_no_wrap, full_opts, @cases[..]).proved);
+
+    // Negative twin 2: missing `base_addr == ExactCast(base_u64)` MUST refuse `<= 1000`.
+    let pre_bound_only: [u32; 1] = [p_base_le_1000_sub];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_bound_only[..], @none[..], g_le_1000, full_opts, @cases[..]).proved);
+
+    // Negative twin 3: off-by-one `base_u64 <= 1001 - aligned` MUST refuse `<= 1000`.
+    let pre_1001: [u32; 2] = [p_base_le_1001_sub, p_cast_eq];
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_1001[..], @none[..], g_le_1000, full_opts, @cases[..]).proved);
+
+    // Negative twin 4: strict `< u64::MAX` when only `<= u64::MAX - aligned` MUST refuse.
+    expect(!|splitting|::symbolic_prove_under(@mutable storage, @mutable scratch, @pre_nowrap[..], @none[..], g_lt_u64_max, full_opts, @cases[..]).proved);
+
+    |splitting|::release_search_scratch(move scratch);
+    |arena|::symbolic_arena_release(move storage);
+}
