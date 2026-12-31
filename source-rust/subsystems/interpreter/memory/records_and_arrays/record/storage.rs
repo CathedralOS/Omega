@@ -647,6 +647,19 @@ impl ConstructorStorage {
         )
     }
 
+    pub(crate) fn stage_opaque_host_atom(
+        &mut self,
+        home: StructuralRuntimePlace,
+        identity: u64,
+    ) -> Result<(), TerminalInterpretError> {
+        self.host_atoms.attach_account(self.account.as_ref());
+        insert_unique(
+            &mut self.host_atoms,
+            home,
+            crate::storage::structural_storage::HostStructuralPayload::Opaque(identity),
+        )
+    }
+
     pub(crate) fn stage_byte_descriptor(
         &mut self,
         destination: StructuralRuntimePlace,
