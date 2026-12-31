@@ -7,7 +7,7 @@ use super::{
     admitted_rows_equal, build_selected_toolchain_identities, insert_selected_id_sorted,
     paths_equal, recognize_bundled_file, same_source,
 };
-use language_core::bundled_files::{BuildCompanionFile, BundledFile};
+use language_core::bundled_files::{BuildCompanionFile, BundledFile, CompilerLibraryFile};
 use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
 use source_provenance::{DependencyScope, PackageKeyIdentity};
 use source_text::{SourceId, SourceSpan};
@@ -758,7 +758,9 @@ impl SourceMap {
     pub fn bundled_core_file(&self, source_id: SourceId) -> Option<BundledFile> {
         match self.files.get(source_id.0)?.bundled? {
             AdmittedBundledFile::Core(file) => Some(file),
-            AdmittedBundledFile::BuildCompanion(_) => None,
+            AdmittedBundledFile::BuildCompanion(_) | AdmittedBundledFile::CompilerLibrary(_) => {
+                None
+            }
         }
     }
 
@@ -766,7 +768,15 @@ impl SourceMap {
     pub fn build_companion_file(&self, source_id: SourceId) -> Option<BuildCompanionFile> {
         match self.files.get(source_id.0)?.bundled? {
             AdmittedBundledFile::BuildCompanion(file) => Some(file),
-            AdmittedBundledFile::Core(_) => None,
+            AdmittedBundledFile::Core(_) | AdmittedBundledFile::CompilerLibrary(_) => None,
+        }
+    }
+
+    /// Returns the recognized toolchain compiler library file (`{omega}/compiler/`) for `source_id`, if any.
+    pub fn compiler_library_file(&self, source_id: SourceId) -> Option<CompilerLibraryFile> {
+        match self.files.get(source_id.0)?.bundled? {
+            AdmittedBundledFile::CompilerLibrary(file) => Some(file),
+            AdmittedBundledFile::Core(_) | AdmittedBundledFile::BuildCompanion(_) => None,
         }
     }
 

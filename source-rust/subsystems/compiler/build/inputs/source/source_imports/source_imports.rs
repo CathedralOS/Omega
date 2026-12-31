@@ -62,7 +62,7 @@ pub(crate) use logical::LogicalSourceDiscovery;
 pub(crate) use package_selection::{ReconciledPackageImportRequest, source_import_scope};
 use paths::bundled_build_root;
 pub(crate) use paths::bundled_omega_root;
-pub use paths::{bundled_core_root, bundled_core_root_canonical};
+pub use paths::{bundled_compiler_root, bundled_core_root, bundled_core_root_canonical};
 
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;
@@ -84,8 +84,10 @@ pub(crate) fn discover_imports(
     storage: &mut SourceStorage,
 ) -> Result<Vec<(PathBuf, DependencyScope)>, Vec<Diagnostic>> {
     storage.capture_imported_build_library(parsed)?;
+    storage.capture_imported_compiler_library(parsed)?;
     let core_files = storage.core_files.as_deref();
     let build_library_files = storage.build_library_files.as_deref();
+    let compiler_library_files = storage.compiler_library_files.as_deref();
     let default_root = storage.default_package_root.as_path();
     let contracts = &storage.installed_roots;
     let filesystem = &storage.filesystem;
@@ -101,7 +103,8 @@ pub(crate) fn discover_imports(
         for import in &unit.imports {
             let file = FileImport::from(unit, import)
                 .with_core_files(core_files)
-                .with_build_library_files(build_library_files);
+                .with_build_library_files(build_library_files)
+                .with_compiler_library_files(compiler_library_files);
             let root = contracts.root_for(&unit.path).unwrap_or(source_root);
             match file.standalone(Some(root), None, filesystem)? {
                 FileSelection::Selected(resolved) => {
@@ -125,9 +128,11 @@ pub(crate) fn discover_package_imports(
     storage: &mut SourceStorage,
 ) -> Result<(Vec<(PathBuf, DependencyScope)>, Vec<PendingPackageImport>), Vec<Diagnostic>> {
     storage.capture_imported_build_library(parsed)?;
+    storage.capture_imported_compiler_library(parsed)?;
     let batch = parsed.sources.span_or_empty(parsed.batch);
     let core_files = storage.core_files.as_deref();
     let build_library_files = storage.build_library_files.as_deref();
+    let compiler_library_files = storage.compiler_library_files.as_deref();
     let contract_custody = &storage.installed_roots;
     let filesystem = &storage.filesystem;
     let sources = &storage.sources;
@@ -148,7 +153,8 @@ pub(crate) fn discover_package_imports(
         for import in &parsed_source.imports {
             let file = FileImport::from(parsed_source, import)
                 .with_core_files(core_files)
-                .with_build_library_files(build_library_files);
+                .with_build_library_files(build_library_files)
+                .with_compiler_library_files(compiler_library_files);
             match file.reconciled(packages, requester, purpose, contract_root, filesystem)? {
                 FileSelection::Selected(resolved) => {
                     local_imports.push((resolved.path.to_path_buf(), parsed_source.scope));

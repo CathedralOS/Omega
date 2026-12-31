@@ -476,6 +476,7 @@ impl ProductQueryInputs {
         storage: &mut SourceStorage,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
         storage.capture_imported_build_library(parsed)?;
+        storage.capture_imported_compiler_library(parsed)?;
         let mut imports = Vec::new();
         for authored in parsed.sources.span_or_empty(parsed.batch) {
             let owner = storage
@@ -505,7 +506,10 @@ impl ProductQueryInputs {
                         super::source_import_scope(inputs, authored.scope, &authored.path)
                     }
                 };
-                let file = super::files::FileImport::from(authored, import);
+                let file = super::files::FileImport::from(authored, import)
+                    .with_core_files(storage.core_files.as_deref())
+                    .with_build_library_files(storage.build_library_files.as_deref())
+                    .with_compiler_library_files(storage.compiler_library_files.as_deref());
                 // Installed sources do not inherit the caller’s dependency aliases.
                 let mount = file
                     .root

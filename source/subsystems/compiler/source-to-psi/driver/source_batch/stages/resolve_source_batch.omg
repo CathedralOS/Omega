@@ -5065,6 +5065,8 @@ machine bind_page_import_slices(
                                                     path_matches(filename, source, components, false, "") -> PathMatch::Exact,
                                                     components.length > 1 && ident_equals(source, components[0], "language") && path_matches(filename, source, @components[1..], false, "") ->
                                                         PathMatch::Exact,
+                                                    components.length > 1 && ident_equals(source, components[0], "compiler") && segment_ends_at(prefix, prefix.length, "compiler") && path_matches(logical, source, @components[1..], true, "") ->
+                                                        PathMatch::Exact,
                                                     _ -> PathMatch::Missing
                                                 }
                                             },

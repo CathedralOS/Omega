@@ -1263,5 +1263,6 @@ machine product_core(
     slot: u64
 ) -> bool8 {
     let chosen: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_PRODUCT, unit_path(slot), true);
-    slot >= |installed|::UNIT_COUNT && chosen.kind == |files|::SELECTION_SELECTED && chosen.target_kind == |files|::ROOT_TARGET_TOOLCHAIN_CORE
+    slot >= |installed|::UNIT_COUNT && chosen.kind == |files|::SELECTION_SELECTED && (chosen.target_kind == |files|::ROOT_TARGET_TOOLCHAIN_CORE
+        || chosen.target_kind == |files|::ROOT_TARGET_TOOLCHAIN_COMPILER)
 }

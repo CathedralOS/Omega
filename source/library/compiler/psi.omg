@@ -1,0 +1,211 @@
+// Public Psi artifact inspection and portable exchange library.
+//
+// Governing specs:
+// - wiki/spec/terminal-psi/product.md
+// - wiki/spec/packages/toolchain.md#compiler-libraries
+//
+// Security boundary:
+// - Inspecting a portable `PSITERM\0` artifact header or wrapping bytes in a
+//   `PsiArtifactView` confers NO execution authority, admission decision, or
+//   verification bypass. Receiving hosts still verify obligations and enforce
+//   target and provider admission rules.
+// Canonical portable Psi wire magic (`PSITERM\0`) and exact markers.
+public const PSI_WIRE_MAGIC_0: u8 = 0x50u8;
+public const PSI_WIRE_MAGIC_1: u8 = 0x53u8;
+public const PSI_WIRE_MAGIC_2: u8 = 0x49u8;
+public const PSI_WIRE_MAGIC_3: u8 = 0x54u8;
+public const PSI_WIRE_MAGIC_4: u8 = 0x45u8;
+public const PSI_WIRE_MAGIC_5: u8 = 0x52u8;
+public const PSI_WIRE_MAGIC_6: u8 = 0x4du8;
+public const PSI_WIRE_MAGIC_7: u8 = 0x00u8;
+
+public const PSI_WIRE_FORMAT_MARKER: u16 = 338u16;
+public const PSI_WIRE_VOCABULARY_MARKER: u16 = 143u16;
+public const PSI_WIRE_HEADER_BYTES: u64 = 12u64;
+
+public data PsiHeader [copy] {
+    format_marker: u16;
+    vocabulary_marker: u16;
+}
+
+public data PsiHeaderInspection [copy] {
+    # 0 case Ok(header: PsiHeader);
+    # 1 case Truncated;
+    # 2 case InvalidMagic;
+    # 3 case UnsupportedFormatMarker(found_marker: u16);
+    # 4 case UnsupportedVocabularyMarker(found_marker: u16);
+}
+
+// 32-byte canonical semantic fingerprint digest of a portable Psi artifact.
+public data PsiCanonicalDigest [copy] {
+    bytes: [u8; 32];
+}
+
+// Borrowed read-only view of portable Psi bytes with a validated header.
+// Carries no admission seal or execution authority.
+public data PsiArtifactView<'bytes> {
+    bytes: @'bytes [u8];
+    header: PsiHeader;
+}
+
+public data PsiArtifactViewResult<'bytes> {
+    # 0 case Ok(view: PsiArtifactView<'bytes>);
+    # 1 case Truncated;
+    # 2 case InvalidMagic;
+    # 3 case UnsupportedFormatMarker(found_marker: u16);
+    # 4 case UnsupportedVocabularyMarker(found_marker: u16);
+}
+
+// Query descriptors for inspecting canonical digest, entry, and machine metadata
+// in a portable Psi artifact.
+public data PsiEntryQuery<'name> {
+    expected_entry_name: @'name [u8];
+    require_public: bool8;
+}
+
+public data PsiMachineQuery<'name> {
+    machine_name: @'name [u8];
+    include_nested: bool8;
+}
+
+public data PsiMachineSummary [copy] {
+    machine_id: u64;
+    parameter_count: u32;
+    block_count: u32;
+    is_entry: bool8;
+    is_public: bool8;
+}
+
+// Explicit admission request descriptor for submitting an untrusted portable
+// Psi artifact under the receiving environment's existing admission rules.
+public data PsiAdmissionRequest<'bytes> {
+    artifact: PsiArtifactView<'bytes>;
+    has_expected_digest: bool8;
+    expected_digest: PsiCanonicalDigest;
+    require_zero_reach: bool8;
+}
+
+public data PsiAdmissionStatus [copy] {
+    # 0 case Admitted;
+    # 1 case InvalidEncoding;
+    # 2 case UnsupportedVersion;
+    # 3 case DigestMismatch;
+    # 4 case VerificationRefused;
+    # 5 case MissingAuthority;
+}
+
+machine read_u16_le(
+    bytes: @[u8],
+    offset: u64
+) -> u16
+    requires offset <= bytes.length
+    requires bytes.length - offset >= 2u64
+    reaches none
+{
+    let low_byte: u16 = bytes[offset] as u16;
+    let high_byte: u16 = (bytes[offset + 1u64] as u16) << 8u16;
+    low_byte | high_byte
+}
+
+public machine has_psi_magic(
+    bytes: @[u8]
+) -> bool8
+    reaches none
+{
+    transition bytes.length < 8u64 {
+        true -> false,
+        false ->
+            bytes[0u64] == PSI_WIRE_MAGIC_0 && bytes[1u64] == PSI_WIRE_MAGIC_1 && bytes[2u64] == PSI_WIRE_MAGIC_2 && bytes[3u64] == PSI_WIRE_MAGIC_3
+                && bytes[4u64] == PSI_WIRE_MAGIC_4 && bytes[5u64] == PSI_WIRE_MAGIC_5 && bytes[6u64] == PSI_WIRE_MAGIC_6 && bytes[7u64] == PSI_WIRE_MAGIC_7
+    }
+}
+
+// Validates the 12-byte `PSITERM\0` header (`magic + format + vocabulary`).
+// Rejects truncated buffers, invalid magic, and incompatible markers.
+public machine inspect_psi_header(
+    bytes: @[u8]
+) -> PsiHeaderInspection
+    reaches none
+{
+    let outcome: PsiHeaderInspection = match bytes.length < PSI_WIRE_HEADER_BYTES {
+        true -> PsiHeaderInspection::Truncated,
+        false -> {
+            match has_psi_magic(bytes) {
+                false -> PsiHeaderInspection::InvalidMagic,
+                true -> {
+                    let format_marker: u16 = read_u16_le(bytes, 8u64);
+                    match format_marker == PSI_WIRE_FORMAT_MARKER {
+                        false -> PsiHeaderInspection::UnsupportedFormatMarker { found_marker: format_marker },
+                        true -> {
+                            let vocabulary_marker: u16 = read_u16_le(bytes, 10u64);
+                            match vocabulary_marker == PSI_WIRE_VOCABULARY_MARKER {
+                                false -> PsiHeaderInspection::UnsupportedVocabularyMarker { found_marker: vocabulary_marker },
+                                true -> PsiHeaderInspection::Ok {
+                                        header: PsiHeader {
+                                            format_marker: format_marker,
+                                            vocabulary_marker: vocabulary_marker
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Constructs a read-only `PsiArtifactView` after validating the portable header.
+public machine view_psi_artifact<'bytes>(
+    bytes: @'bytes [u8]
+) -> PsiArtifactViewResult<'bytes>
+    reaches none
+{
+    let inspection: PsiHeaderInspection = inspect_psi_header(bytes);
+    transition inspection {
+        PsiHeaderInspection::Truncated -> PsiArtifactViewResult::Truncated,
+        PsiHeaderInspection::InvalidMagic -> PsiArtifactViewResult::InvalidMagic,
+        PsiHeaderInspection::UnsupportedFormatMarker { found_marker } -> PsiArtifactViewResult::UnsupportedFormatMarker { found_marker: found_marker },
+        PsiHeaderInspection::UnsupportedVocabularyMarker { found_marker } -> PsiArtifactViewResult::UnsupportedVocabularyMarker { found_marker: found_marker },
+        PsiHeaderInspection::Ok { header } -> PsiArtifactViewResult::Ok { view: PsiArtifactView { bytes: bytes, header: header } }
+    }
+}
+
+public machine artifact_byte_length<'bytes>(
+    view: @PsiArtifactView<'bytes>
+) -> u64
+    reaches none
+{
+    view.bytes.length
+}
+
+public machine admission_request<'bytes>(
+    artifact: PsiArtifactView<'bytes>,
+    require_zero_reach: bool8
+) -> PsiAdmissionRequest<'bytes>
+    reaches none
+{
+    mutable empty_digest: PsiCanonicalDigest;
+    PsiAdmissionRequest {
+        artifact: artifact,
+        has_expected_digest: false,
+        expected_digest: empty_digest,
+        require_zero_reach: require_zero_reach
+    }
+}
+
+public machine admission_request_with_digest<'bytes>(
+    artifact: PsiArtifactView<'bytes>,
+    expected_digest: PsiCanonicalDigest,
+    require_zero_reach: bool8
+) -> PsiAdmissionRequest<'bytes>
+    reaches none
+{
+    PsiAdmissionRequest {
+        artifact: artifact,
+        has_expected_digest: true,
+        expected_digest: expected_digest,
+        require_zero_reach: require_zero_reach
+    }
+}

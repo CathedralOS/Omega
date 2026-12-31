@@ -238,6 +238,7 @@ pub(crate) fn build_product_file_imports(
         .filter_map(|(author, alias)| Some((storage.sources.rejoined_source_id(author)?, alias)))
         .collect();
     let mut core_root: Option<PathBuf> = None;
+    let mut compiler_root: Option<PathBuf> = None;
     let mut aliases = Vec::new();
     for (_, roots) in storage.source_roots.iter() {
         if roots.build_imports.is_empty() || !storage.sources.source_is_selected(roots.source_id) {
@@ -261,39 +262,20 @@ pub(crate) fn build_product_file_imports(
                 // Without admitted Product sources `bind_admitted` cannot emit bindings;
                 // preserve only `{omega}` path validation diagnostics.
                 if root.as_deref() == Some("omega") {
-                    if core_root.is_none() {
-                        core_root = Some(match storage.core_files.as_deref() {
-                            Some(core) => core.root().to_path_buf(),
-                            None => super::super::bundled_core_root()?,
-                        });
-                    }
-                    core_relative_path(path).map_err(|reason| {
-                        vec![
-                            Diagnostic::error(reason)
-                                .with_refusal_kind(
-                                    diagnostics::BuildRefusalKind::SourceImportInvalid,
-                                )
-                                .with_source_span(source.source_span(import.span)),
-                        ]
-                    })?;
-                }
-                continue;
-            }
-            let (owner, filename) = match root.as_deref() {
-                Some("omega") => {
-                    let core = match &core_root {
-                        Some(core) => core.clone(),
-                        None => {
-                            let resolved = match storage.core_files.as_deref() {
+                    if path.starts_with("compiler/") {
+                        if compiler_root.is_none() {
+                            compiler_root = Some(match storage.compiler_library_files.as_deref() {
+                                Some(compiler) => compiler.root().to_path_buf(),
+                                None => super::super::bundled_compiler_root()?,
+                            });
+                        }
+                    } else {
+                        if core_root.is_none() {
+                            core_root = Some(match storage.core_files.as_deref() {
                                 Some(core) => core.root().to_path_buf(),
                                 None => super::super::bundled_core_root()?,
-                            };
-                            core_root = Some(resolved.clone());
-                            resolved
+                            });
                         }
-                    };
-                    (
-                        FileOwner::Root(core.into_boxed_path()),
                         core_relative_path(path).map_err(|reason| {
                             vec![
                                 Diagnostic::error(reason)
@@ -302,8 +284,51 @@ pub(crate) fn build_product_file_imports(
                                     )
                                     .with_source_span(source.source_span(import.span)),
                             ]
-                        })?,
-                    )
+                        })?;
+                    }
+                }
+                continue;
+            }
+            let (owner, filename) = match root.as_deref() {
+                Some("omega") => {
+                    if let Some(relative) = path.strip_prefix("compiler/") {
+                        let compiler = match &compiler_root {
+                            Some(compiler) => compiler.clone(),
+                            None => {
+                                let resolved = match storage.compiler_library_files.as_deref() {
+                                    Some(compiler) => compiler.root().to_path_buf(),
+                                    None => super::super::bundled_compiler_root()?,
+                                };
+                                compiler_root = Some(resolved.clone());
+                                resolved
+                            }
+                        };
+                        (FileOwner::Root(compiler.into_boxed_path()), relative)
+                    } else {
+                        let core = match &core_root {
+                            Some(core) => core.clone(),
+                            None => {
+                                let resolved = match storage.core_files.as_deref() {
+                                    Some(core) => core.root().to_path_buf(),
+                                    None => super::super::bundled_core_root()?,
+                                };
+                                core_root = Some(resolved.clone());
+                                resolved
+                            }
+                        };
+                        (
+                            FileOwner::Root(core.into_boxed_path()),
+                            core_relative_path(path).map_err(|reason| {
+                                vec![
+                                    Diagnostic::error(reason)
+                                        .with_refusal_kind(
+                                            diagnostics::BuildRefusalKind::SourceImportInvalid,
+                                        )
+                                        .with_source_span(source.source_span(import.span)),
+                                ]
+                            })?,
+                        )
+                    }
                 }
                 Some(root) => {
                     let Some(package) = storage

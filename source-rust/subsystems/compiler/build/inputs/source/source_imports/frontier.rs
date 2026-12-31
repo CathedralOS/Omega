@@ -161,6 +161,12 @@ pub(crate) struct SourceStorage {
     #[record(skip)]
     pub(crate) build_library_files: Option<std::sync::Arc<super::files::CoreFiles>>,
     #[record(skip)]
+    compiler_library_capture: crate::source_assembly::SharedInstalledCapture,
+    #[record(skip)]
+    shared_compiler_library_files: std::sync::Arc<super::files::SharedCoreFiles>,
+    #[record(skip)]
+    pub(crate) compiler_library_files: Option<std::sync::Arc<super::files::CoreFiles>>,
+    #[record(skip)]
     logical_inventories: crate::source_assembly::SharedLogicalInventories,
     package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     #[record(skip)]
@@ -788,6 +794,10 @@ impl SourceStorage {
         storage.build_library_capture = std::sync::Arc::clone(&project_core.build_library_capture);
         storage.shared_build_library_files =
             std::sync::Arc::clone(&project_core.build_library_files);
+        storage.compiler_library_capture =
+            std::sync::Arc::clone(&project_core.compiler_library_capture);
+        storage.shared_compiler_library_files =
+            std::sync::Arc::clone(&project_core.compiler_library_files);
         storage.logical_inventories = std::sync::Arc::clone(&project_core.logical_inventories);
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
@@ -809,6 +819,13 @@ impl SourceStorage {
             .is_some_and(|files| !files.owns_mount(&self.filesystem))
         {
             self.build_library_files = None;
+        }
+        if self
+            .compiler_library_files
+            .as_ref()
+            .is_some_and(|files| !files.owns_mount(&self.filesystem))
+        {
+            self.compiler_library_files = None;
         }
     }
 
@@ -1121,6 +1138,50 @@ impl SourceStorage {
                 )
                 .filter(|files| files.owns_mount(&self.filesystem));
                 self.build_library_files = indexed;
+                Ok(admitted_root)
+            }
+            Ok(_) => self.admit_installed_root(root, kind),
+            Err(error) => Err(installed_tree_auth_refusal(root, error)),
+        }
+    }
+
+    pub(super) fn admit_shared_compiler_library(
+        &mut self,
+        root: &Path,
+    ) -> Result<PathBuf, Vec<Diagnostic>> {
+        let kind = InstalledSourceKind::CompilerLibrary;
+        if let Some(existing) = self.check_installed_root_slot(root, kind)? {
+            return Ok(existing);
+        }
+        let shared = std::sync::Arc::clone(&self.compiler_library_capture);
+        let captured = shared.get_or_init(|| {
+            let capture =
+                build_consent::source_acquisition::local::operations::capture_local_source_input(
+                    root,
+                    build_consent::source_acquisition::LocalSourceLimits::default(),
+                )
+                .map_err(|error| error.to_string())?;
+            let canonical = capture.canonical_live_root();
+            if canonical != root {
+                return Err("designated package directory is redirected".to_owned());
+            }
+            Ok((canonical.to_path_buf(), capture.tree().clone()))
+        });
+        match captured {
+            Ok((captured_root, tree)) if captured_root == root => {
+                let admitted_root = self.admit_captured_installed_root(
+                    captured_root,
+                    std::sync::Arc::clone(tree),
+                    kind,
+                )?;
+                let indexed = super::files::CoreFiles::shared_with_origin(
+                    &self.shared_compiler_library_files,
+                    captured_root,
+                    tree,
+                    SourceOrigin::ToolchainLibrary,
+                )
+                .filter(|files| files.owns_mount(&self.filesystem));
+                self.compiler_library_files = indexed;
                 Ok(admitted_root)
             }
             Ok(_) => self.admit_installed_root(root, kind),
@@ -1443,13 +1504,14 @@ pub(super) fn core_source_origin(root: &Path, path: &Path) -> SourceOrigin {
 pub(super) enum InstalledSourceKind {
     EntryContract,
     BuildLibrary,
+    CompilerLibrary,
 }
 
 impl InstalledSourceKind {
     fn origin(self) -> SourceOrigin {
         match self {
             Self::EntryContract => SourceOrigin::ToolchainContract,
-            Self::BuildLibrary => SourceOrigin::ToolchainLibrary,
+            Self::BuildLibrary | Self::CompilerLibrary => SourceOrigin::ToolchainLibrary,
         }
     }
 }
@@ -1478,10 +1540,18 @@ impl InstalledSourceRoots {
     }
 
     pub(crate) fn has_exclusive_build_library(&self, root: &Path) -> bool {
+        self.has_exclusive_kind(root, InstalledSourceKind::BuildLibrary)
+    }
+
+    pub(crate) fn has_exclusive_compiler_library(&self, root: &Path) -> bool {
+        self.has_exclusive_kind(root, InstalledSourceKind::CompilerLibrary)
+    }
+
+    fn has_exclusive_kind(&self, root: &Path, expected: InstalledSourceKind) -> bool {
         let mut matched = false;
         for (dir, kind) in &self.dirs {
             if dir.as_ref() == root {
-                if *kind != InstalledSourceKind::BuildLibrary {
+                if *kind != expected {
                     return false;
                 }
                 matched = true;
@@ -1508,9 +1578,11 @@ pub(crate) fn validate_package_source_frontier(
     let toolchain_root = super::bundled_core_root()?;
     let core_files = source_storage.core_files.as_deref();
     let build_library_files = source_storage.build_library_files.as_deref();
+    let compiler_library_files = source_storage.compiler_library_files.as_deref();
     let validate_one = |(source, scope): (PathBuf, source_provenance::DependencyScope)| {
         if core_files.is_some_and(|files| files.is_direct_file(&source))
             || build_library_files.is_some_and(|files| files.is_direct_file(&source))
+            || compiler_library_files.is_some_and(|files| files.is_direct_file(&source))
         {
             return Ok((source, scope));
         }

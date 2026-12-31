@@ -411,3 +411,22 @@ fn installed_memory_core_sources_match_the_authenticated_library() {
         assert_eq!(recognize_core_file(relative, &changed), None, "{path}");
     }
 }
+
+#[test]
+fn installed_compiler_library_sources_match_the_authenticated_library() {
+    use language_core::bundled_files::CompilerLibraryFile;
+
+    let installed = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_compiler.omg"
+    ));
+    for (file, provider) in [
+        (CompilerLibraryFile::Chi, "chi_bytes"),
+        (CompilerLibraryFile::Psi, "psi_bytes"),
+        (CompilerLibraryFile::Compiler, "compiler_bytes"),
+    ] {
+        let library = std::str::from_utf8(bundled_declarations::compiler_library_bytes(file))
+            .expect("valid UTF-8 compiler library");
+        check_source_literal(installed, provider, library);
+    }
+}

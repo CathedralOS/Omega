@@ -1,4 +1,4 @@
-// Resolves the bundled `{omega}`, `core`, and `build` toolchain library roots from `toolchain_library`.
+// Resolves the bundled `{omega}`, `core`, `build`, and `compiler` toolchain library roots from `toolchain_library`.
 
 use diagnostics::Diagnostic;
 use std::path::PathBuf;
@@ -27,4 +27,8 @@ pub fn bundled_core_root_canonical() -> Result<PathBuf, Vec<Diagnostic>> {
 
 pub(super) fn bundled_build_root() -> Result<PathBuf, Vec<Diagnostic>> {
     Ok(bundled_omega_root()?.join("build"))
+}
+
+pub fn bundled_compiler_root() -> Result<PathBuf, Vec<Diagnostic>> {
+    Ok(bundled_omega_root()?.join("compiler"))
 }
