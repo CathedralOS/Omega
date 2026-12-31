@@ -12,6 +12,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/operations/calls.omg as call_defs;
 use {native_abstract_operations}/operations/control_flow.omg as control_defs;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use abstract_midend/scalar_cleanup.omg;
 use front_half_pipeline.omg as driver;
 
 const TEST_FRONT_HALF_FUNCTION_CAPACITY: u64 = 256u64;
@@ -1246,6 +1247,66 @@ public machine test_alpha_cpu_pause_through_front_half_pipeline(
     bufs.ad_ops[0u64].result_value_id = 1u64;
     let bad: |driver|::FrontHalfPipelineResult = run_streamed_front_half(bufs, all_opt_selections());
     require_ok(!bad.admitted && bad.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+}
+
+public machine test_scalar_register_facts_are_scoped(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    bufs.ab_functions[0] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow { blocks_len: 2, .. },
+        ..
+    };
+    bufs.ab_functions[1] = |abstract_ir|::AbstractFunctionEntry {
+        row: |control_defs|::AbstractFunctionRow { blocks_start: 2, blocks_len: 1, .. },
+        ..
+    };
+    bufs.ab_blocks[0] = |abstract_ir|::AbstractBlockEntry { operations_len: 1, .. };
+    bufs.ab_blocks[1] = |abstract_ir|::AbstractBlockEntry { operations_start: 1, .. };
+    bufs.ab_blocks[2] = |abstract_ir|::AbstractBlockEntry { operations_start: 1, operations_len: 2, .. };
+
+    // Across a word boundary: copy(63) defines 64. Only its own block can
+    // forward it. The second block still consumes 64, so the copy stays.
+    bufs.ab_operations[0] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 64,
+        left_value_id: 63,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    bufs.ab_terminators[0] = |abstract_ir|::AbstractTerminatorEntry { value_id: 64, .. };
+    bufs.ab_terminators[1] = |abstract_ir|::AbstractTerminatorEntry { value_id: 64, .. };
+
+    // Reuse 64 in another function. Neither the definition nor the use
+    // from the first function can prevent forwarding and removing this copy.
+    bufs.ab_operations[1] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 511,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    bufs.ab_operations[2] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
+        result_value_id: 64,
+        left_value_id: 511,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        ..
+    };
+    bufs.ab_terminators[2] = |abstract_ir|::AbstractTerminatorEntry { value_id: 64, .. };
+    let changes: u64 = |scalar_cleanup|::run_target_scalar_cleanup(
+        @bufs.ab_functions[..],
+        2,
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_arguments[..]
+    );
+    require_ok(changes > 0 && bufs.ab_terminators[0].value_id == 63 && bufs.ab_terminators[1].value_id == 64);
+    require_ok(bufs.ab_blocks[0].operations_len == 1 && bufs.ab_terminators[2].value_id == 511 && bufs.ab_blocks[2].operations_len == 1);
 }
 
 public machine test_shared_abstract_midend_positive_and_negative_twins(

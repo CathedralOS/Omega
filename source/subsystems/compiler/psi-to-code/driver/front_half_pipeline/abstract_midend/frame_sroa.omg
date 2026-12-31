@@ -16,9 +16,10 @@
 //     compacted, and any frame root used by an obligated load/store is treated
 //     as escaped.
 
+use abstract_midend/register_set.omg as registers;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 
-const FRAME_SROA_VREG_LIMIT: u64 = 512u64;
+const FRAME_SROA_VREG_LIMIT: u64 = |registers|::REGISTER_LIMIT;
 const FRAME_SROA_SLOT_LIMIT: u64 = 64u64;
 
 data TrackedFieldEntry [copy] {
@@ -32,12 +33,16 @@ data TrackedFieldEntry [copy] {
     from_store: bool8;
 }
 
+// Classification starts empty per function. Only frame definitions can
+// become roots; test uniqueness and escape at the point of use.
+data FrameClassification {
+    definitions: |registers|::Definitions;
+    candidates: |registers|::RegisterSet;
+    escaped: |registers|::RegisterSet;
+    has_candidates: bool8;
+}
+
 data FrameSroaScratch {
-    def_counts: [u32; 512];
-    is_frame_address_def: [bool8; 512];
-    escaped: [bool8; 512];
-    non_escaping_root: [bool8; 512];
-    has_any_load: [bool8; 512];
     tracked_fields: [TrackedFieldEntry; 64];
 }
 
@@ -47,35 +52,6 @@ machine is_known_operation_kind(
 ) -> bool8 {
     (operation_kind >= |abstract_ir|::ADMIT_OP_CONST_INT && operation_kind <= |abstract_ir|::ADMIT_OP_COMPARE) || (operation_kind >= |abstract_ir|::ADMIT_OP_CALL_MACHINE
         && operation_kind <= |abstract_ir|::ADMIT_OP_CORE_RESIDENT_COPY_BYTES)
-}
-
-machine clear_classification_tables(
-    def_counts: @mutable [u32],
-    is_frame_address_def: @mutable [bool8],
-    escaped: @mutable [bool8],
-    non_escaping_root: @mutable [bool8],
-    has_any_load: @mutable [bool8],
-    entry_index: u64
-)
-    requires def_counts.length == FRAME_SROA_VREG_LIMIT
-        && is_frame_address_def.length == FRAME_SROA_VREG_LIMIT
-        && escaped.length == FRAME_SROA_VREG_LIMIT
-        && non_escaping_root.length == FRAME_SROA_VREG_LIMIT
-        && has_any_load.length == FRAME_SROA_VREG_LIMIT
-        && entry_index <= FRAME_SROA_VREG_LIMIT
-    terminates by FRAME_SROA_VREG_LIMIT - entry_index
-{
-    match entry_index < FRAME_SROA_VREG_LIMIT {
-        true -> {
-            def_counts[entry_index] = 0u32;
-            is_frame_address_def[entry_index] = false;
-            escaped[entry_index] = false;
-            non_escaping_root[entry_index] = false;
-            has_any_load[entry_index] = false;
-            clear_classification_tables(def_counts, is_frame_address_def, escaped, non_escaping_root, has_any_load, entry_index + 1u64)
-        },
-        false -> {}
-    };
 }
 
 machine clear_tracked_fields(
@@ -95,14 +71,12 @@ machine clear_tracked_fields(
 }
 
 machine mark_escaped_value(
-    escaped: @mutable [bool8],
+    classification: @mutable FrameClassification,
     value_id: u64
-)
-    requires escaped.length == FRAME_SROA_VREG_LIMIT
-{
+) {
     match value_id != 0u64 && value_id < FRAME_SROA_VREG_LIMIT {
         true -> {
-            escaped[value_id] = true;
+            |registers|::include(@mutable classification.escaped, value_id);
         },
         false -> {}
     };
@@ -111,15 +85,13 @@ machine mark_escaped_value(
 machine scan_argument_span_and_mark_escaped(
     arguments: @[u32],
     span: |abstract_ir|::CallArgumentSpan,
-    escaped: @mutable [bool8]
-) -> bool8
-    requires escaped.length == FRAME_SROA_VREG_LIMIT
-{
+    classification: @mutable FrameClassification
+) -> bool8 {
     let span_start: u64 = span.start as u64;
     let span_count: u64 = span.count as u64;
     let outcome: bool8 = match span_start <= arguments.length && span_count <= arguments.length - span_start {
         false -> false,
-        true -> check_entries(arguments, span_start, span_start + span_count, escaped)
+        true -> check_entries(arguments, span_start, span_start + span_count, classification)
     };
     outcome
 
@@ -127,10 +99,9 @@ machine scan_argument_span_and_mark_escaped(
         argument_values: @[u32],
         argument_index: u64,
         argument_end: u64,
-        escaped_flags: @mutable [bool8]
+        classification: @mutable FrameClassification
     ) -> bool8
         requires argument_index <= argument_end && argument_end <= argument_values.length
-        requires escaped_flags.length == FRAME_SROA_VREG_LIMIT
         terminates by argument_end - argument_index
     {
         let outcome: bool8 = match argument_index < argument_end {
@@ -140,8 +111,8 @@ machine scan_argument_span_and_mark_escaped(
                 match argument_id < FRAME_SROA_VREG_LIMIT {
                     false -> false,
                     true -> {
-                        mark_escaped_value(escaped_flags, argument_id);
-                        check_entries(argument_values, argument_index + 1u64, argument_end, escaped_flags)
+                        mark_escaped_value(classification, argument_id);
+                        check_entries(argument_values, argument_index + 1u64, argument_end, classification)
                     }
                 }
             }
@@ -153,16 +124,13 @@ machine scan_argument_span_and_mark_escaped(
 machine scan_edge_and_classify(
     bindings: @[|abstract_ir|::ScalarBinding],
     edge: |abstract_ir|::ScalarEdge,
-    def_counts: @mutable [u32],
-    escaped: @mutable [bool8]
-) -> bool8
-    requires def_counts.length == FRAME_SROA_VREG_LIMIT && escaped.length == FRAME_SROA_VREG_LIMIT
-{
+    classification: @mutable FrameClassification
+) -> bool8 {
     let edge_start: u64 = edge.start as u64;
     let edge_count: u64 = edge.count as u64;
     let outcome: bool8 = match edge_start <= bindings.length && edge_count <= bindings.length - edge_start {
         false -> false,
-        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, def_counts, escaped)
+        true -> scan_bindings(bindings, edge_start, edge_start + edge_count, classification)
     };
     outcome
 
@@ -170,11 +138,9 @@ machine scan_edge_and_classify(
         binding_rows: @[|abstract_ir|::ScalarBinding],
         binding_index: u64,
         binding_end: u64,
-        definition_counts: @mutable [u32],
-        escaped_flags: @mutable [bool8]
+        classification: @mutable FrameClassification
     ) -> bool8
         requires binding_index <= binding_end && binding_end <= binding_rows.length
-        requires definition_counts.length == FRAME_SROA_VREG_LIMIT && escaped_flags.length == FRAME_SROA_VREG_LIMIT
         terminates by binding_end - binding_index
     {
         let outcome: bool8 = match binding_index < binding_end {
@@ -187,12 +153,12 @@ machine scan_edge_and_classify(
                     true -> {
                         match parameter_id != 0u64 {
                             true -> {
-                                definition_counts[parameter_id] = definition_counts[parameter_id] +| 1u32;
+                                |registers|::define(@mutable classification.definitions, parameter_id);
                             },
                             false -> {}
                         };
-                        mark_escaped_value(escaped_flags, argument_id);
-                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, definition_counts, escaped_flags)
+                        mark_escaped_value(classification, argument_id);
+                        scan_bindings(binding_rows, binding_index + 1u64, binding_end, classification)
                     }
                 }
             }
@@ -206,12 +172,9 @@ machine scan_block_ops_and_classify(
     arguments: @[u32],
     operation_index: u64,
     operation_end: u64,
-    def_counts: @mutable [u32],
-    is_frame_address_def: @mutable [bool8],
-    escaped: @mutable [bool8]
+    classification: @mutable FrameClassification
 ) -> bool8
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires def_counts.length == FRAME_SROA_VREG_LIMIT && is_frame_address_def.length == FRAME_SROA_VREG_LIMIT && escaped.length == FRAME_SROA_VREG_LIMIT
     terminates by operation_end - operation_index
 {
     let outcome: bool8 = match operation_index < operation_end {
@@ -228,33 +191,34 @@ machine scan_block_ops_and_classify(
             match is_known_operation_kind(operation_kind) && ids_in_range && scan_argument_span_and_mark_escaped(
                     arguments,
                     operations[operation_index].arguments,
-                    escaped
+                    classification
                 ) {
                 false -> false,
                 true -> {
                     match result_id != 0u64 {
                         true -> {
-                            def_counts[result_id] = def_counts[result_id] +| 1u32;
+                            |registers|::define(@mutable classification.definitions, result_id);
                             match operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && obligation == 0u64 && operations[operation_index].local_storage_bytes > 0u32 {
                                 true -> {
-                                    is_frame_address_def[result_id] = true;
+                                    |registers|::include(@mutable classification.candidates, result_id);
+                                    classification.has_candidates = true;
                                 },
                                 false -> {}
                             };
                         },
                         false -> {}
                     };
-                    mark_escaped_value(escaped, right_id);
-                    mark_escaped_value(escaped, third_id);
+                    mark_escaped_value(classification, right_id);
+                    mark_escaped_value(classification, third_id);
                     let allowed_field_base_use: bool8 = (operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD)
                         && obligation == 0u64 && !operations[operation_index].storage_observable && operations[operation_index].storage_access_bytes > 0u8;
                     match allowed_field_base_use {
                         true -> {},
                         false -> {
-                            mark_escaped_value(escaped, left_id);
+                            mark_escaped_value(classification, left_id);
                         }
                     };
-                    scan_block_ops_and_classify(operations, arguments, operation_index + 1u64, operation_end, def_counts, is_frame_address_def, escaped)
+                    scan_block_ops_and_classify(operations, arguments, operation_index + 1u64, operation_end, classification)
                 }
             }
         }
@@ -270,13 +234,10 @@ machine scan_function_and_classify(
     arguments: @[u32],
     block_index: u64,
     block_end: u64,
-    def_counts: @mutable [u32],
-    is_frame_address_def: @mutable [bool8],
-    escaped: @mutable [bool8]
+    classification: @mutable FrameClassification
 ) -> bool8
     requires block_index <= block_end && block_end <=
     blocks.length && block_end <= terminators.length
-    requires def_counts.length == FRAME_SROA_VREG_LIMIT && is_frame_address_def.length == FRAME_SROA_VREG_LIMIT && escaped.length == FRAME_SROA_VREG_LIMIT
     terminates by block_end - block_index
 {
     let outcome: bool8 = match block_index < block_end {
@@ -288,43 +249,23 @@ machine scan_function_and_classify(
             match ops_start <= operations.length && ops_len <= operations.length - ops_start && term_value_id < FRAME_SROA_VREG_LIMIT {
                 false -> false,
                 true -> {
-                    let ops_ok: bool8 = scan_block_ops_and_classify(
-                        operations,
-                        arguments,
-                        ops_start,
-                        ops_start + ops_len,
-                        def_counts,
-                        is_frame_address_def,
-                        escaped
-                    );
-                    mark_escaped_value(escaped, term_value_id);
+                    let ops_ok: bool8 = scan_block_ops_and_classify(operations, arguments, ops_start, ops_start + ops_len, classification);
+                    mark_escaped_value(classification, term_value_id);
                     let ret_fields_ok: bool8 = match ops_ok {
                         false -> false,
-                        true -> scan_argument_span_and_mark_escaped(arguments, terminators[block_index].returned_fields, escaped)
+                        true -> scan_argument_span_and_mark_escaped(arguments, terminators[block_index].returned_fields, classification)
                     };
                     let taken_ok: bool8 = match ret_fields_ok {
                         false -> false,
-                        true -> scan_edge_and_classify(bindings, terminators[block_index].scalar_edges.taken, def_counts, escaped)
+                        true -> scan_edge_and_classify(bindings, terminators[block_index].scalar_edges.taken, classification)
                     };
                     let other_ok: bool8 = match taken_ok {
                         false -> false,
-                        true -> scan_edge_and_classify(bindings, terminators[block_index].scalar_edges.other, def_counts, escaped)
+                        true -> scan_edge_and_classify(bindings, terminators[block_index].scalar_edges.other, classification)
                     };
                     match other_ok {
                         false -> false,
-                        true ->
-                            scan_function_and_classify(
-                                blocks,
-                                terminators,
-                                operations,
-                                bindings,
-                                arguments,
-                                block_index + 1u64,
-                                block_end,
-                                def_counts,
-                                is_frame_address_def,
-                                escaped
-                            )
+                        true -> scan_function_and_classify(blocks, terminators, operations, bindings, arguments, block_index + 1u64, block_end, classification)
                     }
                 }
             }
@@ -333,34 +274,14 @@ machine scan_function_and_classify(
     outcome
 }
 
-machine finalize_non_escaping_roots(
-    def_counts: @[u32],
-    is_frame_address_def: @[bool8],
-    escaped: @[bool8],
-    non_escaping_root: @mutable [bool8],
-    vreg_index: u64,
-    root_count: u64
-) -> u64
-    requires def_counts.length == FRAME_SROA_VREG_LIMIT
-        && is_frame_address_def.length == FRAME_SROA_VREG_LIMIT
-        && escaped.length == FRAME_SROA_VREG_LIMIT
-        && non_escaping_root.length == FRAME_SROA_VREG_LIMIT
-        && vreg_index <= FRAME_SROA_VREG_LIMIT
-    terminates by FRAME_SROA_VREG_LIMIT - vreg_index
+machine is_root(
+    classification: @FrameClassification,
+    register_id: u64
+) -> bool8
+    requires register_id < FRAME_SROA_VREG_LIMIT
 {
-    let outcome: u64 = match vreg_index < FRAME_SROA_VREG_LIMIT {
-        false -> root_count,
-        true -> {
-            let is_root: bool8 = vreg_index != 0u64 && def_counts[vreg_index] == 1u32 && is_frame_address_def[vreg_index] && !escaped[vreg_index];
-            non_escaping_root[vreg_index] = is_root;
-            let next_count: u64 = match is_root {
-                true -> root_count +| 1u64,
-                false -> root_count
-            };
-            finalize_non_escaping_roots(def_counts, is_frame_address_def, escaped, non_escaping_root, vreg_index + 1u64, next_count)
-        }
-    };
-    outcome
+    |registers|::contains (@classification.candidates, register_id) && !|registers|::contains (@classification.definitions.repeated, register_id)
+        && !|registers|::contains (@classification.escaped, register_id)
 }
 
 machine ranges_overlap(
@@ -512,12 +433,12 @@ machine forward_and_cse_block_ops(
     operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     operation_index: u64,
     operation_end: u64,
-    non_escaping_root: @[bool8],
+    classification: @FrameClassification,
     tracked_fields: @mutable [TrackedFieldEntry],
     rewrite_count: u64
 ) -> u64
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires non_escaping_root.length == FRAME_SROA_VREG_LIMIT && tracked_fields.length == FRAME_SROA_SLOT_LIMIT
+    requires tracked_fields.length == FRAME_SROA_SLOT_LIMIT
     terminates by operation_end - operation_index
 {
     let outcome: u64 = match operation_index < operation_end {
@@ -527,7 +448,7 @@ machine forward_and_cse_block_ops(
             let obligation: u64 = operations[operation_index].obligation;
             let result_id: u64 = operations[operation_index].result_value_id;
             let left_id: u64 = operations[operation_index].left_value_id;
-            let is_non_escaping_base: bool8 = left_id != 0u64 && left_id < FRAME_SROA_VREG_LIMIT && non_escaping_root[left_id];
+            let is_non_escaping_base: bool8 = left_id != 0u64 && left_id < FRAME_SROA_VREG_LIMIT && is_root(classification, left_id);
             let next_count: u64 = match {
                 operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && obligation == 0u64 && is_non_escaping_base -> {
                     let store_offset: u32 = operations[operation_index].storage_byte_offset;
@@ -615,7 +536,7 @@ machine forward_and_cse_block_ops(
                     rewrite_count
                 }
             };
-            forward_and_cse_block_ops(operations, operation_index + 1u64, operation_end, non_escaping_root, tracked_fields, next_count)
+            forward_and_cse_block_ops(operations, operation_index + 1u64, operation_end, classification, tracked_fields, next_count)
         }
     };
     outcome
@@ -626,13 +547,13 @@ machine forward_and_cse_function(
     operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     block_index: u64,
     block_end: u64,
-    non_escaping_root: @[bool8],
+    classification: @FrameClassification,
     tracked_fields: @mutable [TrackedFieldEntry],
     rewrite_count: u64
 ) -> u64
     requires block_index <= block_end && block_end <=
     blocks.length
-    requires non_escaping_root.length == FRAME_SROA_VREG_LIMIT && tracked_fields.length == FRAME_SROA_SLOT_LIMIT
+    requires tracked_fields.length == FRAME_SROA_SLOT_LIMIT
     terminates by block_end - block_index
 {
     let outcome: u64 = match block_index < block_end {
@@ -644,10 +565,10 @@ machine forward_and_cse_function(
                 false -> rewrite_count,
                 true -> {
                     clear_tracked_fields(tracked_fields, 0u64);
-                    forward_and_cse_block_ops(operations, ops_start, ops_start + ops_len, non_escaping_root, tracked_fields, rewrite_count)
+                    forward_and_cse_block_ops(operations, ops_start, ops_start + ops_len, classification, tracked_fields, rewrite_count)
                 }
             };
-            forward_and_cse_function(blocks, operations, block_index + 1u64, block_end, non_escaping_root, tracked_fields, next_count)
+            forward_and_cse_function(blocks, operations, block_index + 1u64, block_end, classification, tracked_fields, next_count)
         }
     };
     outcome
@@ -657,10 +578,9 @@ machine record_block_remaining_loads(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     operation_index: u64,
     operation_end: u64,
-    has_any_load: @mutable [bool8]
+    loaded: @mutable |registers|::RegisterSet
 )
     requires operation_index <= operation_end && operation_end <= operations.length
-    requires has_any_load.length == FRAME_SROA_VREG_LIMIT
     terminates by operation_end - operation_index
 {
     match operation_index < operation_end {
@@ -670,14 +590,14 @@ machine record_block_remaining_loads(
                     let base_id: u64 = operations[operation_index].left_value_id;
                     match base_id < FRAME_SROA_VREG_LIMIT {
                         true -> {
-                            has_any_load[base_id] = true;
+                            |registers|::include(loaded, base_id);
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            record_block_remaining_loads(operations, operation_index + 1u64, operation_end, has_any_load)
+            record_block_remaining_loads(operations, operation_index + 1u64, operation_end, loaded)
         },
         false -> {}
     };
@@ -688,11 +608,10 @@ machine record_function_remaining_loads(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     block_index: u64,
     block_end: u64,
-    has_any_load: @mutable [bool8]
+    loaded: @mutable |registers|::RegisterSet
 )
     requires block_index <= block_end && block_end <=
     blocks.length
-    requires has_any_load.length == FRAME_SROA_VREG_LIMIT
     terminates by block_end - block_index
 {
     match block_index < block_end {
@@ -700,10 +619,10 @@ machine record_function_remaining_loads(
             let ops_start: u64 = blocks[block_index].operations_start as u64;
             let ops_len: u64 = blocks[block_index].operations_len as u64;
             match ops_start <= operations.length && ops_len <= operations.length - ops_start {
-                true -> record_block_remaining_loads(operations, ops_start, ops_start + ops_len, has_any_load),
+                true -> record_block_remaining_loads(operations, ops_start, ops_start + ops_len, loaded),
                 false -> {}
             };
-            record_function_remaining_loads(blocks, operations, block_index + 1u64, block_end, has_any_load)
+            record_function_remaining_loads(blocks, operations, block_index + 1u64, block_end, loaded)
         },
         false -> {}
     };
@@ -711,20 +630,18 @@ machine record_function_remaining_loads(
 
 machine is_dead_frame_operation(
     operation: @|abstract_ir|::AbstractOperationEntry,
-    non_escaping_root: @[bool8],
-    has_any_load: @[bool8]
-) -> bool8
-    requires non_escaping_root.length == FRAME_SROA_VREG_LIMIT && has_any_load.length == FRAME_SROA_VREG_LIMIT
-{
+    classification: @FrameClassification,
+    loaded: @|registers|::RegisterSet
+) -> bool8 {
     let operation_kind: u8 = operation.operation_kind;
     let left_id: u64 = operation.left_value_id;
     let result_id: u64 = operation.result_value_id;
     let outcome: bool8 = match {
         operation.obligation != 0u64 || operation.storage_observable -> false,
         operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD ->
-            left_id != 0u64 && left_id < FRAME_SROA_VREG_LIMIT && non_escaping_root[left_id] && !has_any_load[left_id],
+            left_id != 0u64 && left_id < FRAME_SROA_VREG_LIMIT && is_root(classification, left_id) && !|registers|::contains (loaded, left_id),
         operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS ->
-            result_id != 0u64 && result_id < FRAME_SROA_VREG_LIMIT && non_escaping_root[result_id] && !has_any_load[result_id],
+            result_id != 0u64 && result_id < FRAME_SROA_VREG_LIMIT && is_root(classification, result_id) && !|registers|::contains (loaded, result_id),
         _ -> false
     };
     outcome
@@ -736,12 +653,11 @@ machine compact_block_dead_frame_ops(
     ops_len: u64,
     read_offset: u64,
     write_offset: u64,
-    non_escaping_root: @[bool8],
-    has_any_load: @[bool8]
+    classification: @FrameClassification,
+    loaded: @|registers|::RegisterSet
 ) -> u64
     requires ops_start <= operations.length && ops_len <= operations.length - ops_start
     requires write_offset <= read_offset && read_offset <= ops_len
-    requires non_escaping_root.length == FRAME_SROA_VREG_LIMIT && has_any_load.length == FRAME_SROA_VREG_LIMIT
     ensures result <= ops_len
     terminates by ops_len - read_offset
 {
@@ -750,8 +666,8 @@ machine compact_block_dead_frame_ops(
         true -> {
             let read_index: u64 = ops_start + read_offset;
             let write_index: u64 = ops_start + write_offset;
-            match is_dead_frame_operation(@operations[read_index], non_escaping_root, has_any_load) {
-                true -> compact_block_dead_frame_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset, non_escaping_root, has_any_load),
+            match is_dead_frame_operation(@operations[read_index], classification, loaded) {
+                true -> compact_block_dead_frame_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset, classification, loaded),
                 false -> {
                     match write_offset != read_offset {
                         true -> {
@@ -759,7 +675,7 @@ machine compact_block_dead_frame_ops(
                         },
                         false -> {}
                     };
-                    compact_block_dead_frame_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset + 1u64, non_escaping_root, has_any_load)
+                    compact_block_dead_frame_ops(operations, ops_start, ops_len, read_offset + 1u64, write_offset + 1u64, classification, loaded)
                 }
             }
         }
@@ -772,13 +688,12 @@ machine compact_dead_frame_ops_function(
     operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     block_index: u64,
     block_end: u64,
-    non_escaping_root: @[bool8],
-    has_any_load: @[bool8],
+    classification: @FrameClassification,
+    loaded: @|registers|::RegisterSet,
     removed_count: u64
 ) -> u64
     requires block_index <= block_end && block_end <=
     blocks.length
-    requires non_escaping_root.length == FRAME_SROA_VREG_LIMIT && has_any_load.length == FRAME_SROA_VREG_LIMIT
     terminates by block_end - block_index
 {
     let outcome: u64 = match block_index < block_end {
@@ -789,7 +704,7 @@ machine compact_dead_frame_ops_function(
             let next_removed: u64 = match ops_start <= operations.length && ops_len <= operations.length - ops_start {
                 false -> removed_count,
                 true -> {
-                    let surviving_len: u64 = compact_block_dead_frame_ops(operations, ops_start, ops_len, 0u64, 0u64, non_escaping_root, has_any_load);
+                    let surviving_len: u64 = compact_block_dead_frame_ops(operations, ops_start, ops_len, 0u64, 0u64, classification, loaded);
                     match surviving_len < ops_len {
                         true -> {
                             blocks[block_index].operations_len = surviving_len as u32;
@@ -800,7 +715,7 @@ machine compact_dead_frame_ops_function(
                     }
                 }
             };
-            compact_dead_frame_ops_function(blocks, operations, block_index + 1u64, block_end, non_escaping_root, has_any_load, next_removed)
+            compact_dead_frame_ops_function(blocks, operations, block_index + 1u64, block_end, classification, loaded, next_removed)
         }
     };
     outcome
@@ -822,14 +737,7 @@ machine run_frame_sroa_single_function(
         true -> 0u64,
         false -> {
             let block_end: u64 = blocks_start + blocks_len;
-            clear_classification_tables(
-                @mutable scratch.def_counts[..],
-                @mutable scratch.is_frame_address_def[..],
-                @mutable scratch.escaped[..],
-                @mutable scratch.non_escaping_root[..],
-                @mutable scratch.has_any_load[..],
-                0u64
-            );
+            mutable classification: FrameClassification = FrameClassification { .. };
             let eligible: bool8 = scan_function_and_classify(
                 @blocks[..],
                 terminators,
@@ -838,46 +746,24 @@ machine run_frame_sroa_single_function(
                 arguments,
                 blocks_start,
                 block_end,
-                @mutable scratch.def_counts[..],
-                @mutable scratch.is_frame_address_def[..],
-                @mutable scratch.escaped[..]
+                @mutable classification
             );
-            match eligible {
+            match eligible && classification.has_candidates {
                 false -> 0u64,
                 true -> {
-                    let non_escaping_count: u64 = finalize_non_escaping_roots(
-                        @scratch.def_counts[..],
-                        @scratch.is_frame_address_def[..],
-                        @scratch.escaped[..],
-                        @mutable scratch.non_escaping_root[..],
-                        1u64,
+                    let forwarded_rewrites: u64 = forward_and_cse_function(
+                        @blocks[..],
+                        operations,
+                        blocks_start,
+                        block_end,
+                        @classification,
+                        @mutable scratch.tracked_fields[..],
                         0u64
                     );
-                    match non_escaping_count == 0u64 {
-                        true -> 0u64,
-                        false -> {
-                            let forwarded_rewrites: u64 = forward_and_cse_function(
-                                @blocks[..],
-                                operations,
-                                blocks_start,
-                                block_end,
-                                @scratch.non_escaping_root[..],
-                                @mutable scratch.tracked_fields[..],
-                                0u64
-                            );
-                            record_function_remaining_loads(@blocks[..], @operations[..], blocks_start, block_end, @mutable scratch.has_any_load[..]);
-                            let elided_frame_ops: u64 = compact_dead_frame_ops_function(
-                                blocks,
-                                operations,
-                                blocks_start,
-                                block_end,
-                                @scratch.non_escaping_root[..],
-                                @scratch.has_any_load[..],
-                                0u64
-                            );
-                            forwarded_rewrites +| elided_frame_ops
-                        }
-                    }
+                    mutable loaded: |registers|::RegisterSet = |registers|::RegisterSet { .. };
+                    record_function_remaining_loads(@blocks[..], @operations[..], blocks_start, block_end, @mutable loaded);
+                    let elided_frame_ops: u64 = compact_dead_frame_ops_function(blocks, operations, blocks_start, block_end, @classification, @loaded, 0u64);
+                    forwarded_rewrites +| elided_frame_ops
                 }
             }
         }
