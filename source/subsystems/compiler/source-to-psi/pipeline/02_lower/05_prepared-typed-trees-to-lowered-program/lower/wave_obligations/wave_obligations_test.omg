@@ -2795,3 +2795,252 @@ machine test_byte_predicate_op_emits_byte_seq_predicate_twins()
         out
     }
 }
+
+// Positive + fail-closed negative twins for field-effect-guided preservation of
+// unmutated scalar record fields across `@mutable` `OP_CALL` arguments.
+machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // 1. Positive twin: callee only mutates field 2 (`live`) -> field 1 (`count`, sym=501) IS preserved, field 2 (`live`, sym=502) is NOT.
+    let pos_count: u64 = run_mut_arg_preserve_case(true, |lowered_program|::FieldEffect::Direct { root: 1u32, field: 2u64 }, 501u64);
+    let pos_live: u64 = run_mut_arg_preserve_case(true, |lowered_program|::FieldEffect::Direct { root: 1u32, field: 2u64 }, 502u64);
+    assert_true(pos_count == 1u64);
+    assert_true(pos_live == 0u64);
+
+    // 2. Negative twin 1: callee mutates whole root (`field: 0`) -> field 1 (`count`) MUST NOT be preserved.
+    let neg_whole: u64 = run_mut_arg_preserve_case(true, |lowered_program|::FieldEffect::Direct { root: 1u32, field: 0u64 }, 501u64);
+    assert_true(neg_whole == 0u64);
+
+    // 3. Negative twin 2: callee passes whole root to another call (`Pass { root: 1, field: 0 }`) -> MUST NOT be preserved.
+    let neg_pass: u64 = run_mut_arg_preserve_case(
+        true,
+        |lowered_program|::FieldEffect::Pass {
+            root: 1u32,
+            field: 0u64,
+            spec: 0u32,
+            position: 1u32,
+            same: true
+        },
+        501u64
+    );
+    assert_true(neg_pass == 0u64);
+
+    // 4. Negative twin 3: incomplete field effects (`complete: false`) -> MUST NOT be preserved.
+    let neg_incomp: u64 = run_mut_arg_preserve_case(false, |lowered_program|::FieldEffect::None, 501u64);
+    assert_true(neg_incomp == 0u64);
+
+    machine run_mut_arg_preserve_case(
+        fe_complete: bool8,
+        fe_effect: |lowered_program|::FieldEffect,
+        query_field_sym: u64
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let out: u64 = match |lowered_program|::lowered_program_create() {
+            |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+                assert_true(false);
+                0u64
+            },
+            |lowered_program|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
+                mutable program: |lowered_program|::LoweredProgram = move prog_init;
+                let rec_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 500u32, 0u32);
+                let mut_ref_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, rec_ty, |lowered_types|::REF_ACCESS_MUTABLE);
+                let f_start: u32 = (program.field_count & 4294967295u64) as u32;
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 501u32,
+                        type_id: |typed_side|::TYPE_U64,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 502u32,
+                        type_id: |typed_side|::TYPE_U64,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                program.field_count = program.fields.length;
+                |lowered_program|::set_record_at(@mutable program, 499u64, |lowered_program|::SourceRecord::Fields { first: f_start, count: 2u32 });
+
+                // Locals: 1 = callee param (`@mutable Buf`), 2 = caller local `buf` (`Buf`)
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: mut_ref_ty, is_param: true, .. }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                    @mutable program.locals,
+                    |lowered_program|::LoweredLocal { type_id: rec_ty, is_param: false, is_mutable: true, .. }
+                ));
+                program.local_count = 2u32;
+
+                // Machine 1 (callee, sym_id=10, spec_id=10): param local 1 (`@mutable Buf`)
+                let b1: u32 = |lowered_program|::append_block(@mutable program);
+                let i1_p: u32 = |lowered_program|::append_inst(@mutable program, b1, |lowered_program|::OP_PARAM, mut_ref_ty, 1u32, 0u32, 0u64);
+                assert_true(i1_p != 0u32);
+                assert_true(|lowered_program|::set_blocks_at(
+                    @mutable program,
+                    0u64,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 0u32,
+                        inst_count: 1u32,
+                        terminator_kind: |lowered_program|::TERM_RETURN,
+                        ..
+                    }
+                ));
+                assert_true(|lowered_program|::append_machine(
+                    @mutable program,
+                    |lowered_program|::LoweredMachine {
+                        sym_id: 10u32,
+                        spec_id: 1u32,
+                        param_start: 0u32,
+                        param_count: 1u32,
+                        return_type: |typed_side|::TYPE_UNIT,
+                        entry_block: b1,
+                        block_start: 0u32,
+                        block_count: 1u32,
+                        local_start: 0u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                ) == 1u32);
+                let fe_start: u64 = program.field_effects.length;
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::FieldEffect>(@mutable program.field_effects, fe_effect));
+                let fe_limit: u64 = program.field_effects.length;
+                let meta_slice: @mutable [|lowered_program|::MachineContractRow] = |dynamic_buffer|::as_mut_slice::<|lowered_program|::MachineContractRow>(@mutable program.machine_meta);
+                assert_true(meta_slice.length >= 1u64);
+                meta_slice[0u64].fields = |lowered_program|::FieldEffects { first: fe_start, limit: fe_limit, complete: fe_complete };
+
+                // Machine 2 (caller): initializes `buf`, borrows `@mutable buf`, calls callee (spec_id=10).
+                let b2: u32 = |lowered_program|::append_block(@mutable program);
+                let c4: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CONST_UINT, |typed_side|::TYPE_U64, 0u32, 0u32, 4u64);
+                let c9: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CONST_UINT, |typed_side|::TYPE_U64, 0u32, 0u32, 9u64);
+                let a_init: u32 = (program.args.length & 4294967295u64) as u32;
+                assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, c4));
+                assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, c9));
+                let init_i: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_STRUCT_INIT, rec_ty, a_init, 2u32, 0u64);
+                let st_i: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_STORE_LOCAL, rec_ty, 2u32, init_i, 0u64);
+                let ld_i: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_LOAD_LOCAL, rec_ty, 2u32, 0u32, 0u64);
+                let br_i: u32 = |lowered_program|::append_inst(
+                    @mutable program,
+                    b2,
+                    |lowered_program|::OP_BORROW,
+                    mut_ref_ty,
+                    ld_i,
+                    |lowered_types|::REF_ACCESS_MUTABLE,
+                    0u64
+                );
+                let a_call: u32 = (program.args.length & 4294967295u64) as u32;
+                assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, br_i));
+                program.arg_count = (program.args.length & 4294967295u64) as u32;
+                let call_i: u32 = |lowered_program|::append_inst(@mutable program, b2, |lowered_program|::OP_CALL, |typed_side|::TYPE_UNIT, 1u32, a_call, 1u64);
+                assert_true(st_i != 0u32 && call_i != 0u32);
+                assert_true(|lowered_program|::set_blocks_at(
+                    @mutable program,
+                    1u64,
+                    |lowered_program|::LoweredBlock {
+                        inst_start: 1u32,
+                        inst_count: 7u32,
+                        terminator_kind: |lowered_program|::TERM_RETURN,
+                        ..
+                    }
+                ));
+                assert_true(|lowered_program|::append_machine(
+                    @mutable program,
+                    |lowered_program|::LoweredMachine {
+                        sym_id: 20u32,
+                        spec_id: 20u32,
+                        param_start: 1u32,
+                        param_count: 0u32,
+                        return_type: |typed_side|::TYPE_UNIT,
+                        entry_block: b2,
+                        block_start: 1u32,
+                        block_count: 1u32,
+                        local_start: 1u32,
+                        local_count: 1u32,
+                        assembly_verbatim: false
+                    }
+                ) == 2u32);
+
+                let built: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 2u64);
+                assert_true(built.ok && built.machines_built == 2u32);
+                let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+                let hits: u64 = count_preserved_field_eqs(@program.wave_tables.body_props, rows, call_i as u64, query_field_sym, 0u64, 0u64);
+                |lowered_program|::lowered_program_release(move program);
+                hits
+            }
+        };
+        out
+    }
+
+    machine count_preserved_field_eqs(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        op_id: u64,
+        field_sym: u64,
+        cursor: u64,
+        acc: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let out: u64 = match cursor == rows.length {
+            true -> acc,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let plk: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                let hit: bool8 = row.available_from.kind == |lp_obl|::PT_AFTER_OPERATION && row.available_from.primary_id == op_id && plk.found
+                    && plk.node.kind == |sa|::PROP_NODE_EQUAL && scalar_is_field_sym(arena, plk.node.a, field_sym) && scalar_is_field_sym(
+                    arena,
+                    plk.node.b,
+                    field_sym
+                );
+                count_preserved_field_eqs(
+                    arena,
+                    rows,
+                    op_id,
+                    field_sym,
+                    cursor + 1u64,
+                    match hit {
+                        true -> acc +| 1u64,
+                        false -> acc
+                    }
+                )
+            }
+        };
+        out
+    }
+
+    machine scalar_is_field_sym(
+        arena: @|sa|::SymbolicPropArena,
+        scalar_id: u32,
+        field_sym: u64
+    ) -> bool8
+        reaches none
+    {
+        let slk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, scalar_id);
+        let outcome: bool8 = match slk.found && slk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD {
+            false -> false,
+            true -> {
+                let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
+                let segs: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
+                let s_start: u64 = clk.row.span_start as u64;
+                let s_len: u64 = clk.row.span_len as u64;
+                clk.found && s_len == 1u64 && s_start < segs.length && segs[s_start].kind == |st|::PATH_SEG_FIELD && segs[s_start].payload == field_sym
+            }
+        };
+        outcome
+    }
+}
