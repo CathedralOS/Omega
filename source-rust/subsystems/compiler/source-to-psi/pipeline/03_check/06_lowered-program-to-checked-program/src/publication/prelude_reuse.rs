@@ -190,6 +190,7 @@ fn same_outside_entry(frozen: &TerminalModule, live: &TerminalModule) -> bool {
         identities: _, // Compared by `same_identities`.
         entry,
         machines,
+        wave_bodies,
         types,
         scalars,
         interfaces,
@@ -222,6 +223,12 @@ fn same_outside_entry(frozen: &TerminalModule, live: &TerminalModule) -> bool {
     };
     frozen_entry.id == live_entry.id
         && frozen_machines == live_machines
+        && ((wave_bodies.is_empty() && live.wave_bodies.is_empty())
+            || (wave_bodies.spans().len() == live.wave_bodies.spans().len()
+                && (1..machines.len()).all(|slot| {
+                    wave_bodies.materialize_blocks(slot)
+                        == live.wave_bodies.materialize_blocks(slot)
+                })))
         && *vocabulary_marker == live.vocabulary_marker
         && *entry == live.entry
         && *types == live.types

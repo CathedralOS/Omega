@@ -368,3 +368,101 @@ fn an_unfinished_machine_cannot_be_published() {
     builder.push_operation(operation.into(), &operation.kind);
     builder.finish();
 }
+
+#[test]
+fn wave_body_table_packs_queries_and_clears_blocks_on_psi() {
+    use super::WaveBodyTable;
+    use crate::{MachineContract, Psi, RegisterTargetApplicability, TerminalMachine};
+    use semantic_vocabulary::{BlockId, ContractId, MachineId};
+    use std::sync::Arc;
+
+    let empty = Psi::declarations();
+    assert!(empty.wave_bodies.is_empty());
+    assert!(empty.machine_body_slab(MachineBodySpan::EMPTY).is_none());
+    assert!(empty.machine_body_span(0).is_none());
+    assert!(empty.machine_body(0).is_none());
+    assert!(!empty.machine_has_body(0));
+    assert_eq!(empty.operation_count(), 0);
+
+    let make_machine = |id: u64, blocks: Vec<Block>| TerminalMachine {
+        call_formations: Default::default(),
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        assembly_verbatim: false,
+        id: MachineId::new(id).unwrap(),
+        attachment: None,
+        ranked_scc: None,
+        structural_places: Default::default(),
+        block_entry_claims: Default::default(),
+        loan_completions: Default::default(),
+        content_identity_reshuffles: Default::default(),
+        content_partition_compositions: Default::default(),
+        entry: BlockId::new(1).unwrap(),
+        blocks: blocks.into(),
+        contract: MachineContract::empty(ContractId::new(id).unwrap()),
+    };
+
+    let rich_blocks = fixtures::blocks();
+    let expected_ops: u64 = rich_blocks
+        .iter()
+        .map(|block| block.operations.len() as u64)
+        .sum();
+    assert_eq!(expected_ops, 121);
+
+    let mut module = Psi::for_entry(MachineId::new(1).unwrap());
+    module.machines.push(make_machine(1, rich_blocks.clone()));
+    module.machines.push(make_machine(2, Vec::new()));
+
+    assert_eq!(module.operation_count(), expected_ops);
+    assert!(module.machine_has_body(0));
+    assert!(!module.machine_has_body(1));
+
+    let mut packed = module.clone();
+    packed.pack_wave_bodies();
+    assert!(!packed.wave_bodies.is_empty());
+    assert_eq!(packed.wave_bodies.slabs().len(), 1);
+    assert_eq!(packed.wave_bodies.spans().len(), 2);
+    assert_eq!(packed.operation_count(), expected_ops);
+    assert!(packed.machine_has_body(0));
+    assert!(!packed.machine_has_body(1));
+    assert!(!packed.machines[0].blocks.is_empty());
+
+    let (slab0, span0) = packed.machine_body(0).expect("slot 0 body");
+    assert_eq!(slab0.index(), 0);
+    assert!(!span0.is_empty());
+    assert!(packed.machine_body_slab(span0).is_some());
+    assert_eq!(slab0.materialize_blocks(span0), rich_blocks);
+    assert!(packed.machine_body_span(1).unwrap().is_empty());
+
+    // Clone shares Arc (fast PartialEq) and independent pack matches structurally.
+    let cloned = packed.clone();
+    assert_eq!(packed, cloned);
+    let mut repacked = module.clone();
+    repacked.pack_wave_bodies();
+    assert_eq!(packed.wave_bodies, repacked.wave_bodies);
+
+    // Clearing blocks preserves body presence, op count, and materialized blocks.
+    let mut cleared = module.clone();
+    cleared.pack_wave_bodies_and_clear_blocks();
+    assert!(cleared.machines[0].blocks.is_empty());
+    assert!(cleared.machines[1].blocks.is_empty());
+    assert!(cleared.machine_has_body(0));
+    assert!(!cleared.machine_has_body(1));
+    assert_eq!(cleared.operation_count(), expected_ops);
+    assert_eq!(
+        cleared.wave_bodies.materialize_blocks(0).unwrap(),
+        rich_blocks
+    );
+
+    // Multi-wave table routes each machine slot to its owning slab.
+    let mut wave0 = WaveBodyBuilder::new(0);
+    let s0 = wave0.push_blocks(&rich_blocks);
+    let mut wave1 = WaveBodyBuilder::new(1);
+    let s1 = wave1.push_blocks(&rich_blocks);
+    let multi = WaveBodyTable::from_parts(
+        vec![Arc::new(wave0.finish()), Arc::new(wave1.finish())],
+        vec![s0, s1],
+    );
+    assert_eq!(multi.machine_body(0).unwrap().0.index(), 0);
+    assert_eq!(multi.machine_body(1).unwrap().0.index(), 1);
+    assert_eq!(multi.materialize_blocks(1).unwrap(), rich_blocks);
+}

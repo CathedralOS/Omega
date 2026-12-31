@@ -34,6 +34,8 @@ pub struct Psi {
     pub entry: Option<TargetMachineCallable>,
     /// Executable bodies, each containing its blocks, operations and terminators.
     pub machines: Vec<TerminalMachine>,
+    /// Packed wave-slab bodies parallel to `machines` (empty when bodies live in `blocks`).
+    pub wave_bodies: machines::WaveBodyTable,
     /// Structural types, domains, qualifications and quotient declarations.
     pub types: TypeDeclarations,
     /// Scalar applications, folded constants and predicate definitions.
@@ -113,6 +115,7 @@ impl Psi {
             identities: Default::default(),
             entry: None,
             machines: Vec::new(),
+            wave_bodies: machines::WaveBodyTable::new(),
             types: Default::default(),
             scalars: Default::default(),
             interfaces: Default::default(),
@@ -123,8 +126,90 @@ impl Psi {
         }
     }
 
-    /// Total operations across every block in the module, summed from existing vector lengths.
+    /// Look up the wave slab owning `span`, if attached.
+    #[inline]
+    pub fn machine_body_slab(
+        &self,
+        span: machines::MachineBodySpan,
+    ) -> Option<&machines::WaveBodySlab> {
+        self.wave_bodies.slab(span.slab)
+    }
+
+    /// Look up the [`machines::MachineBodySpan`] for `slot` in `self.machines`, if attached.
+    #[inline]
+    pub fn machine_body_span(&self, slot: usize) -> Option<machines::MachineBodySpan> {
+        self.wave_bodies.span(slot)
+    }
+
+    /// Look up both the owning [`machines::WaveBodySlab`] and [`machines::MachineBodySpan`] for `slot`.
+    #[inline]
+    pub fn machine_body(
+        &self,
+        slot: usize,
+    ) -> Option<(&machines::WaveBodySlab, machines::MachineBodySpan)> {
+        self.wave_bodies.machine_body(slot)
+    }
+
+    /// Whether `self.machines[slot]` has a non-empty body in either `wave_bodies` or `blocks`.
+    #[inline]
+    pub fn machine_has_body(&self, slot: usize) -> bool {
+        if let Some(span) = self.wave_bodies.span(slot)
+            && !span.is_empty()
+        {
+            return true;
+        }
+        self.machines
+            .get(slot)
+            .is_some_and(|machine| !machine.blocks.is_empty())
+    }
+
+    /// Pack all `self.machines[slot].blocks` into a shared [`machines::WaveBodySlab`]
+    /// attached to `self.wave_bodies`, keeping `machine.blocks` intact during transition.
+    pub fn pack_wave_bodies(&mut self) {
+        if self.machines.is_empty() {
+            self.wave_bodies = machines::WaveBodyTable::new();
+            return;
+        }
+        let mut builder = machines::WaveBodyBuilder::new(0);
+        let mut spans = Vec::with_capacity(self.machines.len());
+        for machine in &self.machines {
+            spans.push(builder.push_blocks(&machine.blocks));
+        }
+        let slab = std::sync::Arc::new(builder.finish());
+        self.wave_bodies = machines::WaveBodyTable::from_parts(vec![slab], spans);
+    }
+
+    /// Pack all `self.machines[slot].blocks` into `self.wave_bodies` and release
+    /// every `TerminalMachine::blocks` range.
+    pub fn pack_wave_bodies_and_clear_blocks(&mut self) {
+        self.pack_wave_bodies();
+        for machine in &mut self.machines {
+            machine.blocks = crate::SlabRange::new();
+        }
+    }
+
+    /// Total operations across every block in the module.
     pub fn operation_count(&self) -> u64 {
+        if !self.wave_bodies.is_empty() {
+            return self
+                .machines
+                .iter()
+                .enumerate()
+                .map(|(slot, machine)| {
+                    if let Some(span) = self.wave_bodies.span(slot)
+                        && !span.is_empty()
+                    {
+                        u64::from(span.ops_len)
+                    } else {
+                        machine
+                            .blocks
+                            .iter()
+                            .map(|block| block.operations.len() as u64)
+                            .sum()
+                    }
+                })
+                .sum();
+        }
         self.machines
             .iter()
             .flat_map(|machine| &machine.blocks)
