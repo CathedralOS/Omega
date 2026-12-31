@@ -276,7 +276,10 @@ public let check_bad(
 ): |proof|::Identity::<|nat|::Nat>(bad_iterate(state, |nat|::Nat::Zero), state) =
     |proof|::reflexivity(state);
 "#;
-    assert_check_verify_refused(unjustified_recursion, "named implication result");
+    assert_check_verify_refused(
+        unjustified_recursion,
+        "recursive mathematical call must use a recursive field and its original parameters",
+    );
 }
 
 #[test]

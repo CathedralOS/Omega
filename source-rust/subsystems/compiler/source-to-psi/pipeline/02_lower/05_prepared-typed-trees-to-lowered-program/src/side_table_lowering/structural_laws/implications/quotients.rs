@@ -30,7 +30,7 @@ enum QuotientStaticArg<'a> {
     TypeRef(TypeReferenceHandle),
 }
 
-enum QuotientOp {
+pub(super) enum QuotientOp {
     Sound,
     Effective,
     SetProof,
@@ -38,7 +38,7 @@ enum QuotientOp {
     Beta,
 }
 
-fn recognize_quotient_op(
+pub(super) fn recognize_quotient_op(
     context: &SideTableContext<'_>,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<QuotientOp> {
@@ -79,29 +79,6 @@ fn recognize_quotient_op(
         return parse_member(target_spelling);
     }
     None
-}
-
-pub(super) fn expression_mentions_quotient_evidence(
-    context: &SideTableContext<'_>,
-    expression: ExpressionHandle,
-) -> bool {
-    let expressions = &context.syntax.expressions;
-    match expressions.expression(expression) {
-        ExpressionNode::Call(_) => {
-            let call = expressions.call(expression);
-            recognize_quotient_op(context, call).is_some()
-        }
-        ExpressionNode::Cast(cast_handle) => {
-            let cast = expressions.cast(*cast_handle);
-            cast.form == language_core::cast_form::CastForm::Value
-                && cast.target_type.is_valid()
-                && context
-                    .resolved
-                    .type_symbol(context.dense_index, cast.target_type)
-                    .is_some_and(|sym| is_quotient_data(context, sym))
-        }
-        _ => false,
-    }
 }
 
 pub(super) fn is_quotient_data(context: &SideTableContext<'_>, symbol: SymbolId) -> bool {
@@ -372,7 +349,7 @@ impl<'a, 'syntax> Reader<'a, 'syntax> {
         param_levels: &[(SymbolId, Level)],
         param_terms: &[(SymbolId, TermHandle)],
     ) -> Option<TermHandle> {
-        let position = self.ensure_definition(rel_sym)?;
+        let position = self.lookup_definition(rel_sym)?;
         let definition = self.definitions[position].1.as_ref()?;
         let definition_index = definition.index;
         let layout: Vec<Parameter> = self.layouts[definition.layout.clone()].to_vec();

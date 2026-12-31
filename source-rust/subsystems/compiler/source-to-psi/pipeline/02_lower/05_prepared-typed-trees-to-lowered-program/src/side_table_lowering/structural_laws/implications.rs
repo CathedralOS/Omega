@@ -9,6 +9,7 @@ use syntax_trees::item::{
 };
 use syntax_trees::types::TypeReferenceNode;
 use terminal_check_tables::mathematics::{ArgumentBinder, ArgumentSite};
+mod eligibility;
 mod inductives;
 pub(super) mod parameters;
 mod quotients;
@@ -61,254 +62,6 @@ fn is_proof_foundation_operation(intrinsic: IntrinsicDeclaration) -> bool {
     )
 }
 
-fn is_admitted_definition(
-    definitions: &[(SymbolId, Option<Definition>)],
-    symbol: SymbolId,
-) -> bool {
-    definitions
-        .binary_search_by_key(&symbol, |row| row.0)
-        .ok()
-        .is_some_and(|position| definitions[position].1.is_some())
-}
-
-fn data_uses_proof_foundation(context: &SideTableContext<'_>, symbol: SymbolId) -> bool {
-    let Some(item_handle) = context.item_for_symbol(symbol.raw()) else {
-        return false;
-    };
-    let Item::Data(data) = context.syntax.items.item(item_handle) else {
-        return false;
-    };
-    if data.supply_mode != language_core::DataSupplyMode::CheckedShape
-        || data.generic_instance.is_some()
-        || data.quotient.is_some()
-        || data.access_policy.is_some()
-        || !data.lifetime_parameters.is_empty()
-        || data.properties != syntax_trees::item::DataProperties::default()
-    {
-        return false;
-    }
-    let members = context.syntax.items.data_members(data.members);
-    if members.is_empty()
-        || members
-            .iter()
-            .any(|member| !matches!(member, syntax_trees::item::DataMember::Field(_)))
-    {
-        return false;
-    }
-    // Exclude records carrying callable type aliases (e.g. `cauchy::Samples` with
-    // `at: Sampler<State>`) or primitive runtime scalars.
-    let all_fields_kernel_compatible = members.iter().all(|member| {
-        let syntax_trees::item::DataMember::Field(field) = member else {
-            return false;
-        };
-        if field.mathematical_type.is_some() {
-            return true;
-        }
-        if !field.type_reference.is_valid() {
-            return false;
-        }
-        if let Some(field_sym) = context
-            .resolved
-            .type_symbol(context.dense_index, field.type_reference)
-            && let Some(field_item) = context.item_for_symbol(field_sym.raw())
-            && matches!(
-                context.syntax.items.item(field_item),
-                Item::TypeAlias(_) | Item::Machine(_) | Item::Domain(_)
-            )
-        {
-            return false;
-        }
-        true
-    });
-    if !all_fields_kernel_compatible {
-        return false;
-    }
-    let type_parameters = context.syntax.items.type_parameters(data.type_parameters);
-    if parameters::has_sort_or_level_parameter(context, type_parameters) {
-        return true;
-    }
-    members.iter().any(|member| match member {
-        syntax_trees::item::DataMember::Field(field) => {
-            field.mathematical_type.is_some()
-                || (field.type_reference.is_valid()
-                    && context
-                        .resolved
-                        .type_symbol(context.dense_index, field.type_reference)
-                        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
-                        .is_some_and(|intrinsic| {
-                            matches!(
-                                intrinsic,
-                                IntrinsicDeclaration::UniverseLevel
-                                    | IntrinsicDeclaration::TypeWitness
-                                    | IntrinsicDeclaration::Strict
-                                    | IntrinsicDeclaration::Identity
-                                    | IntrinsicDeclaration::ProofEmpty
-                            )
-                        }))
-        }
-        _ => false,
-    })
-}
-
-fn type_reference_uses_proof_foundation(
-    context: &SideTableContext<'_>,
-    definitions: &[(SymbolId, Option<Definition>)],
-    reference: TypeReferenceHandle,
-) -> bool {
-    if !reference.is_valid() {
-        return false;
-    }
-    if let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference)
-        && (is_admitted_definition(definitions, symbol)
-            || data_uses_proof_foundation(context, symbol)
-            || quotients::is_quotient_data(context, symbol)
-            || matches!(
-                context.resolved.intrinsic(symbol.raw()),
-                Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::ProofEmpty)
-            ))
-    {
-        return true;
-    }
-    let references = &context.syntax.type_references;
-    match references.type_reference(reference) {
-        TypeReferenceNode::ConstExpression(expression) => {
-            expression_uses_proof_foundation(context, definitions, *expression)
-        }
-        TypeReferenceNode::Generic { arguments, .. } => references
-            .type_reference_handles(*arguments)
-            .iter()
-            .any(|&arg| type_reference_uses_proof_foundation(context, definitions, arg)),
-        TypeReferenceNode::StaticSelection(selection) => {
-            foundation_wrapper(context, &selection.path).is_some()
-                || selection.application.as_ref().is_some_and(|application| {
-                    application.arguments.iter().any(|arg| {
-                        arg.type_reference.is_valid()
-                            && type_reference_uses_proof_foundation(
-                                context,
-                                definitions,
-                                arg.type_reference,
-                            )
-                    })
-                })
-        }
-        _ => false,
-    }
-}
-
-fn mathematical_type_uses_proof_foundation(
-    context: &SideTableContext<'_>,
-    definitions: &[(SymbolId, Option<Definition>)],
-    handle: MathematicalTypeHandle,
-) -> bool {
-    match context.syntax.items.mathematical_type(handle) {
-        MathematicalTypeNode::Ordinary(reference) => {
-            type_reference_uses_proof_foundation(context, definitions, *reference)
-        }
-        MathematicalTypeNode::Arrow {
-            domain, codomain, ..
-        } => {
-            mathematical_type_uses_proof_foundation(context, definitions, *domain)
-                || mathematical_type_uses_proof_foundation(context, definitions, *codomain)
-        }
-        MathematicalTypeNode::Application { callee, arguments } => {
-            mathematical_type_uses_proof_foundation(context, definitions, *callee)
-                || context
-                    .syntax
-                    .expressions
-                    .expression_handles(*arguments)
-                    .iter()
-                    .any(|&arg| expression_uses_proof_foundation(context, definitions, arg))
-        }
-    }
-}
-
-fn expression_uses_proof_foundation(
-    context: &SideTableContext<'_>,
-    definitions: &[(SymbolId, Option<Definition>)],
-    expression: ExpressionHandle,
-) -> bool {
-    if quotients::expression_mentions_quotient_evidence(context, expression) {
-        return true;
-    }
-    let expressions = &context.syntax.expressions;
-    match expressions.expression(expression) {
-        ExpressionNode::Name { application, .. } => {
-            let symbol_uses = context
-                .resolved
-                .expression_symbol(context.dense_index, expression)
-                .is_some_and(|symbol| {
-                    is_admitted_definition(definitions, symbol)
-                        || context
-                            .resolved
-                            .intrinsic(symbol.raw())
-                            .is_some_and(|intrinsic| {
-                                intrinsic == IntrinsicDeclaration::ProofEmpty
-                                    || is_proof_foundation_operation(intrinsic)
-                            })
-                });
-            let static_args_use = application.as_ref().is_some_and(|app| {
-                app.arguments.iter().any(|arg| {
-                    arg.type_reference.is_valid()
-                        && type_reference_uses_proof_foundation(
-                            context,
-                            definitions,
-                            arg.type_reference,
-                        )
-                })
-            });
-            symbol_uses || static_args_use
-        }
-        ExpressionNode::Call(call) => {
-            let callee_uses = call.callee.is_valid()
-                && context
-                    .resolved
-                    .expression_symbol(context.dense_index, call.callee)
-                    .is_some_and(|symbol| {
-                        is_admitted_definition(definitions, symbol)
-                            || context
-                                .resolved
-                                .intrinsic(symbol.raw())
-                                .is_some_and(is_proof_foundation_operation)
-                    });
-            let static_args_use = call.machine_arguments.iter().any(|arg| {
-                arg.type_reference.is_valid()
-                    && type_reference_uses_proof_foundation(
-                        context,
-                        definitions,
-                        arg.type_reference,
-                    )
-            });
-            callee_uses
-                || static_args_use
-                || (call.callee.is_valid()
-                    && expression_uses_proof_foundation(context, definitions, call.callee))
-                || expressions
-                    .expression_handles(call.arguments)
-                    .iter()
-                    .any(|&arg| expression_uses_proof_foundation(context, definitions, arg))
-        }
-        ExpressionNode::Cast(cast_handle) => {
-            let cast = expressions.cast(*cast_handle);
-            expression_uses_proof_foundation(context, definitions, cast.value)
-                || (cast.target_type.is_valid()
-                    && type_reference_uses_proof_foundation(context, definitions, cast.target_type))
-        }
-        ExpressionNode::Binary(binary) => {
-            expression_uses_proof_foundation(context, definitions, binary.left)
-                || expression_uses_proof_foundation(context, definitions, binary.right)
-        }
-        ExpressionNode::StructLiteral(literal_handle) => expressions
-            .struct_fields(expressions.struct_literal(*literal_handle).fields)
-            .iter()
-            .any(|field| expression_uses_proof_foundation(context, definitions, field.value)),
-        ExpressionNode::Match(matched) => expressions
-            .match_arms(matched.arms)
-            .iter()
-            .any(|arm| expression_uses_proof_foundation(context, definitions, arm.value)),
-        _ => false,
-    }
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum BinderKind<'syntax> {
     Parameter,
@@ -343,11 +96,20 @@ pub(in crate::side_table_lowering) fn append(
     collect_mathematics: bool,
 ) -> Checked<()> {
     let syntax = context.syntax;
+    let ordered_definitions = eligibility::ordered_eligible_definitions(context);
+    if ordered_definitions.is_empty() {
+        return Ok(());
+    }
+    if !collect_mathematics {
+        return Err(
+            Unserved::Type("a named implication requires the mathematical signature")
+                .at_machine(entry),
+        );
+    }
+
     // Only earlier kernel declarations become available for applications.
-    // Keep parser order for emission and a sorted index for symbol lookups.
-    let mut definitions: Vec<_> = context
-        .resolved
-        .mathematical_definitions
+    // Keep dependency-sorted order for emission and a sorted index for symbol lookups.
+    let mut definitions: Vec<_> = ordered_definitions
         .iter()
         .map(|&(symbol, _)| (symbol, None))
         .collect();
@@ -357,162 +119,11 @@ pub(in crate::side_table_lowering) fn append(
     let mut sort_binders = Vec::new();
     let mut generics: Vec<GenericFamily<'_>> = Vec::new();
     let mut records: Vec<DependentRecord<'_>> = Vec::new();
-    // Order source files topologically by import edges (dependencies before
-    // importers) while preserving exact declaration order within each file.
-    let mut source_order: Vec<source_text::SourceId> = Vec::new();
-    for &(_, handle) in &context.resolved.mathematical_definitions {
-        let source_id = syntax
-            .root_mathematical_definition(handle)
-            .name
-            .source_span()
-            .source_id;
-        if !source_order.contains(&source_id) {
-            source_order.push(source_id);
-        }
-    }
-    let mut sorted_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
-    let mut visited_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
-    fn visit_source(
-        source: source_text::SourceId,
-        aliases: &[(source_text::SourceId, Box<str>, source_text::SourceId)],
-        present: &[source_text::SourceId],
-        visited: &mut Vec<source_text::SourceId>,
-        sorted: &mut Vec<source_text::SourceId>,
-    ) {
-        if visited.contains(&source) {
-            return;
-        }
-        visited.push(source);
-        for &(importer, _, target) in aliases {
-            if importer == source {
-                visit_source(target, aliases, present, visited, sorted);
-            }
-        }
-        if present.contains(&source) {
-            sorted.push(source);
-        }
-    }
-    for &source_id in &source_order {
-        visit_source(
-            source_id,
-            &context.resolved.file_alias_spellings,
-            &source_order,
-            &mut visited_sources,
-            &mut sorted_sources,
-        );
-    }
-    let ordered_definitions: Vec<_> = sorted_sources
-        .iter()
-        .flat_map(|&source_id| {
-            context
-                .resolved
-                .mathematical_definitions
-                .iter()
-                .copied()
-                .filter(move |&(_, handle)| {
-                    syntax
-                        .root_mathematical_definition(handle)
-                        .name
-                        .source_span()
-                        .source_id
-                        == source_id
-                })
-        })
-        .collect();
+
     for (symbol, handle) in ordered_definitions {
-        if definitions
-            .binary_search_by_key(&symbol, |row| row.0)
-            .ok()
-            .is_some_and(|position| definitions[position].1.is_some())
-        {
-            continue;
-        }
         let definition = syntax.root_mathematical_definition(handle);
         let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        // A proposition can itself be a generic parameter. Its witnesses
-        // then have a named domain, not a literal Strict domain.
         let generics_params = syntax.items.type_parameters(definition.type_parameters);
-        let is_pure_nullary_strict = parameters.is_empty()
-            && matches!(
-                syntax.items.mathematical_type(definition.result),
-                MathematicalTypeNode::Ordinary(reference)
-                    if context.resolved.is_strict_type(context.dense_index, *reference)
-            )
-            && match definition.body {
-                MathematicalDefinitionBody::DependentArrow { .. } => true,
-                MathematicalDefinitionBody::Definition(body) => {
-                    match syntax.expressions.expression(body) {
-                        ExpressionNode::Name { members, .. } => {
-                            let path = syntax.expressions.identifier_path_members(*members);
-                            foundation_wrapper(context, path).is_some()
-                                || context
-                                    .resolved
-                                    .expression_symbol(context.dense_index, body)
-                                    .is_some_and(|sym| {
-                                        matches!(
-                                            context.resolved.intrinsic(sym.raw()),
-                                            Some(
-                                                IntrinsicDeclaration::Identity
-                                                    | IntrinsicDeclaration::ProofEmpty
-                                            )
-                                        ) || context.item_for_symbol(sym.raw()).is_some_and(
-                                            |item| matches!(syntax.items.item(item), Item::Data(_)),
-                                        )
-                                    })
-                        }
-                        ExpressionNode::Call(call) => {
-                            let callee = call.callee;
-                            callee.is_valid()
-                                && context
-                                    .resolved
-                                    .expression_symbol(context.dense_index, callee)
-                                    .and_then(|sym| context.resolved.intrinsic(sym.raw()))
-                                    .is_some_and(|intrinsic| {
-                                        intrinsic == IntrinsicDeclaration::Identity
-                                            || is_proof_foundation_operation(intrinsic)
-                                    })
-                        }
-                        _ => false,
-                    }
-                }
-                MathematicalDefinitionBody::Assumption => false,
-            };
-        let uses_proof_foundation_body = match definition.body {
-            MathematicalDefinitionBody::Definition(body) => {
-                expression_uses_proof_foundation(context, &definitions, body)
-            }
-            MathematicalDefinitionBody::DependentArrow { body, .. } => {
-                expression_uses_proof_foundation(context, &definitions, body)
-            }
-            MathematicalDefinitionBody::Assumption => false,
-        };
-        let uses_proof_foundation_types =
-            mathematical_type_uses_proof_foundation(context, &definitions, definition.result)
-                || parameters.iter().any(|&parameter| {
-                    mathematical_type_uses_proof_foundation(
-                        context,
-                        &definitions,
-                        syntax.items.mathematical_parameter(parameter).ty,
-                    )
-                });
-        if !parameters::has_sort_or_level_parameter(context, generics_params)
-            && !is_pure_nullary_strict
-            && !uses_proof_foundation_body
-            && !uses_proof_foundation_types
-            && !parameters.iter().any(|&parameter| {
-                let domain = syntax.items.mathematical_parameter(parameter).ty;
-                matches!(syntax.items.mathematical_type(domain),
-                    MathematicalTypeNode::Ordinary(reference)
-                        if context.resolved.is_strict_type(context.dense_index, *reference)
-                            || context
-                                .resolved
-                                .type_symbol(context.dense_index, *reference)
-                                .and_then(|sym| context.resolved.intrinsic(sym.raw()))
-                                == Some(IntrinsicDeclaration::ProofEmpty))
-            })
-        {
-            continue;
-        }
         let body_and_inner = match definition.body {
             MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
             MathematicalDefinitionBody::DependentArrow { binders, body } => {
@@ -520,12 +131,6 @@ pub(in crate::side_table_lowering) fn append(
             }
             MathematicalDefinitionBody::Assumption => None,
         };
-        if !collect_mathematics {
-            return Err(
-                Unserved::Type("a named implication requires the mathematical signature")
-                    .at_machine(entry),
-            );
-        }
         let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
         let mut binders = Vec::with_capacity(parameters.len() + inner_len);
         levels.clear();
@@ -649,140 +254,12 @@ struct Reader<'scope, 'syntax> {
 }
 
 impl<'syntax> Reader<'_, 'syntax> {
-    pub(super) fn ensure_definition(&mut self, symbol: SymbolId) -> Option<usize> {
+    pub(super) fn lookup_definition(&self, symbol: SymbolId) -> Option<usize> {
         let position = self
             .definitions
             .binary_search_by_key(&symbol, |row| row.0)
             .ok()?;
-        if self.definitions[position].1.is_some() {
-            return Some(position);
-        }
-        if symbol == self.current_definition {
-            return None;
-        }
-        let (_, handle) = self
-            .context
-            .resolved
-            .mathematical_definitions
-            .iter()
-            .copied()
-            .find(|&(def_sym, _)| def_sym == symbol)?;
-        let syntax = self.context.syntax;
-        let definition = syntax.root_mathematical_definition(handle);
-        let body_and_inner = match definition.body {
-            MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
-            MathematicalDefinitionBody::DependentArrow { binders, body } => {
-                Some((body, syntax.items.mathematical_parameters(binders)))
-            }
-            MathematicalDefinitionBody::Assumption => None,
-        };
-        let parameters = syntax.items.mathematical_parameters(definition.parameters);
-        let generics_params = syntax.items.type_parameters(definition.type_parameters);
-
-        let saved_definition = self.current_definition;
-        let saved_layout = self.current_layout.clone();
-        let saved_levels = std::mem::take(self.levels);
-        let saved_sort_binders = std::mem::take(self.sort_binders);
-        let saved_scope = self.scope.take();
-        let saved_layouts_len = self.layouts.len();
-        let saved_decls_len = self.signature.declarations.len();
-        let saved_entries_len = self.signature.entries.len();
-        let saved_sites_len = self.signature.argument_sources.sites.len();
-
-        self.current_definition = symbol;
-        let lowered =
-            (|| -> Option<(std::ops::Range<usize>, u32, TermHandle, Option<TermHandle>)> {
-                let inner_len = body_and_inner.map_or(0, |(_, inner)| inner.len());
-                let mut def_binders = Vec::with_capacity(parameters.len() + inner_len);
-                let mut domains = Vec::new();
-                let layout = self.parameters(&mut def_binders, &mut domains, generics_params)?;
-                self.current_layout = layout.clone();
-                let level_arity = u32::try_from(self.levels.len()).ok()?;
-                domains.extend(self.domains(&mut def_binders, parameters)?);
-                let mut result = self.ty(&mut def_binders, definition.result)?;
-                let mut proof = if let Some((body, inner)) = body_and_inner {
-                    let inner_domains = self.domains(&mut def_binders, inner)?;
-                    let recursive_definition = inner.is_empty().then_some(symbol);
-                    let expected_body = inner.is_empty().then_some(result);
-                    let mut proof = self
-                        .term(&def_binders, body, expected_body, recursive_definition)
-                        .ok()?;
-                    for domain in inner_domains.into_iter().rev() {
-                        proof = self.signature.arena.insert(Term::Pi {
-                            domain,
-                            codomain: proof,
-                        });
-                    }
-                    Some(proof)
-                } else {
-                    None
-                };
-                for domain in domains.into_iter().rev() {
-                    result = self.signature.arena.insert(Term::Pi {
-                        domain,
-                        codomain: result,
-                    });
-                    if let Some(body_term) = proof {
-                        proof = Some(self.signature.arena.insert(Term::Lambda {
-                            domain,
-                            body: body_term,
-                        }));
-                    }
-                }
-                Some((layout, level_arity, result, proof))
-            })();
-
-        self.current_definition = saved_definition;
-        self.current_layout = saved_layout;
-        *self.levels = saved_levels;
-        *self.sort_binders = saved_sort_binders;
-        self.scope = saved_scope;
-
-        let Some((layout, level_arity, result, proof)) = lowered else {
-            self.layouts.truncate(saved_layouts_len);
-            self.signature.declarations.truncate(saved_decls_len);
-            self.signature.entries.truncate(saved_entries_len);
-            self.signature
-                .argument_sources
-                .sites
-                .truncate(saved_sites_len);
-            return None;
-        };
-
-        let declaration_position = self.signature.declarations.len();
-        for site in &mut self.signature.argument_sources.sites[saved_sites_len..] {
-            site.declaration = declaration_position;
-        }
-        let index = u32::try_from(declaration_position).ok()?;
-        self.definitions[position].1 = Some(Definition { index, layout });
-        match proof {
-            Some(proof_term) => {
-                self.signature.declarations.push(Declaration::definition(
-                    level_arity,
-                    result,
-                    proof_term,
-                ));
-                self.signature.entries.push(SignatureEntry {
-                    name: definition.name.as_str(syntax).into(),
-                    kind: SignatureEntryKind::Function {
-                        machine: SymbolHandle::from_parts(symbol.raw(), 1),
-                        cases: None,
-                    },
-                });
-            }
-            None => {
-                self.signature
-                    .declarations
-                    .push(Declaration::assumption(level_arity, result));
-                self.signature.entries.push(SignatureEntry {
-                    name: definition.name.as_str(syntax).into(),
-                    kind: SignatureEntryKind::Assumption {
-                        declaration: SymbolHandle::from_parts(symbol.raw(), 1),
-                    },
-                });
-            }
-        }
-        Some(position)
+        self.definitions[position].1.as_ref().map(|_| position)
     }
 
     pub(super) fn bind_name(&mut self, domain: TermHandle, name: Option<&str>) {

@@ -1,0 +1,1519 @@
+// Declaration-identity eligibility and dependency-order topological sorting for
+// named mathematical definitions (`wiki/spec/proofs/mathematical_bindings.md`, `#30675`).
+//
+// Determines which `MathematicalDefinition` items enter `MathematicalSignature`
+// strictly from resolved declaration identity and typed dependencies rather than
+// body-shape heuristics, then orders eligible declarations so every dependency
+// precedes its dependents.
+
+use super::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use syntax_trees::expression::{
+    BinaryOperator, MatchFieldAction, MatchPattern, StaticMachineArgument,
+};
+use syntax_trees::item::{DataMember, DataProperties, ProofFact, TypeParameter, TypeParameterKind};
+
+pub(super) fn ordered_eligible_definitions(
+    context: &SideTableContext<'_>,
+) -> Vec<(
+    SymbolId,
+    arena::Handle<syntax_trees::item::MathematicalDefinition>,
+)> {
+    let all_defs = &context.resolved.mathematical_definitions;
+    let count = all_defs.len();
+    if count == 0 {
+        return Vec::new();
+    }
+
+    let syntax = context.syntax;
+    let file_ranks = compute_file_ranks(context);
+
+    let mut symbol_to_index: Vec<(SymbolId, usize)> = all_defs
+        .iter()
+        .enumerate()
+        .map(|(index, &(symbol, _))| (symbol, index))
+        .collect();
+    symbol_to_index.sort_unstable_by_key(|&(symbol, _)| symbol);
+
+    let mut eligible = vec![true; count];
+    let mut must_elaborate = vec![false; count];
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); count];
+
+    for (index, &(_symbol, handle)) in all_defs.iter().enumerate() {
+        let definition = syntax.root_mathematical_definition(handle);
+        let forced = is_committed_mathematical_definition(context, definition);
+        must_elaborate[index] = forced;
+        let mut def_deps: Vec<usize> = Vec::new();
+        let mut active_data: Vec<SymbolId> = Vec::new();
+        let is_ok = check_definition(
+            context,
+            definition,
+            &symbol_to_index,
+            &mut active_data,
+            &mut def_deps,
+        );
+        if !is_ok && !forced {
+            eligible[index] = false;
+        }
+        // Remove self-edges (structural self-recursion is checked inside `Reader`).
+        def_deps.retain(|&dep| dep != index);
+        def_deps.sort_unstable();
+        def_deps.dedup();
+        deps[index] = def_deps;
+    }
+
+    // Build reverse dependency edges and propagate ineligibility transitively
+    // (e.g. a wrapper over a contract scalar predicate or carrier-machine `let`).
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (owner, owner_deps) in deps.iter().enumerate() {
+        for &dep in owner_deps {
+            dependents[dep].push(owner);
+        }
+    }
+    let mut ineligible_queue: Vec<usize> = (0..count).filter(|&i| !eligible[i]).collect();
+    while let Some(bad) = ineligible_queue.pop() {
+        for &dependent in &dependents[bad] {
+            if eligible[dependent] && !must_elaborate[dependent] {
+                eligible[dependent] = false;
+                ineligible_queue.push(dependent);
+            }
+        }
+    }
+
+    // Kahn's topological sort over eligible definitions, tie-broken by
+    // `(file_rank, decl_ordinal)` so independent definitions keep deterministic
+    // import-then-declaration order.
+    let rank_of = |index: usize| -> (usize, usize) {
+        let source_id = syntax
+            .root_mathematical_definition(all_defs[index].1)
+            .name
+            .source_span()
+            .source_id;
+        let file_rank = file_ranks
+            .iter()
+            .position(|&candidate| candidate == source_id)
+            .unwrap_or(usize::MAX);
+        (file_rank, index)
+    };
+
+    let mut in_degree = vec![0usize; count];
+    for owner in 0..count {
+        if !eligible[owner] {
+            continue;
+        }
+        for &dep in &deps[owner] {
+            if eligible[dep] {
+                in_degree[owner] += 1;
+            }
+        }
+    }
+
+    let mut ready: BinaryHeap<Reverse<(usize, usize, usize)>> = BinaryHeap::new();
+    for index in 0..count {
+        if eligible[index] && in_degree[index] == 0 {
+            let (file_rank, ordinal) = rank_of(index);
+            ready.push(Reverse((file_rank, ordinal, index)));
+        }
+    }
+
+    let mut emitted = vec![false; count];
+    let mut ordered = Vec::with_capacity(count);
+    while let Some(Reverse((_, _, node))) = ready.pop() {
+        if emitted[node] {
+            continue;
+        }
+        emitted[node] = true;
+        ordered.push(all_defs[node]);
+        for &dependent in &dependents[node] {
+            if !eligible[dependent] || emitted[dependent] {
+                continue;
+            }
+            in_degree[dependent] -= 1;
+            if in_degree[dependent] == 0 {
+                let (file_rank, ordinal) = rank_of(dependent);
+                ready.push(Reverse((file_rank, ordinal, dependent)));
+            }
+        }
+    }
+
+    // Any remaining eligible nodes belong to a mutual dependency cycle; append
+    // deterministically so Stage 05 fails closed on them rather than dropping them.
+    let mut remaining: Vec<(usize, usize, usize)> = (0..count)
+        .filter(|&i| eligible[i] && !emitted[i])
+        .map(|i| {
+            let (file_rank, ordinal) = rank_of(i);
+            (file_rank, ordinal, i)
+        })
+        .collect();
+    remaining.sort_unstable();
+    for (_, _, node) in remaining {
+        ordered.push(all_defs[node]);
+    }
+
+    ordered
+}
+
+fn compute_file_ranks(context: &SideTableContext<'_>) -> Vec<source_text::SourceId> {
+    let syntax = context.syntax;
+    let mut source_order: Vec<source_text::SourceId> = Vec::new();
+    for &(_, handle) in &context.resolved.mathematical_definitions {
+        let source_id = syntax
+            .root_mathematical_definition(handle)
+            .name
+            .source_span()
+            .source_id;
+        if !source_order.contains(&source_id) {
+            source_order.push(source_id);
+        }
+    }
+    let mut sorted_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    let mut visited_sources: Vec<source_text::SourceId> = Vec::with_capacity(source_order.len());
+    fn visit_source(
+        source: source_text::SourceId,
+        aliases: &[(source_text::SourceId, Box<str>, source_text::SourceId)],
+        present: &[source_text::SourceId],
+        visited: &mut Vec<source_text::SourceId>,
+        sorted: &mut Vec<source_text::SourceId>,
+    ) {
+        if visited.contains(&source) {
+            return;
+        }
+        visited.push(source);
+        for &(importer, _, target) in aliases {
+            if importer == source {
+                visit_source(target, aliases, present, visited, sorted);
+            }
+        }
+        if present.contains(&source) {
+            sorted.push(source);
+        }
+    }
+    for &source_id in &source_order {
+        visit_source(
+            source_id,
+            &context.resolved.file_alias_spellings,
+            &source_order,
+            &mut visited_sources,
+            &mut sorted_sources,
+        );
+    }
+    sorted_sources
+}
+
+fn lookup_math_def(symbol_to_index: &[(SymbolId, usize)], symbol: SymbolId) -> Option<usize> {
+    symbol_to_index
+        .binary_search_by_key(&symbol, |&(candidate, _)| candidate)
+        .ok()
+        .map(|pos| symbol_to_index[pos].1)
+}
+
+fn is_kernel_intrinsic(intrinsic: IntrinsicDeclaration) -> bool {
+    matches!(
+        intrinsic,
+        IntrinsicDeclaration::UniverseLevel
+            | IntrinsicDeclaration::TypeWitness
+            | IntrinsicDeclaration::Strict
+            | IntrinsicDeclaration::Identity
+            | IntrinsicDeclaration::ProofEmpty
+            | IntrinsicDeclaration::ProofAbsurd
+            | IntrinsicDeclaration::ProofBoxIntro
+            | IntrinsicDeclaration::ProofUnbox
+            | IntrinsicDeclaration::ProofOpenBox
+            | IntrinsicDeclaration::ProofSquashIntro
+            | IntrinsicDeclaration::ProofOpenSquash
+            | IntrinsicDeclaration::ProofReflexivity
+            | IntrinsicDeclaration::ProofEliminateIdentity
+            | IntrinsicDeclaration::ProofMaximumLevel
+    )
+}
+
+fn is_committed_mathematical_definition(
+    context: &SideTableContext<'_>,
+    definition: &syntax_trees::item::MathematicalDefinition,
+) -> bool {
+    let syntax = context.syntax;
+    let body_and_inner = match definition.body {
+        MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
+        MathematicalDefinitionBody::DependentArrow { binders, body } => {
+            Some((body, syntax.items.mathematical_parameters(binders)))
+        }
+        MathematicalDefinitionBody::Assumption => None,
+    };
+    let static_params = syntax.items.type_parameters(definition.type_parameters);
+    if parameters::has_sort_or_level_parameter(context, static_params) {
+        return true;
+    }
+    for &param_handle in syntax.items.mathematical_parameters(definition.parameters) {
+        if math_type_mentions_maximum_level(
+            context,
+            syntax.items.mathematical_parameter(param_handle).ty,
+        ) {
+            return true;
+        }
+    }
+    if math_type_mentions_maximum_level(context, definition.result) {
+        return true;
+    }
+    if let Some((body, inner_binders)) = body_and_inner {
+        for &param_handle in inner_binders {
+            if math_type_mentions_maximum_level(
+                context,
+                syntax.items.mathematical_parameter(param_handle).ty,
+            ) {
+                return true;
+            }
+        }
+        return expression_mentions_maximum_level(context, body);
+    }
+    false
+}
+
+fn math_type_mentions_maximum_level(
+    context: &SideTableContext<'_>,
+    handle: MathematicalTypeHandle,
+) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    let syntax = context.syntax;
+    match syntax.items.mathematical_type(handle) {
+        MathematicalTypeNode::Ordinary(reference) => {
+            type_ref_mentions_maximum_level(context, *reference)
+        }
+        MathematicalTypeNode::Arrow {
+            domain, codomain, ..
+        } => {
+            math_type_mentions_maximum_level(context, *domain)
+                || math_type_mentions_maximum_level(context, *codomain)
+        }
+        MathematicalTypeNode::Application { callee, arguments } => {
+            math_type_mentions_maximum_level(context, *callee)
+                || syntax
+                    .expressions
+                    .expression_handles(*arguments)
+                    .iter()
+                    .any(|&arg| expression_mentions_maximum_level(context, arg))
+        }
+    }
+}
+
+fn type_ref_mentions_maximum_level(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    let syntax = context.syntax;
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::ConstExpression(expr) => {
+            expression_mentions_maximum_level(context, *expr)
+        }
+        TypeReferenceNode::Generic { arguments, .. } => syntax
+            .type_references
+            .type_reference_handles(*arguments)
+            .iter()
+            .any(|&arg| type_ref_mentions_maximum_level(context, arg)),
+        TypeReferenceNode::StaticSelection(selection) => {
+            selection.application.as_ref().is_some_and(|app| {
+                app.arguments
+                    .iter()
+                    .any(|arg| static_arg_mentions_maximum_level(context, arg))
+            })
+        }
+        _ => false,
+    }
+}
+
+fn static_arg_mentions_maximum_level(
+    context: &SideTableContext<'_>,
+    arg: &StaticMachineArgument,
+) -> bool {
+    if arg.type_reference.is_valid() && type_ref_mentions_maximum_level(context, arg.type_reference)
+    {
+        return true;
+    }
+    if let Some(app) = &arg.application
+        && app
+            .arguments
+            .iter()
+            .any(|nested| static_arg_mentions_maximum_level(context, nested))
+    {
+        return true;
+    }
+    context
+        .resolved
+        .static_argument_symbol(context.dense_index, arg)
+        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+        == Some(IntrinsicDeclaration::ProofMaximumLevel)
+}
+
+fn expression_mentions_maximum_level(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> bool {
+    if !expression.is_valid() {
+        return false;
+    }
+    if context
+        .resolved
+        .expression_symbol(context.dense_index, expression)
+        .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+        == Some(IntrinsicDeclaration::ProofMaximumLevel)
+    {
+        return true;
+    }
+    let expressions = &context.syntax.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Call(_) => {
+            let call = expressions.call(expression);
+            (call.callee.is_valid() && expression_mentions_maximum_level(context, call.callee))
+                || call
+                    .machine_arguments
+                    .iter()
+                    .any(|arg| static_arg_mentions_maximum_level(context, arg))
+                || expressions
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .any(|&arg| expression_mentions_maximum_level(context, arg))
+        }
+        ExpressionNode::Binary(binary) => {
+            expression_mentions_maximum_level(context, binary.left)
+                || expression_mentions_maximum_level(context, binary.right)
+        }
+        ExpressionNode::TypeExpression(type_ref) => {
+            type_ref_mentions_maximum_level(context, *type_ref)
+        }
+        ExpressionNode::Match(matched) => expressions
+            .match_arms(matched.arms)
+            .iter()
+            .any(|arm| expression_mentions_maximum_level(context, arm.value)),
+        ExpressionNode::StructLiteral(lit) => expressions
+            .struct_fields(expressions.struct_literal(*lit).fields)
+            .iter()
+            .any(|field| expression_mentions_maximum_level(context, field.value)),
+        ExpressionNode::Name {
+            application: Some(app),
+            ..
+        } => app
+            .arguments
+            .iter()
+            .any(|arg| static_arg_mentions_maximum_level(context, arg)),
+        _ => false,
+    }
+}
+
+fn check_definition(
+    context: &SideTableContext<'_>,
+    definition: &syntax_trees::item::MathematicalDefinition,
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    let syntax = context.syntax;
+    let body_and_inner = match definition.body {
+        MathematicalDefinitionBody::Definition(body) => Some((body, &[][..])),
+        MathematicalDefinitionBody::DependentArrow { binders, body } => {
+            Some((body, syntax.items.mathematical_parameters(binders)))
+        }
+        MathematicalDefinitionBody::Assumption => None,
+    };
+
+    let mut local_params: Vec<SymbolId> = Vec::new();
+    let static_params = syntax.items.type_parameters(definition.type_parameters);
+    for parameter in static_params {
+        if !check_static_parameter(
+            context,
+            parameter,
+            &mut local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*allow_plain_type=*/ false,
+            /*allow_const_level=*/ false,
+        ) {
+            return false;
+        }
+    }
+
+    for &param_handle in syntax.items.mathematical_parameters(definition.parameters) {
+        let param = syntax.items.mathematical_parameter(param_handle);
+        if !check_mathematical_type(
+            context,
+            param.ty,
+            &local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+        ) {
+            return false;
+        }
+        if let Some(sym) = context.resolved.parameter_symbol(param.name.source_span()) {
+            local_params.push(sym);
+        }
+    }
+
+    if !check_mathematical_type(
+        context,
+        definition.result,
+        &local_params,
+        symbol_to_index,
+        active_data,
+        deps,
+    ) {
+        return false;
+    }
+
+    let Some((body, inner_binders)) = body_and_inner else {
+        return true;
+    };
+
+    for &param_handle in inner_binders {
+        let param = syntax.items.mathematical_parameter(param_handle);
+        if !check_mathematical_type(
+            context,
+            param.ty,
+            &local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+        ) {
+            return false;
+        }
+        if let Some(sym) = context.resolved.parameter_symbol(param.name.source_span()) {
+            local_params.push(sym);
+        }
+    }
+
+    check_expression(
+        context,
+        body,
+        &local_params,
+        symbol_to_index,
+        active_data,
+        deps,
+        /*in_level=*/ false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_static_parameter(
+    context: &SideTableContext<'_>,
+    parameter: &TypeParameter,
+    local_params: &mut Vec<SymbolId>,
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+    allow_plain_type: bool,
+    allow_const_level: bool,
+) -> bool {
+    if parameter.bounds != DataProperties::default() {
+        return false;
+    }
+    let Some(param_sym) = context
+        .resolved
+        .parameter_symbol(parameter.name.source_span())
+    else {
+        return false;
+    };
+    let ok = match &parameter.kind {
+        TypeParameterKind::Type => allow_plain_type,
+        TypeParameterKind::Const { type_reference } => {
+            allow_const_level
+                && type_reference.is_valid()
+                && context
+                    .resolved
+                    .type_symbol(context.dense_index, *type_reference)
+                    .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                    == Some(IntrinsicDeclaration::UniverseLevel)
+        }
+        TypeParameterKind::Value { type_reference } => check_type_reference(
+            context,
+            *type_reference,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ false,
+        ),
+        TypeParameterKind::Proposition {
+            contract: Some(prop_sig),
+        } => {
+            let saved_len = local_params.len();
+            let mut prop_ok = true;
+            for &param_handle in context.syntax.items.state_parameters(prop_sig.parameters) {
+                let param = context.syntax.items.state_parameter(param_handle);
+                if !check_type_reference(
+                    context,
+                    param.type_reference,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                ) {
+                    prop_ok = false;
+                    break;
+                }
+                if let Some(sym) = context.resolved.parameter_symbol(param.name.source_span()) {
+                    local_params.push(sym);
+                }
+            }
+            if prop_ok {
+                prop_ok = check_type_reference(
+                    context,
+                    prop_sig.result,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                );
+            }
+            local_params.truncate(saved_len);
+            prop_ok
+        }
+        TypeParameterKind::Implementation
+        | TypeParameterKind::Proof { .. }
+        | TypeParameterKind::Machine { .. }
+        | TypeParameterKind::Proposition { contract: None }
+        | TypeParameterKind::SomeType => false,
+    };
+    if ok {
+        local_params.push(param_sym);
+    }
+    ok
+}
+
+fn check_mathematical_type(
+    context: &SideTableContext<'_>,
+    handle: MathematicalTypeHandle,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    if !handle.is_valid() {
+        return false;
+    }
+    let syntax = context.syntax;
+    match syntax.items.mathematical_type(handle) {
+        MathematicalTypeNode::Ordinary(reference) => check_type_reference(
+            context,
+            *reference,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ false,
+        ),
+        MathematicalTypeNode::Arrow {
+            binder,
+            domain,
+            codomain,
+        } => {
+            if !check_mathematical_type(
+                context,
+                *domain,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            ) {
+                return false;
+            }
+            let mut extended: Vec<SymbolId> = local_params.to_vec();
+            if let Some(name) = binder
+                && let Some(sym) = context.resolved.parameter_symbol(name.source_span())
+            {
+                extended.push(sym);
+            }
+            check_mathematical_type(
+                context,
+                *codomain,
+                &extended,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        }
+        MathematicalTypeNode::Application { callee, arguments } => {
+            if !check_mathematical_type(
+                context,
+                *callee,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            ) {
+                return false;
+            }
+            syntax
+                .expressions
+                .expression_handles(*arguments)
+                .iter()
+                .all(|&arg| {
+                    check_expression(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        /*in_level=*/ false,
+                    )
+                })
+        }
+    }
+}
+
+fn check_data_symbol(
+    context: &SideTableContext<'_>,
+    data_symbol: SymbolId,
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    if active_data.contains(&data_symbol) {
+        return true;
+    }
+    let Some(item_handle) = context.item_for_symbol(data_symbol.raw()) else {
+        return false;
+    };
+    let Item::Data(data) = context.syntax.items.item(item_handle) else {
+        return false;
+    };
+    if data.supply_mode != language_core::DataSupplyMode::CheckedShape
+        || data.generic_instance.is_some()
+        || data.access_policy.is_some()
+        || !data.lifetime_parameters.is_empty()
+    {
+        return false;
+    }
+
+    active_data.push(data_symbol);
+    let result = check_data_definition(
+        context,
+        data_symbol,
+        data,
+        symbol_to_index,
+        active_data,
+        deps,
+    );
+    active_data.pop();
+    result
+}
+
+fn check_data_definition(
+    context: &SideTableContext<'_>,
+    data_symbol: SymbolId,
+    data: &syntax_trees::item::DataDefinition,
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    let syntax = context.syntax;
+    let type_parameters = syntax.items.type_parameters(data.type_parameters);
+
+    if let Some(quotient) = &data.quotient {
+        let mut local_params: Vec<SymbolId> = Vec::new();
+        for parameter in type_parameters {
+            if !check_static_parameter(
+                context,
+                parameter,
+                &mut local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                /*allow_plain_type=*/ true,
+                /*allow_const_level=*/ true,
+            ) {
+                return false;
+            }
+        }
+        if !check_type_reference(
+            context,
+            quotient.carrier,
+            &local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ false,
+        ) {
+            return false;
+        }
+        let Some(rel_sym) = context.resolved.quotient_relation(data_symbol.raw()) else {
+            return false;
+        };
+        if !local_params.contains(&rel_sym) {
+            let Some(dep_idx) = lookup_math_def(symbol_to_index, rel_sym) else {
+                return false;
+            };
+            deps.push(dep_idx);
+        }
+        for &arg_ref in syntax
+            .type_references
+            .type_reference_handles(quotient.relation_arguments)
+        {
+            if !check_type_reference(
+                context,
+                arg_ref,
+                &local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                /*in_level=*/ true,
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    let members = syntax.items.data_members(data.members);
+    let has_variants = members
+        .iter()
+        .any(|member| matches!(member, DataMember::Variant(_)));
+    let has_fields = members
+        .iter()
+        .any(|member| matches!(member, DataMember::Field(_)));
+    if has_variants && has_fields {
+        return false;
+    }
+
+    if has_variants {
+        if !data.requires_facts.is_empty() || data.properties != DataProperties::default() {
+            return false;
+        }
+        let mut local_params: Vec<SymbolId> = Vec::new();
+        for parameter in type_parameters {
+            if !matches!(parameter.kind, TypeParameterKind::Type)
+                || parameter.bounds != DataProperties::default()
+            {
+                return false;
+            }
+            if let Some(sym) = context
+                .resolved
+                .parameter_symbol(parameter.name.source_span())
+            {
+                local_params.push(sym);
+            }
+        }
+        for member in members {
+            let DataMember::Variant(variant) = member else {
+                return false;
+            };
+            if !variant.requires_facts.is_empty() {
+                return false;
+            }
+            for field in syntax.items.data_payload_fields(variant.payload) {
+                if !check_type_reference(
+                    context,
+                    field.type_reference,
+                    &local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                ) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // Record data (including zero-field records).
+    if data.properties.erased {
+        return false;
+    }
+    let mut local_params: Vec<SymbolId> = Vec::new();
+    for parameter in type_parameters {
+        if !check_static_parameter(
+            context,
+            parameter,
+            &mut local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*allow_plain_type=*/ true,
+            /*allow_const_level=*/ false,
+        ) {
+            return false;
+        }
+    }
+    for member in members {
+        let DataMember::Field(field) = member else {
+            return false;
+        };
+        if field.relevance == language_core::BindingRelevance::Erased {
+            return false;
+        }
+        let field_ok = if let Some(math_ty) = field.mathematical_type {
+            check_mathematical_type(
+                context,
+                math_ty,
+                &local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        } else {
+            check_type_reference(
+                context,
+                field.type_reference,
+                &local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                /*in_level=*/ false,
+            )
+        };
+        if !field_ok {
+            return false;
+        }
+        if let Some(sym) = context.resolved.parameter_symbol(field.name.source_span()) {
+            local_params.push(sym);
+        }
+    }
+    for fact in syntax.items.proof_facts(data.requires_facts) {
+        match fact {
+            ProofFact::Expression(expression) => {
+                if !check_expression(
+                    context,
+                    *expression,
+                    &local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                ) {
+                    return false;
+                }
+            }
+            ProofFact::Membership(_) => return false,
+        }
+    }
+    true
+}
+
+fn check_type_symbol(
+    context: &SideTableContext<'_>,
+    symbol: SymbolId,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    if local_params.contains(&symbol) {
+        return true;
+    }
+    if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
+        && is_kernel_intrinsic(intrinsic)
+    {
+        return true;
+    }
+    if let Some(dep_idx) = lookup_math_def(symbol_to_index, symbol) {
+        deps.push(dep_idx);
+        return true;
+    }
+    check_data_symbol(context, symbol, symbol_to_index, active_data, deps)
+}
+
+fn check_type_reference(
+    context: &SideTableContext<'_>,
+    reference: TypeReferenceHandle,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+    in_level: bool,
+) -> bool {
+    if !reference.is_valid() {
+        return false;
+    }
+    let syntax = context.syntax;
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::ConstExpression(expression) => check_expression(
+            context,
+            *expression,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ true,
+        ),
+        TypeReferenceNode::Named(identifier) => {
+            if identifier.as_str(syntax) == "bool" {
+                return true;
+            }
+            let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
+                return false;
+            };
+            check_type_symbol(
+                context,
+                symbol,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            lifetime_arguments,
+        } => {
+            if !lifetime_arguments.is_empty() {
+                return false;
+            }
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            if foundation_wrapper(context, std::slice::from_ref(base_name)).is_some() {
+                return arg_handles.iter().all(|&arg| {
+                    check_type_reference(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        /*in_level=*/ false,
+                    )
+                });
+            }
+            let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
+                return false;
+            };
+            let args_may_be_levels = matches!(
+                context.resolved.intrinsic(symbol.raw()),
+                Some(IntrinsicDeclaration::TypeWitness | IntrinsicDeclaration::Strict)
+            ) || lookup_math_def(symbol_to_index, symbol).is_some()
+                || in_level;
+            if !check_type_symbol(
+                context,
+                symbol,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            ) {
+                return false;
+            }
+            arg_handles.iter().all(|&arg| {
+                check_type_reference(
+                    context,
+                    arg,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    args_may_be_levels,
+                )
+            })
+        }
+        TypeReferenceNode::StaticSelection(selection) => {
+            let is_wrapper = foundation_wrapper(context, &selection.path).is_some();
+            if let Some(application) = &selection.application {
+                if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+                    return false;
+                }
+                for arg in application.arguments.iter() {
+                    if !check_static_argument(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                    ) {
+                        return false;
+                    }
+                }
+                if is_wrapper {
+                    return true;
+                }
+            }
+            let Some(symbol) = context.resolved.type_symbol(context.dense_index, reference) else {
+                return false;
+            };
+            check_type_symbol(
+                context,
+                symbol,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            )
+        }
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. }
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::SomeOpening(_)
+        | TypeReferenceNode::Unit => false,
+    }
+}
+
+fn check_static_argument(
+    context: &SideTableContext<'_>,
+    argument: &StaticMachineArgument,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+) -> bool {
+    if argument.const_literal.is_some() {
+        return true;
+    }
+    if argument.type_reference.is_valid() {
+        return check_type_reference(
+            context,
+            argument.type_reference,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ true,
+        );
+    }
+    if let Some(application) = &argument.application {
+        if !application.lifetime_arguments.is_empty() || application.member.is_valid() {
+            return false;
+        }
+        for nested in application.arguments.iter() {
+            if !check_static_argument(
+                context,
+                nested,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+            ) {
+                return false;
+            }
+        }
+    }
+    if foundation_wrapper(context, &argument.path).is_some() {
+        return true;
+    }
+    if argument.path.len() == 1 && argument.path[0].as_str(context.syntax) == "bool" {
+        return true;
+    }
+    if let Some(symbol) = context
+        .resolved
+        .static_argument_symbol(context.dense_index, argument)
+    {
+        return check_type_symbol(
+            context,
+            symbol,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+        );
+    }
+    // Unresolved static path (e.g. a local level or type parameter without an explicit symbol slot).
+    argument.evidence_projection.is_none()
+}
+
+fn check_expression(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+    local_params: &[SymbolId],
+    symbol_to_index: &[(SymbolId, usize)],
+    active_data: &mut Vec<SymbolId>,
+    deps: &mut Vec<usize>,
+    in_level: bool,
+) -> bool {
+    if !expression.is_valid() {
+        return false;
+    }
+    let expressions = &context.syntax.expressions;
+    match expressions.expression(expression) {
+        ExpressionNode::Boolean(_) => true,
+        ExpressionNode::Integer(_) => in_level,
+        ExpressionNode::Binary(binary) => {
+            in_level
+                && binary.operator == BinaryOperator::Add
+                && check_expression(
+                    context,
+                    binary.left,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    true,
+                )
+                && check_expression(
+                    context,
+                    binary.right,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    true,
+                )
+        }
+        ExpressionNode::TypeExpression(type_ref) => check_type_reference(
+            context,
+            *type_ref,
+            local_params,
+            symbol_to_index,
+            active_data,
+            deps,
+            /*in_level=*/ false,
+        ),
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = expressions.cast(*cast_handle);
+            cast.form == language_core::cast_form::CastForm::Value
+                && cast.target_type.is_valid()
+                && context
+                    .resolved
+                    .type_symbol(context.dense_index, cast.target_type)
+                    .is_some_and(|sym| quotients::is_quotient_data(context, sym))
+                && check_type_reference(
+                    context,
+                    cast.target_type,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                )
+                && check_expression(
+                    context,
+                    cast.value,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                )
+        }
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = expressions.struct_literal(*literal_handle);
+            if literal.application_type.is_valid()
+                && !check_type_reference(
+                    context,
+                    literal.application_type,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                )
+            {
+                return false;
+            }
+            if let Some(symbol) = context
+                .resolved
+                .expression_symbol(context.dense_index, expression)
+            {
+                let data_sym = context
+                    .resolved
+                    .variant_owner(symbol)
+                    .map_or(symbol, |(owner, _)| owner);
+                if !check_data_symbol(context, data_sym, symbol_to_index, active_data, deps) {
+                    return false;
+                }
+            }
+            expressions
+                .struct_fields(literal.fields)
+                .iter()
+                .all(|field| {
+                    check_expression(
+                        context,
+                        field.value,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        /*in_level=*/ false,
+                    )
+                })
+        }
+        ExpressionNode::Member(member_handle) => {
+            let member = expressions.member(*member_handle);
+            check_expression(
+                context,
+                member.receiver,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                /*in_level=*/ false,
+            )
+        }
+        ExpressionNode::SavedSubject(_) => true,
+        ExpressionNode::Match(matched) => {
+            for &capture_handle in expressions.match_captures(*matched) {
+                let subject = expressions.match_subject(capture_handle).subject;
+                if !check_expression(
+                    context,
+                    subject,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                ) {
+                    return false;
+                }
+            }
+            for arm in expressions.match_arms(matched.arms) {
+                if arm.guard.is_valid() {
+                    return false;
+                }
+                for &pattern in expressions.match_patterns(arm.patterns) {
+                    match pattern {
+                        MatchPattern::Wildcard => {}
+                        MatchPattern::Value(value) => {
+                            if !check_expression(
+                                context,
+                                value,
+                                local_params,
+                                symbol_to_index,
+                                active_data,
+                                deps,
+                                /*in_level=*/ false,
+                            ) {
+                                return false;
+                            }
+                        }
+                        MatchPattern::Destructure(destructure) => {
+                            if destructure.guard.is_valid() {
+                                return false;
+                            }
+                            if destructure.head.is_valid()
+                                && !check_expression(
+                                    context,
+                                    destructure.head,
+                                    local_params,
+                                    symbol_to_index,
+                                    active_data,
+                                    deps,
+                                    /*in_level=*/ false,
+                                )
+                            {
+                                return false;
+                            }
+                            for field in expressions.match_fields(destructure.fields) {
+                                if let MatchFieldAction::Equal(value) = field.action
+                                    && !check_expression(
+                                        context,
+                                        value,
+                                        local_params,
+                                        symbol_to_index,
+                                        active_data,
+                                        deps,
+                                        /*in_level=*/ false,
+                                    )
+                                {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !check_expression(
+                    context,
+                    arm.value,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                    /*in_level=*/ false,
+                ) {
+                    return false;
+                }
+            }
+            true
+        }
+        ExpressionNode::Name {
+            members,
+            application,
+        } => {
+            let path = expressions.identifier_path_members(*members);
+            if let Some(app) = application {
+                if !app.lifetime_arguments.is_empty() || app.member.is_valid() {
+                    return false;
+                }
+                for arg in app.arguments.iter() {
+                    if !check_static_argument(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                    ) {
+                        return false;
+                    }
+                }
+            }
+            if foundation_wrapper(context, path).is_some() {
+                return true;
+            }
+            if let Some(symbol) = context
+                .resolved
+                .expression_symbol(context.dense_index, expression)
+            {
+                if local_params.contains(&symbol) {
+                    return true;
+                }
+                if let Some(dep_idx) = lookup_math_def(symbol_to_index, symbol) {
+                    deps.push(dep_idx);
+                    return true;
+                }
+                if let Some(intrinsic) = context.resolved.intrinsic(symbol.raw())
+                    && is_kernel_intrinsic(intrinsic)
+                {
+                    return true;
+                }
+                if let Some((owner, _)) = context.resolved.variant_owner(symbol) {
+                    return check_data_symbol(context, owner, symbol_to_index, active_data, deps);
+                }
+                if let Some(item_handle) = context.item_for_symbol(symbol.raw()) {
+                    return match context.syntax.items.item(item_handle) {
+                        Item::Data(_) => {
+                            check_data_symbol(context, symbol, symbol_to_index, active_data, deps)
+                        }
+                        Item::Machine(_)
+                        | Item::Const(_)
+                        | Item::Domain(_)
+                        | Item::TypeAlias(_)
+                        | Item::Trait(_)
+                        | Item::Conformance(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Use(_) => false,
+                    };
+                }
+                if context.resolved.intrinsic(symbol.raw()).is_some() {
+                    return false;
+                }
+            }
+            // Local parameter or pattern binder.
+            true
+        }
+        ExpressionNode::Call(_) => {
+            let call = expressions.call(expression);
+            if quotients::recognize_quotient_op(context, call).is_some() {
+                for arg in call.machine_arguments.iter() {
+                    if !check_static_argument(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                    ) {
+                        return false;
+                    }
+                }
+                if call.callee.is_valid()
+                    && let ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = expressions.expression(call.callee)
+                {
+                    for arg in app.arguments.iter() {
+                        if !check_static_argument(
+                            context,
+                            arg,
+                            local_params,
+                            symbol_to_index,
+                            active_data,
+                            deps,
+                        ) {
+                            return false;
+                        }
+                    }
+                }
+                return expressions
+                    .expression_handles(call.arguments)
+                    .iter()
+                    .all(|&arg| {
+                        check_expression(
+                            context,
+                            arg,
+                            local_params,
+                            symbol_to_index,
+                            active_data,
+                            deps,
+                            /*in_level=*/ false,
+                        )
+                    });
+            }
+            if !call.callee.is_valid()
+                || call.receiver.is_valid()
+                || call.is_runtime_invoke
+                || !call.lifetime_arguments.is_empty()
+                || !call.evidence_arguments.is_empty()
+                || call
+                    .operational_acknowledgement
+                    .has_waiting_acknowledgement()
+            {
+                return false;
+            }
+            if !check_expression(
+                context,
+                call.callee,
+                local_params,
+                symbol_to_index,
+                active_data,
+                deps,
+                in_level,
+            ) {
+                return false;
+            }
+            for arg in call.machine_arguments.iter() {
+                if !check_static_argument(
+                    context,
+                    arg,
+                    local_params,
+                    symbol_to_index,
+                    active_data,
+                    deps,
+                ) {
+                    return false;
+                }
+            }
+            let callee_is_max_level = context
+                .resolved
+                .expression_symbol(context.dense_index, call.callee)
+                .and_then(|sym| context.resolved.intrinsic(sym.raw()))
+                == Some(IntrinsicDeclaration::ProofMaximumLevel);
+            expressions
+                .expression_handles(call.arguments)
+                .iter()
+                .all(|&arg| {
+                    check_expression(
+                        context,
+                        arg,
+                        local_params,
+                        symbol_to_index,
+                        active_data,
+                        deps,
+                        callee_is_max_level || in_level,
+                    )
+                })
+        }
+        ExpressionNode::Unary(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Range(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::ZeroValue(_) => false,
+    }
+}

@@ -1,0 +1,357 @@
+// Stage 05 mathematical definition eligibility and dependency-order topological planner.
+// Mirrors: `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/structural_laws/implications/eligibility.rs`
+//
+// Determines which named mathematical `let` definitions enter `MathematicalSignature`
+// strictly by resolved declaration identity and typed dependencies (no body-shape
+// heuristics), propagates ineligibility transitively, and emits eligible definitions
+// in exact dependency order with deterministic `(file_rank, decl_ordinal)` tie-breaking.
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_CAPACITY: u8 = 1u8;
+
+public data MathDefinitionInfo [copy] {
+    symbol: u32;
+    file_rank: u32;
+    decl_ordinal: u32;
+    directly_eligible: bool8;
+}
+
+public data MathDependencyEdge [copy] {
+    owner_index: u32;
+    dependency_index: u32;
+}
+
+public data MathDefinitionPlanOutcome [copy] {
+    status: u8;
+    emitted_count: u64;
+    cyclic_count: u64;
+}
+
+public machine plan_eligible_mathematical_definitions(
+    definitions: @[MathDefinitionInfo],
+    dependencies: @[MathDependencyEdge],
+    eligible: @mutable [bool8],
+    in_degree: @mutable [u32],
+    emitted: @mutable [bool8],
+    ordered_indices: @mutable [u32]
+) -> MathDefinitionPlanOutcome
+    requires definitions.length <= 4294967295u64
+    requires definitions.length <= eligible.length
+    requires definitions.length <= in_degree.length
+    requires definitions.length <= emitted.length
+    requires definitions.length <= ordered_indices.length
+{
+    let count: u64 = definitions.length;
+    init_arrays(definitions, eligible, in_degree, emitted, count, 0u64);
+    propagate_ineligible(dependencies, eligible, count, count);
+    compute_in_degrees(dependencies, eligible, in_degree, count, 0u64);
+    let acyclic_count: u64 = emit_ready(definitions, dependencies, eligible, in_degree, emitted, ordered_indices, count, 0u64, count);
+    let total_count: u64 = emit_remaining(definitions, eligible, emitted, ordered_indices, count, acyclic_count, count);
+    MathDefinitionPlanOutcome {
+        status: PLAN_OK,
+        emitted_count: total_count,
+        cyclic_count: total_count -| acyclic_count
+    }
+
+    machine init_arrays(
+        definitions: @[MathDefinitionInfo],
+        eligible: @mutable [bool8],
+        in_degree: @mutable [u32],
+        emitted: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= in_degree.length
+        requires count <= emitted.length
+        requires index <= count
+        terminates by count - index
+    {
+        match index < count {
+            false -> {},
+            true -> {
+                eligible[index] = definitions[index].directly_eligible;
+                in_degree[index] = 0u32;
+                emitted[index] = false;
+            }
+        };
+        transition index < count {
+            false -> {},
+            true -> init_arrays(definitions, eligible, in_degree, emitted, count, index + 1u64)
+        }
+    }
+
+    machine propagate_ineligible(
+        dependencies: @[MathDependencyEdge],
+        eligible: @mutable [bool8],
+        count: u64,
+        rounds_remaining: u64
+    )
+        requires count <= eligible.length
+        terminates by rounds_remaining
+    {
+        let changed: bool8 = match rounds_remaining > 0u64 {
+            false -> false,
+            true -> propagate_pass(dependencies, eligible, count, 0u64, false)
+        };
+        transition rounds_remaining > 0u64 && changed {
+            false -> {},
+            true -> propagate_ineligible(dependencies, eligible, count, rounds_remaining - 1u64)
+        }
+    }
+
+    machine propagate_pass(
+        dependencies: @[MathDependencyEdge],
+        eligible: @mutable [bool8],
+        count: u64,
+        edge_index: u64,
+        changed: bool8
+    ) -> bool8
+        requires count <= eligible.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < dependencies.length {
+            false -> changed,
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dep: u64 = edge.dependency_index as u64;
+                let updated: bool8 = match owner != dep && owner < count && dep < count && eligible[owner] && !eligible[dep] {
+                    true -> {
+                        eligible[owner] = false;
+                        true
+                    },
+                    false -> changed
+                };
+                propagate_pass(dependencies, eligible, count, edge_index + 1u64, updated)
+            }
+        };
+        outcome
+    }
+
+    machine compute_in_degrees(
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        in_degree: @mutable [u32],
+        count: u64,
+        edge_index: u64
+    )
+        requires count <= eligible.length
+        requires count <= in_degree.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        match edge_index < dependencies.length {
+            false -> {},
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                let dep: u64 = edge.dependency_index as u64;
+                match owner != dep && owner < count && dep < count && eligible[owner] && eligible[dep] {
+                    true -> {
+                        in_degree[owner] = in_degree[owner] +| 1u32;
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition edge_index < dependencies.length {
+            false -> {},
+            true -> compute_in_degrees(dependencies, eligible, in_degree, count, edge_index + 1u64)
+        }
+    }
+
+    machine better_rank(
+        candidate: MathDefinitionInfo,
+        best: MathDefinitionInfo
+    ) -> bool8 {
+        candidate.file_rank < best.file_rank || (candidate.file_rank == best.file_rank && candidate.decl_ordinal < best.decl_ordinal)
+    }
+
+    machine pick_next_ready(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        in_degree: @[u32],
+        emitted: @[bool8],
+        count: u64,
+        index: u64,
+        best_index: u64
+    ) -> u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= in_degree.length
+        requires count <= emitted.length
+        requires index <= count
+        requires best_index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
+            false -> best_index,
+            true -> {
+                let is_ready: bool8 = eligible[index] && !emitted[index] && in_degree[index] == 0u32;
+                let next_best: u64 = match is_ready {
+                    false -> best_index,
+                    true ->
+                        match best_index == count {
+                            true -> index,
+                            false ->
+                                match better_rank(definitions[index], definitions[best_index]) {
+                                    true -> index,
+                                    false -> best_index
+                                }
+                        }
+                };
+                pick_next_ready(definitions, eligible, in_degree, emitted, count, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine release_dependents(
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        emitted: @[bool8],
+        in_degree: @mutable [u32],
+        count: u64,
+        completed_node: u32,
+        edge_index: u64
+    )
+        requires count <= eligible.length
+        requires count <= emitted.length
+        requires count <= in_degree.length
+        requires edge_index <= dependencies.length
+        terminates by dependencies.length - edge_index
+    {
+        match edge_index < dependencies.length {
+            false -> {},
+            true -> {
+                let edge: MathDependencyEdge = dependencies[edge_index];
+                let owner: u64 = edge.owner_index as u64;
+                match edge.dependency_index == completed_node && edge.owner_index != completed_node && owner < count && eligible[owner] && !emitted[owner] {
+                    true -> {
+                        in_degree[owner] = in_degree[owner] -| 1u32;
+                    },
+                    false -> {}
+                };
+            }
+        };
+        transition edge_index < dependencies.length {
+            false -> {},
+            true -> release_dependents(dependencies, eligible, emitted, in_degree, count, completed_node, edge_index + 1u64)
+        }
+    }
+
+    machine emit_ready(
+        definitions: @[MathDefinitionInfo],
+        dependencies: @[MathDependencyEdge],
+        eligible: @[bool8],
+        in_degree: @mutable [u32],
+        emitted: @mutable [bool8],
+        ordered_indices: @mutable [u32],
+        count: u64,
+        written: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= in_degree.length
+        requires count <= emitted.length
+        requires count <= ordered_indices.length
+        requires written <= count
+        ensures result >= written && result <= count
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match steps_remaining == 0u64 || written == count {
+            true -> written,
+            false -> {
+                let chosen: u64 = pick_next_ready(definitions, eligible, @in_degree[..], @emitted[..], count, 0u64, count);
+                match chosen == count {
+                    true -> written,
+                    false -> {
+                        emitted[chosen] = true;
+                        ordered_indices[written] = chosen as u32;
+                        release_dependents(dependencies, eligible, @emitted[..], in_degree, count, chosen as u32, 0u64);
+                        emit_ready(definitions, dependencies, eligible, in_degree, emitted, ordered_indices, count, written + 1u64, steps_remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pick_next_remaining(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        emitted: @[bool8],
+        count: u64,
+        index: u64,
+        best_index: u64
+    ) -> u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= emitted.length
+        requires index <= count
+        requires best_index <= count
+        ensures result <= count
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
+            false -> best_index,
+            true -> {
+                let pending: bool8 = eligible[index] && !emitted[index];
+                let next_best: u64 = match pending {
+                    false -> best_index,
+                    true ->
+                        match best_index == count {
+                            true -> index,
+                            false ->
+                                match better_rank(definitions[index], definitions[best_index]) {
+                                    true -> index,
+                                    false -> best_index
+                                }
+                        }
+                };
+                pick_next_remaining(definitions, eligible, emitted, count, index + 1u64, next_best)
+            }
+        };
+        outcome
+    }
+
+    machine emit_remaining(
+        definitions: @[MathDefinitionInfo],
+        eligible: @[bool8],
+        emitted: @mutable [bool8],
+        ordered_indices: @mutable [u32],
+        count: u64,
+        written: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires count <= 4294967295u64
+        requires count <= definitions.length
+        requires count <= eligible.length
+        requires count <= emitted.length
+        requires count <= ordered_indices.length
+        requires written <= count
+        ensures result >= written && result <= count
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match steps_remaining == 0u64 || written == count {
+            true -> written,
+            false -> {
+                let chosen: u64 = pick_next_remaining(definitions, eligible, @emitted[..], count, 0u64, count);
+                match chosen == count {
+                    true -> written,
+                    false -> {
+                        emitted[chosen] = true;
+                        ordered_indices[written] = chosen as u32;
+                        emit_remaining(definitions, eligible, emitted, ordered_indices, count, written + 1u64, steps_remaining - 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
