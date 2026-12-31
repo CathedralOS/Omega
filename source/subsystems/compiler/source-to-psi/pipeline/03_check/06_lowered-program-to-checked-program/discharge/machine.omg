@@ -3011,7 +3011,7 @@ machine try_build_counterexample_evidence(
         lowered_machine: |lp_ir|::LoweredMachine,
         wave_span: |sym_tables|::MachineWaveSpan,
         value_ids: @[u32],
-        dist: @[i64],
+        dist: @[i128],
         node_count: u64,
         l_off: u64,
         l_count: u64,
@@ -3061,7 +3061,7 @@ machine try_build_counterexample_evidence(
                                             out_bindings,
                                             |cverdict|::OrderBinding {
                                                 subject: |cverdict|::OrderSubject::Parameter { symbol: lrow.sym_id },
-                                                value: dist[s2] as i128
+                                                value: dist[s2]
                                             }
                                         )
                                 }
@@ -3130,7 +3130,7 @@ machine try_build_counterexample_evidence(
                                                         |cverdict|::RefusalEvidence::Unknown
                                                     },
                                                     |dynamic_buffer|::CreateOutcome::Ok { buffer as de_init } ->
-                                                        match |dynamic_buffer|::allocate_zeroed::<i64>(max_nodes) {
+                                                        match |dynamic_buffer|::allocate_zeroed::<i128>(max_nodes) {
                                                             |dynamic_buffer|::CreateOutcome::Failed -> {
                                                                 |dynamic_buffer|::release::<|ord_ce|::DiffEdge>(move de_init);
                                                                 |dynamic_buffer|::release::<|ord_po|::OrderEdge>(move oe_init);
@@ -3143,7 +3143,7 @@ machine try_build_counterexample_evidence(
                                                                 mutable car_buf: |dynamic_buffer|::DynamicBuffer<u64> = move car_init;
                                                                 mutable oe_buf: |dynamic_buffer|::DynamicBuffer<|ord_po|::OrderEdge> = move oe_init;
                                                                 mutable de_buf: |dynamic_buffer|::DynamicBuffer<|ord_ce|::DiffEdge> = move de_init;
-                                                                mutable dist_buf: |dynamic_buffer|::DynamicBuffer<i64> = move dist_init;
+                                                                mutable dist_buf: |dynamic_buffer|::DynamicBuffer<i128> = move dist_init;
                                                                 let p_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@p_buf);
                                                                 let ex: |sym_adapt|::OrderEdgeExtractResult = |sym_adapt|::symbolic_extract_order_edges(
                                                                     work_arena,
@@ -3191,9 +3191,9 @@ machine try_build_counterexample_evidence(
                                                                     pushed.edge_count,
                                                                     nc,
                                                                     gp.atom,
-                                                                    |dynamic_buffer|::as_mut_slice::<i64>(@mutable dist_buf)
+                                                                    |dynamic_buffer|::as_mut_slice::<i128>(@mutable dist_buf)
                                                                 );
-                                                                let dist_ro: @[i64] = |dynamic_buffer|::as_slice::<i64>(@dist_buf);
+                                                                let dist_ro: @[i128] = |dynamic_buffer|::as_slice::<i128>(@dist_buf);
                                                                 let vid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@vid_buf);
                                                                 let ev_out: |cverdict|::RefusalEvidence = match !solved {
                                                                     true -> |cverdict|::RefusalEvidence::Unknown,
@@ -3202,21 +3202,23 @@ machine try_build_counterexample_evidence(
                                                                             true -> {
                                                                                 let ls: u64 = gp.atom.left.node;
                                                                                 let rs: u64 = gp.atom.right.node;
-                                                                                let lv: i64 = match ls < dist_ro.length {
-                                                                                    true -> dist_ro[ls] +| gp.atom.left.offset,
-                                                                                    false -> gp.atom.left.offset
+                                                                                let lv: i128 = match ls < dist_ro.length {
+                                                                                    true -> dist_ro[ls] +| (gp.atom.left.offset as i128),
+                                                                                    false -> gp.atom.left.offset as i128
                                                                                 };
-                                                                                let rv: i64 = match rs < dist_ro.length {
-                                                                                    true -> dist_ro[rs] +| gp.atom.right.offset,
-                                                                                    false -> gp.atom.right.offset
+                                                                                let rv: i128 = match rs < dist_ro.length {
+                                                                                    true -> dist_ro[rs] +| (gp.atom.right.offset as i128),
+                                                                                    false -> gp.atom.right.offset as i128
                                                                                 };
-                                                                                let lu: u64 = match lv >= 0i64 {
-                                                                                    true -> lv as u64,
-                                                                                    false -> 0u64
+                                                                                let lu: u64 = match {
+                                                                                    lv < 0i128 -> 0u64,
+                                                                                    lv > 18446744073709551615i128 -> 18446744073709551615u64,
+                                                                                    _ -> lv as u64
                                                                                 };
-                                                                                let ru: u64 = match rv >= 0i64 {
-                                                                                    true -> rv as u64,
-                                                                                    false -> 0u64
+                                                                                let ru: u64 = match {
+                                                                                    rv < 0i128 -> 0u64,
+                                                                                    rv > 18446744073709551615i128 -> 18446744073709551615u64,
+                                                                                    _ -> rv as u64
                                                                                 };
                                                                                 |cverdict|::RefusalEvidence::IndexCounterexample { index: lu, length: ru }
                                                                             },
@@ -3259,7 +3261,7 @@ machine try_build_counterexample_evidence(
                                                                                 }
                                                                         }
                                                                 };
-                                                                |dynamic_buffer|::release::<i64>(move dist_buf);
+                                                                |dynamic_buffer|::release::<i128>(move dist_buf);
                                                                 |dynamic_buffer|::release::<|ord_ce|::DiffEdge>(move de_buf);
                                                                 |dynamic_buffer|::release::<|ord_po|::OrderEdge>(move oe_buf);
                                                                 |dynamic_buffer|::release::<u64>(move car_buf);
