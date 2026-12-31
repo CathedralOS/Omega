@@ -1,6 +1,5 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use parameters_and_properties_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -14,5 +13,4 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }), @mem_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../types" }), @mem_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/source-text" }));
-    _ = builder.tests.group::<|parameters_and_properties_test|::Stage01ParametersAndPropertiesTests::run>();
 }

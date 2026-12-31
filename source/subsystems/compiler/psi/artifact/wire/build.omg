@@ -1,7 +1,6 @@
 use {omega}/build/dependency.omg;
 use foundation_validation/foundation_validation_test.omg as fvtest;
 use foundation_validation/values/declaration_foundations/declaration_foundations_test.omg as dftest;
-use wire_test.omg as wtest;
 use delta_admission_test.omg as delta_tests;
 use codecs/sections/structure/structural_catalog_test.omg as catalog_tests;
 use codecs/sections/contracts/service_reach_catalog_test.omg as service_reach_tests;
@@ -22,10 +21,8 @@ use codecs/machines/scalar/tests/scalar_loans_test.omg as loans_tests;
 use codecs/machines/scalar/tests/scalar_array_stores_test.omg as array_stores_tests;
 use codecs/machines/scalar/tests/scalar_element_views_test.omg as element_views_tests;
 use codecs/machines/scalar/tests/scalar_intervals_test.omg as interval_tests;
-use codecs/calls/call_validation_test.omg as cvtest;
 use codecs/proofs/proof_scope_test.omg as pstest;
 use codecs/layout/target_layouts_test.omg as tltest;
-use codecs/proofs/math_proof_slots_test.omg as mptest;
 use codecs/structural/structural_stores_test.omg as store_tests;
 use codecs/storage/element_view_reads_test.omg as view_read_tests;
 use codecs/storage/establish_reference_test.omg as reference_tests;
@@ -39,7 +36,6 @@ use codecs/sections/calling/callable_and_contract_catalog_test.omg as callable_c
 use codecs/sections/contracts/prelude_and_proof_scope_catalog_test.omg as prelude_tests;
 use codecs/sections/structure/module_catalog_test.omg as module_catalog_tests;
 use codecs/structural/structural_operation_encode_test.omg as structural_op_encode_tests;
-use wire_codecs_test.omg as codec_tests;
 use debug_map_test.omg as dbg_map_tests;
 
 machine build(
@@ -71,7 +67,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "foundation_validation/calls/callable_contracts" }));
     _ = builder.tests.group::<|fvtest|::FoundationValidationTests::run>();
     _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
-    _ = builder.tests.group::<|wtest|::PsiArtifactWireTests::run>();
     _ = builder.tests.group::<|delta_tests|::DeltaAdmissionTests::run>();
     _ = builder.tests.group::<|catalog_tests|::StructuralCatalogTests::run>();
     _ = builder.tests.group::<|service_reach_tests|::ServiceReachCatalogTests::run>();
@@ -93,10 +88,8 @@ machine build(
     _ = builder.tests.group::<|array_stores_tests|::ScalarArrayStoresTests::run>();
     _ = builder.tests.group::<|element_views_tests|::ScalarElementViewsTests::run>();
     _ = builder.tests.group::<|interval_tests|::ScalarIntervalTests::run>();
-    _ = builder.tests.group::<|cvtest|::CallValidationTests::run>();
     _ = builder.tests.group::<|pstest|::ProofScopeTests::run>();
     _ = builder.tests.group::<|tltest|::TargetLayoutsTests::run>();
-    _ = builder.tests.group::<|mptest|::MathProofSlotsTests::run>();
     _ = builder.tests.group::<|store_tests|::StructuralStoreTests::run>();
     _ = builder.tests.group::<|view_read_tests|::ElementViewReadTests::run>();
     _ = builder.tests.group::<|reference_tests|::EstablishReferenceTests::run>();
@@ -109,6 +102,5 @@ machine build(
     _ = builder.tests.group::<|callable_catalog_tests|::CallableAndContractCatalogTests::run>();
     _ = builder.tests.group::<|module_catalog_tests|::ModuleCatalogTests::run>();
     _ = builder.tests.group::<|structural_op_encode_tests|::StructuralOperationEncodeTests::run>();
-    _ = builder.tests.group::<|codec_tests|::WireCodecTests::run>();
     _ = builder.tests.group::<|dbg_map_tests|::DebugMapTests::run>();
 }

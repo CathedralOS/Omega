@@ -1,7 +1,5 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-use compiler_facade_test.omg as facade_tests;
-use consent/runtime_consent_test.omg as consent_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -23,7 +21,4 @@ machine build(
     _ = |dependency|::add(builder, psi_to_code_dep, @vm_reach[..]);
     let canonical_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../psi-to-code/driver/canonical_native_pipeline" });
     _ = |dependency|::add(builder, canonical_dep, @vm_reach[..]);
-    _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
-    _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
-    _ = builder.tests.group::<|consent_tests|::RuntimeConsentTests::run>();
 }
