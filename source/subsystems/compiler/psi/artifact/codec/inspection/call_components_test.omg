@@ -14,6 +14,7 @@ use inspection/call_components.omg as components;
 use publication/canonical_publish.omg as canon;
 use publication/test_publish_storage.omg as test_storage;
 use publication/closed_module.omg as closed;
+use inspection/module_psi_report.omg as report;
 
 public data CallChainBufs<'storage> {
     input: |canon|::CanonicalPublishInput<'storage>;
@@ -806,4 +807,30 @@ public machine test_ranked_scc_valid_termination_twins(
     // Negative twin 2: ranked cycle disagrees with non-terminating local declaration.
     body.has_ranked_scc = true;
     check(!|inspection|::valid_termination(@body, scalar_declaration_layout));
+}
+
+public machine test_format_344_callable_headers_reopen_and_fail_closed(
+    bufs: @mutable CallChainBufs
+)
+    satisfies CallComponentTests::run
+    crashes? Trap
+{
+    // Positive twin: package-owned callable published in Format 344 reopens cleanly.
+    call_chain(@mutable bufs.input, 1u64, 0u64);
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written > 0u64 && published.written <= bufs.artifact.length);
+    let expected: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+        vocabulary_marker: 143u16,
+        program_fingerprint: published.fingerprint
+    };
+    let reopened: |report|::ReopenedPublication = |report|::reopen_publication(@bufs.artifact[..published.written], @expected, 1u64, 1u64, 0u64, 0u64);
+    check(reopened in |report|::ReopenedPublication::Checked);
+
+    // Negative twin 1: truncating the published Format 344 artifact fails closed on reopen.
+    let truncated: |report|::ReopenedPublication = |report|::reopen_publication(@bufs.artifact[..published.written - 1u64], @expected, 1u64, 1u64, 0u64, 0u64);
+    check(truncated in |report|::ReopenedPublication::Refused);
+
+    // Negative twin 2: mismatched expected machine count fails closed on reopen.
+    let wrong_count: |report|::ReopenedPublication = |report|::reopen_publication(@bufs.artifact[..published.written], @expected, 1u64, 2u64, 0u64, 0u64);
+    check(wrong_count in |report|::ReopenedPublication::Refused);
 }
