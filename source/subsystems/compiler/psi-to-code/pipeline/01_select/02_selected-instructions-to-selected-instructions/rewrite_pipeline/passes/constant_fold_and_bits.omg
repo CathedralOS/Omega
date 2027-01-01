@@ -793,6 +793,14 @@ machine compute_result_clean_bits(
                         false -> 64u8
                     }
             },
+        |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY ->
+            match instruction.auxiliary_kind {
+                19u8 -> 16u8,
+                34u8 -> 4u8,
+                35u8 -> 2u8,
+                85u8 -> 32u8,
+                _ -> 64u8
+            },
         |selected_ir|::SEL_OP_LOAD_MEM ->
             match instruction.memory_width_bytes {
                 1u8 -> 8u8,

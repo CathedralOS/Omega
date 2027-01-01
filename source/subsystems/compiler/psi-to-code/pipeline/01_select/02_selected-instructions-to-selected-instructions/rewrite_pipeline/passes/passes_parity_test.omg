@@ -232,3 +232,79 @@ public machine test_odd_divisor_branch_and_ineligible_divisors()
     check(output[2].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && output[2].immediate_value == 6148914691236517205u64);
     check(output[3].opcode == |selected_ir|::SEL_OP_CMP_RR && output[3].source_left_vreg == 5 && output[3].source_right_vreg == 4);
 }
+
+machine vector_row(
+    opcode: u8,
+    destination: u16,
+    left: u16,
+    right: u16
+) -> |selected_ir|::SelectedInstructionEntry {
+    |selected_ir|::SelectedInstructionEntry {
+        opcode: opcode,
+        register_class: |selected_ir|::SEL_REG_CLASS_VEC128,
+        destination_vreg: destination,
+        source_left_vreg: left,
+        source_right_vreg: right,
+        ..
+    }
+}
+
+public machine test_vector_licm_reserve_live_peak_and_hoist_twins()
+    satisfies PassesParityTests::run
+    crashes? Trap
+{
+    // 1. ISA-aware vector LICM reserves: SSE2 (2-address) reserves 4, AVX/AVX2/AVX-512 and AArch64 (3-address) reserve 3.
+    check(|licm|::vector_licm_reserve(|selected_ir|::SEL_ARCH_X86_64, false) == 4u64);
+    check(|licm|::vector_licm_reserve(|selected_ir|::SEL_ARCH_X86_64, true) == 3u64);
+    check(|licm|::vector_licm_reserve(|selected_ir|::SEL_ARCH_AARCH64, false) == 3u64);
+    check(|licm|::vector_register_pool_size(|selected_ir|::SEL_ARCH_X86_64) == 16u64);
+    check(|licm|::vector_register_pool_size(|selected_ir|::SEL_ARCH_AARCH64) == 32u64);
+
+    // 2. Exact deduplicated per-instruction vector live-set peak across loop body:
+    //    row 0: v10 = VEC_SPLAT(v1) -> {v10} live after (plus v11, v12 used later)
+    //    row 1: v11 = VEC_BIN(v10, v10) -> duplicates v10 must NOT double-count!
+    //    row 2: v12 = VEC_BIN(v11, v10)
+    mutable blocks: [|selected_ir|::SelectedBlockEntry; 3] = [block(0, 0, 0), block(1, 0, 3), block(2, 3, 0)];
+    let terms: [|selected_ir|::SelectedTerminatorEntry; 3] = [jump(1), branch(), return_value()];
+    mutable rows: [|selected_ir|::SelectedInstructionEntry; 3] = [
+        vector_row(|selected_ir|::SEL_OP_PACKED_INTEGER_UNARY, 10u16, 1u16, 0u16),
+        vector_row(|selected_ir|::SEL_OP_PACKED_INTEGER_BINARY, 11u16, 11u16, 10u16),
+        vector_row(|selected_ir|::SEL_OP_PACKED_INTEGER_BINARY, 12u16, 11u16, 10u16)
+    ];
+    let peak: u64 = |licm|::exact_loop_vector_live_peak(@rows[..], 0u64, 3u64);
+    check(peak == 3u64);
+
+    // 3. Positive twin: AVX2 vector hoist lifts invariant vector splat (row 0) into preheader when within budget.
+    let hoisted: u64 = |licm|::hoist_vector_loop_invariants(
+        @mutable blocks[..],
+        @terms[..],
+        @rows[..],
+        |selected_ir|::SEL_ARCH_X86_64,
+        true,
+        0u64,
+        3u64,
+        1u64,
+        1u64
+    );
+    check(hoisted == 1u64 && blocks[0].instructions_len == 1u64 && blocks[1].instructions_start == 1u64 && blocks[1].instructions_len == 2u64);
+
+    // 4. Negative twin: memory-observable vector instruction is never hoisted.
+    mutable neg_blocks: [|selected_ir|::SelectedBlockEntry; 3] = [block(0, 0, 0), block(1, 0, 2), block(2, 2, 0)];
+    mutable neg_rows: [|selected_ir|::SelectedInstructionEntry; 2] = [
+        vector_row(|selected_ir|::SEL_OP_PACKED_INTEGER_UNARY, 10u16, 1u16, 0u16),
+        vector_row(|selected_ir|::SEL_OP_PACKED_INTEGER_BINARY, 11u16, 10u16, 10u16)
+    ];
+    neg_rows[0].memory_observable = true;
+    check(|licm|::hoist_vector_loop_invariants(
+        @mutable neg_blocks[..],
+        @terms[..],
+        @neg_rows[..],
+        |selected_ir|::SEL_ARCH_X86_64,
+        false,
+        0u64,
+        3u64,
+        1u64,
+        1u64
+    ) == 0u64);
+    check(neg_blocks[0].instructions_len == 0u64 && neg_blocks[1].instructions_len == 2u64);
+}

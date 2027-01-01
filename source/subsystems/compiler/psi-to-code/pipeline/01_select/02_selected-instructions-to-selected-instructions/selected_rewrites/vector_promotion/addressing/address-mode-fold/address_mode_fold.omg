@@ -27,6 +27,8 @@ public const MEM_PACKED_LOAD_32: u8 = 8u8;
 public const MEM_PACKED_STORE_32: u8 = 9u8;
 public const MEM_PACKED_LOAD_128: u8 = 10u8;
 public const MEM_PACKED_STORE_128: u8 = 11u8;
+public const MEM_PACKED_LOAD_256: u8 = 12u8;
+public const MEM_PACKED_STORE_256: u8 = 13u8;
 
 public const FLAG_READ_NONE: u8 = 0u8;
 public const FLAG_READ_UNSIGNED_OR_EQ: u8 = 1u8;
@@ -117,14 +119,19 @@ public machine frame_store8_admitted(
     outcome
 }
 
-// Mirrors `shift_admitted` for indexed addressing mode folding.
-public machine indexed_shift_admitted(
+// Mirrors `shift_admitted` for indexed addressing mode folding (including
+// 256-bit x86-64 vector memory forms under AVX, AVX2, or AVX-512F).
+public machine indexed_shift_admitted_with_features(
     arch: u8,
     mem_kind: u8,
-    shift: u8
+    shift: u8,
+    has_avx: bool8,
+    has_avx2: bool8,
+    has_avx512f: bool8
 ) -> bool8 {
+    let has_vex_256: bool8 = has_avx || has_avx2 || has_avx512f;
     let outcome: bool8 = match arch == ARCH_X86_64 {
-        true -> mem_kind <= MEM_PACKED_STORE_128 && shift <= 3u8,
+        true -> shift <= 3u8 && (mem_kind <= MEM_PACKED_STORE_128 || ((mem_kind == MEM_PACKED_LOAD_256 || mem_kind == MEM_PACKED_STORE_256) && has_vex_256)),
         _ ->
             match arch == ARCH_AARCH64 {
                 true ->
@@ -148,6 +155,15 @@ public machine indexed_shift_admitted(
             }
     };
     outcome
+}
+
+// Mirrors `shift_admitted` for baseline 8..128-bit indexed addressing mode folding.
+public machine indexed_shift_admitted(
+    arch: u8,
+    mem_kind: u8,
+    shift: u8
+) -> bool8 {
+    indexed_shift_admitted_with_features(arch, mem_kind, shift, false, false, false)
 }
 
 // Mirrors `aarch64_pair_mate_mask` bit selection in `address_mode_fold.rs`.

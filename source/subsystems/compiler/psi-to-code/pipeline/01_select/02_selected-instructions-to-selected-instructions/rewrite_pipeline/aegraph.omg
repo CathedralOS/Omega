@@ -258,6 +258,175 @@ machine write_vreg_known_bits(
     };
 }
 
+const AEGRAPH_EXPR_TABLE_CAP: u64 = 64u64;
+
+data AegraphExprSlot [copy] {
+    valid: bool8;
+    opcode: u8;
+    auxiliary_kind: u8;
+    shift_amount: u8;
+    left_vreg: u16;
+    right_vreg: u16;
+    immediate_value: u64;
+    result_vreg: u16;
+}
+
+machine movemask_output_width_bits(
+    selector: u8
+) -> u8 {
+    let width: u8 = match selector == 19u8 {
+        true -> 16u8,
+        false ->
+            match selector == 34u8 {
+                true -> 4u8,
+                false ->
+                    match selector == 35u8 {
+                        true -> 2u8,
+                        false ->
+                            match selector == 85u8 {
+                                true -> 32u8,
+                                false -> 64u8
+                            }
+                    }
+            }
+    };
+    width
+}
+
+machine is_aegraph_cse_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
+        || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI
+        || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
+}
+
+machine is_commutative_aegraph_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
+}
+
+machine invalidate_expr_table_for_vreg(
+    table: @mutable [AegraphExprSlot],
+    redefined_vreg: u16,
+    slot_index: u64
+)
+    requires table.length == AEGRAPH_EXPR_TABLE_CAP && slot_index <= AEGRAPH_EXPR_TABLE_CAP
+    terminates by AEGRAPH_EXPR_TABLE_CAP - slot_index
+{
+    match slot_index < AEGRAPH_EXPR_TABLE_CAP {
+        false -> {},
+        true -> {
+            let entry: AegraphExprSlot = table[slot_index];
+            match entry.valid && (entry.result_vreg == redefined_vreg || entry.left_vreg == redefined_vreg || entry.right_vreg == redefined_vreg) {
+                true -> {
+                    table[slot_index].valid = false;
+                },
+                false -> {}
+            };
+            invalidate_expr_table_for_vreg(table, redefined_vreg, slot_index + 1u64)
+        }
+    };
+}
+
+machine find_expr_cse_match(
+    table: @[AegraphExprSlot],
+    opcode: u8,
+    auxiliary_kind: u8,
+    shift_amount: u8,
+    left_vreg: u16,
+    right_vreg: u16,
+    immediate_value: u64,
+    slot_index: u64
+) -> u16
+    requires table.length == AEGRAPH_EXPR_TABLE_CAP && slot_index <= AEGRAPH_EXPR_TABLE_CAP
+    terminates by AEGRAPH_EXPR_TABLE_CAP - slot_index
+{
+    let outcome: u16 = match slot_index >= AEGRAPH_EXPR_TABLE_CAP {
+        true -> 0u16,
+        false -> {
+            let entry: AegraphExprSlot = table[slot_index];
+            match entry.valid && entry.opcode == opcode && entry.auxiliary_kind == auxiliary_kind && entry.shift_amount == shift_amount && entry.left_vreg == left_vreg
+                    && entry.right_vreg == right_vreg && entry.immediate_value == immediate_value {
+                true -> entry.result_vreg,
+                false -> find_expr_cse_match(table, opcode, auxiliary_kind, shift_amount, left_vreg, right_vreg, immediate_value, slot_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+machine find_expr_defining_vreg(
+    table: @[AegraphExprSlot],
+    target_vreg: u16,
+    slot_index: u64
+) -> u64
+    requires table.length == AEGRAPH_EXPR_TABLE_CAP && slot_index <= AEGRAPH_EXPR_TABLE_CAP
+    ensures result <= AEGRAPH_EXPR_TABLE_CAP
+    terminates by AEGRAPH_EXPR_TABLE_CAP - slot_index
+{
+    let outcome: u64 = match slot_index >= AEGRAPH_EXPR_TABLE_CAP {
+        true -> AEGRAPH_EXPR_TABLE_CAP,
+        false ->
+            match table[slot_index].valid && table[slot_index].result_vreg == target_vreg {
+                true -> slot_index,
+                false -> find_expr_defining_vreg(table, target_vreg, slot_index + 1u64)
+            }
+    };
+    outcome
+}
+
+machine try_cancel_add_sub_from_table(
+    table: @[AegraphExprSlot],
+    instruction: |selected_ir|::SelectedInstructionEntry
+) -> u16
+    requires table.length == AEGRAPH_EXPR_TABLE_CAP
+{
+    let is_wrapping: bool8 = instruction.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+    let left_vreg: u16 = instruction.source_left_vreg;
+    let right_vreg: u16 = instruction.source_right_vreg;
+    let left_slot: u64 = find_expr_defining_vreg(table, left_vreg, 0u64);
+    let right_slot: u64 = find_expr_defining_vreg(table, right_vreg, 0u64);
+    let outcome: u16 = match !is_wrapping {
+        true -> 0u16,
+        false ->
+            match instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && left_slot < AEGRAPH_EXPR_TABLE_CAP && table[left_slot].opcode == |selected_ir|::SEL_OP_ADD_RR
+                    && table[left_slot].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && table[left_slot].left_vreg == right_vreg {
+                true -> table[left_slot].right_vreg,
+                false ->
+                    match instruction.opcode == |selected_ir|::SEL_OP_SUB_RR && left_slot < AEGRAPH_EXPR_TABLE_CAP && table[left_slot].opcode == |selected_ir|::SEL_OP_ADD_RR
+                            && table[left_slot].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && table[left_slot].right_vreg == right_vreg {
+                        true -> table[left_slot].left_vreg,
+                        false ->
+                            match instruction.opcode == |selected_ir|::SEL_OP_ADD_RR && left_slot < AEGRAPH_EXPR_TABLE_CAP && table[left_slot].opcode == |selected_ir|::SEL_OP_SUB_RR
+                                    && table[left_slot].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && table[left_slot].right_vreg == right_vreg {
+                                true -> table[left_slot].left_vreg,
+                                false ->
+                                    match instruction.opcode == |selected_ir|::SEL_OP_ADD_RR && right_slot < AEGRAPH_EXPR_TABLE_CAP && table[right_slot].opcode == |selected_ir|::SEL_OP_SUB_RR
+                                            && table[right_slot].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && table[right_slot].right_vreg == left_vreg {
+                                        true -> table[right_slot].left_vreg,
+                                        false -> 0u16
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine insert_expr_slot(
+    table: @mutable [AegraphExprSlot],
+    next_slot: u64,
+    entry: AegraphExprSlot
+) -> u64
+    requires table.length == AEGRAPH_EXPR_TABLE_CAP
+{
+    let write_slot: u64 = next_slot & 63u64;
+    table[write_slot] = entry;
+    (write_slot + 1u64) & 63u64
+}
+
 machine aegraph_extract_block_loop(
     target_arch: u8,
     instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
@@ -265,10 +434,16 @@ machine aegraph_extract_block_loop(
     end: u64,
     kb_zeros: @mutable [u64],
     kb_ones: @mutable [u64],
+    expr_table: @mutable [AegraphExprSlot],
+    next_expr_slot: u64,
     rewritten: u64,
     bytes_saved: u64
 ) -> AegraphBlockSummary
-    requires cursor <= end && end <= instructions.length && kb_zeros.length == AEGRAPH_MAX_VREGS && kb_ones.length == AEGRAPH_MAX_VREGS
+    requires cursor <= end
+        && end <= instructions.length
+        && kb_zeros.length == AEGRAPH_MAX_VREGS
+        && kb_ones.length == AEGRAPH_MAX_VREGS
+        && expr_table.length == AEGRAPH_EXPR_TABLE_CAP
     terminates by end - cursor
 {
     let outcome: AegraphBlockSummary = match cursor >= end {
@@ -285,6 +460,7 @@ machine aegraph_extract_block_loop(
             mutable out_kb: KnownBits = known_bits_unknown();
             mutable next_rewritten: u64 = rewritten;
             mutable next_saved: u64 = bytes_saved;
+            mutable did_rewrite_to_copy: bool8 = false;
 
             let _: u8 = match {
                 opc == |selected_ir|::SEL_OP_MOV_IMM64 -> {
@@ -349,6 +525,14 @@ machine aegraph_extract_block_loop(
                     out_kb = known_bits_zext(left_kb, 32u8);
                     0u8
                 },
+                opc == |selected_ir|::SEL_OP_PACKED_INTEGER_UNARY -> {
+                    let mask_width: u8 = movemask_output_width_bits(inst.auxiliary_kind);
+                    out_kb = match mask_width < 64u8 {
+                        true -> known_bits_zext(known_bits_unknown(), mask_width),
+                        false -> known_bits_unknown()
+                    };
+                    0u8
+                },
                 opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value == 0u64 -> {
                     out_kb = known_bits_constant(0u64);
                     0u8
@@ -358,6 +542,15 @@ machine aegraph_extract_block_loop(
                     0u8
                 },
                 _ -> 0u8
+            };
+
+            let canonical_left: u16 = match is_commutative_aegraph_opcode(opc) && inst.source_right_vreg < inst.source_left_vreg {
+                true -> inst.source_right_vreg,
+                false -> inst.source_left_vreg
+            };
+            let canonical_right: u16 = match is_commutative_aegraph_opcode(opc) && inst.source_right_vreg < inst.source_left_vreg {
+                true -> inst.source_left_vreg,
+                false -> inst.source_right_vreg
             };
 
             // Cost-optimal e-graph extraction for pure rewritable ops.
@@ -377,7 +570,24 @@ machine aegraph_extract_block_loop(
                     let redundant_or_ri: bool8 = opc == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == 0u64;
                     let redundant_mul_one: bool8 = opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value == 1u64;
                     let copy_cost: u32 = encoded_instruction_byte_cost(target_arch, |selected_ir|::SEL_OP_COPY_I64, 0u64);
-                    // 4. Power-of-two MUL_RI -> SHL_RI strength reduction.
+                    // 4. Algebraic add/sub cancellation: (a + b) - a -> b, (a + b) - b -> a, (a - b) + b -> a.
+                    let canceled_source: u16 = try_cancel_add_sub_from_table(@expr_table[..], inst);
+                    // 5. Cross-load pure expression CSE over the floating skeleton table.
+                    let cse_source: u16 = match is_aegraph_cse_opcode(opc) {
+                        true ->
+                            find_expr_cse_match(
+                                @expr_table[..],
+                                opc,
+                                inst.auxiliary_kind,
+                                inst.shift_amount,
+                                canonical_left,
+                                canonical_right,
+                                inst.immediate_value,
+                                0u64
+                            ),
+                        false -> 0u16
+                    };
+                    // 6. Power-of-two MUL_RI -> SHL_RI strength reduction.
                     let is_pow2_mul: bool8 = opc == |selected_ir|::SEL_OP_MUL_RI && inst.immediate_value > 1u64 && (inst.immediate_value & (inst.immediate_value -| 1u64)) == 0u64;
                     let shl_cost: u32 = encoded_instruction_byte_cost(target_arch, |selected_ir|::SEL_OP_SHL_RI, 0u64);
 
@@ -399,6 +609,33 @@ machine aegraph_extract_block_loop(
                             inst.source_third_vreg = 0u16;
                             inst.immediate_value = 0u64;
                             instructions[cursor] = inst;
+                            did_rewrite_to_copy = true;
+                            next_rewritten = next_rewritten +| 1u64;
+                            next_saved = next_saved +| ((orig_cost -| copy_cost) as u64);
+                            0u8
+                        },
+                        canceled_source != 0u16 && copy_cost <= orig_cost -> {
+                            inst.opcode = |selected_ir|::SEL_OP_COPY_I64;
+                            inst.source_left_vreg = canceled_source;
+                            inst.source_right_vreg = 0u16;
+                            inst.source_third_vreg = 0u16;
+                            inst.immediate_value = 0u64;
+                            instructions[cursor] = inst;
+                            out_kb = read_vreg_known_bits(@kb_zeros[..], @kb_ones[..], canceled_source);
+                            did_rewrite_to_copy = true;
+                            next_rewritten = next_rewritten +| 1u64;
+                            next_saved = next_saved +| ((orig_cost -| copy_cost) as u64);
+                            0u8
+                        },
+                        cse_source != 0u16 && copy_cost <= orig_cost -> {
+                            inst.opcode = |selected_ir|::SEL_OP_COPY_I64;
+                            inst.source_left_vreg = cse_source;
+                            inst.source_right_vreg = 0u16;
+                            inst.source_third_vreg = 0u16;
+                            inst.immediate_value = 0u64;
+                            instructions[cursor] = inst;
+                            out_kb = read_vreg_known_bits(@kb_zeros[..], @kb_ones[..], cse_source);
+                            did_rewrite_to_copy = true;
                             next_rewritten = next_rewritten +| 1u64;
                             next_saved = next_saved +| ((orig_cost -| copy_cost) as u64);
                             0u8
@@ -424,8 +661,53 @@ machine aegraph_extract_block_loop(
                 }
             };
 
+            // Invalidate any floating expressions referencing a redefined vreg,
+            // then intern pure address/scalar expressions (preserved across loads).
+            match dst != 0u16 {
+                true -> {
+                    invalidate_expr_table_for_vreg(expr_table, dst, 0u64);
+                },
+                false -> {}
+            };
+            match inst.high_result_vreg != 0u16 {
+                true -> {
+                    invalidate_expr_table_for_vreg(expr_table, inst.high_result_vreg, 0u64);
+                },
+                false -> {}
+            };
+            let updated_expr_slot: u64 = match !did_rewrite_to_copy && dst != 0u16 && inst.trapping_index == 0u16 && is_aegraph_cse_opcode(inst.opcode)
+                    && canonical_left != dst && canonical_right != dst {
+                true ->
+                    insert_expr_slot(
+                        expr_table,
+                        next_expr_slot,
+                        AegraphExprSlot {
+                            valid: true,
+                            opcode: inst.opcode,
+                            auxiliary_kind: inst.auxiliary_kind,
+                            shift_amount: inst.shift_amount,
+                            left_vreg: canonical_left,
+                            right_vreg: canonical_right,
+                            immediate_value: inst.immediate_value,
+                            result_vreg: dst
+                        }
+                    ),
+                false -> next_expr_slot
+            };
+
             write_vreg_known_bits(kb_zeros, kb_ones, dst, out_kb);
-            aegraph_extract_block_loop(target_arch, instructions, cursor + 1u64, end, kb_zeros, kb_ones, next_rewritten, next_saved)
+            aegraph_extract_block_loop(
+                target_arch,
+                instructions,
+                cursor + 1u64,
+                end,
+                kb_zeros,
+                kb_ones,
+                expr_table,
+                updated_expr_slot,
+                next_rewritten,
+                next_saved
+            )
         }
     };
     outcome
@@ -442,7 +724,19 @@ public machine aegraph_optimize_block(
         true -> {
             mutable kb_zeros: [u64; 1024];
             mutable kb_ones: [u64; 1024];
-            aegraph_extract_block_loop(target_arch, instructions, start, start + length, @mutable kb_zeros[..], @mutable kb_ones[..], 0u64, 0u64)
+            mutable expr_table: [AegraphExprSlot; 64];
+            aegraph_extract_block_loop(
+                target_arch,
+                instructions,
+                start,
+                start + length,
+                @mutable kb_zeros[..],
+                @mutable kb_ones[..],
+                @mutable expr_table[..],
+                0u64,
+                0u64,
+                0u64
+            )
         }
     };
     outcome

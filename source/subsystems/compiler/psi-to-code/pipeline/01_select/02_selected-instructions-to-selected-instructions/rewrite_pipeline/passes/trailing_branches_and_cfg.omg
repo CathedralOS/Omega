@@ -87,6 +87,8 @@ machine compact_block(
     outcome
 }
 
+const BOOLEAN_FUSION_SCAN_LIMIT: u64 = 16u64;
+
 machine prev_flag_writer_is_cmp(
     program: @|selected_ir|::SelectedInstructionProgram,
     selected_functions: @[|selected_ir|::SelectedFunctionEntry],
@@ -97,7 +99,8 @@ machine prev_flag_writer_is_cmp(
     selected_argument_virtual_registers: @[u64],
     selected_argument_parameter_bits: @[u16],
     start_position: u64,
-    remaining_length: u64
+    remaining_length: u64,
+    scan_budget: u64
 ) -> bool8
     requires start_position <= selected_instructions.length && remaining_length <= selected_instructions.length - start_position
     requires selected_blocks.length <= 4294967295u64
@@ -108,9 +111,15 @@ machine prev_flag_writer_is_cmp(
     let outcome: bool8 = match remaining_length == 0u64 || last >= selected_instructions.length {
         true -> false,
         false -> {
-            let opc: u8 = selected_instructions[last].opcode;
-            match opc == |selected_ir|::SEL_OP_NOP || opc == |selected_ir|::SEL_OP_MAT_BOOL {
-                true ->
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[last];
+            let opc: u8 = instruction.opcode;
+            let is_cmp_producer: bool8 = opc == |selected_ir|::SEL_OP_CMP_RR || opc == |selected_ir|::SEL_OP_CMP_RI || opc == |selected_ir|::SEL_OP_CMP_ZERO
+                || opc == |selected_ir|::SEL_OP_TEST_RR || opc == |selected_ir|::SEL_OP_TEST_RI;
+            let is_flag_preserving: bool8 = opc == |selected_ir|::SEL_OP_NOP || opc == |selected_ir|::SEL_OP_MAT_BOOL || (!|flags|::row_clobbers(instruction)
+                && !|flags|::row_reads(instruction));
+            match {
+                is_cmp_producer -> true,
+                is_flag_preserving && scan_budget > 0u64 ->
                     prev_flag_writer_is_cmp(
                         program,
                         selected_functions,
@@ -121,11 +130,40 @@ machine prev_flag_writer_is_cmp(
                         selected_argument_virtual_registers,
                         selected_argument_parameter_bits,
                         start_position,
-                        remaining_length - 1u64
+                        remaining_length - 1u64,
+                        scan_budget - 1u64
                     ),
-                false ->
-                    opc == |selected_ir|::SEL_OP_CMP_RR || opc == |selected_ir|::SEL_OP_CMP_RI || opc == |selected_ir|::SEL_OP_CMP_ZERO || opc == |selected_ir|::SEL_OP_TEST_RR
-                        || opc == |selected_ir|::SEL_OP_TEST_RI
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine find_trailing_mat_bool_index(
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    start_position: u64,
+    remaining_length: u64,
+    condition_vreg: u64,
+    scan_budget: u64
+) -> u64
+    requires start_position <= selected_instructions.length && remaining_length <= selected_instructions.length - start_position
+    ensures result <= selected_instructions.length
+    terminates by remaining_length
+{
+    let outcome: u64 = match remaining_length == 0u64 {
+        true -> selected_instructions.length,
+        false -> {
+            let candidate_index: u64 = start_position + (remaining_length - 1u64);
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[candidate_index];
+            let defines_condition: bool8 = (instruction.destination_vreg as u64) == condition_vreg || (instruction.high_result_vreg != 0u16 && (instruction.high_result_vreg as u64) == condition_vreg);
+            let is_flag_preserving: bool8 = instruction.opcode == |selected_ir|::SEL_OP_NOP || (!|flags|::row_clobbers(instruction) && !|flags|::row_reads(instruction));
+            match {
+                instruction.opcode == |selected_ir|::SEL_OP_MAT_BOOL && (instruction.destination_vreg as u64) == condition_vreg -> candidate_index,
+                defines_condition -> selected_instructions.length,
+                is_flag_preserving && scan_budget > 0u64 ->
+                    find_trailing_mat_bool_index(selected_instructions, start_position, remaining_length - 1u64, condition_vreg, scan_budget - 1u64),
+                _ -> selected_instructions.length
             }
         }
     };
@@ -152,41 +190,53 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
     let current_length: u64 = selected_blocks[block_cursor].instructions_len;
     let eligible_term: bool8 = terminator.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (terminator.branch_condition_kind == 2u64
         || terminator.branch_condition_kind == 3u64);
-    let last: u64 = start_position +| (current_length -| 1u64);
-    let outcome: bool8 = match eligible_term && current_length >= 2u64 && current_length <= selected_instructions.length - start_position && last < selected_instructions.length {
+    let outcome: bool8 = match eligible_term && current_length >= 2u64 && current_length <= selected_instructions.length - start_position {
         false -> false,
         true -> {
-            let last_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[last];
-            let is_cmp_pair: bool8 = last_instruction.opcode == |selected_ir|::SEL_OP_MAT_BOOL && (last_instruction.destination_vreg as u64) == terminator.condition_vreg
-                && prev_flag_writer_is_cmp(
-                program,
-                selected_functions,
-                selected_blocks,
-                selected_instructions,
-                selected_terminators,
-                si_trapping,
-                selected_argument_virtual_registers,
-                selected_argument_parameter_bits,
+            let mat_index: u64 = find_trailing_mat_bool_index(
+                @selected_instructions[..],
                 start_position,
-                current_length - 1u64
+                current_length,
+                terminator.condition_vreg,
+                BOOLEAN_FUSION_SCAN_LIMIT
             );
-            match is_cmp_pair {
-                false -> false,
-                true -> {
-                    let fused_condition: u64 = |conditions|::oriented(
-                        |conditions|::from_boolean(last_instruction.auxiliary_kind),
-                        terminator.branch_condition_kind == 3u64
-                    ).branch;
-                    match fused_condition != 0u64 {
+            match mat_index < start_position || mat_index >= start_position + current_length || mat_index >= selected_instructions.length || mat_index == start_position {
+                true -> false,
+                false -> {
+                    let mat_instruction: |selected_ir|::SelectedInstructionEntry = selected_instructions[mat_index];
+                    let prefix_length: u64 = mat_index - start_position;
+                    let has_live_cmp: bool8 = prev_flag_writer_is_cmp(
+                        program,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        si_trapping,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
+                        start_position,
+                        prefix_length,
+                        BOOLEAN_FUSION_SCAN_LIMIT
+                    );
+                    match has_live_cmp {
                         false -> false,
                         true -> {
-                            selected_terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
-                            selected_terminators[block_cursor].condition_vreg = 0u64;
-                            selected_terminators[block_cursor].branch_condition_kind = fused_condition;
-                            let ccmp_condition: u8 = |conditions|::from_branch(fused_condition);
-                            selected_terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_condition).inverse;
-                            program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
-                            true
+                            let fused_condition: u64 = |conditions|::oriented(
+                                |conditions|::from_boolean(mat_instruction.auxiliary_kind),
+                                terminator.branch_condition_kind == 3u64
+                            ).branch;
+                            match fused_condition != 0u64 {
+                                false -> false,
+                                true -> {
+                                    selected_terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                                    selected_terminators[block_cursor].condition_vreg = 0u64;
+                                    selected_terminators[block_cursor].branch_condition_kind = fused_condition;
+                                    let ccmp_condition: u8 = |conditions|::from_branch(fused_condition);
+                                    selected_terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_condition).inverse;
+                                    program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -1836,6 +1886,420 @@ machine thread_edges(
         }
     };
     outcome
+}
+
+data BooleanDispatchInfo [copy] {
+    valid: bool8;
+    condition_vreg: u64;
+    true_target: u64;
+    false_target: u64;
+}
+
+const CORRELATED_TRUTH_UNKNOWN: u8 = 0u8;
+const CORRELATED_TRUTH_FALSE: u8 = 1u8;
+const CORRELATED_TRUTH_TRUE: u8 = 2u8;
+const CORRELATED_THREAD_MAX_HOPS: u64 = 4u64;
+
+machine block_is_only_nops(
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64
+) -> bool8
+    requires cursor <= end && end <= selected_instructions.length
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor < end {
+        false -> true,
+        true ->
+            match selected_instructions[cursor].opcode == |selected_ir|::SEL_OP_NOP {
+                false -> false,
+                true -> block_is_only_nops(selected_instructions, cursor + 1u64, end)
+            }
+    };
+    outcome
+}
+
+machine scan_single_zero_cmp_vreg(
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    end: u64,
+    found_vreg: u64
+) -> u64
+    requires cursor <= end && end <= selected_instructions.length
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor < end {
+        false -> found_vreg,
+        true -> {
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[cursor];
+            let opc: u8 = instruction.opcode;
+            let is_zero_cmp: bool8 = opc == |selected_ir|::SEL_OP_CMP_ZERO || (opc == |selected_ir|::SEL_OP_CMP_RI && instruction.immediate_value == 0u64);
+            match {
+                opc == |selected_ir|::SEL_OP_NOP -> scan_single_zero_cmp_vreg(selected_instructions, cursor + 1u64, end, found_vreg),
+                is_zero_cmp && found_vreg == 0u64 && instruction.source_left_vreg != 0u16 ->
+                    scan_single_zero_cmp_vreg(selected_instructions, cursor + 1u64, end, instruction.source_left_vreg as u64),
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine classify_boolean_dispatch_block(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    block_slot: u64
+) -> BooleanDispatchInfo
+    requires block_slot < selected_blocks.length && selected_terminators.length == selected_blocks.length
+{
+    let invalid: BooleanDispatchInfo = BooleanDispatchInfo {
+        valid: false,
+        condition_vreg: 0u64,
+        true_target: 0u64,
+        false_target: 0u64
+    };
+    let block: |selected_ir|::SelectedBlockEntry = selected_blocks[block_slot];
+    let terminator: |selected_ir|::SelectedTerminatorEntry = selected_terminators[block_slot];
+    let kind: u8 = terminator.terminator_kind;
+    let cond_kind: u64 = terminator.branch_condition_kind;
+    let valid_polarity: bool8 = cond_kind == 2u64 || cond_kind == 3u64;
+    let in_bounds: bool8 = block.instructions_start <= selected_instructions.length && block.instructions_len <= selected_instructions.length - block.instructions_start;
+    let outcome: BooleanDispatchInfo = match valid_polarity && in_bounds {
+        false -> invalid,
+        true -> {
+            let inst_start: u64 = block.instructions_start;
+            let inst_end: u64 = inst_start + block.instructions_len;
+            let true_target: u64 = match cond_kind == 2u64 {
+                true -> terminator.taken_target_block,
+                false -> terminator.fallthrough_target_block
+            };
+            let false_target: u64 = match cond_kind == 2u64 {
+                true -> terminator.fallthrough_target_block,
+                false -> terminator.taken_target_block
+            };
+            match {
+                kind == |selected_ir|::SEL_TERM_COND_BRANCH && terminator.condition_vreg != 0u64 && block_is_only_nops(selected_instructions, inst_start, inst_end) ->
+                    BooleanDispatchInfo {
+                        valid: true,
+                        condition_vreg: terminator.condition_vreg,
+                        true_target: true_target,
+                        false_target: false_target
+                    },
+                kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH -> {
+                    let cmp_vreg: u64 = scan_single_zero_cmp_vreg(selected_instructions, inst_start, inst_end, 0u64);
+                    match cmp_vreg != 0u64 {
+                        true -> BooleanDispatchInfo {
+                                valid: true,
+                                condition_vreg: cmp_vreg,
+                                true_target: true_target,
+                                false_target: false_target
+                            },
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            }
+        }
+    };
+    outcome
+}
+
+machine find_block_slot_in_range(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    probe: u64,
+    block_end: u64,
+    target_block_id: u64
+) -> u64
+    requires probe <= block_end && block_end <= selected_blocks.length
+    ensures result <= block_end
+    terminates by block_end - probe
+{
+    let outcome: u64 = match probe < block_end {
+        false -> block_end,
+        true ->
+            match selected_blocks[probe].block_id == target_block_id {
+                true -> probe,
+                false -> find_block_slot_in_range(selected_blocks, probe + 1u64, block_end, target_block_id)
+            }
+    };
+    outcome
+}
+
+machine predecessor_trailing_zero_cmp_vreg(
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    start_position: u64,
+    remaining_length: u64,
+    scan_budget: u64
+) -> u64
+    requires start_position <= selected_instructions.length && remaining_length <= selected_instructions.length - start_position
+    terminates by remaining_length
+{
+    let outcome: u64 = match remaining_length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let candidate_index: u64 = start_position + (remaining_length - 1u64);
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[candidate_index];
+            let opc: u8 = instruction.opcode;
+            let is_zero_cmp: bool8 = opc == |selected_ir|::SEL_OP_CMP_ZERO || (opc == |selected_ir|::SEL_OP_CMP_RI && instruction.immediate_value == 0u64);
+            let is_flag_preserving: bool8 = opc == |selected_ir|::SEL_OP_NOP || (!|flags|::row_clobbers(instruction) && !|flags|::row_reads(instruction));
+            match {
+                is_zero_cmp -> instruction.source_left_vreg as u64,
+                is_flag_preserving && scan_budget > 0u64 ->
+                    predecessor_trailing_zero_cmp_vreg(selected_instructions, start_position, remaining_length - 1u64, scan_budget - 1u64),
+                _ -> 0u64
+            }
+        }
+    };
+    outcome
+}
+
+machine find_last_constant_def_truth(
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    start_position: u64,
+    remaining_length: u64,
+    target_vreg: u64
+) -> u8
+    requires start_position <= selected_instructions.length && remaining_length <= selected_instructions.length - start_position
+    terminates by remaining_length
+{
+    let outcome: u8 = match remaining_length == 0u64 || target_vreg == 0u64 {
+        true -> CORRELATED_TRUTH_UNKNOWN,
+        false -> {
+            let candidate_index: u64 = start_position + (remaining_length - 1u64);
+            let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[candidate_index];
+            let defines_primary: bool8 = (instruction.destination_vreg as u64) == target_vreg;
+            let defines_high: bool8 = instruction.high_result_vreg != 0u16 && (instruction.high_result_vreg as u64) == target_vreg;
+            match {
+                defines_primary && !defines_high && instruction.opcode == |selected_ir|::SEL_OP_MOV_IMM64 ->
+                    match instruction.immediate_value == 0u64 {
+                        true -> CORRELATED_TRUTH_FALSE,
+                        false -> CORRELATED_TRUTH_TRUE
+                    },
+                defines_primary || defines_high -> CORRELATED_TRUTH_UNKNOWN,
+                _ -> find_last_constant_def_truth(selected_instructions, start_position, remaining_length - 1u64, target_vreg)
+            }
+        }
+    };
+    outcome
+}
+
+machine resolve_correlated_target(
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+    block_start: u64,
+    block_end: u64,
+    target_block_id: u64,
+    known_vreg: u64,
+    known_truth: u8,
+    max_hops: u64
+) -> u64
+    requires block_start <= block_end && block_end <= selected_blocks.length && selected_terminators.length == selected_blocks.length
+    terminates by max_hops
+{
+    let outcome: u64 = match max_hops == 0u64 || known_vreg == 0u64 || known_truth == CORRELATED_TRUTH_UNKNOWN {
+        true -> target_block_id,
+        false -> {
+            let target_slot: u64 = find_block_slot_in_range(selected_blocks, block_start, block_end, target_block_id);
+            match target_slot < block_end {
+                false -> target_block_id,
+                true -> {
+                    let dispatch: BooleanDispatchInfo = classify_boolean_dispatch_block(
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
+                        target_slot
+                    );
+                    match dispatch.valid && dispatch.condition_vreg == known_vreg {
+                        false -> target_block_id,
+                        true -> {
+                            let next_target: u64 = match known_truth == CORRELATED_TRUTH_TRUE {
+                                true -> dispatch.true_target,
+                                false -> dispatch.false_target
+                            };
+                            match next_target == target_block_id {
+                                true -> target_block_id,
+                                false ->
+                                    resolve_correlated_target(
+                                        selected_blocks,
+                                        selected_instructions,
+                                        selected_terminators,
+                                        block_start,
+                                        block_end,
+                                        next_target,
+                                        known_vreg,
+                                        known_truth,
+                                        max_hops - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine thread_correlated_block_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    block_start: u64,
+    block_end: u64,
+    cursor: u64
+)
+    requires block_start <= cursor && cursor < block_end && block_end <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
+{
+    let block: |selected_ir|::SelectedBlockEntry = selected_blocks[cursor];
+    let terminator: |selected_ir|::SelectedTerminatorEntry = selected_terminators[cursor];
+    let kind: u8 = terminator.terminator_kind;
+    let in_bounds: bool8 = block.instructions_start <= selected_instructions.length && block.instructions_len <= selected_instructions.length - block.instructions_start;
+    match kind == |selected_ir|::SEL_TERM_JUMP && in_bounds {
+        true -> {
+            let target: u64 = terminator.taken_target_block;
+            let target_slot: u64 = find_block_slot_in_range(selected_blocks, block_start, block_end, target);
+            match target_slot < block_end {
+                true -> {
+                    let dispatch: BooleanDispatchInfo = classify_boolean_dispatch_block(
+                        selected_blocks,
+                        selected_instructions,
+                        @selected_terminators[..],
+                        target_slot
+                    );
+                    match dispatch.valid {
+                        true -> {
+                            let truth: u8 = find_last_constant_def_truth(
+                                selected_instructions,
+                                block.instructions_start,
+                                block.instructions_len,
+                                dispatch.condition_vreg
+                            );
+                            let resolved: u64 = resolve_correlated_target(
+                                selected_blocks,
+                                selected_instructions,
+                                @selected_terminators[..],
+                                block_start,
+                                block_end,
+                                target,
+                                dispatch.condition_vreg,
+                                truth,
+                                CORRELATED_THREAD_MAX_HOPS
+                            );
+                            match resolved != target {
+                                true -> {
+                                    selected_terminators[cursor].taken_target_block = resolved;
+                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false ->
+            match (kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH) && (terminator.branch_condition_kind == 2u64
+                    || terminator.branch_condition_kind == 3u64) && in_bounds {
+                true -> {
+                    let branch_vreg: u64 = match kind == |selected_ir|::SEL_TERM_COND_BRANCH {
+                        true -> terminator.condition_vreg,
+                        false ->
+                            predecessor_trailing_zero_cmp_vreg(
+                                selected_instructions,
+                                block.instructions_start,
+                                block.instructions_len,
+                                BOOLEAN_FUSION_SCAN_LIMIT
+                            )
+                    };
+                    match branch_vreg != 0u64 {
+                        true -> {
+                            let taken_truth: u8 = match terminator.branch_condition_kind == 2u64 {
+                                true -> CORRELATED_TRUTH_TRUE,
+                                false -> CORRELATED_TRUTH_FALSE
+                            };
+                            let fallthrough_truth: u8 = match terminator.branch_condition_kind == 2u64 {
+                                true -> CORRELATED_TRUTH_FALSE,
+                                false -> CORRELATED_TRUTH_TRUE
+                            };
+                            let new_taken: u64 = resolve_correlated_target(
+                                selected_blocks,
+                                selected_instructions,
+                                @selected_terminators[..],
+                                block_start,
+                                block_end,
+                                terminator.taken_target_block,
+                                branch_vreg,
+                                taken_truth,
+                                CORRELATED_THREAD_MAX_HOPS
+                            );
+                            let new_fallthrough: u64 = resolve_correlated_target(
+                                selected_blocks,
+                                selected_instructions,
+                                @selected_terminators[..],
+                                block_start,
+                                block_end,
+                                terminator.fallthrough_target_block,
+                                branch_vreg,
+                                fallthrough_truth,
+                                CORRELATED_THREAD_MAX_HOPS
+                            );
+                            match new_taken != terminator.taken_target_block || new_fallthrough != terminator.fallthrough_target_block {
+                                true ->
+                                    match new_taken == new_fallthrough {
+                                        true -> {
+                                            selected_terminators[cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                                taken_target_block: new_taken,
+                                                ..
+                                            };
+                                            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        false -> {
+                                            selected_terminators[cursor].taken_target_block = new_taken;
+                                            selected_terminators[cursor].fallthrough_target_block = new_fallthrough;
+                                            program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                        }
+                                    },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+    };
+}
+
+public machine thread_correlated_boolean_branches(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+    selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    block_start: u64,
+    block_end: u64,
+    cursor: u64
+)
+    requires block_start <= cursor && cursor <= block_end && block_end <= selected_blocks.length
+    requires selected_terminators.length == selected_blocks.length
+    terminates by block_end - cursor
+{
+    match cursor < block_end {
+        true -> {
+            thread_correlated_block_at(program, selected_blocks, selected_instructions, selected_terminators, block_start, block_end, cursor);
+        },
+        false -> {}
+    };
+    transition cursor < block_end {
+        false -> {},
+        true -> thread_correlated_boolean_branches(program, selected_blocks, selected_instructions, selected_terminators, block_start, block_end, cursor + 1u64)
+    }
 }
 
 machine insert_instruction_at_block_end(
