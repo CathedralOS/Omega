@@ -7018,3 +7018,155 @@ public machine bogus_nullary_le()
         "false nullary Le law must not silently skip verification: {report}"
     );
 }
+
+#[test]
+fn real_inv_and_ordered_field_laws_and_refusals() {
+    const PASS: &str = r#"use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine check_inv_nat_zero()
+    ensures |proof|::Identity::<|real|::Real>(|real|::inv_nat(|nat|::Nat::Zero), |real|::one())
+{
+    |real|::inv_nat_zero();
+}
+
+public machine check_inv_nat_one()
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::inv_nat(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        |real|::half()
+    )
+{
+    |real|::inv_nat_one();
+}
+
+public machine check_inv_nat_nonneg(bound: |nat|::Nat)
+    ensures |real|::Nonneg(|real|::inv_nat(bound))
+{
+    |real|::inv_nat_nonneg(bound);
+}
+
+public machine check_inv_nat_mul(first: |nat|::Nat, second: |nat|::Nat)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(|real|::inv_nat(first), |real|::inv_nat(second)),
+        |real|::inv_nat(|real|::prod_bound(first, second))
+    )
+{
+    |real|::inv_nat_mul(first, second);
+}
+
+public machine check_inv_clamped_nonneg(value: |real|::Real, bound: |nat|::Nat)
+    ensures |real|::Nonneg(|real|::inv_clamped(value, bound))
+{
+    |real|::inv_clamped_nonneg(value, bound);
+}
+
+public machine check_add_abs_sub_eq(low: |real|::Real, high: |real|::Real)
+    requires |real|::Le(low, high)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::add(low, |real|::abs(|real|::subtract(high, low))),
+        high
+    )
+{
+    |real|::add_abs_sub_eq(low, high);
+}
+
+public machine check_mul_inv_clamped_right(value: |real|::Real, bound: |nat|::Nat)
+    requires |real|::Le(|real|::inv_nat(bound), value)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(value, |real|::inv_clamped(value, bound)),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_clamped_right(value, bound);
+}
+
+public machine check_mul_inv_clamped_left(value: |real|::Real, bound: |nat|::Nat)
+    requires |real|::Le(|real|::inv_nat(bound), value)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(|real|::inv_clamped(value, bound), value),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_clamped_left(value, bound);
+}
+
+public machine check_mul_inv_nonzero_right(value: |real|::Real, bound: |nat|::Nat)
+    requires |real|::Le(|real|::inv_nat(bound), |real|::abs(value))
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(value, |real|::inv_nonzero(value, bound)),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_nonzero_right(value, bound);
+}
+
+public machine check_mul_inv_nonzero_left(value: |real|::Real, bound: |nat|::Nat)
+    requires |real|::Le(|real|::inv_nat(bound), |real|::abs(value))
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(|real|::inv_nonzero(value, bound), value),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_nonzero_left(value, bound);
+}
+
+public machine check_inv_unique(
+    value: |real|::Real,
+    first_inv: |real|::Real,
+    second_inv: |real|::Real
+)
+    requires
+        |proof|::Identity::<|real|::Real>(|real|::multiply(value, first_inv), |real|::one()),
+        |proof|::Identity::<|real|::Real>(|real|::multiply(value, second_inv), |real|::one())
+    ensures |proof|::Identity::<|real|::Real>(first_inv, second_inv)
+{
+    |real|::inv_unique(value, first_inv, second_inv);
+}
+"#;
+    let (output, report) = invoke(PASS, &["--check", "--verify"]);
+    assert!(
+        output.status.success(),
+        "Real clamped and nonzero inverse field laws must verify: {report}"
+    );
+
+    const BAD_INV_CLAMPED_WITHOUT_BOUND: &str = r#"use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_inv_clamped_without_bound(value: |real|::Real, bound: |nat|::Nat)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(value, |real|::inv_clamped(value, bound)),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_clamped_right(value, bound);
+}
+"#;
+    let (output, report) = invoke(BAD_INV_CLAMPED_WITHOUT_BOUND, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "mul_inv_clamped_right without Le(inv_nat(bound), value) must fail closed: {report}"
+    );
+
+    const BAD_INV_NONZERO_WITHOUT_BOUND: &str = r#"use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/real.omg as real;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+public machine bad_inv_nonzero_without_bound(value: |real|::Real, bound: |nat|::Nat)
+    ensures |proof|::Identity::<|real|::Real>(
+        |real|::multiply(value, |real|::inv_nonzero(value, bound)),
+        |real|::one()
+    )
+{
+    |real|::mul_inv_nonzero_right(value, bound);
+}
+"#;
+    let (output, report) = invoke(BAD_INV_NONZERO_WITHOUT_BOUND, &["--check", "--verify"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "mul_inv_nonzero_right without Le(inv_nat(bound), abs(value)) must fail closed: {report}"
+    );
+}

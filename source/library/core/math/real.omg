@@ -2584,3 +2584,663 @@ public machine abs_add_le(
 {
     abs_triangle(left, right);
 }
+
+// =========================================================================
+// Constructive field structure on Cauchy Real:
+// - `inv_nat(bound)` = `1 / (bound + 1)`
+// - `inv_clamped(value, bound)` = reciprocal of `max(value, 1 / (2 * (bound + 1)))`
+// - `inv_nonzero(value, bound)` = `value * inv_clamped(value * value, sq_bound(bound))`
+// =========================================================================
+
+let inv_nat_sample(bound: |nat|::Nat, _discard: |nat|::Nat, _index: |nat|::Nat): |rat|::Rat = |rat|::rat_inv_nat(positive_index(bound));
+
+machine inv_nat_positive_at(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(inv_nat_sample(bound, |nat|::zero())), index))), |nat|::Nat::Zero)
+{
+    _ = |nat|::le_one_succ(bound);
+}
+
+machine inv_nat_regular_at(
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(inv_nat_sample(bound, |nat|::zero())), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let start: |nat|::Nat = positive_index(first);
+    let end_index: |nat|::Nat = positive_index(second);
+    |rat|::rat_within_reflexive(|rat|::rat_inv_nat(positive_index(bound)), |nat|::add(start, end_index), |nat|::mul(start, end_index));
+}
+
+machine inv_nat_positive(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Squash::<Positive(|sums|::source(inv_nat_sample(bound, |nat|::zero())))>
+{
+    inv_nat_positive_at(bound, index);
+}
+
+machine inv_nat_regular(
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(|sums|::source(inv_nat_sample(bound, |nat|::zero())))>
+{
+    inv_nat_regular_at(bound, first, second);
+}
+
+public machine inv_nat_representative(
+    bound: |nat|::Nat
+) -> Regular {
+    inv_nat_positive(bound, |nat|::zero());
+    inv_nat_regular(bound, |nat|::zero(), |nat|::zero());
+    (Regular { samples: |sums|::source(inv_nat_sample(bound, |nat|::zero())) })
+}
+
+public machine inv_nat(
+    bound: |nat|::Nat
+) -> Real {
+    inv_nat_representative(bound) as Real
+}
+
+public machine prod_bound(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::add(second, |nat|::mul(first, positive_index(second)))
+}
+
+public machine sq_bound(
+    bound: |nat|::Nat
+) -> |nat|::Nat {
+    prod_bound(bound, bound)
+}
+
+machine inv_nat_nonneg_at(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(abs_representative(inv_nat_representative(bound)), inv_nat_representative(bound), positive_index(index)), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_reflexive(|rat|::rat_inv_nat(positive_index(bound)), |nat|::four(), positive_index(index));
+}
+
+machine inv_nat_nonneg_pointwise(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures Pointwise(abs_representative(inv_nat_representative(bound)), inv_nat_representative(bound))
+{
+    inv_nat_nonneg_at(bound, index);
+}
+
+public machine inv_nat_nonneg(
+    bound: |nat|::Nat
+)
+    ensures Nonneg(inv_nat(bound))
+{
+    inv_nat_nonneg_pointwise(bound, |nat|::zero());
+    convergent_pair(abs_representative(inv_nat_representative(bound)), inv_nat_representative(bound));
+    same_class(abs_representative(inv_nat_representative(bound)), inv_nat_representative(bound));
+}
+
+machine inv_nat_mul_at(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(inv_nat_representative(first), inv_nat_representative(second)), inv_nat_representative(prod_bound(first, second)), positive_index(index)), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_inv_nat_mul(positive_index(first), positive_index(second), |nat|::four(), positive_index(index));
+}
+
+machine inv_nat_mul_pointwise(
+    first: |nat|::Nat,
+    second: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures Pointwise(product_representative(inv_nat_representative(first), inv_nat_representative(second)), inv_nat_representative(prod_bound(first, second)))
+{
+    inv_nat_mul_at(first, second, index);
+}
+
+public machine inv_nat_mul(
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Identity::<Real>(multiply(inv_nat(first), inv_nat(second)), inv_nat(prod_bound(first, second)))
+{
+    inv_nat_mul_pointwise(first, second, |nat|::zero());
+    convergent_pair(product_representative(inv_nat_representative(first), inv_nat_representative(second)), inv_nat_representative(prod_bound(first, second)));
+    same_class(product_representative(inv_nat_representative(first), inv_nat_representative(second)), inv_nat_representative(prod_bound(first, second)));
+}
+
+// Sampling schedule for clamped reciprocals:
+// `min_den = 2 * (bound + 1)`, `step_scale = 2 * min_den^2 = 8 * (bound + 1)^2`.
+machine inv_min_den(
+    bound: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::mul(|nat|::two(), positive_index(bound))
+}
+
+machine inv_step_scale(
+    bound: |nat|::Nat
+) -> |nat|::Nat {
+    let min_den: |nat|::Nat = inv_min_den(bound);
+    (|nat|::mul(|nat|::two(), |nat|::mul(min_den, min_den)))
+}
+
+machine inv_step_scale_ge_one(
+    bound: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), inv_step_scale(bound)), |nat|::Nat::Zero)
+{
+    let min_den: |nat|::Nat = inv_min_den(bound);
+    _ = |nat|::le_one_succ(bound);
+    |nat_metric|::one_le_mul(|nat|::two(), positive_index(bound));
+    |nat_metric|::one_le_mul(min_den, min_den);
+    |nat_metric|::one_le_mul(|nat|::two(), |nat|::mul(min_den, min_den));
+}
+
+machine inv_sample_index(
+    bound: |nat|::Nat,
+    position: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::mul(inv_step_scale(bound), position)
+}
+
+machine inv_sample_prev(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::saturating_sub(inv_sample_index(bound, positive_index(index)), |nat|::one())
+}
+
+machine inv_sample_prev_eq(
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(positive_index(inv_sample_prev(bound, index)), inv_sample_index(bound, positive_index(index)))
+{
+    inv_step_scale_ge_one(bound);
+    _ = |nat|::le_one_succ(index);
+    |nat_metric|::one_le_mul(inv_step_scale(bound), positive_index(index));
+    _ = |nat_metric|::succ_sub_one_of_one_le(inv_sample_index(bound, positive_index(index)));
+}
+
+let inv_clamped_sample(samples: |cauchy|::Samples, bound: |nat|::Nat, index: |nat|::Nat): |rat|::Rat = |rat|::rat_inv_clamped(
+    |cauchy|::sample(samples, inv_sample_index(bound, index)),
+    inv_min_den(bound)
+);
+
+machine inv_clamped_positive_at(
+    samples: |cauchy|::Samples,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires Positive(samples)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(inv_clamped_sample(samples, bound)), index))), |nat|::Nat::Zero)
+{
+    let sampled: |rat|::Rat = |cauchy|::sample(samples, inv_sample_index(bound, index));
+    positive_at(samples, inv_sample_index(bound, index));
+    |rat|::rat_inv_clamped_den_ge(sampled, inv_min_den(bound));
+    _ = |nat_metric|::le_trans(|nat|::one(), sampled.den, |rat|::rat_inv_clamped(sampled, inv_min_den(bound)).den);
+}
+
+machine inv_clamped_regular_at(
+    samples: |cauchy|::Samples,
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires Regularity(samples)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(inv_clamped_sample(samples, bound)), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let first_prev: |nat|::Nat = inv_sample_prev(bound, first);
+    let second_prev: |nat|::Nat = inv_sample_prev(bound, second);
+    inv_sample_prev_eq(bound, first);
+    inv_sample_prev_eq(bound, second);
+    regular_at(samples, first_prev, second_prev);
+    _ = |nat|::le_one_succ(bound);
+    |nat_metric|::one_le_mul(|nat|::two(), positive_index(bound));
+    |rat|::rat_within_inv_clamped_regular(
+        |cauchy|::sample(samples, inv_sample_index(bound, positive_index(first))),
+        |cauchy|::sample(samples, inv_sample_index(bound, positive_index(second))),
+        inv_min_den(bound),
+        positive_index(first),
+        positive_index(second)
+    );
+}
+
+machine regular_samples(
+    value: Regular
+) -> |cauchy|::Samples {
+    value.samples
+}
+
+machine inv_clamped_positive(
+    value: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Squash::<Positive(|sums|::source(inv_clamped_sample(regular_samples(value), bound)))>
+{
+    inv_clamped_positive_at(regular_samples(value), bound, index);
+}
+
+machine inv_clamped_regular(
+    value: Regular,
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(|sums|::source(inv_clamped_sample(regular_samples(value), bound)))>
+{
+    inv_clamped_regular_at(regular_samples(value), bound, first, second);
+}
+
+public machine inv_clamped_representative(
+    value: Regular,
+    bound: |nat|::Nat
+) -> Regular {
+    inv_clamped_positive(value, bound, |nat|::zero());
+    inv_clamped_regular(value, bound, |nat|::zero(), |nat|::zero());
+    (Regular { samples: |sums|::source(inv_clamped_sample(regular_samples(value), bound)) })
+}
+
+machine inv_clamped_respects(
+    left: Regular,
+    right: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires Pointwise(left, right)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(inv_clamped_representative(left, bound), inv_clamped_representative(right, bound), positive_index(index)), |nat|::Nat::Zero)
+{
+    let sample_prev: |nat|::Nat = inv_sample_prev(bound, index);
+    inv_sample_prev_eq(bound, index);
+    related_at(left, right, sample_prev);
+    |rat|::rat_within_inv_clamped_respects(
+        |cauchy|::sample(left.samples, inv_sample_index(bound, positive_index(index))),
+        |cauchy|::sample(right.samples, inv_sample_index(bound, positive_index(index))),
+        inv_min_den(bound),
+        positive_index(index)
+    );
+}
+
+public machine inv_clamped(
+    value: Real,
+    bound: |nat|::Nat
+) -> Real {
+    Quotient::define::<inv_clamped_representative, inv_clamped_respects>(value, bound)
+}
+
+machine inv_clamped_nonneg_at(
+    value: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(abs_representative(inv_clamped_representative(value, bound)), inv_clamped_representative(value, bound), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    let sampled: |rat|::Rat = |cauchy|::sample(inv_clamped_representative(value, bound).samples, position);
+    |nat_metric|::nat_gap_zero_right(sampled.num.pos);
+    equal_within(|cauchy|::sample(abs_representative(inv_clamped_representative(value, bound)).samples, position), sampled, position);
+}
+
+machine inv_clamped_nonneg_pointwise(
+    value: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures Pointwise(abs_representative(inv_clamped_representative(value, bound)), inv_clamped_representative(value, bound))
+{
+    inv_clamped_nonneg_at(value, bound, index);
+}
+
+public machine inv_clamped_nonneg_classes(
+    value: Regular,
+    bound: |nat|::Nat
+)
+    ensures |proof|::Identity::<Real>(abs_representative(inv_clamped_representative(value, bound)) as Real, inv_clamped_representative(value, bound) as Real)
+{
+    inv_clamped_nonneg_pointwise(value, bound, |nat|::zero());
+    convergent_pair(abs_representative(inv_clamped_representative(value, bound)), inv_clamped_representative(value, bound));
+    same_class(abs_representative(inv_clamped_representative(value, bound)), inv_clamped_representative(value, bound));
+}
+
+public machine inv_clamped_nonneg(
+    value: Real,
+    bound: |nat|::Nat
+)
+    ensures Nonneg(inv_clamped(value, bound))
+{
+    Quotient::induct::<inv_clamped_nonneg_classes>(value, bound);
+}
+
+// Samples of `(1 / (bound + 1)) + |delta|`, built directly on `cauchy::Samples` without nested `Regular` proof terms.
+machine shifted_abs_samples(
+    delta: Regular,
+    bound: |nat|::Nat
+) -> |cauchy|::Samples {
+    |sums|::source(|sums|::added(|sums|::PackedPair {
+        left: |sums|::source(inv_nat_sample(bound, |nat|::zero())),
+        right: |sums|::source(magnitude_sample(delta))
+    }))
+}
+
+machine shifted_abs_positive_at(
+    delta: Regular,
+    bound: |nat|::Nat,
+    position: |nat|::Nat
+)
+    requires Positive(delta.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(shifted_abs_samples(delta, bound), position).den), |nat|::Nat::Zero)
+{
+    positive_at(delta.samples, |sums|::twice(position));
+    _ = |nat|::le_one_succ(bound);
+    |nat_metric|::one_le_mul(positive_index(bound), |cauchy|::sample(delta.samples, |sums|::twice(position)).den);
+}
+
+machine shifted_abs_regular_at(
+    delta: Regular,
+    bound: |nat|::Nat,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires Regularity(delta.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(shifted_abs_samples(delta, bound), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    let first_pos: |nat|::Nat = positive_index(first);
+    let second_pos: |nat|::Nat = positive_index(second);
+    let first_double_prev: |nat|::Nat = |sums|::previous_double(first);
+    let second_double_prev: |nat|::Nat = |sums|::previous_double(second);
+    let first_double: |nat|::Nat = |sums|::twice(first_pos);
+    let second_double: |nat|::Nat = |sums|::twice(second_pos);
+    positive_previous_double_eq(first);
+    positive_previous_double_eq(second);
+    regular_at(delta.samples, first_double_prev, second_double_prev);
+    |rat|::rat_within_abs(
+        |cauchy|::sample(delta.samples, first_double),
+        |cauchy|::sample(delta.samples, second_double),
+        |nat|::add(first_double, second_double),
+        |nat|::mul(first_double, second_double)
+    );
+    |rat|::rat_within_reflexive(|rat|::rat_inv_nat(positive_index(bound)), |nat|::add(first_double, second_double), |nat|::mul(first_double, second_double));
+    |rat|::regular_add_at(
+        |rat|::rat_inv_nat(positive_index(bound)),
+        |rat|::rat_inv_nat(positive_index(bound)),
+        |rat|::rat_abs(|cauchy|::sample(delta.samples, first_double)),
+        |rat|::rat_abs(|cauchy|::sample(delta.samples, second_double)),
+        first_pos,
+        second_pos
+    );
+}
+
+machine shifted_inv_clamped_bounded(
+    delta: Regular,
+    bound: |nat|::Nat,
+    ceiling: |nat|::Nat,
+    p_prev: |nat|::Nat
+)
+    requires Positive(delta.samples), Regularity(delta.samples), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|products|::first_size(|sums|::source(inv_clamped_sample(shifted_abs_samples(delta, bound), bound))), ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(|sums|::source(inv_clamped_sample(shifted_abs_samples(delta, bound), bound)), positive_index(p_prev)), positive_index(positive_index(ceiling))), |nat|::zero())
+{
+    let shifted_s: |cauchy|::Samples = shifted_abs_samples(delta, bound);
+    let inv_s: |cauchy|::Samples = |sums|::source(inv_clamped_sample(shifted_s, bound));
+    let p_sample_prev: |nat|::Nat = inv_sample_prev(bound, p_prev);
+    let z_sample_prev: |nat|::Nat = inv_sample_prev(bound, |nat|::zero());
+    let first_sampled: |rat|::Rat = |cauchy|::sample(shifted_s, inv_sample_index(bound, |nat|::one()));
+    shifted_abs_positive_at(delta, bound, inv_sample_index(bound, |nat|::one()));
+    |rat|::rat_inv_clamped_den_ge(first_sampled, inv_min_den(bound));
+    _ = |nat_metric|::le_trans(|nat|::one(), first_sampled.den, |cauchy|::sample(inv_s, |nat|::one()).den);
+    inv_sample_prev_eq(bound, p_prev);
+    inv_sample_prev_eq(bound, |nat|::zero());
+    shifted_abs_regular_at(delta, bound, p_sample_prev, z_sample_prev);
+    _ = |nat|::le_one_succ(bound);
+    |nat_metric|::one_le_mul(|nat|::two(), positive_index(bound));
+    |rat|::rat_within_inv_clamped_regular(
+        |cauchy|::sample(shifted_s, inv_sample_index(bound, positive_index(p_prev))),
+        first_sampled,
+        inv_min_den(bound),
+        positive_index(p_prev),
+        |nat|::one()
+    );
+    |products|::bounded_from_witness(inv_s, ceiling, p_prev);
+}
+
+machine inv_index_ge_self(
+    bound: |nat|::Nat,
+    position: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(position, inv_sample_index(bound, position)), |nat|::Nat::Zero)
+{
+    inv_step_scale_ge_one(bound);
+    |nat_metric|::le_mul_of_one_le(position, inv_step_scale(bound));
+    |nat|::mul_comm(position, inv_step_scale(bound));
+}
+
+machine mul_shifted_abs_step(
+    delta: Regular,
+    bound: |nat|::Nat,
+    bound_y: |nat|::Nat,
+    position: |nat|::Nat,
+    p_prev: |nat|::Nat
+)
+    requires Positive(delta.samples), Regularity(delta.samples), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), bound_y), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(positive_index(p_prev), |nat|::mul(|nat|::two(), |nat|::mul(bound_y, position))), |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(|sums|::source(inv_clamped_sample(shifted_abs_samples(delta, bound), bound)), positive_index(p_prev)), bound_y), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|rat|::rat_mul(|cauchy|::sample(shifted_abs_samples(delta, bound), positive_index(p_prev)), |cauchy|::sample(|sums|::source(inv_clamped_sample(shifted_abs_samples(delta, bound), bound)), positive_index(p_prev))), |rat|::rat_one(), |nat|::four(), position), |nat|::Nat::Zero)
+{
+    let shifted_s: |cauchy|::Samples = shifted_abs_samples(delta, bound);
+    let p_idx: |nat|::Nat = positive_index(p_prev);
+    let q_prev: |nat|::Nat = inv_sample_prev(bound, p_prev);
+    let q_idx: |nat|::Nat = inv_sample_index(bound, p_idx);
+    let sample_p: |rat|::Rat = |cauchy|::sample(shifted_s, p_idx);
+    let sample_q: |rat|::Rat = |cauchy|::sample(shifted_s, q_idx);
+
+    inv_sample_prev_eq(bound, p_prev);
+    |rat|::rat_shifted_abs_lower_bound(|cauchy|::sample(delta.samples, |sums|::twice(q_idx)), positive_index(bound));
+    shifted_abs_regular_at(delta, bound, p_prev, q_prev);
+    _ = |nat|::le_one_succ(q_prev);
+    inv_index_ge_self(bound, p_idx);
+    |rat|::rat_within_mul_inv_clamped_one(sample_p, sample_q, inv_min_den(bound), bound_y, position, p_idx, q_idx);
+}
+
+machine mul_shifted_abs_inv_clamped_at(
+    delta: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires Positive(delta.samples), Regularity(delta.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), inv_clamped_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), bound)), one_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    let shifted_s: |cauchy|::Samples = shifted_abs_samples(delta, bound);
+    let inv_s: |cauchy|::Samples = |sums|::source(inv_clamped_sample(shifted_s, bound));
+    let pair: |sums|::PackedPair = |sums|::PackedPair { left: shifted_s, right: inv_s };
+    let position: |nat|::Nat = positive_index(index);
+    let bound_y: |nat|::Nat = |products|::bound(pair);
+    let p_prev: |nat|::Nat = |products|::previous(pair, index);
+
+    positive_previous_precision_eq(pair, index);
+    |nat|::add_zero_right(|nat|::mul(bound_y, position));
+    _ = |nat_metric|::le_max_right(|products|::first_size(shifted_s), |products|::first_size(inv_s));
+    shifted_inv_clamped_bounded(delta, bound, |products|::largest(pair), p_prev);
+    _ = |nat|::le_one_succ(|nat|::Nat::Succ { prev: |products|::largest(pair) });
+    mul_shifted_abs_step(delta, bound, bound_y, position, p_prev);
+}
+
+machine mul_shifted_abs_inv_clamped_converges(
+    delta: Regular,
+    bound: |nat|::Nat,
+    index: |nat|::Nat
+)
+    ensures converges(product_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), inv_clamped_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), bound)), one_representative())
+{
+    mul_shifted_abs_inv_clamped_at(delta, bound, index);
+}
+
+public machine mul_shifted_abs_inv_clamped_classes(
+    delta: Regular,
+    bound: |nat|::Nat
+)
+    ensures |proof|::Identity::<Real>(product_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), inv_clamped_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), bound)) as Real, one_representative() as Real)
+{
+    mul_shifted_abs_inv_clamped_converges(delta, bound, |nat|::zero());
+    same_class(
+        product_representative(
+            sum_representative(inv_nat_representative(bound), abs_representative(delta)),
+            inv_clamped_representative(sum_representative(inv_nat_representative(bound), abs_representative(delta)), bound)
+        ),
+        one_representative()
+    );
+}
+
+// Unconditional multiplicative inverse law for `inv_nat(bound) + |delta|` (zero `requires`).
+public machine mul_shifted_abs_inv_clamped(
+    delta: Real,
+    bound: |nat|::Nat
+)
+    ensures |proof|::Identity::<Real>(multiply(add(inv_nat(bound), abs(delta)), inv_clamped(add(inv_nat(bound), abs(delta)), bound)), one())
+{
+    Quotient::induct::<mul_shifted_abs_inv_clamped_classes>(delta, bound);
+}
+
+public machine add_abs_sub_eq(
+    low: Real,
+    high: Real
+)
+    requires Le(low, high)
+    ensures |proof|::Identity::<Real>(add(low, abs(subtract(high, low))), high)
+{
+    add_comm(high, negate(low));
+    add_assoc(low, negate(low), high);
+    add_neg_right(low);
+    add_zero_left(high);
+}
+
+public machine mul_inv_clamped_right(
+    value: Real,
+    bound: |nat|::Nat
+)
+    requires Le(inv_nat(bound), value)
+    ensures |proof|::Identity::<Real>(multiply(value, inv_clamped(value, bound)), one())
+{
+    add_abs_sub_eq(inv_nat(bound), value);
+    mul_shifted_abs_inv_clamped(subtract(value, inv_nat(bound)), bound);
+}
+
+public machine mul_inv_clamped_left(
+    value: Real,
+    bound: |nat|::Nat
+)
+    requires Le(inv_nat(bound), value)
+    ensures |proof|::Identity::<Real>(multiply(inv_clamped(value, bound), value), one())
+{
+    mul_comm(inv_clamped(value, bound), value);
+    mul_inv_clamped_right(value, bound);
+}
+
+// General nonzero reciprocal for any `value: Real` with `|value| >= 1 / (bound + 1)`:
+// `value * (value * value)^{-1}` requires no sign case split.
+public machine inv_nonzero(
+    value: Real,
+    bound: |nat|::Nat
+) -> Real {
+    multiply(value, inv_clamped(multiply(value, value), sq_bound(bound)))
+}
+
+public machine mul_inv_nonzero_right(
+    value: Real,
+    bound: |nat|::Nat
+)
+    requires Le(inv_nat(bound), abs(value))
+    ensures |proof|::Identity::<Real>(multiply(value, inv_nonzero(value, bound)), one())
+{
+    inv_nat_nonneg(bound);
+    nonneg_abs(value);
+    mul_le_mul_of_nonneg_left(inv_nat(bound), inv_nat(bound), abs(value));
+    mul_le_mul_of_nonneg_right(inv_nat(bound), abs(value), abs(value));
+    le_trans(multiply(inv_nat(bound), inv_nat(bound)), multiply(inv_nat(bound), abs(value)), multiply(abs(value), abs(value)));
+    inv_nat_mul(bound, bound);
+    abs_mul(value, value);
+    abs_sq(value);
+    mul_inv_clamped_right(multiply(value, value), sq_bound(bound));
+    mul_assoc(value, value, inv_clamped(multiply(value, value), sq_bound(bound)));
+}
+
+public machine mul_inv_nonzero_left(
+    value: Real,
+    bound: |nat|::Nat
+)
+    requires Le(inv_nat(bound), abs(value))
+    ensures |proof|::Identity::<Real>(multiply(inv_nonzero(value, bound), value), one())
+{
+    mul_comm(inv_nonzero(value, bound), value);
+    mul_inv_nonzero_right(value, bound);
+}
+
+public machine inv_unique(
+    value: Real,
+    first_inv: Real,
+    second_inv: Real
+)
+    requires |proof|::Identity::<Real>(multiply(value, first_inv), one()), |proof|::Identity::<Real>(multiply(value, second_inv), one())
+    ensures |proof|::Identity::<Real>(first_inv, second_inv)
+{
+    mul_one_left(first_inv);
+    mul_one_right(second_inv);
+    mul_comm(value, second_inv);
+    mul_assoc(second_inv, value, first_inv);
+}
+
+machine inv_nat_zero_at(
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(inv_nat_representative(|nat|::zero()), one_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_reflexive(|rat|::rat_one(), |nat|::four(), positive_index(index));
+}
+
+machine inv_nat_zero_pointwise(
+    index: |nat|::Nat
+)
+    ensures Pointwise(inv_nat_representative(|nat|::zero()), one_representative())
+{
+    inv_nat_zero_at(index);
+}
+
+public machine inv_nat_zero()
+    ensures |proof|::Identity::<Real>(inv_nat(|nat|::zero()), one())
+{
+    inv_nat_zero_pointwise(|nat|::zero());
+    convergent_pair(inv_nat_representative(|nat|::zero()), one_representative());
+    same_class(inv_nat_representative(|nat|::zero()), one_representative());
+}
+
+machine inv_nat_one_at(
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(inv_nat_representative(|nat|::one()), half_representative(), positive_index(index)), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_reflexive(|rat|::rat_half(), |nat|::four(), positive_index(index));
+}
+
+machine inv_nat_one_pointwise(
+    index: |nat|::Nat
+)
+    ensures Pointwise(inv_nat_representative(|nat|::one()), half_representative())
+{
+    inv_nat_one_at(index);
+}
+
+public machine inv_nat_one()
+    ensures |proof|::Identity::<Real>(inv_nat(|nat|::one()), half())
+{
+    inv_nat_one_pointwise(|nat|::zero());
+    convergent_pair(inv_nat_representative(|nat|::one()), half_representative());
+    same_class(inv_nat_representative(|nat|::one()), half_representative());
+}
