@@ -32,13 +32,80 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
+use {omega_worker_host}/worker_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg;
+
+public data TestCohortPlan [copy] {
+    worker_budget: u64;
+    batch: |worker_host|::WorkerBatchPlan;
+    slice_count: u64;
+}
+
+public machine plan_test_cohort(
+    total_tests: u64,
+    has_worker_override: bool8,
+    override_workers: u64,
+    available_cores: u64,
+    max_workers: u64
+) -> TestCohortPlan
+    reaches none
+{
+    let worker_budget: u64 = |worker_host|::resolve_worker_count(has_worker_override, override_workers, available_cores, max_workers);
+    let batch: |worker_host|::WorkerBatchPlan = |worker_host|::plan_worker_batch(total_tests, 1u64, worker_budget);
+    let slice_count: u64 = match total_tests == 0u64 {
+        true -> 0u64,
+        false -> batch.active_workers
+    };
+    TestCohortPlan {
+        worker_budget: worker_budget,
+        batch: batch,
+        slice_count: slice_count
+    }
+}
+
+public machine test_cohort_slice(
+    plan: TestCohortPlan,
+    worker_index: u64
+) -> |worker_host|::WorkerSlice
+    reaches none
+{
+    |worker_host|::plan_worker_slice(plan.batch, worker_index)
+}
+
+public machine plan_host_test_cohort(
+    total_tests: u64,
+    requested_workers: u64,
+    max_workers: u64
+) -> TestCohortPlan
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    let config: |worker_host|::WorkerHostConfig = |worker_host|::WorkerHostConfig {
+        requested_workers: requested_workers,
+        max_workers: max_workers,
+        prefer_performance_cores: false,
+        set_high_priority: false
+    };
+    let worker_budget: u64 = |worker_host|::select_host_worker_budget(@config);
+    let batch: |worker_host|::WorkerBatchPlan = |worker_host|::plan_worker_batch(total_tests, 1u64, worker_budget);
+    let slice_count: u64 = match total_tests == 0u64 {
+        true -> 0u64,
+        false -> batch.active_workers
+    };
+    TestCohortPlan {
+        worker_budget: worker_budget,
+        batch: batch,
+        slice_count: slice_count
+    }
+}
 
 public machine execute<'a>(
     report: @mutable |outcomes|::Report,
@@ -136,26 +203,31 @@ machine allocate_and_run<'a>(
                             mutable scratch: |decode|::Storage = move owned_scratch;
                             mutable artifact_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
                             let slots: @mutable [StreamBuffers] = |vm_pages|::as_mut_slice::<StreamBuffers>(@mutable storage);
-                            let result: |test_entries|::GroupRunResult = blocks? run_roster(
-                                report,
-                                compare,
-                                roster,
-                                input,
-                                source,
-                                product,
-                                parsed_scratch,
-                                binding,
-                                directory,
-                                target,
-                                emission,
-                                |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buffer),
-                                work_budget,
-                                execution,
-                                groups_streams,
-                                slots,
-                                @mutable scratch,
-                                |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
-                            );
+                            let cohort_plan: TestCohortPlan = plan_test_cohort(roster.count, false, 0u64, 1u64, |worker_host|::HARD_MAX_WORKERS);
+                            let result: |test_entries|::GroupRunResult = match cohort_plan.batch.total_items == roster.count {
+                                false -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                                true ->
+                                    blocks? run_roster(
+                                        report,
+                                        compare,
+                                        roster,
+                                        input,
+                                        source,
+                                        product,
+                                        parsed_scratch,
+                                        binding,
+                                        directory,
+                                        target,
+                                        emission,
+                                        |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buffer),
+                                        work_budget,
+                                        execution,
+                                        groups_streams,
+                                        slots,
+                                        @mutable scratch,
+                                        |roster|::Cursor { last_failure: |diagnostic|::Failure::None, .. }
+                                    )
+                            };
                             |dynamic_buffer|::release::<u8>(move artifact_buffer);
                             |decode|::release(move scratch);
                             |vm_pages|::release_plain::<StreamBuffers>(move storage);

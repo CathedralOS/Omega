@@ -180,6 +180,37 @@ public machine test_worker_budget_clamping_and_batch_planning()
 
     let saturated_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(100u64, 4u64, 6u64);
     require_true(!saturated_plan.runs_inline && saturated_plan.total_chunks == 25u64 && saturated_plan.active_workers == 6u64);
+
+    // Negative twin 1: worker_count == 0 clamps cleanly to 1 and runs inline.
+    require_true(|whost|::clamp_pool_workers(0u64, 64u64) == 1u64);
+    let zero_worker_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(8u64, 1u64, 0u64);
+    require_true(zero_worker_plan.runs_inline && zero_worker_plan.active_workers == 1u64);
+
+    // Negative twin 2: worker_count > HARD_MAX_WORKERS (64) clamps cleanly to 64.
+    require_true(|whost|::clamp_pool_workers(128u64, 128u64) == |whost|::HARD_MAX_WORKERS);
+    require_true(|whost|::resolve_worker_count(true, 200u64, 8u64, 200u64) == |whost|::HARD_MAX_WORKERS);
+    let overcap_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(200u64, 1u64, 128u64);
+    require_true(!overcap_plan.runs_inline && overcap_plan.active_workers == |whost|::HARD_MAX_WORKERS);
+
+    // Negative twin 3: single-item batch executes inline even with many workers.
+    let single_item_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(1u64, 1u64, 8u64);
+    require_true(single_item_plan.runs_inline && single_item_plan.active_workers == 1u64);
+    let single_slice: |whost|::WorkerSlice = |whost|::plan_worker_slice(single_item_plan, 0u64);
+    require_true(single_slice.start_item == 0u64 && single_slice.end_item == 1u64);
+
+    // Positive twin 4: multi-item batch with worker_count > 1 partitions into disjoint contiguous slices.
+    let multi_plan: |whost|::WorkerBatchPlan = |whost|::plan_worker_batch(10u64, 1u64, 4u64);
+    require_true(!multi_plan.runs_inline && multi_plan.active_workers == 4u64);
+    let s0: |whost|::WorkerSlice = |whost|::plan_worker_slice(multi_plan, 0u64);
+    let s1: |whost|::WorkerSlice = |whost|::plan_worker_slice(multi_plan, 1u64);
+    let s2: |whost|::WorkerSlice = |whost|::plan_worker_slice(multi_plan, 2u64);
+    let s3: |whost|::WorkerSlice = |whost|::plan_worker_slice(multi_plan, 3u64);
+    let s_oob: |whost|::WorkerSlice = |whost|::plan_worker_slice(multi_plan, 4u64);
+    require_true(s0.start_item == 0u64 && s0.end_item == 3u64);
+    require_true(s1.start_item == 3u64 && s1.end_item == 6u64);
+    require_true(s2.start_item == 6u64 && s2.end_item == 8u64);
+    require_true(s3.start_item == 8u64 && s3.end_item == 10u64);
+    require_true(s_oob.start_item == 0u64 && s_oob.end_item == 0u64);
 }
 
 public machine test_host_topology_thread_probes_and_worker_pool_dispatch()

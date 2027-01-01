@@ -20,7 +20,9 @@ use {cli_options}/compile.omg;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/program_launch.omg;
+use {omega_worker_host}/worker_host.omg;
 use {compiler_facade}/consent/request_outcome.omg;
 use {cli_command_policies}/policy.omg as command_policies;
 use {omega_source}/source.omg as source_tools;
@@ -1719,6 +1721,71 @@ machine selected_file_count(
     outcome
 }
 
+public data TargetBatchSchedule [copy] {
+    worker_budget: u64;
+    batch: |worker_host|::WorkerBatchPlan;
+    slice_count: u64;
+}
+
+public machine plan_target_compile_batch(
+    target_count: u64,
+    has_worker_override: bool8,
+    override_workers: u64,
+    available_cores: u64,
+    max_workers: u64
+) -> TargetBatchSchedule
+    reaches none
+{
+    let worker_budget: u64 = |worker_host|::resolve_worker_count(has_worker_override, override_workers, available_cores, max_workers);
+    let batch: |worker_host|::WorkerBatchPlan = |worker_host|::plan_worker_batch(target_count, 1u64, worker_budget);
+    let slice_count: u64 = match target_count == 0u64 {
+        true -> 0u64,
+        false -> batch.active_workers
+    };
+    TargetBatchSchedule {
+        worker_budget: worker_budget,
+        batch: batch,
+        slice_count: slice_count
+    }
+}
+
+public machine target_compile_slice(
+    schedule: TargetBatchSchedule,
+    worker_index: u64
+) -> |worker_host|::WorkerSlice
+    reaches none
+{
+    |worker_host|::plan_worker_slice(schedule.batch, worker_index)
+}
+
+public machine plan_host_target_compile_batch(
+    target_count: u64,
+    requested_workers: u64,
+    max_workers: u64
+) -> TargetBatchSchedule
+    reaches |core_wait|::WaitWake + |filesystem_authority|::FilesystemContentRead
+    crashes? Trap
+    crashes? Abort
+{
+    let config: |worker_host|::WorkerHostConfig = |worker_host|::WorkerHostConfig {
+        requested_workers: requested_workers,
+        max_workers: max_workers,
+        prefer_performance_cores: false,
+        set_high_priority: false
+    };
+    let worker_budget: u64 = |worker_host|::select_host_worker_budget(@config);
+    let batch: |worker_host|::WorkerBatchPlan = |worker_host|::plan_worker_batch(target_count, 1u64, worker_budget);
+    let slice_count: u64 = match target_count == 0u64 {
+        true -> 0u64,
+        false -> batch.active_workers
+    };
+    TargetBatchSchedule {
+        worker_budget: worker_budget,
+        batch: batch,
+        slice_count: slice_count
+    }
+}
+
 machine run_plan_targets(
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
@@ -1750,10 +1817,12 @@ machine run_plan_targets(
     crashes? Abort
 {
     let end: u64 = windows.artifact_end;
-    transition end <= bytes.length {
+    let schedule: TargetBatchSchedule = plan_target_compile_batch(rows.length, false, 0u64, 1u64, |worker_host|::HARD_MAX_WORKERS);
+    transition end <= bytes.length && schedule.batch.total_items == rows.length {
         false -> rows.length,
         true ->
-            blocks? plan_targets(
+            blocks? plan_target_slices(
+                schedule,
                 artifact,
                 identity_slots,
                 rows,
@@ -1773,13 +1842,107 @@ machine run_plan_targets(
                 failed,
                 batch_verdicts,
                 validator_flags,
-                0,
-                0
+                0u64,
+                0u64
             )
     }
 }
 
-machine plan_targets(
+machine plan_target_slices(
+    schedule: TargetBatchSchedule,
+    artifact: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    rows: @mutable [|output|::Directory],
+    batch: bool8,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    project: @mutable |build|::Project,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    library_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    artifact_buffer: @mutable [u8],
+    retained_bytes: @mutable [u8],
+    slabs: @mutable |build|::BatchStorage,
+    failed: @mutable [bool8],
+    batch_verdicts: @mutable [|validators|::RetainedTargetVerdicts],
+    validator_flags: @mutable BatchValidatorFlags,
+    slice_index: u64,
+    failures: u64
+) -> u64
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    requires schedule.batch.total_items == rows.length
+    requires rows.length <= failed.length
+    requires rows.length <= batch_verdicts.length
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: u64 = match slice_index >= schedule.slice_count {
+        true -> failures,
+        false -> {
+            let slice: |worker_host|::WorkerSlice = target_compile_slice(schedule, slice_index);
+            let slice_failures: u64 = match slice.start_item <= slice.end_item && slice.end_item <= rows.length {
+                false -> rows.length,
+                true ->
+                    blocks? plan_targets_range(
+                        artifact,
+                        identity_slots,
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        inputs,
+                        project,
+                        subject_bytes,
+                        library_bytes,
+                        workspace,
+                        artifact_buffer,
+                        retained_bytes,
+                        slabs,
+                        failed,
+                        batch_verdicts,
+                        validator_flags,
+                        slice.start_item,
+                        slice.end_item,
+                        0u64
+                    )
+            };
+            blocks? plan_target_slices(
+                schedule,
+                artifact,
+                identity_slots,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                inputs,
+                project,
+                subject_bytes,
+                library_bytes,
+                workspace,
+                artifact_buffer,
+                retained_bytes,
+                slabs,
+                failed,
+                batch_verdicts,
+                validator_flags,
+                slice_index + 1u64,
+                failures +| slice_failures
+            )
+        }
+    };
+    outcome
+}
+
+machine plan_targets_range(
     artifact: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
     rows: @mutable [|output|::Directory],
@@ -1800,19 +1963,20 @@ machine plan_targets(
     batch_verdicts: @mutable [|validators|::RetainedTargetVerdicts],
     validator_flags: @mutable BatchValidatorFlags,
     index: u64,
+    end_index: u64,
     failures: u64
 ) -> u64
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    requires failures <= index
-    requires index <= rows.length
+    requires index <= end_index
+    requires end_index <= rows.length
     requires rows.length <= failed.length
     requires rows.length <= batch_verdicts.length
     terminates?
     crashes? Trap
     crashes? Abort
 {
-    let outcome: u64 = match index < rows.length {
+    let outcome: u64 = match index < end_index {
         false -> failures,
         true -> {
             let name: @[u8] = |profile|::profile_target_name(rows[index].target);
@@ -1910,7 +2074,7 @@ machine plan_targets(
             };
             match target_ok {
                 true ->
-                    blocks? plan_targets(
+                    blocks? plan_targets_range(
                         artifact,
                         identity_slots,
                         rows,
@@ -1931,10 +2095,11 @@ machine plan_targets(
                         batch_verdicts,
                         validator_flags,
                         index + 1,
+                        end_index,
                         failures
                     ),
                 false ->
-                    blocks? plan_targets(
+                    blocks? plan_targets_range(
                         artifact,
                         identity_slots,
                         rows,
@@ -1955,7 +2120,8 @@ machine plan_targets(
                         batch_verdicts,
                         validator_flags,
                         index + 1,
-                        failures + 1
+                        end_index,
+                        failures +| 1u64
                     )
             }
         }
