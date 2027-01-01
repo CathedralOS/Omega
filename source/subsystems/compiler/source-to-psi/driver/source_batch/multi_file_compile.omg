@@ -15,6 +15,7 @@ use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use driver/source_batch/extracted_handoff.omg;
 use driver/source_batch/multi_file_lower.omg as multi_lower;
 use driver/source_batch/program_waves.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
@@ -425,18 +426,53 @@ public machine compile_multi_file(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: MultiFileCompileResult = match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-            mutable scratch: |syntax|::ParsedText = move created_scratch;
-            let result: MultiFileCompileResult = run_with_scratch(bytes, files, keys, edges, entry_index, workspace, @mutable scratch, output);
-            |syntax|::parsed_text_release(move scratch);
+    let outcome: MultiFileCompileResult = match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            // Phase 1 (frontend extraction): reads frozen syntax + Stage 02-04
+            // side-tables once, seals extracted waves into `handoff`, and
+            // releases transient frontend scratch before Stage 06/07 begins.
+            let extract_status: u8 = extract_multi_file_handoff(bytes, files, keys, edges, entry_index, workspace, @mutable handoff);
+            // Phase 2 (frontend-free check & publication): takes only `handoff`.
+            let result: MultiFileCompileResult = match extract_status != MULTI_FILE_OK {
+                true -> failed_result(extract_status),
+                false -> publish_extracted_handoff(@mutable handoff, output)
+            };
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
             result
         }
     };
     outcome
+}
 
-    machine run_with_scratch(
+// Phase 1 (frontend extraction): loads pages, runs Stages 02-05 single-pass
+// extraction into `handoff`, selects the entry machine, and releases all
+// transient parser/typing/page scratch before returning.
+machine extract_multi_file_handoff(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[|blake3|::Digest32],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    workspace: @mutable MultiFileCompileWorkspace,
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: u8 = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let status: u8 = extract_with_scratch(bytes, files, keys, edges, entry_index, workspace, @mutable scratch, handoff);
+            |syntax|::parsed_text_release(move scratch);
+            status
+        }
+    };
+    outcome
+
+    machine extract_with_scratch(
         bytes: @[u8],
         files: @[MultiFileEntry],
         keys: @[|blake3|::Digest32],
@@ -444,8 +480,8 @@ public machine compile_multi_file(
         entry_index: u64,
         workspace: @mutable MultiFileCompileWorkspace,
         scratch: @mutable |syntax|::ParsedText,
-        output: @mutable [u8]
-    ) -> MultiFileCompileResult
+        handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+    ) -> u8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
@@ -463,23 +499,22 @@ public machine compile_multi_file(
         let count: u64 = workspace.queue.catalog.length;
         let imports: u64 = workspace.queue.bindings.length;
         let blocks: u64 = count -| 1u64;
-        let outcome: MultiFileCompileResult = match {
-            status != MULTI_FILE_OK -> failed_result(status),
-            entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
-            count == 0u64 -> failed_result(MULTI_FILE_ERR_CAPACITY),
-            !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1u64) ->
-                failed_result(MULTI_FILE_ERR_CAPACITY),
-            count - 1u64 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
-            imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
+        let outcome: u8 = match {
+            status != MULTI_FILE_OK -> status,
+            entry_index >= files.length -> MULTI_FILE_ERR_CAPACITY,
+            count == 0u64 -> MULTI_FILE_ERR_CAPACITY,
+            !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1u64) -> MULTI_FILE_ERR_CAPACITY,
+            count - 1u64 > workspace.bindings.length -> MULTI_FILE_ERR_CAPACITY,
+            imports > workspace.queue.bindings.length -> MULTI_FILE_ERR_CAPACITY,
             _ -> {
                 let entry: MultiFileEntry = files[entry_index];
                 let end: u64 = entry.source_start +| entry.source_len;
                 match {
-                    entry.source_start > end -> failed_result(MULTI_FILE_ERR_IMPORT),
-                    end > bytes.length -> failed_result(MULTI_FILE_ERR_IMPORT),
-                    (entry.package_index as u64) >= keys.length -> failed_result(MULTI_FILE_ERR_IMPORT),
+                    entry.source_start > end -> MULTI_FILE_ERR_IMPORT,
+                    end > bytes.length -> MULTI_FILE_ERR_IMPORT,
+                    (entry.package_index as u64) >= keys.length -> MULTI_FILE_ERR_IMPORT,
                     _ ->
-                        compile_loaded(
+                        extract_loaded(
                             bytes,
                             @bytes[entry.source_start..end],
                             make_source_file(entry, keys[entry.package_index as u64].bytes, 0u64),
@@ -488,7 +523,7 @@ public machine compile_multi_file(
                             imports,
                             workspace,
                             scratch,
-                            output
+                            handoff
                         )
                 }
             }
@@ -497,7 +532,7 @@ public machine compile_multi_file(
     }
 }
 
-machine compile_loaded(
+machine extract_loaded(
     bytes: @[u8],
     source: @[u8],
     entry: |custody|::SourceFile,
@@ -506,119 +541,54 @@ machine compile_loaded(
     imports: u64,
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
-    output: @mutable [u8]
-) -> MultiFileCompileResult
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+) -> u8
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MultiFileCompileResult = match |lowered_program|::lowered_program_create() {
-        |lowered_program|::LoweredProgramCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
-        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
-            mutable lowered: |lowered_program|::LoweredProgram = move lowered_init;
-            let multi_file_compile_result: MultiFileCompileResult = lower_loaded(
-                bytes,
-                source,
-                entry,
-                count,
-                blocks,
-                imports,
-                width,
-                scratch,
-                @mutable lowered,
-                output
-            );
-            |lowered_program|::lowered_program_release(move lowered);
-            multi_file_compile_result
-        }
-    };
-    outcome
-}
-
-machine lower_loaded(
-    bytes: @[u8],
-    source: @[u8],
-    entry: |custody|::SourceFile,
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    output: @mutable [u8]
-) -> MultiFileCompileResult
-    requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: MultiFileCompileResult = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
-        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
+    let outcome: u8 = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
         |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
             mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
-            let result: MultiFileCompileResult = lower_loaded_with_typed(
-                bytes,
-                source,
-                entry,
-                count,
-                blocks,
-                imports,
-                width,
-                scratch,
-                @mutable typed,
-                lowered,
-                output
-            );
-            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
-            result
-        }
-    };
-    outcome
-}
-
-machine lower_loaded_with_typed(
-    bytes: @[u8],
-    source: @[u8],
-    entry: |custody|::SourceFile,
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    output: @mutable [u8]
-) -> MultiFileCompileResult
-    requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: MultiFileCompileResult = match |lower|::stage_page_scratch_create() {
-        |lower|::StagePageScratchOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
-        |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
-            mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
-            let lower_loaded_with_pages_succeeded: bool8 = lower_loaded_with_pages(
-                bytes,
-                source,
-                entry,
-                count,
-                blocks,
-                imports,
-                width,
-                scratch,
-                typed,
-                lowered,
-                @mutable pages_scratch.prior,
-                @mutable pages_scratch.prior_facts
-            );
-            let result: MultiFileCompileResult = match lower_loaded_with_pages_succeeded && count <= width.bindings.length {
-                false -> failed_result(MULTI_FILE_ERR_CHECK),
-                true -> publish_waves(bytes, source, count, blocks, imports, width, scratch, typed, lowered, @mutable pages_scratch, output)
+            let status: u8 = match |lower|::stage_page_scratch_create() {
+                |lower|::StagePageScratchOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+                |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
+                    mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
+                    let extracted_ok: bool8 = extract_loaded_with_pages(
+                        bytes,
+                        source,
+                        entry,
+                        count,
+                        blocks,
+                        imports,
+                        width,
+                        scratch,
+                        @mutable typed,
+                        @mutable handoff.program,
+                        @mutable pages_scratch.prior,
+                        @mutable pages_scratch.prior_facts
+                    );
+                    |lower|::stage_page_scratch_release(move pages_scratch);
+                    match extracted_ok && handoff.program.extracted_waves.sealed {
+                        false -> MULTI_FILE_ERR_CHECK,
+                        true -> {
+                            handoff.entry_machine_id = |stage07|::select_entry(@handoff.program, "main");
+                            handoff.receiver_type = 0u32;
+                            handoff.loaded_file_count = count +| 1u64;
+                            handoff.import_count = imports;
+                            MULTI_FILE_OK
+                        }
+                    }
+                }
             };
-            |lower|::stage_page_scratch_release(move pages_scratch);
-            result
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            status
         }
     };
     outcome
 }
 
-machine lower_loaded_with_pages(
+machine extract_loaded_with_pages(
     bytes: @[u8],
     source: @[u8],
     entry: |custody|::SourceFile,
@@ -641,7 +611,7 @@ machine lower_loaded_with_pages(
     let outcome: bool8 = match blocks != count {
         true -> false,
         false ->
-            |multi_lower|::summarize_loaded_pages(
+            |multi_lower|::extract_loaded_pages(
                 bytes,
                 source,
                 entry,
@@ -669,26 +639,17 @@ machine lower_loaded_with_pages(
     outcome
 }
 
-// Headers, contract summaries and call edges stay live. The only body
-// handles in the driver belong to [wave_start, wave_end).
-machine publish_waves(
-    bytes: @[u8],
-    source: @[u8],
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    pages: @mutable |lower|::StagePageScratch,
+// Phase 2 (frontend-free check & publication): takes ONLY `ExtractedChiHandoff`
+// (zero syntax trees, zero Stage 02-04 side-tables) and runs Stage 06/07.
+public machine publish_extracted_handoff(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected: u64 = |stage07|::select_entry(lowered, "main");
-    let outcome: MultiFileCompileResult = match selected == 0 || selected > lowered.machine_count as u64 || selected > lowered.machines.length {
+    let selected: u64 = handoff.entry_machine_id;
+    let outcome: MultiFileCompileResult = match selected == 0u64 || selected > handoff.program.machine_count as u64 || selected > handoff.program.machines.length
+            || !handoff.program.extracted_waves.sealed {
         true -> failed_result(MULTI_FILE_ERR_CHECK),
         false ->
             match |checking|::machine_check_scratch_create() {
@@ -699,22 +660,7 @@ machine publish_waves(
                         |verdict|::VerdictCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
                         |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
                             mutable checked: |verdict|::CheckedProgramVerdict = move created;
-                            let written: MultiFileCompileResult = prepare_publication(
-                                bytes,
-                                source,
-                                count,
-                                blocks,
-                                imports,
-                                width,
-                                scratch,
-                                typed,
-                                lowered,
-                                pages,
-                                @mutable checker,
-                                @mutable checked,
-                                selected,
-                                output
-                            );
+                            let written: MultiFileCompileResult = publish_handoff_with_verdict(handoff, @mutable checker, @mutable checked, output);
                             |verdict|::verdict_release(move checked);
                             written
                         }
@@ -727,27 +673,16 @@ machine publish_waves(
     outcome
 }
 
-machine prepare_publication(
-    bytes: @[u8],
-    source: @[u8],
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    pages: @mutable |lower|::StagePageScratch,
+machine publish_handoff_with_verdict(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
     checker: @mutable |checking|::MachineCheckScratch,
     checked: @mutable |verdict|::CheckedProgramVerdict,
-    selected: u64,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
     mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    ownership.package_key = lowered.types.publication.product_package.digest;
+    ownership.package_key = handoff.program.types.publication.product_package.digest;
     let outcome: MultiFileCompileResult = match |stage07|::create_arena() {
         |stage07|::CreateArenaOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
         |stage07|::CreateArenaOutcome::Ok { arena } -> {
@@ -756,30 +691,13 @@ machine prepare_publication(
                 |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_result(MULTI_FILE_ERR_CAPACITY),
                 |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
                     mutable names: |build_requests|::CompanionNamePools = move pools;
-                    let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
-                    let result: |program_waves|::Outcome = |program_waves|::publish(
-                        source,
-                        @width.entry_parsed,
-                        @width.entry_binding,
-                        bytes,
-                        additional,
-                        @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
-                        @width.typed_pages,
-                        @width.prepared_pages,
-                        @mutable width.resolved,
-                        typed,
-                        @mutable width.prepared,
-                        lowered,
-                        @mutable pages.prior,
-                        @mutable pages.prior_facts,
-                        scratch,
+                    let result: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                        handoff,
                         checker,
                         checked,
                         @ownership,
                         @mutable publication,
                         @mutable names,
-                        selected,
-                        0u32,
                         output
                     );
                     |build_requests|::companion_name_pools_release(move names);
@@ -792,8 +710,8 @@ machine prepare_publication(
                                 status: MULTI_FILE_OK,
                                 written: artifact.result.written,
                                 entry_machine_id: artifact.result.entry_machine_id,
-                                loaded_file_count: count +| 1,
-                                import_count: imports
+                                loaded_file_count: handoff.loaded_file_count,
+                                import_count: handoff.import_count
                             }
                     }
                 }
@@ -880,237 +798,45 @@ public machine compile_multi_file_with_proof_ledgers(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: MultiFileProofReuseResult = match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
-            mutable scratch: |syntax|::ParsedText = move created_scratch;
-            let result: MultiFileProofReuseResult = run_proof_compile_with_scratch(
-                bytes,
-                files,
-                keys,
-                edges,
-                entry_index,
-                compiler_identity,
-                external_machines,
-                external_seals,
-                external_seal_payloads,
-                workspace,
-                @mutable scratch,
-                output
-            );
-            |syntax|::parsed_text_release(move scratch);
-            result
-        }
-    };
-    outcome
-
-    machine run_proof_compile_with_scratch(
-        bytes: @[u8],
-        files: @[MultiFileEntry],
-        keys: @[|blake3|::Digest32],
-        edges: @[MultiFileProductEdge],
-        entry_index: u64,
-        compiler_identity: @[u8; 32],
-        external_machines: @[ExternalProofMachineInput],
-        external_seals: @[ExternalProofSealInput],
-        external_seal_payloads: @[u8],
-        workspace: @mutable MultiFileCompileWorkspace,
-        scratch: @mutable |syntax|::ParsedText,
-        output: @mutable [u8]
-    ) -> MultiFileProofReuseResult
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-    {
-        let status: u8 = load_compile_pages(
-            bytes,
-            files,
-            keys,
-            edges,
-            entry_index,
-            @mutable workspace.queue,
-            @mutable workspace.entry_parsed,
-            @mutable workspace.additional,
-            scratch
-        );
-        let count: u64 = workspace.queue.catalog.length;
-        let imports: u64 = workspace.queue.bindings.length;
-        let blocks: u64 = count -| 1u64;
-        let outcome: MultiFileProofReuseResult = match {
-            status != MULTI_FILE_OK -> failed_proof_reuse_result(status),
-            entry_index >= files.length -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-            count == 0u64 -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-            !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1u64) ->
-                failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-            _ -> {
-                let entry: MultiFileEntry = files[entry_index];
-                let end: u64 = entry.source_start +| entry.source_len;
-                match {
-                    entry.source_start > end -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
-                    end > bytes.length -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
-                    (entry.package_index as u64) >= keys.length -> failed_proof_reuse_result(MULTI_FILE_ERR_IMPORT),
-                    _ ->
-                        compile_loaded_with_proof_ledgers(
-                            bytes,
-                            @bytes[entry.source_start..end],
-                            make_source_file(entry, keys[entry.package_index as u64].bytes, 0u64),
-                            count - 1u64,
-                            blocks,
-                            imports,
-                            compiler_identity,
-                            external_machines,
-                            external_seals,
-                            external_seal_payloads,
-                            workspace,
-                            scratch,
-                            output
-                        )
-                }
-            }
-        };
-        outcome
-    }
-}
-
-machine compile_loaded_with_proof_ledgers(
-    bytes: @[u8],
-    source: @[u8],
-    entry: |custody|::SourceFile,
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    compiler_identity: @[u8; 32],
-    external_machines: @[ExternalProofMachineInput],
-    external_seals: @[ExternalProofSealInput],
-    external_seal_payloads: @[u8],
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    output: @mutable [u8]
-) -> MultiFileProofReuseResult
-    requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: MultiFileProofReuseResult = match |lowered_program|::lowered_program_create() {
-        |lowered_program|::LoweredProgramCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
-        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
-            mutable lowered: |lowered_program|::LoweredProgram = move lowered_init;
-            let result: MultiFileProofReuseResult = lower_loaded_with_proof_ledgers(
-                bytes,
-                source,
-                entry,
-                count,
-                blocks,
-                imports,
-                compiler_identity,
-                external_machines,
-                external_seals,
-                external_seal_payloads,
-                width,
-                scratch,
-                @mutable lowered,
-                output
-            );
-            |lowered_program|::lowered_program_release(move lowered);
-            result
-        }
-    };
-    outcome
-}
-
-machine lower_loaded_with_proof_ledgers(
-    bytes: @[u8],
-    source: @[u8],
-    entry: |custody|::SourceFile,
-    count: u64,
-    blocks: u64,
-    imports: u64,
-    compiler_identity: @[u8; 32],
-    external_machines: @[ExternalProofMachineInput],
-    external_seals: @[ExternalProofSealInput],
-    external_seal_payloads: @[u8],
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    output: @mutable [u8]
-) -> MultiFileProofReuseResult
-    requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |virtual_memory|::OsPageMemory
-{
-    let outcome: MultiFileProofReuseResult = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
-        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
-            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
-            let result: MultiFileProofReuseResult = match |lower|::stage_page_scratch_create() {
-                |lower|::StagePageScratchOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
-                |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
-                    mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
-                    let lowered_ok: bool8 = lower_loaded_with_pages(
-                        bytes,
-                        source,
-                        entry,
-                        count,
-                        blocks,
-                        imports,
-                        width,
-                        scratch,
-                        @mutable typed,
-                        lowered,
-                        @mutable pages_scratch.prior,
-                        @mutable pages_scratch.prior_facts
-                    );
-                    let pub_res: MultiFileProofReuseResult = match lowered_ok && count <= width.bindings.length {
-                        false -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
-                        true ->
-                            publish_waves_with_proof_ledgers(
-                                bytes,
-                                source,
-                                count,
-                                blocks,
-                                imports,
-                                compiler_identity,
-                                external_machines,
-                                external_seals,
-                                external_seal_payloads,
-                                width,
-                                scratch,
-                                @mutable typed,
-                                lowered,
-                                @mutable pages_scratch,
-                                output
-                            )
-                    };
-                    |lower|::stage_page_scratch_release(move pages_scratch);
-                    pub_res
-                }
+    let outcome: MultiFileProofReuseResult = match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            let extract_status: u8 = extract_multi_file_handoff(bytes, files, keys, edges, entry_index, workspace, @mutable handoff);
+            let result: MultiFileProofReuseResult = match extract_status != MULTI_FILE_OK {
+                true -> failed_proof_reuse_result(extract_status),
+                false ->
+                    publish_extracted_handoff_with_proof_ledgers(
+                        @mutable handoff,
+                        compiler_identity,
+                        external_machines,
+                        external_seals,
+                        external_seal_payloads,
+                        output
+                    )
             };
-            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
             result
         }
     };
     outcome
 }
 
-machine publish_waves_with_proof_ledgers(
-    bytes: @[u8],
-    source: @[u8],
-    count: u64,
-    blocks: u64,
-    imports: u64,
+// Frontend-free Stage 06/07 publication + Mode A Section 6 emission over
+// `ExtractedChiHandoff`. Takes zero syntax trees or Stage 02-04 side-tables.
+machine publish_extracted_handoff_with_proof_ledgers(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
     compiler_identity: @[u8; 32],
     external_machines: @[ExternalProofMachineInput],
     external_seals: @[ExternalProofSealInput],
     external_seal_payloads: @[u8],
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    pages: @mutable |lower|::StagePageScratch,
     output: @mutable [u8]
 ) -> MultiFileProofReuseResult
-    requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
-    let selected: u64 = |stage07|::select_entry(lowered, "main");
-    let outcome: MultiFileProofReuseResult = match selected == 0 || selected > lowered.machine_count as u64 || selected > lowered.machines.length {
+    let selected: u64 = handoff.entry_machine_id;
+    let outcome: MultiFileProofReuseResult = match selected == 0u64 || selected > handoff.program.machine_count as u64 || selected > handoff.program.machines.length
+            || !handoff.program.extracted_waves.sealed {
         true -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
         false ->
             match |checking|::machine_check_scratch_create() {
@@ -1121,24 +847,14 @@ machine publish_waves_with_proof_ledgers(
                         |verdict|::VerdictCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
                         |verdict|::VerdictCreateOutcome::Ok { verdict as created } -> {
                             mutable checked: |verdict|::CheckedProgramVerdict = move created;
-                            let written: MultiFileProofReuseResult = prepare_publication_with_proof_ledgers(
-                                bytes,
-                                source,
-                                count,
-                                blocks,
-                                imports,
+                            let written: MultiFileProofReuseResult = prepare_handoff_publication_with_proof_ledgers(
+                                handoff,
                                 compiler_identity,
                                 external_machines,
                                 external_seals,
                                 external_seal_payloads,
-                                width,
-                                scratch,
-                                typed,
-                                lowered,
-                                pages,
                                 @mutable checker,
                                 @mutable checked,
-                                selected,
                                 output
                             );
                             |verdict|::verdict_release(move checked);
@@ -1153,31 +869,20 @@ machine publish_waves_with_proof_ledgers(
     outcome
 }
 
-machine prepare_publication_with_proof_ledgers(
-    bytes: @[u8],
-    source: @[u8],
-    count: u64,
-    blocks: u64,
-    imports: u64,
+machine prepare_handoff_publication_with_proof_ledgers(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
     compiler_identity: @[u8; 32],
     external_machines: @[ExternalProofMachineInput],
     external_seals: @[ExternalProofSealInput],
     external_seal_payloads: @[u8],
-    width: @mutable MultiFileCompileWorkspace,
-    scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
-    lowered: @mutable |lowered_program|::LoweredProgram,
-    pages: @mutable |lower|::StagePageScratch,
     checker: @mutable |checking|::MachineCheckScratch,
     checked: @mutable |verdict|::CheckedProgramVerdict,
-    selected: u64,
     output: @mutable [u8]
 ) -> MultiFileProofReuseResult
-    requires count <= width.bindings.length
     reaches |virtual_memory|::OsPageMemory
 {
     mutable ownership: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    ownership.package_key = lowered.types.publication.product_package.digest;
+    ownership.package_key = handoff.program.types.publication.product_package.digest;
     let outcome: MultiFileProofReuseResult = match |stage07|::create_arena() {
         |stage07|::CreateArenaOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
         |stage07|::CreateArenaOutcome::Ok { arena } -> {
@@ -1186,30 +891,13 @@ machine prepare_publication_with_proof_ledgers(
                 |build_requests|::CompanionNamePoolsOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CAPACITY),
                 |build_requests|::CompanionNamePoolsOutcome::Ok { pools } -> {
                     mutable names: |build_requests|::CompanionNamePools = move pools;
-                    let additional: |packed|::View = |packed|::prefix(|packed|::view(@width.additional), blocks);
-                    let result: |program_waves|::Outcome = |program_waves|::publish(
-                        source,
-                        @width.entry_parsed,
-                        @width.entry_binding,
-                        bytes,
-                        additional,
-                        @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
-                        @width.typed_pages,
-                        @width.prepared_pages,
-                        @mutable width.resolved,
-                        typed,
-                        @mutable width.prepared,
-                        lowered,
-                        @mutable pages.prior,
-                        @mutable pages.prior_facts,
-                        scratch,
+                    let result: |program_waves|::Outcome = |program_waves|::publish_handoff(
+                        handoff,
                         checker,
                         checked,
                         @ownership,
                         @mutable publication,
                         @mutable names,
-                        selected,
-                        0u32,
                         output
                     );
                     |build_requests|::companion_name_pools_release(move names);
@@ -1218,13 +906,13 @@ machine prepare_publication_with_proof_ledgers(
                         |program_waves|::Outcome::VerificationFailed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
                         |program_waves|::Outcome::Refused { status as _ } -> failed_proof_reuse_result(MULTI_FILE_ERR_PUBLISH),
                         |program_waves|::Outcome::Published { artifact } ->
-                            run_with_bound_workspace(
+                            run_stage06_reuse_and_append_section6(
                                 @mutable publication,
                                 checked,
                                 artifact.result.written,
                                 artifact.result.entry_machine_id,
-                                count +| 1u64,
-                                imports,
+                                handoff.loaded_file_count,
+                                handoff.import_count,
                                 compiler_identity,
                                 external_machines,
                                 external_seals,
@@ -1239,36 +927,6 @@ machine prepare_publication_with_proof_ledgers(
         }
     };
     outcome
-
-    machine run_with_bound_workspace(
-        publication: @mutable |stage07|::CanonicalPublishArena,
-        checked: @|verdict|::CheckedProgramVerdict,
-        prefix_written: u64,
-        entry_machine_id: u64,
-        loaded_file_count: u64,
-        import_count: u64,
-        compiler_identity: @[u8; 32],
-        external_machines: @[ExternalProofMachineInput],
-        external_seals: @[ExternalProofSealInput],
-        external_seal_payloads: @[u8],
-        output: @mutable [u8]
-    ) -> MultiFileProofReuseResult
-        reaches |virtual_memory|::OsPageMemory
-    {
-        run_stage06_reuse_and_append_section6(
-            publication,
-            checked,
-            prefix_written,
-            entry_machine_id,
-            loaded_file_count,
-            import_count,
-            compiler_identity,
-            external_machines,
-            external_seals,
-            external_seal_payloads,
-            output
-        )
-    }
 }
 
 // Orchestrates Stage 07 canonical machine-key extraction -> Stage 06

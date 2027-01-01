@@ -944,7 +944,20 @@ public machine init_lowered_program_for_symbols(
 }
 
 // Direct call targets are complete only after all declaration pages
-// and nested machines have been lowered.
+// and nested machines have been lowered. Post-extraction finalization reads
+// only the frozen `program.types` and `program.types.publication` tables.
+public machine finish_extracted_lowered_program(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    finish_extracted(|service_parents|::ServiceRoots::Module, program);
+}
+
+public machine finish_extracted_callable_projection(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    finish_extracted(|service_parents|::ServiceRoots::Callable, program);
+}
+
 public machine finish_lowered_program(
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
@@ -961,6 +974,17 @@ public machine finish_callable_projection(
     finish(|service_parents|::ServiceRoots::Callable, resolved, typed, program);
 }
 
+machine finish_extracted(
+    roots: |service_parents|::ServiceRoots,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |service_ceilings|::finish_extracted(roots, program);
+    match |lowered_program|::is_ok(program) && !program.summarizing {
+        true -> |lowered_program|::index_local_stores(program),
+        false -> {}
+    };
+}
+
 machine finish(
     roots: |service_parents|::ServiceRoots,
     resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
@@ -969,13 +993,7 @@ machine finish(
 ) {
     match |lowered_program|::is_ok(program) && !|boundary_calls|::freeze_catalog(resolved, typed, program) {
         true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-        false -> {
-            |service_ceilings|::finish(roots, resolved, typed, program);
-            match |lowered_program|::is_ok(program) && !program.summarizing {
-                true -> |lowered_program|::index_local_stores(program),
-                false -> {}
-            };
-        }
+        false -> finish_extracted(roots, program)
     };
 }
 

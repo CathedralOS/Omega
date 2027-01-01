@@ -1914,6 +1914,74 @@ public machine select_root_entry_machine(
     }
 }
 
+// Shared Stages 02-05 single-pass extraction helper producing a frontend-free
+// `LoweredProgram` with sealed extracted waves ready for detached Stage 06/07.
+public machine extract_loaded_pages(
+    source_arena: @[u8],
+    entry_source: @[u8],
+    entry_file: |custody|::SourceFile,
+    entry_parsed: @|syntax|::ParsedText,
+    additional: @|batch|::ParsedSource,
+    additional_count: u64,
+    catalog: @[u64],
+    import_bindings: @[|sources|::SourceImportBinding],
+    providers: @[ManifestProviderSelection],
+    type_args: @[ManifestTypeArg],
+    manifest_text_pool: @[u8],
+    entry_binding: @mutable |resolve_batch|::ResolvedPage,
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    typed_pages: @mutable |type_batch|::TypedBatch,
+    prepared_pages: @mutable |prepare|::PreparedBatch,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |type_batch|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch,
+    scratch: @mutable |syntax|::ParsedText
+) -> u8
+    requires additional_count <= bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    mutable detail: SourceRefusal = SourceRefusal { .. };
+    let outcome: u8 = match |dynamic_buffer|::allocate::<bool8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MULTI_LOWER_ERR_CAPACITY,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable flags: |dynamic_buffer|::DynamicBuffer<bool8> = move buffer;
+            let status: u8 = summarize_with_refusal(
+                @mutable flags,
+                @mutable detail,
+                source_arena,
+                entry_source,
+                entry_file,
+                entry_parsed,
+                additional,
+                additional_count,
+                catalog,
+                import_bindings,
+                providers,
+                type_args,
+                manifest_text_pool,
+                entry_binding,
+                bindings,
+                typed_pages,
+                prepared_pages,
+                resolved,
+                typed,
+                prepared,
+                lowered,
+                prior,
+                prior_facts,
+                scratch,
+                true
+            );
+            |dynamic_buffer|::release::<bool8>(move flags);
+            status
+        }
+    };
+    outcome
+}
+
 // Shared Stages 02-05 summarization helper used by both `prepare_multi_file_lowered`
 // and `multi_file_compile.omg`.
 public machine summarize_loaded_pages(
@@ -1972,7 +2040,8 @@ public machine summarize_loaded_pages(
                 lowered,
                 prior,
                 prior_facts,
-                scratch
+                scratch,
+                false
             );
             |dynamic_buffer|::release::<bool8>(move flags);
             status
@@ -2005,7 +2074,8 @@ machine summarize_with_refusal(
     lowered: @mutable |lowered_program|::LoweredProgram,
     prior: @mutable |type_batch|::TypedBatch,
     prior_facts: @mutable |prepare|::PreparedBatch,
-    scratch: @mutable |syntax|::ParsedText
+    scratch: @mutable |syntax|::ParsedText,
+    capture_waves: bool8
 ) -> u8
     requires additional_count <= bindings.length
     reaches |virtual_memory|::OsPageMemory
@@ -2116,26 +2186,50 @@ machine summarize_with_refusal(
                                             match prepare_status != MULTI_LOWER_OK {
                                                 true -> prepare_status,
                                                 false ->
-                                                    map_lower_result(
-                                                        detail,
-                                                        |lower|::summarize_with_scratch(
-                                                            entry_source,
-                                                            entry_parsed,
-                                                            @$entry_binding,
-                                                            source_arena,
-                                                            additional_view,
-                                                            @bindings[..additional_count],
-                                                            @$typed_pages,
-                                                            @$prepared_pages,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            lowered,
-                                                            prior,
-                                                            prior_facts,
-                                                            scratch
-                                                        )
-                                                    )
+                                                    match capture_waves {
+                                                        true ->
+                                                            map_lower_result(
+                                                                detail,
+                                                                |lower|::extract_with_scratch(
+                                                                    entry_source,
+                                                                    entry_parsed,
+                                                                    @$entry_binding,
+                                                                    source_arena,
+                                                                    additional_view,
+                                                                    @bindings[..additional_count],
+                                                                    @$typed_pages,
+                                                                    @$prepared_pages,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    lowered,
+                                                                    prior,
+                                                                    prior_facts,
+                                                                    scratch
+                                                                )
+                                                            ),
+                                                        false ->
+                                                            map_lower_result(
+                                                                detail,
+                                                                |lower|::summarize_with_scratch(
+                                                                    entry_source,
+                                                                    entry_parsed,
+                                                                    @$entry_binding,
+                                                                    source_arena,
+                                                                    additional_view,
+                                                                    @bindings[..additional_count],
+                                                                    @$typed_pages,
+                                                                    @$prepared_pages,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    lowered,
+                                                                    prior,
+                                                                    prior_facts,
+                                                                    scratch
+                                                                )
+                                                            )
+                                                    }
                                             }
                                         }
                                     }
@@ -2235,7 +2329,8 @@ public machine prepare_multi_file_lowered(
                         lowered,
                         @mutable workspace.pages_scratch.prior,
                         @mutable workspace.pages_scratch.prior_facts,
-                        @mutable workspace.scratch
+                        @mutable workspace.scratch,
+                        false
                     );
                     match summary_status != MULTI_LOWER_OK {
                         true -> failed_summary(summary_status),

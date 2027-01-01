@@ -974,12 +974,11 @@ machine freeze_publication(
                 @mutable output.publication,
                 0u64,
                 resolved.imported_file_count
-            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_boundary_spellings(
-                @input.boundary_types,
-                @mutable output.boundary_types,
-                0u64,
-                input.boundary_types.count
-            ) && copy_bytes(
+            ) && freeze_boundary_parents(resolved, @mutable output.publication, 0u64, resolved.boundary_parent_count) && freeze_prefixes(
+                resolved,
+                @mutable output.publication,
+                resolved.symbol_count as u64
+            ) && freeze_boundary_spellings(@input.boundary_types, @mutable output.boundary_types, 0u64, input.boundary_types.count) && copy_bytes(
                 |typed_syntax_side_table|::bnd_bytes_slice(@input.boundary_types),
                 |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.boundary_types.bytes),
                 b_used
@@ -1190,6 +1189,31 @@ machine freeze_files(
             match |publication|::push_imported_file(destination, row) {
                 false -> false,
                 true -> freeze_files(source, destination, index + 1u64, count)
+            }
+        }
+    };
+    outcome
+}
+
+machine freeze_boundary_parents(
+    source: @|declarations|::ResolvedSyntaxSideTable,
+    destination: @mutable |publication|::Publication,
+    index: u64,
+    count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= count
+    terminates by count - index
+{
+    let outcome: bool8 = match {
+        index == count -> true,
+        index >= source.boundary_parents.length -> false,
+        _ -> {
+            let parent_row: |declarations|::BoundaryParent = |declarations|::boundary_parents_get(source, index);
+            let frozen_row: |publication|::BoundaryParent = |publication|::BoundaryParent { child: parent_row.child, parent: parent_row.parent };
+            match |publication|::push_boundary_parent(destination, frozen_row) {
+                false -> false,
+                true -> freeze_boundary_parents(source, destination, index + 1u64, count)
             }
         }
     };

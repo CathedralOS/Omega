@@ -1,13 +1,15 @@
 // Project each checked machine into the source complexity graph while its
 // instruction operands are live. Value IDs are local to a machine walk.
-use driver/source_batch/machine_selection.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+// Reads only the frontend-free `LoweredProgram` (including its frozen
+// `types.publication` symbol and name tables).
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+use {lowered_program_names}/publication_facts.omg as publication;
 use {omega_source}/source.omg as src;
 use {source_complexity}/inputs_and_estimate.omg as complexity_ie;
 use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
+use {wire}/codec_bytes.omg as wire;
 
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -648,9 +650,154 @@ public data Extraction [copy] {
     case Ready(count: u64);
 }
 
+machine pack_published_display_names(
+    facts: @|publication|::Publication,
+    program: @|lowered_ir|::LoweredProgram,
+    bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    starts: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+    lengths: @mutable |dynamic_buffer|::DynamicBuffer<u64>
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let count: u64 = program.machine_count as u64;
+    |dynamic_buffer|::clear::<u8>(bytes);
+    |dynamic_buffer|::clear::<u64>(starts);
+    |dynamic_buffer|::clear::<u64>(lengths);
+    transition count <= program.machines.length {
+        false -> false,
+        true -> append_paths(facts, program, bytes, starts, lengths, count, 0u64)
+    }
+
+    machine append_paths(
+        facts: @|publication|::Publication,
+        program: @|lowered_ir|::LoweredProgram,
+        bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+        starts: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        lengths: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        count: u64,
+        slot: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot
+    {
+        let outcome: bool8 = match slot == count {
+            true -> true,
+            false -> {
+                let start: u64 = bytes.length;
+                let symbol: u32 = |lowered_ir|::machines_at(program, slot).sym_id;
+                let remaining: u64 = facts.symbol_count as u64;
+                let length: u64 = path_length(facts, symbol, remaining, 0u64);
+                match {
+                    length > 18446744073709551615u64 - start -> false,
+                    !|dynamic_buffer|::resize_zeroed_in_place::<u8>(bytes, start + length) -> false,
+                    start > bytes.length || bytes.length - start != length -> false,
+                    !write_path(facts, symbol, remaining, @mutable |dynamic_buffer|::as_mut_slice::<u8>(bytes)[start..], length) -> false,
+                    !|dynamic_buffer|::push_in_place::<u64>(lengths, length) -> false,
+                    !|dynamic_buffer|::push_in_place::<u64>(starts, start) -> false,
+                    _ -> append_paths(facts, program, bytes, starts, lengths, count, slot + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine path_length(
+        facts: @|publication|::Publication,
+        current: u32,
+        remaining: u64,
+        length: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            current == 0u32 || current == |publication|::ROOT_SYMBOL -> length,
+            remaining == 0u64 || current > facts.symbol_count -> 0u64,
+            _ -> {
+                let slot: u64 = (current - 1u32) as u64;
+                let name: u32 = |publication|::symbol_name_at(facts, slot);
+                let parent: u32 = |publication|::symbol_parent_at(facts, slot);
+                let separator: u64 = match length == 0u64 {
+                    true -> 0u64,
+                    false -> 2u64
+                };
+                match {
+                    |publication|::symbol_kind_at(facts, slot) == |publication|::KIND_ROOT -> length,
+                    name == 0u32 -> path_length(facts, parent, remaining - 1u64, length),
+                    name > facts.names.count -> 0u64,
+                    _ ->
+                        path_length(
+                            facts,
+                            parent,
+                            remaining - 1u64,
+                            length +| separator +| (|publication|::name_length_at(@facts.names, (name - 1u32) as u64) as u64)
+                        )
+                }
+            }
+        };
+        outcome
+    }
+
+    machine write_path(
+        facts: @|publication|::Publication,
+        current: u32,
+        remaining: u64,
+        bytes: @mutable [u8],
+        end: u64
+    ) -> bool8
+        requires end <= bytes.length
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            end == 0u64 -> true,
+            remaining == 0u64 || current == 0u32 || current > facts.symbol_count -> false,
+            _ -> {
+                let slot: u64 = (current - 1u32) as u64;
+                let name: u32 = |publication|::symbol_name_at(facts, slot);
+                let parent: u32 = |publication|::symbol_parent_at(facts, slot);
+                let length: u64 = |publication|::name_length_at(@facts.names, (name as u64) -| 1u64) as u64;
+                match {
+                    name == 0u32 -> write_path(facts, parent, remaining - 1u64, bytes, end),
+                    length > end -> false,
+                    _ -> {
+                        let start: u64 = end - length;
+                        let part: |wire|::WriteResult = append_name(@facts.names, name, bytes, start);
+                        match {
+                            !part.ok || part.next_pos != end -> false,
+                            start == 0u64 -> true,
+                            start < 2u64 -> false,
+                            _ -> {
+                                bytes[start - 1u64] = 58u8;
+                                bytes[start - 2u64] = 58u8;
+                                write_path(facts, parent, remaining - 1u64, bytes, start - 2u64)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine append_name(
+        pool: @|publication|::NamePool,
+        name: u32,
+        bytes: @mutable [u8],
+        cursor: u64
+    ) -> |wire|::WriteResult
+        requires cursor <= bytes.length
+    {
+        let refused: |wire|::WriteResult = |wire|::WriteResult { ok: false, next_pos: cursor };
+        let text: @[u8] = |publication|::path(pool, name);
+        transition text.length > 0u64 {
+            false -> refused,
+            true -> |wire|::write_bytes(bytes, cursor, text)
+        }
+    }
+}
+
 machine collect(
     program: @|lowered_ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable ExtractionWorkspace
 ) -> Extraction
     reaches |virtual_memory|::OsPageMemory
@@ -710,7 +857,7 @@ machine collect(
             output.cursor = next;
             match {
                 next.machine_count != end -> Extraction::Capacity,
-                end == total && !|machine_selection|::pack_display_names(resolved, program, @mutable output.names.name_bytes, @mutable output.names.name_starts, @mutable output.names.name_lengths) ->
+                end == total && !pack_published_display_names(@program.types.publication, program, @mutable output.names.name_bytes, @mutable output.names.name_starts, @mutable output.names.name_lengths) ->
                     Extraction::Names,
                 _ -> Extraction::Ready { count: end }
             }
@@ -721,7 +868,6 @@ machine collect(
 
 public machine collect_wave(
     program: @|lowered_ir|::LoweredProgram,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
     output: @mutable ExtractionWorkspace
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
@@ -729,7 +875,7 @@ public machine collect_wave(
     let outcome: bool8 = match output.requested {
         false -> true,
         true -> {
-            let state: Extraction = collect(program, resolved, output);
+            let state: Extraction = collect(program, output);
             output.state = state;
             !(state in Extraction::Invalid)
         }

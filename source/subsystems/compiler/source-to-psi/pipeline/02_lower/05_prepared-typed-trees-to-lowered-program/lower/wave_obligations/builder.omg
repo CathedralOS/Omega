@@ -19,7 +19,6 @@ use {lowered_program_names}/values/bindings.omg as lp_bind;
 use {lowered_program_names}/values/values.omg as lp_val;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 
 // Explicit fail-closed status codes for wave table construction.
 public const WAVE_BUILD_OK: u8 = 0u8;
@@ -2401,11 +2400,11 @@ machine classify_value_scalar_type(
 ) -> u8
     reaches none
 {
-    let is_bool: bool8 = type_id == |typed_side|::TYPE_BOOL || |lowered_types|::is_boolean_type(pool, type_id);
+    let is_bool: bool8 = type_id == |lowered_types|::TYPE_BOOL || |lowered_types|::is_boolean_type(pool, type_id);
     transition {
         is_bool -> |lp_val|::SCALAR_TYPE_BOOLEAN,
-        type_id >= |typed_side|::TYPE_U8 && type_id <= |typed_side|::TYPE_ADDRESS -> |lp_val|::SCALAR_TYPE_INTEGER,
-        type_id == |typed_side|::TYPE_F32 || type_id == |typed_side|::TYPE_F64 -> |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
+        type_id >= |lowered_types|::TYPE_U8 && type_id <= |lowered_types|::TYPE_ADDRESS -> |lp_val|::SCALAR_TYPE_INTEGER,
+        type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64 -> |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
         _ -> |lp_val|::SCALAR_TYPE_NONE
     }
 }
@@ -2415,7 +2414,7 @@ machine is_signed_int_type(
 ) -> bool8
     reaches none
 {
-    type_id >= |typed_side|::TYPE_I8 && type_id <= |typed_side|::TYPE_I64
+    type_id >= |lowered_types|::TYPE_I8 && type_id <= |lowered_types|::TYPE_I64
 }
 
 machine int_type_bits_u16(
@@ -2424,9 +2423,9 @@ machine int_type_bits_u16(
     reaches none
 {
     transition {
-        type_id == |typed_side|::TYPE_U8 || type_id == |typed_side|::TYPE_I8 -> 8u16,
-        type_id == |typed_side|::TYPE_U16 || type_id == |typed_side|::TYPE_I16 -> 16u16,
-        type_id == |typed_side|::TYPE_U32 || type_id == |typed_side|::TYPE_I32 -> 32u16,
+        type_id == |lowered_types|::TYPE_U8 || type_id == |lowered_types|::TYPE_I8 -> 8u16,
+        type_id == |lowered_types|::TYPE_U16 || type_id == |lowered_types|::TYPE_I16 -> 16u16,
+        type_id == |lowered_types|::TYPE_U32 || type_id == |lowered_types|::TYPE_I32 -> 32u16,
         _ -> 64u16
     }
 }
@@ -2516,7 +2515,7 @@ machine intern_body_scalar_type_for(
                 callable_contract_id: 0u64
             },
         kind_u8 == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
-            let fmt: u8 = match type_id == |typed_side|::TYPE_F32 {
+            let fmt: u8 = match type_id == |lowered_types|::TYPE_F32 {
                 true -> |lp_val|::IEEE_FMT_BINARY32,
                 false -> |lp_val|::IEEE_FMT_BINARY64
             };
@@ -2535,7 +2534,7 @@ machine intern_body_scalar_type_for(
                 false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
             };
             let bits: u16 = int_type_bits_u16(type_id);
-            let carrier: u8 = match type_id == |typed_side|::TYPE_ADDRESS {
+            let carrier: u8 = match type_id == |lowered_types|::TYPE_ADDRESS {
                 true -> |lp_val|::INT_CARRIER_ADDRESS,
                 false -> |lp_val|::INT_CARRIER_FIXED
             };
@@ -2701,7 +2700,7 @@ machine intern_value_eq_for_type(
         false ->
             match classify_value_scalar_type(pool, type_id) == |lp_val|::SCALAR_TYPE_IEEE_FLOAT {
                 true -> {
-                    let fmt: u8 = match type_id == |typed_side|::TYPE_F32 {
+                    let fmt: u8 = match type_id == |lowered_types|::TYPE_F32 {
                         true -> |lp_val|::IEEE_FMT_BINARY32,
                         false -> |lp_val|::IEEE_FMT_BINARY64
                     };
@@ -2805,7 +2804,7 @@ machine intern_path_scalar_term_for(
                     }
                 },
                 skind == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
-                    let fmt: u8 = match leaf_type_id == |typed_side|::TYPE_F32 {
+                    let fmt: u8 = match leaf_type_id == |lowered_types|::TYPE_F32 {
                         true -> |lp_val|::IEEE_FMT_BINARY32,
                         false -> |lp_val|::IEEE_FMT_BINARY64
                     };
@@ -3090,7 +3089,7 @@ machine intern_field_scalar_term_for(
                     }
                 },
                 skind == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
-                    let fmt: u8 = match field_type_id == |typed_side|::TYPE_F32 {
+                    let fmt: u8 = match field_type_id == |lowered_types|::TYPE_F32 {
                         true -> |lp_val|::IEEE_FMT_BINARY32,
                         false -> |lp_val|::IEEE_FMT_BINARY64
                     };
@@ -3147,7 +3146,7 @@ machine intern_boundary_bound_prop(
             let ity_id: u32 = |sa|::symbolic_arena_intern_int_type(arena, it.row);
             let use_signed_math: bool8 = endpoint < 0i128 && it.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED;
             let lit_ity: u32 = match use_signed_math {
-                true -> intern_body_int_type_for(arena, |typed_side|::TYPE_I64),
+                true -> intern_body_int_type_for(arena, |lowered_types|::TYPE_I64),
                 false -> ity_id
             };
             let ep_term: u32 = intern_i128_literal_for(arena, lit_ity, endpoint);
@@ -3182,7 +3181,7 @@ machine maybe_emit_fixed_array_extent(
         false ->
             match |lowered_types|::array_length(@program.types.pool, inner_ty) {
                 |lowered_types|::FixedArrayLength::Literal { value } -> {
-                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                     let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                     let ext_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                         @mutable program.wave_tables.body_props,
@@ -3721,7 +3720,7 @@ machine emit_field_array_elem_equalities(
                             }
                     },
                 _ -> {
-                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                     let idx_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, cursor, false);
                     let e_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, elem_ty);
                     match idx_lit == |sa|::SYMBOLIC_NONE || e_sty == |sa|::SYMBOLIC_NONE {
@@ -3958,7 +3957,7 @@ machine emit_record_frame_copy(
                         match {
                             frow.symbol == 0u32 -> true,
                             is_coll -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let f_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: frow.symbol as u64 }];
                                 let d_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                     @mutable program.wave_tables.body_props,
@@ -4302,7 +4301,7 @@ machine emit_mut_ref_param_return_facts(
                             || ref_kind_ret == |lowered_types|::TY_KIND_ARRAY) {
                         false -> true,
                         true -> {
-                            let u64_ity_r: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                            let u64_ity_r: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                             let empty_segs_r: [|sa|::PathSegmentRow; 0] = [];
                             let ex_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                 @mutable program.wave_tables.body_props,
@@ -4600,7 +4599,7 @@ machine emit_mut_ref_param_return_facts(
                                 match ok_sc && e.ext_term != |sa|::SYMBOLIC_NONE {
                                     false -> ok_sc,
                                     true -> {
-                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                         let seg1: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: e.field_sym as u64 }];
                                         let xt1: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                             @mutable program.wave_tables.body_props,
@@ -4636,7 +4635,7 @@ machine emit_mut_ref_param_return_facts(
                                 }
                             },
                             e.seg_kind == |lp_bind|::SEG_FIXED_INDEX && e.val_term != |sa|::SYMBOLIC_NONE -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let idx_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, e.seg_key, false);
                                 let e_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, e.field_ty);
                                 let sr1: u32 = match idx_lit != |sa|::SYMBOLIC_NONE && e_sty != |sa|::SYMBOLIC_NONE {
@@ -4690,7 +4689,7 @@ machine intern_body_int_type_for(
         false -> |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
     };
     let bits: u16 = int_type_bits_u16(type_id);
-    let carrier: u8 = match type_id == |typed_side|::TYPE_ADDRESS {
+    let carrier: u8 = match type_id == |lowered_types|::TYPE_ADDRESS {
         true -> |lp_val|::INT_CARRIER_ADDRESS,
         false -> |lp_val|::INT_CARRIER_FIXED
     };
@@ -4844,8 +4843,8 @@ machine build_exact_cast_safety_goal(
 ) -> u32
     reaches |virtual_memory|::OsPageMemory
 {
-    let src_is_int: bool8 = src_type_id >= |typed_side|::TYPE_U8 && src_type_id <= |typed_side|::TYPE_ADDRESS;
-    let dst_is_int: bool8 = dst_type_id >= |typed_side|::TYPE_U8 && dst_type_id <= |typed_side|::TYPE_ADDRESS;
+    let src_is_int: bool8 = src_type_id >= |lowered_types|::TYPE_U8 && src_type_id <= |lowered_types|::TYPE_ADDRESS;
+    let dst_is_int: bool8 = dst_type_id >= |lowered_types|::TYPE_U8 && dst_type_id <= |lowered_types|::TYPE_ADDRESS;
     let outcome: u32 = match !src_is_int || !dst_is_int || src_term == |sa|::SYMBOLIC_NONE {
         true -> |sa|::symbolic_arena_intern_truth(arena),
         false -> {
@@ -5442,22 +5441,22 @@ machine collect_rank_term_safety(
                                     _ -> |lowered_program|::OP_MOD
                                 };
                                 let ty_id: u32 = match !it.found {
-                                    true -> |typed_side|::TYPE_U64,
+                                    true -> |lowered_types|::TYPE_U64,
                                     false ->
                                         match it.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED {
                                             true ->
                                                 match {
-                                                    it.row.bits == 8u16 -> |typed_side|::TYPE_I8,
-                                                    it.row.bits == 16u16 -> |typed_side|::TYPE_I16,
-                                                    it.row.bits == 32u16 -> |typed_side|::TYPE_I32,
-                                                    _ -> |typed_side|::TYPE_I64
+                                                    it.row.bits == 8u16 -> |lowered_types|::TYPE_I8,
+                                                    it.row.bits == 16u16 -> |lowered_types|::TYPE_I16,
+                                                    it.row.bits == 32u16 -> |lowered_types|::TYPE_I32,
+                                                    _ -> |lowered_types|::TYPE_I64
                                                 },
                                             false ->
                                                 match {
-                                                    it.row.bits == 8u16 -> |typed_side|::TYPE_U8,
-                                                    it.row.bits == 16u16 -> |typed_side|::TYPE_U16,
-                                                    it.row.bits == 32u16 -> |typed_side|::TYPE_U32,
-                                                    _ -> |typed_side|::TYPE_U64
+                                                    it.row.bits == 8u16 -> |lowered_types|::TYPE_U8,
+                                                    it.row.bits == 16u16 -> |lowered_types|::TYPE_U16,
+                                                    it.row.bits == 32u16 -> |lowered_types|::TYPE_U32,
+                                                    _ -> |lowered_types|::TYPE_U64
                                                 }
                                         }
                                 };
@@ -5617,7 +5616,8 @@ machine build_machine_with_scratch(
                         && append_positional_param_remaps(@$program, scratch, local_start, local_count, 0u64, 0u32);
 
                     // 2. Emit `ORIGIN_MACHINE_RESULT` value row for non-unit return types.
-                    let has_return_val: bool8 = mach.return_type != |typed_side|::TYPE_NONE && mach.return_type != |typed_side|::TYPE_UNIT && mach.return_type != |typed_side|::TYPE_NEVER;
+                    let has_return_val: bool8 = mach.return_type != |lowered_types|::TYPE_NONE && mach.return_type != |lowered_types|::TYPE_UNIT
+                        && mach.return_type != |lowered_types|::TYPE_NEVER;
                     let result_val_id: u32 = match locals_ok && has_return_val {
                         false -> 0u32,
                         true ->
@@ -6357,7 +6357,7 @@ machine build_machine_with_scratch(
                                                                 false -> {
                                                                     let u64_ity_c: u32 = intern_body_int_type_for(
                                                                         @mutable program.wave_tables.body_props,
-                                                                        |typed_side|::TYPE_U64
+                                                                        |lowered_types|::TYPE_U64
                                                                     );
                                                                     let empty_segs_c: [|sa|::PathSegmentRow; 0] = [];
                                                                     let d_ext_c: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
@@ -6560,7 +6560,7 @@ machine build_machine_with_scratch(
                                 || bp_kind == |lowered_types|::TY_KIND_ARRAY) {
                             false -> sc_ok,
                             true -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                 let d_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                     @mutable program.wave_tables.body_props,
@@ -7954,7 +7954,7 @@ machine build_machine_with_scratch(
                     match rc.rank_upper_is_length {
                         true -> {
                             let lp: u32 = read_u32_map(@scratch.local_place_ids, rc.rank_upper_local);
-                            let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                            let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                             let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                             match lp != 0u32 {
                                 true ->
@@ -7973,7 +7973,7 @@ machine build_machine_with_scratch(
                         false -> read_u32_map(@scratch.extra.local_val_terms, rc.rank_upper_local)
                     },
                 false -> {
-                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                     |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, rc.fixed_limit, false)
                 }
             };
@@ -8255,7 +8255,7 @@ machine build_machine_with_scratch(
                     match ty_kind == |lowered_types|::TY_KIND_SLICE || ty_kind == |lowered_types|::TY_KIND_ARRAY {
                         false -> |sa|::SYMBOLIC_NONE,
                         true -> {
-                            let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                            let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                             let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                             |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                 @mutable program.wave_tables.body_props,
@@ -8579,7 +8579,10 @@ machine build_machine_with_scratch(
                                         match frame_ok && whole_m < 3u8 && (inner_lk == |lowered_types|::TY_KIND_SLICE || inner_lk == |lowered_types|::TY_KIND_ARRAY) {
                                             false -> frame_ok,
                                             true -> {
-                                                let u64_ity_m: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                                let u64_ity_m: u32 = intern_body_int_type_for(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |lowered_types|::TYPE_U64
+                                                );
                                                 let empty_segs_m: [|sa|::PathSegmentRow; 0] = [];
                                                 let m_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                                     @mutable program.wave_tables.body_props,
@@ -9305,11 +9308,11 @@ machine build_machine_with_scratch(
                             |dynamic_buffer|::CreateOutcome::<u32>::Ok { buffer as to_init } -> {
                                 mutable from_vals: |dynamic_buffer|::DynamicBuffer<u32> = move from_init;
                                 mutable to_terms: |dynamic_buffer|::DynamicBuffer<u32> = move to_init;
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let u64_sty: u32 = intern_body_scalar_type_for(
                                     @program.types.pool,
                                     @mutable program.wave_tables.body_props,
-                                    |typed_side|::TYPE_U64
+                                    |lowered_types|::TYPE_U64
                                 );
                                 let limit: u64 = match args_count <= TYPE_PARAM_LAYOUT_LIMIT {
                                     true -> args_count,
@@ -9830,7 +9833,7 @@ machine build_machine_with_scratch(
                         match {
                             frow.symbol == 0u32 -> true,
                             is_coll -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let d_segs: [|sa|::PathSegmentRow; 2] = [
                                     |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: outer_field_sym as u64 },
                                     |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: frow.symbol as u64 }
@@ -9972,7 +9975,7 @@ machine build_machine_with_scratch(
                 let inner_ety: u32 = peel_ref_type_once(@program.types.pool, elem_ty);
                 let ek: u8 = |lowered_types|::type_kind(@program.types.pool, inner_ety);
                 let is_coll: bool8 = ek == |lowered_types|::TY_KIND_SLICE || ek == |lowered_types|::TY_KIND_ARRAY;
-                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let step_ok: bool8 = match {
                     is_coll -> {
                         let empty_segs: [|sa|::PathSegmentRow; 0] = [];
@@ -10188,7 +10191,7 @@ machine build_machine_with_scratch(
                         let inner_ety: u32 = peel_ref_type_once(@program.types.pool, elem_ty);
                         let ek: u8 = |lowered_types|::type_kind(@program.types.pool, inner_ety);
                         let is_coll: bool8 = ek == |lowered_types|::TY_KIND_SLICE || ek == |lowered_types|::TY_KIND_ARRAY;
-                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         match {
                             is_coll && arg_place != 0u32 -> {
                                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
@@ -10443,7 +10446,7 @@ machine build_machine_with_scratch(
                         let is_coll: bool8 = fk == |lowered_types|::TY_KIND_SLICE || fk == |lowered_types|::TY_KIND_ARRAY;
                         match is_coll && arg_place != 0u32 {
                             true -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                 let arg_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                     @mutable program.wave_tables.body_props,
@@ -10705,7 +10708,7 @@ machine build_machine_with_scratch(
                         let is_coll: bool8 = fk == |lowered_types|::TY_KIND_SLICE || fk == |lowered_types|::TY_KIND_ARRAY;
                         match is_coll {
                             true -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                 let d_proj: u32 = |lp_bind|::place_table_intern_projection(
                                     @mutable program.wave_tables.places,
@@ -11011,7 +11014,7 @@ machine build_machine_with_scratch(
             z_seg
         ];
         let leaf_ty: u32 = walk_path(@$program, base_ty, offsets, depth, 0u64, @mutable segs);
-        let outcome: u32 = match leaf_ty == |typed_side|::TYPE_NONE {
+        let outcome: u32 = match leaf_ty == |lowered_types|::TYPE_NONE {
             true -> |sa|::SYMBOLIC_NONE,
             false -> {
                 let skind: u8 = classify_value_scalar_type(@program.types.pool, leaf_ty);
@@ -11065,7 +11068,7 @@ machine build_machine_with_scratch(
                 false -> {
                     let flk: RecordFieldLookup = lookup_record_field(program, cur_ty, offsets[pos] as u64);
                     match !flk.found || flk.field.symbol == 0u32 {
-                        true -> |typed_side|::TYPE_NONE,
+                        true -> |lowered_types|::TYPE_NONE,
                         false -> {
                             segs[pos] = |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: flk.field.symbol as u64 };
                             walk_path(program, flk.field.type_id, offsets, depth, pos + 1u64, segs)
@@ -11148,7 +11151,7 @@ machine build_machine_with_scratch(
                                 match a_place == 0u32 {
                                     true -> |sa|::SYMBOLIC_NONE,
                                     false -> {
-                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                         let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                         let ext_t: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                             @mutable program.wave_tables.body_props,
@@ -11182,7 +11185,7 @@ machine build_machine_with_scratch(
                                 match a_term == |sa|::SYMBOLIC_NONE || o_place == 0u32 {
                                     true -> |sa|::SYMBOLIC_NONE,
                                     false -> {
-                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                         let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                         let ext_t: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                             @mutable program.wave_tables.body_props,
@@ -11321,16 +11324,16 @@ machine build_machine_with_scratch(
                                         let inner_kind: u8 = |lowered_types|::type_kind(@program.types.pool, inner_ty);
                                         let elem_ty: u32 = match inner_kind == |lowered_types|::TY_KIND_ARRAY || inner_kind == |lowered_types|::TY_KIND_SLICE {
                                             true -> |lowered_types|::type_data_a(@program.types.pool, inner_ty),
-                                            false -> |typed_side|::TYPE_NONE
+                                            false -> |lowered_types|::TYPE_NONE
                                         };
-                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                         let idx_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(
                                             @mutable program.wave_tables.body_props,
                                             u64_ity,
                                             row.index_const,
                                             false
                                         );
-                                        let elem_sty: u32 = match elem_ty != |typed_side|::TYPE_NONE {
+                                        let elem_sty: u32 = match elem_ty != |lowered_types|::TYPE_NONE {
                                             true -> intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, elem_ty),
                                             false -> |sa|::SYMBOLIC_NONE
                                         };
@@ -11719,7 +11722,7 @@ machine build_machine_with_scratch(
                 let idx_ri: |lowered_program|::LoweredInst = |lowered_program|::insts_at(@$program, (root_inst - 1u32) as u64);
                 let eff_coll_p: u32 = eff_place_for_inst(scratch, idx_ri.arg_a);
                 let coll_whole_mut: bool8 = false;
-                let u64_ity_ir: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity_ir: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let idx_dec_ir: SignedConstDecoded = match idx_ri.arg_b > 0u32 && (idx_ri.arg_b as u64) <= program.insts.length {
                     false -> SignedConstDecoded { is_neg: true, mag: 0u64 },
                     true -> {
@@ -11846,7 +11849,7 @@ machine build_machine_with_scratch(
                         let lk: u8 = |lowered_types|::type_kind(@program.types.pool, inner_lty);
                         match {
                             (lk == |lowered_types|::TY_KIND_SLICE || lk == |lowered_types|::TY_KIND_ARRAY) && proj_place != 0u32 -> {
-                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                                 let p_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                     @mutable program.wave_tables.body_props,
@@ -12044,7 +12047,7 @@ machine build_machine_with_scratch(
                     |sa|::symbolic_arena_intern_scalar_int(arena, ity, 0u64, false)
                 },
                 sk == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
-                    let fmt: u8 = match ty == |typed_side|::TYPE_F32 {
+                    let fmt: u8 = match ty == |lowered_types|::TYPE_F32 {
                         true -> |lp_val|::IEEE_FMT_BINARY32,
                         false -> |lp_val|::IEEE_FMT_BINARY64
                     };
@@ -12151,7 +12154,7 @@ machine build_machine_with_scratch(
                             let sr_ok: bool8 = match is_flt {
                                 true -> true,
                                 false -> {
-                                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                    let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                     let idx_lit: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, u64_ity, cursor, false);
                                     let e_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, elem_ty);
                                     match idx_lit == |sa|::SYMBOLIC_NONE || e_sty == |sa|::SYMBOLIC_NONE {
@@ -12361,7 +12364,10 @@ machine build_machine_with_scratch(
                                                 && (ref_kind_call == |lowered_types|::TY_KIND_SLICE || ref_kind_call == |lowered_types|::TY_KIND_ARRAY) {
                                             false -> true,
                                             true -> {
-                                                let u64_ity_c: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                                let u64_ity_c: u32 = intern_body_int_type_for(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |lowered_types|::TYPE_U64
+                                                );
                                                 let empty_segs_c: [|sa|::PathSegmentRow; 0] = [];
                                                 let post_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                                     @mutable program.wave_tables.body_props,
@@ -13027,7 +13033,7 @@ machine build_machine_with_scratch(
                 emit_op_semantics_fact(program, @$scratch, inst_id, pt_after, eq)
             },
             op == |lowered_program|::OP_CONST_FLOAT -> {
-                let fmt: u8 = match inst.type_id == |typed_side|::TYPE_F32 {
+                let fmt: u8 = match inst.type_id == |lowered_types|::TYPE_F32 {
                     true -> |lp_val|::IEEE_FMT_BINARY32,
                     false -> |lp_val|::IEEE_FMT_BINARY64
                 };
@@ -13047,7 +13053,7 @@ machine build_machine_with_scratch(
                     ((program.locals.length +| (inst_id as u64)) & 4294967295u64) as u32
                 );
                 let mapped_bytes: bool8 = bytes_place != 0u32 && write_u32_map(@mutable scratch.inst_place_ids, inst_id, bytes_place);
-                let u64_ity_cb: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity_cb: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let empty_segs_cb: [|sa|::PathSegmentRow; 0] = [];
                 let ext_cb: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                     @mutable program.wave_tables.body_props,
@@ -13075,8 +13081,8 @@ machine build_machine_with_scratch(
                             true -> LAYOUT_ALIGN_DECL_BASE,
                             false -> LAYOUT_SIZE_DECL_BASE
                         };
-                        let u64_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
-                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_sty: u32 = intern_body_scalar_type_for(@program.types.pool, @mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         let empty_args_lo: [u32; 0] = [];
                         let layout_app: u32 = match u64_sty != |sa|::SYMBOLIC_NONE {
                             true ->
@@ -13470,7 +13476,7 @@ machine build_machine_with_scratch(
                         || store_ty_kind == |lowered_types|::TY_KIND_ARRAY) {
                     false -> live_copy_ok,
                     true -> {
-                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                         let dst_ext: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                             @mutable program.wave_tables.body_props,
@@ -13726,9 +13732,9 @@ machine build_machine_with_scratch(
                 let lhs_ty_raw: u32 = read_u32_map(@scratch.extra.inst_type_ids, inst.arg_a);
                 let lhs_ty: u32 = match lhs_ty_raw != 0u32 {
                     true -> lhs_ty_raw,
-                    false -> |typed_side|::TYPE_U64
+                    false -> |lowered_types|::TYPE_U64
                 };
-                let lhs_is_bool: bool8 = lhs_ty == |typed_side|::TYPE_BOOL || |lowered_types|::is_boolean_type(@program.types.pool, lhs_ty);
+                let lhs_is_bool: bool8 = lhs_ty == |lowered_types|::TYPE_BOOL || |lowered_types|::is_boolean_type(@program.types.pool, lhs_ty);
                 // Record relational branch guard propositions (`inst_true_props` / `inst_false_props`).
                 let guard_ok: bool8 = match {
                     op == |lowered_program|::OP_LOG_AND -> {
@@ -13777,7 +13783,7 @@ machine build_machine_with_scratch(
                     },
                     left_term == |sa|::SYMBOLIC_NONE || right_term == |sa|::SYMBOLIC_NONE -> true,
                     classify_value_scalar_type(@program.types.pool, lhs_ty) == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> {
-                        let flt_fmt: u16 = match lhs_ty == |typed_side|::TYPE_F32 {
+                        let flt_fmt: u16 = match lhs_ty == |lowered_types|::TYPE_F32 {
                             true -> |lp_val|::IEEE_FMT_BINARY32 as u16,
                             false -> |lp_val|::IEEE_FMT_BINARY64 as u16
                         };
@@ -14699,7 +14705,7 @@ machine build_machine_with_scratch(
                         && (fr_kind == |lowered_types|::TY_KIND_SLICE || fr_kind == |lowered_types|::TY_KIND_ARRAY) {
                     false -> fr_arr_ok,
                     true -> {
-                        let u64_ity_fr: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_ity_fr: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         let empty_segs_fr: [|sa|::PathSegmentRow; 0] = [];
                         let p_ext_fr: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                             @mutable program.wave_tables.body_props,
@@ -14898,7 +14904,7 @@ machine build_machine_with_scratch(
                         let rhs_place_fw: u32 = eff_place_for_inst(@$scratch, inst.arg_b);
                         let rhs_ext_fw: u32 = match (fr_kind == |lowered_types|::TY_KIND_SLICE || fr_kind == |lowered_types|::TY_KIND_ARRAY) && rhs_place_fw != 0u32 {
                             true -> {
-                                let u64_ity_fw: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                let u64_ity_fw: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                                 let empty_segs_fw: [|sa|::PathSegmentRow; 0] = [];
                                 |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                     @mutable program.wave_tables.body_props,
@@ -15000,7 +15006,10 @@ machine build_machine_with_scratch(
                                                     rl_fw_raw,
                                                     rp_post_ix
                                                 ));
-                                                let u64_ity_ix: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                                let u64_ity_ix: u32 = intern_body_int_type_for(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |lowered_types|::TYPE_U64
+                                                );
                                                 let empty_segs_ix: [|sa|::PathSegmentRow; 0] = [];
                                                 let prev_ext_ix: u32 = match set_ix_ok && rp_prev_ix != 0u32 && u64_ity_ix != |sa|::SYMBOLIC_NONE {
                                                     true ->
@@ -15166,7 +15175,10 @@ machine build_machine_with_scratch(
                                     true ->
                                         match {
                                             (fr_kind == |lowered_types|::TY_KIND_SLICE || fr_kind == |lowered_types|::TY_KIND_ARRAY) && rhs_place_fw != 0u32 -> {
-                                                let u64_ity_fw2: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                                                let u64_ity_fw2: u32 = intern_body_int_type_for(
+                                                    @mutable program.wave_tables.body_props,
+                                                    |lowered_types|::TYPE_U64
+                                                );
                                                 let f_segs_fw2: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: f_sym_fw as u64 }];
                                                 let d_ext_fw: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                                                     @mutable program.wave_tables.body_props,
@@ -15372,7 +15384,7 @@ machine build_machine_with_scratch(
                     |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_RUNTIME_INDEX, value: inst.arg_b as u64 }
                 );
                 let mapped: bool8 = elem_place != 0u32 && write_u32_map(@mutable scratch.inst_place_ids, inst_id, elem_place);
-                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                 let ext_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                     @mutable program.wave_tables.body_props,
@@ -16284,7 +16296,7 @@ machine build_machine_with_scratch(
                             ((program.locals.length +| (inst_id as u64)) & 4294967295u64) as u32
                         )
                 };
-                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                 let ext_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                     @mutable program.wave_tables.body_props,
@@ -16300,12 +16312,12 @@ machine build_machine_with_scratch(
                     true ->
                         match inst.imm_u64 > 0u64 && inst.imm_u64 <= program.insts.length {
                             true -> |lowered_program|::insts_at(@$program, inst.imm_u64 - 1u64).type_id,
-                            false -> |typed_side|::TYPE_NONE
+                            false -> |lowered_types|::TYPE_NONE
                         }
                 };
                 let word_bytes: u64 = match {
-                    word_type_id == |typed_side|::TYPE_U32 -> 4u64,
-                    word_type_id == |typed_side|::TYPE_U64 -> 8u64,
+                    word_type_id == |lowered_types|::TYPE_U32 -> 4u64,
+                    word_type_id == |lowered_types|::TYPE_U64 -> 8u64,
                     _ -> 0u64
                 };
                 let idx_term: u32 = read_u32_map(@scratch.inst_scalar_terms, inst.arg_b);
@@ -16357,7 +16369,7 @@ machine build_machine_with_scratch(
                     |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_EXTENT, value: 0u64 }
                 );
                 let mapped: bool8 = ext_place != 0u32 && write_u32_map(@mutable scratch.inst_place_ids, inst_id, ext_place);
-                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                 let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                 let ext_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
                     @mutable program.wave_tables.body_props,
@@ -16384,7 +16396,7 @@ machine build_machine_with_scratch(
                 match coll_place == 0u32 || val_term == |sa|::SYMBOLIC_NONE {
                     true -> true,
                     false -> {
-                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |typed_side|::TYPE_U64);
+                        let u64_ity: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
                         let empty_segs: [|sa|::PathSegmentRow; 0] = [];
                         let empty_extras: [u32; 0] = [];
                         let len_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(

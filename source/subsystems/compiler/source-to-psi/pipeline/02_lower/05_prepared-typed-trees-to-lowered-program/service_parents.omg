@@ -5,8 +5,7 @@ use {system}/virtual_memory/dynamic_buffer.omg;
 use {stage05_publication}/reach.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_names}/lowered_types.omg as frozen;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/publication_facts.omg as publication;
 use {system}/virtual_memory/virtual_memory.omg;
 
 data Graph [linear] {
@@ -82,26 +81,30 @@ machine add(
 // A referenced service still enters through its contract or call.
 machine add_subjects(
     graph: @mutable Graph,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    n: u64
+    facts: @|publication|::Publication,
+    symbol_cursor: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    terminates by n
+    terminates by symbol_cursor
 {
     let outcome: bool8 = match {
-        n == 0 || resolved.build_plan != |symbols|::SYMBOL_NONE -> true,
-        n > resolved.symbol_kind.length -> false,
+        symbol_cursor == 0u64 || facts.build_plan != 0u32 -> true,
+        symbol_cursor > facts.symbol_kind.length -> false,
         _ -> {
-            let index: u64 = n - 1;
-            let closed: bool8 = |symbols|::symbol_decl_index_get(resolved, index) != |symbols|::NO_ROOT_DECLARATION && |symbols|::symbol_is_boundary_trait_get(
-                resolved,
-                index
-            ) && |symbols|::symbol_kind_get(resolved, index) == |symbols|::KIND_TRAIT && |symbols|::symbol_parent_get(resolved, index) == |symbols|::ROOT_SYMBOL
-                && |symbols|::type_parameters_get(resolved, index).count == 0 && |symbols|::generic_binders_get(resolved, index).lifetimes == 0
-                && !|symbols|::has_applied_boundary_parent_get(resolved, index);
+            let index: u64 = symbol_cursor - 1u64;
+            let closed: bool8 = |publication|::symbol_decl_index_at(facts, index) != |publication|::NO_ROOT_DECLARATION && |publication|::symbol_flag_at(
+                facts,
+                index,
+                |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT
+            ) && |publication|::symbol_kind_at(facts, index) == |publication|::KIND_TRAIT && |publication|::symbol_parent_at(facts, index) == |publication|::ROOT_SYMBOL
+                && |publication|::parameter_count_at(facts, index) == 0u32 && |publication|::lifetime_count_at(facts, index) == 0u32 && !|publication|::symbol_flag_at(
+                facts,
+                index,
+                |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT
+            );
             match {
-                closed && !add(graph, n) -> false,
-                _ -> add_subjects(graph, resolved, n - 1)
+                closed && !add(graph, symbol_cursor) -> false,
+                _ -> add_subjects(graph, facts, symbol_cursor - 1u64)
             }
         }
     };
@@ -154,21 +157,20 @@ machine add_rows(
 
 machine add_calls(
     graph: @mutable Graph,
-    typed: @|types|::TypedSyntaxSideTable,
     facts: @|frozen|::LoweredTypes,
     edges: @[|lowered_program|::ServiceEdge],
-    n: u64
+    edge_remaining: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    terminates by n
+    terminates by edge_remaining
 {
     let outcome: bool8 = match {
-        n == 0 -> true,
-        n > edges.length -> false,
-        edges[n - 1].application == 0 -> add_calls(graph, typed, facts, edges, n - 1),
-        !add_requirement(graph, typed, edges[n - 1].selection as u64) -> false,
-        !add_call_owner(graph, typed, facts, edges[n - 1].application as u64) -> false,
-        _ -> add_calls(graph, typed, facts, edges, n - 1)
+        edge_remaining == 0u64 -> true,
+        edge_remaining > edges.length -> false,
+        edges[edge_remaining - 1u64].application == 0u32 -> add_calls(graph, facts, edges, edge_remaining - 1u64),
+        !add_requirement(graph, facts, edges[edge_remaining - 1u64].selection as u64) -> false,
+        !add_call_owner(graph, facts, edges[edge_remaining - 1u64].application as u64) -> false,
+        _ -> add_calls(graph, facts, edges, edge_remaining - 1u64)
     };
     outcome
 }
@@ -177,17 +179,17 @@ machine add_calls(
 // its members. It belongs in the catalog, never in the caller's reach.
 machine add_requirement(
     graph: @mutable Graph,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|frozen|::LoweredTypes,
     selection: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        selection == 0 -> true,
-        selection > typed.selection_count || selection > typed.selections.length -> false,
+        selection == 0u64 -> true,
+        selection > facts.selection_count || selection > facts.selections.length -> false,
         _ -> {
-            let owner: u32 = |types|::selections_get(typed, selection - 1).requirement_symbol;
-            match owner == |symbols|::SYMBOL_NONE {
+            let owner: u32 = |frozen|::selection_at(facts, selection - 1u64).requirement_symbol;
+            match owner == 0u32 {
                 true -> true,
                 false -> add(graph, owner as u64)
             }
@@ -198,21 +200,20 @@ machine add_requirement(
 
 machine add_call_owner(
     graph: @mutable Graph,
-    typed: @|types|::TypedSyntaxSideTable,
     facts: @|frozen|::LoweredTypes,
     application_id: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
-    let index: u64 = application_id -| 1;
+    let index: u64 = application_id -| 1u64;
     let outcome: bool8 = match {
-        application_id == 0 || application_id > facts.boundary_count || index >= facts.boundary_applications.length -> false,
+        application_id == 0u64 || application_id > facts.boundary_count || index >= facts.boundary_applications.length -> false,
         _ -> {
             let member: u32 = |frozen|::boundary_application_at(facts, index).symbol;
-            let slot: u64 = (member as u64) -| 1;
+            let slot: u64 = (member as u64) -| 1u64;
             match {
                 member == 0u32 || slot >= facts.symbol_count -> false,
-                |frozen|::boundary_owner_at(facts, slot) == 0u32 -> |types|::is_sealed_primitive(typed, member),
+                |frozen|::boundary_owner_at(facts, slot) == 0u32 -> |publication|::is_sealed_primitive(@facts.publication.primitives, member),
                 _ -> add(graph, |frozen|::boundary_owner_at(facts, slot) as u64)
             }
         }
@@ -223,7 +224,7 @@ machine add_call_owner(
 // Appending a previously unseen parent extends the worklist.
 machine expand(
     graph: @mutable Graph,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    facts: @|publication|::Publication,
     at: u64,
     budget: u64
 ) -> bool8
@@ -238,15 +239,15 @@ machine expand(
             let owner: u64 = definitions_view[at].id;
             let first: u64 = graph.parents.length;
             match {
-                owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.has_applied_boundary_parent.length -> false,
-                |symbols|::has_applied_boundary_parent_get(resolved, owner - 1) -> false,
-                !append_parents(graph, resolved, owner, resolved.boundary_parent_count) -> false,
+                owner == 0u64 || owner >(facts.symbol_count as u64) || owner > facts.symbol_flags.length -> false,
+                |publication|::symbol_flag_at(facts, owner - 1u64, |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT) -> false,
+                !append_parents(graph, facts, owner, facts.boundary_parent_count) -> false,
                 at >= graph.defs.length -> false,
                 _ -> {
                     let mutable_definitions: @mutable [|reach|::ServiceNodeDef] = |dynamic_buffer|::as_mut_slice::<|reach|::ServiceNodeDef>(@mutable graph.defs);
                     mutable_definitions[at].parent_start = first;
                     mutable_definitions[at].parent_count = graph.parents.length -| first;
-                    expand(graph, resolved, at + 1, budget - 1u64)
+                    expand(graph, facts, at + 1u64, budget - 1u64)
                 }
             }
         }
@@ -256,23 +257,23 @@ machine expand(
 
 machine append_parents(
     graph: @mutable Graph,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    facts: @|publication|::Publication,
     owner: u64,
-    n: u64
+    parent_remaining: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
-    terminates by n
+    terminates by parent_remaining
 {
-    let parents: @[|symbols|::BoundaryParent] = |dynamic_buffer|::as_slice::<|symbols|::BoundaryParent>(@resolved.boundary_parents);
+    let parents: @[|publication|::BoundaryParent] = |publication|::boundary_parents_slice(facts);
     let outcome: bool8 = match {
-        n == 0 -> true,
-        n > parents.length -> false,
-        (parents[n - 1].child as u64) != owner -> append_parents(graph, resolved, owner, n - 1),
+        parent_remaining == 0u64 -> true,
+        parent_remaining > parents.length -> false,
+        (parents[parent_remaining - 1u64].child as u64) != owner -> append_parents(graph, facts, owner, parent_remaining - 1u64),
         _ -> {
-            let parent: u64 = parents[n - 1].parent as u64;
+            let parent: u64 = parents[parent_remaining - 1u64].parent as u64;
             match |dynamic_buffer|::push_in_place::<u64>(@mutable graph.parents, parent) && add(graph, parent) {
                 false -> false,
-                true -> append_parents(graph, resolved, owner, n - 1)
+                true -> append_parents(graph, facts, owner, parent_remaining - 1u64)
             }
         }
     };
@@ -389,23 +390,21 @@ public data ServiceRoots [copy] {
 
 machine close_with_graph(
     roots: ServiceRoots,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram,
     graph: @mutable Graph,
-    n: u64,
+    machine_count: u64,
     budget: u64
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
-        (roots in ServiceRoots::Module) && !add_subjects(graph, resolved, resolved.symbol_count as u64) -> false,
+        (roots in ServiceRoots::Module) && !add_subjects(graph, @program.types.publication, program.types.publication.symbol_count as u64) -> false,
         !add_rows(graph, @program.requirement_reach, program.requirement_count) || !add_rows(graph, @program.types.requirement_entries, program.requirement_count) ->
             false,
-        !add_rows(graph, @program.reach, n) || !add_rows(graph, @program.entries, n) -> false,
-        ((roots in ServiceRoots::Callable) || graph.defs.length != 0 || resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(graph, typed, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
+        !add_rows(graph, @program.reach, machine_count) || !add_rows(graph, @program.entries, machine_count) -> false,
+        ((roots in ServiceRoots::Callable) || graph.defs.length != 0u64 || program.types.publication.boundary_parent_count != 0u64 || program.types.selection_count != 0u64) && !add_calls(graph, @program.types, |dynamic_buffer|::as_slice::<|lowered_program|::ServiceEdge>(@program.service_edges), program.service_edges.length) ->
             false,
-        !expand(graph, resolved, 0u64, budget) -> false,
+        !expand(graph, @program.types.publication, 0u64, budget) -> false,
         _ -> {
             match |dynamic_buffer|::allocate_zeroed::<u64>(graph.defs.length) {
                 |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -426,7 +425,7 @@ machine close_with_graph(
                                 symbols,
                                 slots,
                                 program.requirement_count
-                            ) && close_rows(graph, @mutable program.reach, symbols, slots, n);
+                            ) && close_rows(graph, @mutable program.reach, symbols, slots, machine_count);
                             |dynamic_buffer|::release::<|reach|::ClosureSlot>(move work);
                             closed
                         }
@@ -440,24 +439,26 @@ machine close_with_graph(
     outcome
 }
 
-public machine close(
+public machine close_extracted(
     roots: ServiceRoots,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
     let machine_count: u64 = program.machine_count as u64;
-    let outcome: bool8 = match graph_create() {
-        GraphCreateOutcome::Failed -> false,
-        GraphCreateOutcome::Ok { graph as created } -> {
-            mutable graph: Graph = move created;
-            let budget: u64 = (resolved.symbol_count as u64) +| 1u64;
-            let close_with_graph_succeeded: bool8 = close_with_graph(roots, resolved, typed, program, @mutable graph, machine_count, budget);
-            graph_release(move graph);
-            close_with_graph_succeeded
-        }
+    let outcome: bool8 = match !program.type_catalog_ready {
+        true -> false,
+        false ->
+            match graph_create() {
+                GraphCreateOutcome::Failed -> false,
+                GraphCreateOutcome::Ok { graph as created } -> {
+                    mutable graph: Graph = move created;
+                    let budget: u64 = (program.types.publication.symbol_count as u64) +| 1u64;
+                    let close_with_graph_succeeded: bool8 = close_with_graph(roots, program, @mutable graph, machine_count, budget);
+                    graph_release(move graph);
+                    close_with_graph_succeeded
+                }
+            }
     };
     outcome
 }
