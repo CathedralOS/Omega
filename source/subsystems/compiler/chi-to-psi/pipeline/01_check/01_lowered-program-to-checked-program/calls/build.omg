@@ -13,4 +13,5 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/prove" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict/verdict_checks" }), @services[..]);
     _ = builder.tests.group::<|twins|::CallsParityTests::run>();
+    _ = builder.tests.group::<|twins|::CallableRefinementTests::run>();
 }

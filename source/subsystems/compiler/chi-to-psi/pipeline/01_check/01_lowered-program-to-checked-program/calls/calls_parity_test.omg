@@ -22,6 +22,12 @@ public trait CallsParityTests {
         crashes? Trap;
 }
 
+public trait CallableRefinementTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
 machine expect(
     condition: bool8
 )
@@ -257,7 +263,7 @@ machine provider_twins(
 }
 
 machine refinement_and_external_twins()
-    satisfies CallsParityTests::run
+    satisfies CallableRefinementTests::run
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
@@ -372,7 +378,25 @@ machine arrival_twins()
     let rows: [|obligations|::ObligationRow; 1] = [|obligations|::ObligationRow { kind: |obligations|::OBL_NORMAL_GUARANTEE, aux_id: 4,.. }];
     let judgments: [|arrivals|::Judgment; 1] = [|arrivals|::Judgment::Unproved { incomplete: true }];
     mutable failures: [|verdict|::UnprovedObligation; 1] = [|verdict|::UnprovedObligation { .. }];
+    let wrong_root: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
+        1,
+        @requirements[..],
+        @rows[..],
+        @judgments[..],
+        @judgments[..0],
+        @judgments[..0],
+        0,
+        @mutable failures[..]
+    );
+    expect(wrong_root in |arrivals|::ArrivalResult::Unavailable);
+    premises[0].path.root = input.symbol;
     let checked: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
         2,
         @requirements[..],
         @rows[..],
@@ -384,6 +408,9 @@ machine arrival_twins()
     );
     expect(checked in |arrivals|::ArrivalResult::Checked && failures[0].source_obligation == 1 && failures[0].published_target == 4 && failures[0].is_incomplete);
     let missing: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
         2,
         @requirements[..],
         @rows[..],
@@ -395,6 +422,9 @@ machine arrival_twins()
     );
     expect(|arrivals|::combine(checked, missing) in |arrivals|::ArrivalResult::Unavailable);
     let conflict: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
         2,
         @requirements[..],
         @rows[..],
@@ -405,6 +435,9 @@ machine arrival_twins()
         @mutable failures[..]
     );
     let abstract_result: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
         1,
         @requirements[..],
         @rows[..],
@@ -417,6 +450,9 @@ machine arrival_twins()
     expect(abstract_result in |arrivals|::ArrivalResult::Checked);
     expect(conflict in |arrivals|::ArrivalResult::Unavailable);
     let window: |arrivals|::ArrivalResult = |arrivals|::check(
+        @inputs[..],
+        @members[..],
+        @premises[..],
         2,
         @requirements[..],
         @rows[..],
@@ -469,6 +505,18 @@ machine emitted_site_twins()
                 }
             ) == 1);
             expect(|lowered|::append_machine(@mutable program, |lowered|::LoweredMachine { sym_id: 2, spec_id: 52, return_type: 3, param_count: 1,.. }) == 2);
+            let selected: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection {
+                requirement_member: 5,
+                receiver: 6,
+                provider_machine: 1
+            };
+            |lowered|::record_applied_boundary_provider_selection(@mutable program, 5, 7, 2);
+            expect(!|contracts|::selected(@program, selected));
+            |lowered|::record_applied_boundary_provider_selection(@mutable program, 5, 6, 1);
+            expect(|contracts|::selected(@program, selected));
+            |lowered|::record_applied_boundary_provider_selection(@mutable program, 5, 6, 2);
+            |lowered|::record_applied_boundary_provider_selection(@mutable program, 5, 6, 1);
+            expect(!|contracts|::selected(@program, selected));
             expect(|lowered|::append_local(@mutable program, 3, 2, true, false) == 1);
             expect(|lowered|::append_block(@mutable program) == 1);
             expect(|lowered|::append_inst(@mutable program, 1, |lowered|::OP_CONST_UINT, 2, 0, 0, 7) == 1);

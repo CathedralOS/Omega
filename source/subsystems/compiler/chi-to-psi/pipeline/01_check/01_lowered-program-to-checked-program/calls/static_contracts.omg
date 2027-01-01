@@ -431,22 +431,25 @@ public machine publish(
             _ -> {
                 let row: Provider = candidates[remaining - 1];
                 let candidate: u32 = row.selection.provider_machine;
-                let machines: @[|lowered|::LoweredMachine] = |lowered|::machines_slice(program);
                 match candidate != 0 && candidate <= program.machine_count && candidate == row.supplied.contract.machine_id && (candidate as u64) <= program.machine_meta.length
                         && |lowered|::machine_requirement_at(program, (candidate as u64) - 1) == row.selection.requirement_member && |lowered|::requirement_id(
                         program,
                         row.selection.requirement_member
-                    ) == row.boundary as u64 && selected(program, row.selection, program.boundary_provider_selection_count) && machine_envelope(
+                    ) == row.boundary as u64 && selected(program, row.selection) && machine_envelope(
                         program,
                         candidate,
                         row.supplied.envelope,
                         services,
                         entries
-                    ) && provider_body(row.selection, row.selection.requirement_member, row.selection.receiver, machines) && boundary_contract(
+                    ) && boundary_contract(@program.symbolic_catalog, row.boundary, row.required) && admit(
+                        scratch,
                         @program.symbolic_catalog,
-                        row.boundary,
-                        row.required
-                    ) && admit(scratch, @program.symbolic_catalog, row.required, row.supplied, services, entries, value_count) {
+                        row.required,
+                        row.supplied,
+                        services,
+                        entries,
+                        value_count
+                    ) {
                     false -> false,
                     true -> check_providers(program, scratch, candidates, services, entries, value_count, remaining - 1)
                 }
@@ -456,24 +459,37 @@ public machine publish(
     }
 }
 
-machine selected(
+// A later selection cannot hide a conflicting binding for the same application.
+public machine selected(
     program: @|lowered|::LoweredProgram,
-    selection: |lowered|::BoundaryProviderSelection,
-    remaining: u64
-) -> bool8
-    terminates by remaining
-{
-    let outcome: bool8 = match {
-        remaining == 0 || remaining > program.boundary_provider_selections.length -> false,
-        _ -> {
-            let actual: |lowered|::BoundaryProviderSelection = |lowered|::boundary_provider_selections_at(program, remaining - 1);
-            match actual.requirement_member == selection.requirement_member && actual.receiver == selection.receiver {
-                true -> actual.provider_machine == selection.provider_machine,
-                false -> selected(program, selection, remaining - 1)
+    selection: |lowered|::BoundaryProviderSelection
+) -> bool8 {
+    selection.provider_machine <= program.machine_count && scan(program, selection, program.boundary_provider_selection_count, false)
+
+    machine scan(
+        program: @|lowered|::LoweredProgram,
+        selection: |lowered|::BoundaryProviderSelection,
+        remaining: u64,
+        found: bool8
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> found,
+            remaining > program.boundary_provider_selections.length -> false,
+            _ -> {
+                let actual: |lowered|::BoundaryProviderSelection = |lowered|::boundary_provider_selections_at(program, remaining - 1);
+                match {
+                    actual.requirement_member != selection.requirement_member || actual.receiver != selection.receiver ->
+                        scan(program, selection, remaining - 1, found),
+                    actual.provider_machine != selection.provider_machine || !provider_body(actual, selection.requirement_member, selection.receiver, |lowered|::machines_slice(program)) ->
+                        false,
+                    _ -> scan(program, selection, remaining - 1, true)
+                }
             }
-        }
-    };
-    outcome
+        };
+        outcome
+    }
 }
 
 machine machine_envelope(
