@@ -349,10 +349,29 @@ machine emit_reference_field_write(
                 true -> |storage|::id_at(@arenas.storage_types, (field_type as u64) - 1u64),
                 false -> 0u64
             };
-            let referent_storage: u64 = match cached_ref_storage > 0u64 && cached_ref_storage <= workspace.input.structural_type_count && cached_ref_storage <= workspace.input.structural_types.length
-                    && workspace.input.structural_types[cached_ref_storage - 1u64].shape_tag == |stype|::TAG_REFERENCE {
-                true -> workspace.input.structural_types[cached_ref_storage - 1u64].target_type,
-                false -> {
+            // A slice field stores the descriptor itself. The access on a copied
+            // shared descriptor describes its elements, not ownership of its home.
+            let slice_field: bool8 = |typed_table|::type_kind(@typed.pool, field_referent) == |typed_table|::TY_KIND_SLICE;
+            let descriptor_ready: bool8 = match slice_field && rhs_type == field_type && cached_ref_storage != 0u64 && cached_ref_storage == rhs_place.storage
+                    && cached_ref_storage <= workspace.input.structural_type_count && cached_ref_storage <= workspace.input.structural_types.length
+                    && rhs_place.id != 0u64 && rhs_place.seg_count == 0u32 && rhs_place.resident_source == 0u32 && rhs_place.prefix == 0u32 {
+                false -> false,
+                true -> {
+                    let descriptor: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[cached_ref_storage - 1u64];
+                    let owned: bool8 = rhs_place.access == |declaration|::ACCESS_OWNED;
+                    let copied_shared: bool8 = rhs_inst.op == |lowered_ir|::OP_FIELD_READ && rhs_place.access == |declaration|::ACCESS_SHARED_BORROW;
+                    descriptor.id == cached_ref_storage && descriptor.shape_tag == |stype|::TAG_ELEMENT_VIEW && descriptor.has_target_access && descriptor.target_access == field_access
+                        && descriptor.target_type != 0u64 && descriptor.descriptor_cleanup && !descriptor.owns_linear_claim && !descriptor.has_nominal_cleanup
+                        && ((field_access == |declaration|::ACCESS_SHARED_BORROW && descriptor.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED
+                        && (owned || copied_shared)) || (field_access == |declaration|::ACCESS_MUTABLE_BORROW && descriptor.multiplicity == |declaration|::MULTIPLICITY_AFFINE
+                        && owned))
+                }
+            };
+            let referent_storage: u64 = match {
+                slice_field -> 0u64,
+                cached_ref_storage > 0u64 && cached_ref_storage <= workspace.input.structural_type_count && cached_ref_storage <= workspace.input.structural_types.length && workspace.input.structural_types[cached_ref_storage - 1u64].shape_tag == |stype|::TAG_REFERENCE ->
+                    workspace.input.structural_types[cached_ref_storage - 1u64].target_type,
+                _ -> {
                     let cached_target: u64 = match (field_referent as u64) > 0u64 && ((field_referent as u64) - 1u64) < arenas.storage_types.ids.length {
                         true -> |storage|::id_at(@arenas.storage_types, (field_referent as u64) - 1u64),
                         false -> 0u64
@@ -378,7 +397,8 @@ machine emit_reference_field_write(
                 && workspace.input.structural_types[ref_storage - 1u64].target_access == field_access && workspace.input.structural_types[ref_storage - 1u64].target_type == referent_storage
                 && referent_storage != 0u64;
             match {
-                !type_access_ok || !valid_ref_spec || rhs_place.id == 0u64 -> invalid,
+                descriptor_ready -> emit_reference_store(destination, rhs_place.id, path, state, workspace, arenas),
+                slice_field || !type_access_ok || !valid_ref_spec || rhs_place.id == 0u64 -> invalid,
                 rhs_place.storage == ref_storage && rhs_place.access == |declaration|::ACCESS_OWNED && rhs_place.seg_count == 0u32 ->
                     emit_reference_store(destination, rhs_place.id, path, state, workspace, arenas),
                 rhs_place.storage != referent_storage || !place_access_assignable(field_access, rhs_place.access) -> invalid,

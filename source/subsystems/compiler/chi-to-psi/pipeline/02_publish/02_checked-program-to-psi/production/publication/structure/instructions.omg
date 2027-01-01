@@ -1572,6 +1572,21 @@ machine emit_block_param(
                     workspace.value_places_dirty = true;
                     |arenas_mod|::set_value_places(arenas, inst_slot, placed);
                     state.has_structural_join = true;
+                    // Reconcile incoming ownership before the first use of this parameter.
+                    let output_slot: u64 = workspace.input.blocks.count;
+                    match !|joins|::receive(
+                            @mutable workspace.input,
+                            state.first_block,
+                            output_slot,
+                            placed,
+                            @mutable arenas.block.roots,
+                            @mutable arenas.ownership
+                        ) {
+                        true -> {
+                            state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                        },
+                        false -> {}
+                    };
                 }
             }
         },
@@ -2788,14 +2803,15 @@ machine emit_comparison_op(
             }
         },
         false -> {
-            let is_byte_eq: bool8 = workspace.value_places_dirty && opcode == |lowered_ir|::OP_EQ && instruction.arg_a > 0u32 && instruction.arg_b > 0u32
-                && ((instruction.arg_a - 1u32) as u64) < program.insts.length && ((instruction.arg_b - 1u32) as u64) < program.insts.length && ((instruction.arg_a - 1u32) as u64) < arenas.value_places.length
-                && ((instruction.arg_b - 1u32) as u64) < arenas.value_places.length && |views|::shared_bytes(
+            let is_byte_comparison: bool8 = workspace.value_places_dirty && (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE) && instruction.arg_a > 0u32
+                && instruction.arg_b > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length && ((instruction.arg_b - 1u32) as u64) < program.insts.length
+                && ((instruction.arg_a - 1u32) as u64) < arenas.value_places.length && ((instruction.arg_b - 1u32) as u64) < arenas.value_places.length
+                && |views|::shared_bytes(@typed.pool, |lowered_ir|::insts_at(program, (instruction.arg_a - 1u32) as u64).type_id as u32) && |views|::shared_bytes(
                 @typed.pool,
-                |lowered_ir|::insts_at(program, (instruction.arg_a - 1u32) as u64).type_id as u32
-            ) && |views|::shared_bytes(@typed.pool, |lowered_ir|::insts_at(program, (instruction.arg_b - 1u32) as u64).type_id as u32);
+                |lowered_ir|::insts_at(program, (instruction.arg_b - 1u32) as u64).type_id as u32
+            );
             match {
-                is_byte_eq -> {
+                is_byte_comparison -> {
                     let left_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (instruction.arg_a - 1u32) as u64);
                     let right_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (instruction.arg_b - 1u32) as u64);
                     let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
@@ -2810,6 +2826,7 @@ machine emit_comparison_op(
                         arenas
                     );
                     apply_next_state(state, next);
+                    finish_structural_comparison(typed, instruction, inst_slot, state, workspace, arenas);
                 },
                 workspace.value_places_dirty && (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE) && left_code == 0u16 && right_code == 0u16 && is_fieldless_case_equality(typed, program, instruction) ->
                     emit_fieldless_case_equality(resolved, verdict, typed, program, instruction, inst_slot, state, workspace, arenas),
@@ -2906,15 +2923,34 @@ machine emit_fieldless_case_equality(
         arenas
     );
     apply_next_state(state, next);
-    match next.error_code == |publisher|::CANONICAL_PUB_OK && instruction.op == |lowered_ir|::OP_NE {
+    finish_structural_comparison(typed, instruction, inst_slot, state, workspace, arenas);
+}
+
+// Byte comparisons measure both operands before equality. Negate the
+// published equality result, which can follow those intermediate values.
+machine finish_structural_comparison(
+    typed: @|typed_table|::LoweredTypes,
+    instruction: |lowered_ir|::LoweredInst,
+    inst_slot: u64,
+    state: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
+    arenas: @mutable |arenas_mod|::Stage07TranslationArenas
+)
+    requires inst_slot <= 2147483647u64
+{
+    match state.error_code == |publisher|::CANONICAL_PUB_OK && instruction.op == |lowered_ir|::OP_NE {
         false -> {},
         true -> {
             let target: u64 = workspace.input.op_count;
-            match target >= workspace.input.ops.length {
-                true -> {
+            let equality: u64 = |arenas_mod|::val_remap_at(arenas, inst_slot);
+            match {
+                equality == 0u64 -> {
+                    state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
+                },
+                target >= workspace.input.ops.length -> {
                     state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                 },
-                false -> {
+                _ -> {
                     workspace.input.ops[target] = |scalar_body|::ScalarOperation {
                         id: state.next_op_id,
                         result: |scalar_body|::ScalarValue {
@@ -2922,7 +2958,7 @@ machine emit_fieldless_case_equality(
                             scalar_type: |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32)
                         },
                         kind: |scalar_body|::BOOLEAN_NOT,
-                        left: current.next_value_id,
+                        left: equality,
                         ..
                     };
                     workspace.input.op_count = target + 1u64;

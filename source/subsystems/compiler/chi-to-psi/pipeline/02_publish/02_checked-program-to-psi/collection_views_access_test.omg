@@ -287,6 +287,70 @@ public machine projected_stored_collection_length()
     |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, bad_tag_place) == 0u64);
     |fixture|::check(|collection_views|::projected_storage_type(@workspace.input, unowned_field_place) == 0u64);
 
+    // Comparing byte fields measures both views. The negation must consume
+    // the equality result, not either intermediate length.
+    mutable verdict: |checked|::CheckedProgramVerdict = |fixture|::make_verdict();
+    mutable arenas: |translation|::Stage07TranslationArenas = |fixture|::make_arenas();
+    let block: u32 = |lowered|::append_block(@mutable program);
+    let left: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_LOAD_LOCAL, 23, 1, 0, 0);
+    let right: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_LOAD_LOCAL, 23, 2, 0, 0);
+    let unequal: u32 = |lowered|::append_inst(@mutable program, block, |lowered|::OP_NE, |types|::TYPE_BOOL, left, right, 0);
+    |fixture|::check(unequal == 3);
+    |checked|::init_checked_verdict_for_values(@mutable verdict, 3);
+    workspace.value_places_dirty = true;
+    |translation|::set_value_places(@mutable arenas, 0, projected_text);
+    |translation|::set_value_places(@mutable arenas, 1, projected_text);
+    let comparison: |lowered|::LoweredInst = |lowered|::insts_at(@program, 2);
+    mutable state: |block_state|::MachineBlockState = |fixture|::fresh_state();
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        comparison,
+        2,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == 0 && workspace.input.op_count == 4 && workspace.input.struct_op_count == 3);
+    |fixture|::check(workspace.input.struct_ops.length >= 3 && workspace.input.ops.length >= 4 && workspace.input.struct_ops[2].op_tag == |structural|::OP_BYTE_SEQUENCE_EQUAL
+        && workspace.input.ops[3].kind == |scalar_body|::BOOLEAN_NOT && workspace.input.ops[3].left == workspace.input.ops[2].result.id && |translation|::val_remap_at(
+        @arenas,
+        2
+    ) == workspace.input.ops[3].result.id);
+    |translation|::set_value_places(@mutable arenas, 1, |projection|::Place { .. });
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        comparison,
+        2,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.op_count == 4);
+    state = |fixture|::fresh_state();
+    mutable write_only_text: |projection|::Place = projected_text;
+    write_only_text.access = |tags|::ACCESS_WRITE_ONLY_BORROW;
+    |translation|::set_value_places(@mutable arenas, 1, write_only_text);
+    |instructions|::emit_comparison_op(
+        @program.types.publication,
+        @verdict,
+        @program.types,
+        @program,
+        comparison,
+        2,
+        @mutable state,
+        @mutable workspace,
+        @mutable arenas
+    );
+    |fixture|::check(state.error_code == |publisher|::CANONICAL_PUB_INVALID_OPERAND && workspace.input.op_count == 4 && workspace.input.struct_op_count == 3);
+    |translation|::release(move arenas);
+    |checked|::verdict_release(move verdict);
+
     |publisher|::release_arena(move arena);
     |lowered|::lowered_program_release(move program);
 }
