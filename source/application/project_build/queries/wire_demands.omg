@@ -1,0 +1,521 @@
+use project_build/planning/project_plan.omg as plan;
+use project_build/queries/wire_conformances.omg as conformances;
+use {system}/console/stderr.omg;
+use {omega}/language/core/authority/process_authority.omg as process;
+// Resolve only executed Build paths against frozen Product syntax. Page-local
+// symbol numbers are never used as cross-module identities.
+use project_build/queries/deferred_import.omg as deferred;
+use {build_evaluation_host_results}/wire_product.omg as wire;
+use {syntax_trees_text}/declarations.omg as data_items;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {build_inputs}/package_construction.omg as bytes;
+use project_build/queries/local_query.omg;
+use project_build/inputs/build_sources.omg as sources;
+use project_build/inputs/hosted_sources.omg;
+use project_build/inputs/page_slabs.omg;
+use project_build/planning/check_subject.omg as subject;
+use arguments/build_inputs.omg as capture;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
+use {build_entry}/product/product_imports.omg as imports;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {build_entry}/publication_inputs.omg as names;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
+use {compiler_source_to_chi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as selection;
+use {wire}/hashes/blake3.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Built-in handles are fixed by the type pool. Qualify all other handles
+// with their producing Product page so equal slot numbers cannot alias.
+machine page(
+    rows: @[|wire|::Operand],
+    row: @|wire|::Operand,
+    index: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let same: bool8 = index < rows.length && |bytes|::bytes_equal(@rows[index].module_digest[..], @row.module_digest[..]) && |bytes|::bytes_equal(
+        @rows[index].source_digest[..],
+        @row.source_digest[..]
+    ) && |bytes|::bytes_equal(@rows[index].package_digest[..], @row.package_digest[..]);
+    transition {
+        index == rows.length || same -> index +| 1,
+        _ -> page(rows, row, index + 1)
+    }
+}
+
+machine optional_argument(
+    product: @|frontend|::Stage06Workspace,
+    identity: u32
+) -> u32 {
+    let pool: @|typing|::TypePool = @product.typed.pool;
+    let resolved: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
+    let owner: u32 = |typing|::type_data_a(pool, identity);
+    let start: u64 = |typing|::type_data_b(pool, identity) as u64;
+    let result_type: u32 = match {
+        |typing|::type_kind(pool, identity) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(pool, identity) != 1 -> 0,
+        owner == 0 || owner > resolved.symbol_count || start >= pool.args.length || start >= (pool.args_count as u64) -> 0,
+        _ -> {
+            let slot: u64 = (owner as u64) - 1;
+            let scope: u32 = |symbols|::symbol_parent_get(resolved, slot);
+            let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+            match scope != 0 && file.scope == scope && file.owner in |symbols|::FileOwner::Toolchain && |symbols|::name_equals(
+                    @resolved.names,
+                    file.filename,
+                    "types/option.omg"
+                ) && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_DATA && |symbols|::name_equals(
+                    @resolved.names,
+                    |symbols|::symbol_name_get(resolved, slot),
+                    "Optional"
+                ) {
+                true -> |typing|::pool_args_get(pool, start),
+                false -> 0
+            }
+        }
+    };
+    result_type
+}
+
+machine fields(
+    product: @|frontend|::Stage06Workspace,
+    snapshot: @mutable |wire|::Snapshot,
+    row: @mutable |wire|::Operand,
+    domain: u64,
+    index: u64,
+    limit: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires index <= limit
+    terminates by limit - index
+{
+    let tables: @|trees|::SyntaxTreeTables = @product.parsed.roots.tables;
+    let outcome: bool8 = match {
+        limit > tables.data_member_count || limit > tables.data_members.length -> false,
+        index == limit -> true,
+        _ -> {
+            let valid: bool8 = match |trees|::tables_data_members_get(tables, index) {
+                |data_items|::DataMember::Field { value } -> {
+                    let reference: u64 = value.type_reference.arena_index as u64;
+                    match {
+                        !value.identity.some -> true,
+                        reference == 0 || reference > product.typed.type_ref_types.length -> false,
+                        _ -> {
+                            let identity: u32 = |typing|::type_ref_types_get(@product.typed, reference - 1);
+                            let inner: u32 = optional_argument(product, identity);
+                            let base: u32 = match inner == 0 {
+                                true -> identity,
+                                false -> inner
+                            };
+                            let key: u64 = match base <= |typing|::TYPE_UNTYPED_FLOAT {
+                                true -> base as u64,
+                                false -> (domain << 32u64) | (base as u64)
+                            };
+                            domain <= 4294967295u64 && base != |typing|::TYPE_NONE && base <= product.typed.pool.count && |dynamic_buffer|::push_in_place::<|wire|::Field>(
+                                @mutable snapshot.fields,
+                                |wire|::Field {
+                                    number: value.identity.value,
+                                    type_id: key,
+                                    is_optional: inner != 0
+                                }
+                            )
+                        }
+                    }
+                },
+                |data_items|::DataMember::Variant { identity,.. } -> {
+                    row.sum = true;
+                    !identity.some || |dynamic_buffer|::push_in_place::<|wire|::Field>(
+                        @mutable snapshot.fields,
+                        |wire|::Field { number: identity.value, type_id: 0, is_optional: false }
+                    )
+                }
+            };
+            valid
+        }
+    };
+    transition {
+        !outcome || index == limit -> outcome,
+        _ -> fields(product, snapshot, row, domain, index + 1, limit)
+    }
+}
+
+machine retain(
+    product: @|frontend|::Stage06Workspace,
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    path: @[u8],
+    leaf: u64,
+    snapshot: @mutable |wire|::Snapshot,
+    row: @mutable |wire|::Operand
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let resolved: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
+    let name: u32 = match leaf < path.length {
+        true -> |symbols|::lookup_name_id(@resolved.names, @path[leaf..]),
+        false -> 0
+    };
+    let symbol: u32 = |symbols|::find_direct_child_in_namespace(resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_TYPE);
+    let slot: u64 = (symbol as u64) -| 1;
+    let module_path: @[u8] = |imports|::text(pool, file.path);
+    let source: @[u8] = |imports|::text(pool, file.source);
+    let outcome: bool8 = match {
+        symbol == 0 -> leaf == 0,
+        slot >= resolved.symbol_decl_index.length || symbol > resolved.symbol_count || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> false,
+        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_DATA || !|symbols|::symbol_is_public_get(resolved, slot) -> leaf == 0,
+        row.symbol != 0 || module_path.length == 0 || source.length == 0 -> false,
+        _ -> {
+            let declaration: u32 = |symbols|::symbol_decl_index_get(resolved, slot);
+            match (declaration as u64) < product.parsed.roots.count {
+                false -> false,
+                true ->
+                    match |parser|::root_items_get(@product.parsed.roots, declaration as u64) {
+                        |parser|::Root::Data { item } ->
+                            match item {
+                                |records|::DataItem::Definition { definition } -> {
+                                    row.symbol = symbol;
+                                    row.declaration = declaration;
+                                    row.module_digest = |blake3|::hash(module_path).bytes;
+                                    row.source_digest = |blake3|::hash(source).bytes;
+                                    row.package_digest = file.package_identity.digest;
+                                    row.leaf = leaf;
+                                    row.canonical = |wire|::identity(|dynamic_buffer|::as_slice::<|wire|::Operand>(@snapshot.operands), $row, 0);
+                                    let first: u64 = (definition.members.start.arena_index as u64) -| 1;
+                                    let end: u64 = first +| (definition.members.count as u64);
+                                    let retired: @[u64] = |trees|::retired_values_slice(@product.parsed.roots.tables.retired_members);
+                                    let start: u64 = (definition.retired.start.arena_index as u64) -| 1;
+                                    let limit: u64 = start +| (definition.retired.count as u64);
+                                    row.first = snapshot.fields.length;
+                                    row.retired_start = snapshot.retired.length;
+                                    let domain: u64 = page(|dynamic_buffer|::as_slice::<|wire|::Operand>(@snapshot.operands), row, 0);
+                                    row.qualified = (domain << 32u64) | (symbol as u64);
+                                    let ok: bool8 = domain <= 4294967295u64 && definition.is_public && first <= end && start <= limit && limit <= retired.length
+                                        && limit <= product.parsed.roots.tables.retired_members.count && fields(product, snapshot, row, domain, first, end)
+                                        && |dynamic_buffer|::extend_from_slice_in_place::<u64>(@mutable snapshot.retired, @retired[start..limit]);
+                                    row.limit = snapshot.fields.length;
+                                    row.retired_end = snapshot.retired.length;
+                                    ok && |conformances|::capture(product, domain, domain > snapshot.operands.length, row, @mutable snapshot.migrations, 0)
+                                },
+                                _ -> false
+                            },
+                        _ -> false
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+data Step [copy] {
+    case Failed;
+    case Finished;
+    case Next(event: u64, position: u64, start: u64, row: |wire|::Operand);
+}
+
+machine check_page(
+    scratch: @mutable |sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    product: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates?
+    crashes? Trap
+{
+    let pool: @[u8] = |page_slabs|::slice_bytes(@slabs.product_pool);
+    let source: @[u8] = |imports|::text(pool, scratch.files[0].source);
+    let lowered: |plan|::ProductStep = |plan|::lower_resolved(
+        scratch,
+        @slabs.additional,
+        |page_slabs|::slice_resolved(@slabs.additional_bindings),
+        @mutable slabs.typed_pages,
+        @mutable slabs.prepared_pages,
+        @mutable slabs.scratch,
+        pool,
+        product
+    );
+    let ready: bool8 = match lowered {
+        |plan|::ProductStep::Ready -> {
+            let loaded: |plan|::SourceCheck = |plan|::load_entry_from_slabs(@scratch.entry_binding, @slabs.typed_pages, @slabs.prepared_pages, product);
+            let checked: |plan|::SourceCheck = |plan|::check_product_verdict(
+                loaded,
+                source,
+                scratch,
+                @slabs.additional,
+                |page_slabs|::slice_resolved(@slabs.additional_bindings),
+                @slabs.typed_pages,
+                @slabs.prepared_pages,
+                @mutable slabs.scratch,
+                pool,
+                product,
+                |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+            );
+            match checked {
+                |plan|::SourceCheck::Finished { outcome,.. } -> outcome in |frontend|::ParseThroughCheckResult::Complete,
+                _ -> false
+            }
+        },
+        _ -> false
+    };
+    ready
+}
+
+machine walk(
+    snapshot: @mutable |wire|::Snapshot,
+    sites: @[|tickets|::WireRequest],
+    events: @[u64],
+    index: u64,
+    operand: u64,
+    ordinal: u64,
+    current: |wire|::Operand,
+    published: @|names|::CompanionNames,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageStorage,
+    package_buffers: @mutable |packages|::ClosureBuffers,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
+    selected: @mutable |authored|::EntryImports,
+    product: @mutable |frontend|::Stage06Workspace
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let step: Step = match {
+        index == events.length && operand == 0 -> Step::Finished,
+        index >= events.length -> Step::Failed,
+        events[index] >= sites.length -> Step::Failed,
+        operand == 4 -> {
+            let rows: @[|wire|::Operand] = |dynamic_buffer|::as_slice::<|wire|::Operand>(@snapshot.operands);
+            match rows.length >= 4 && |wire|::admit(sites[events[index]], @rows[rows.length - 4..], @mutable snapshot.demands) {
+                false -> Step::Failed,
+                true -> Step::Next {
+                        event: index + 1,
+                        position: 0,
+                        start: 0,
+                        row: |wire|::Operand { .. }
+                    }
+            }
+        },
+        operand < 4 -> {
+            let request: |tickets|::WireRequest = sites[events[index]];
+            let id: u64 = request.source_id;
+            let path: @[u8] = |names|::path(published, request.names[operand]);
+            let pool: @[u8] = |page_slabs|::slice_bytes(@build_slabs.product_pool);
+            let used: u64 = build.prepared.byte_count;
+            let candidate: |deferred|::Candidate = match {
+                build.files.length == 0 || id >= build.prepared.file_count || id >= build.files.length || used > pool.length -> |deferred|::Candidate::Invalid,
+                build.selection.kind != |selection|::SEL_EXPLICIT || build.selection.flag_len != build.prepared.file_count || id >= build.selection.flags.length || !build.selection.flags[id] ->
+                    |deferred|::Candidate::Invalid,
+                _ -> {
+                    let file: |custody|::SourceFile = build.files[id];
+                    let source: @[u8] = |imports|::text(@pool[..used], file.source);
+                    let start: u64 = request.starts[operand];
+                    let end: u64 = start +| path.length;
+                    match {
+                        file.source_id.index != id || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
+                            |deferred|::Candidate::Invalid,
+                        file.has_package_identity != build.files[0].has_package_identity || (file.has_package_identity && !|provenance|::package_key_eq(file.package_identity, build.files[0].package_identity)) ->
+                            |deferred|::Candidate::Invalid,
+                        start >= end || end > source.length || !|bytes|::bytes_equal(path, @source[start..end]) -> |deferred|::Candidate::Invalid,
+                        id == 0 -> |deferred|::next_import(source, @file, roots, path, ordinal, selected),
+                        !|packed|::read(|packed|::view(@build_slabs.additional), id - 1, @mutable scratch_slabs.scratch.parsed) ->
+                            |deferred|::Candidate::Invalid,
+                        _ -> |deferred|::next_import(source, @file, @scratch_slabs.scratch.parsed.roots, path, ordinal, selected)
+                    }
+                }
+            };
+
+            match candidate {
+                |deferred|::Candidate::Invalid -> Step::Failed,
+                |deferred|::Candidate::End -> {
+                    match current.symbol != 0 && |dynamic_buffer|::push_in_place::<|wire|::Operand>(@mutable snapshot.operands, current) {
+                        false -> Step::Failed,
+                        true -> Step::Next {
+                                event: index,
+                                position: operand + 1,
+                                start: 0,
+                                row: |wire|::Operand { .. }
+                            }
+                    }
+                },
+                |deferred|::Candidate::Page { next, leaf } -> {
+                    let origin: |hosted_sources|::Origin = |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product };
+                    let reused: bool8 = snapshot.operands.length != 0 && |local_query|::prepared_matches_selection(
+                        selected,
+                        scratch,
+                        |page_slabs|::slice_bytes(@scratch_slabs.product_pool)
+                    );
+                    let ready: bool8 = match reused {
+                        true -> true,
+                        false -> {
+                            |packed|::block_clear(@mutable scratch_slabs.additional);
+                            let resolved: bool8 = blocks? |local_query|::resolve_selection(
+                                origin,
+                                package_buffers,
+                                selected,
+                                prefix,
+                                subject,
+                                subject_bytes,
+                                inventory,
+                                scratch,
+                                scratch_slabs,
+                                @mutable product.parsed,
+                                @mutable product.resolved
+                            );
+                            resolved && check_page(scratch, scratch_slabs, product)
+                        }
+                    };
+                    mutable row: |wire|::Operand = current;
+                    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@published.starts);
+                    let slot: u64 = (request.names[operand] as u64) -| 1;
+                    row.name = match slot < starts.length {
+                        true -> starts[slot] as u64,
+                        false -> published.byte_len as u64
+                    };
+                    row.name_end = row.name +| path.length;
+                    match ready && next > ordinal && retain(
+                            product,
+                            @scratch.files[0],
+                            |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
+                            path,
+                            leaf,
+                            snapshot,
+                            @mutable row
+                        ) {
+                        false -> Step::Failed,
+                        true -> Step::Next { event: index, position: operand, start: next, row: row }
+                    }
+                }
+            }
+        },
+        _ -> Step::Failed
+    };
+    transition step {
+        Step::Finished -> true,
+        Step::Failed -> false,
+        Step::Next { event, position, start, row } ->
+            blocks? walk(
+                snapshot,
+                sites,
+                events,
+                event,
+                position,
+                start,
+                row,
+                published,
+                roots,
+                build,
+                build_slabs,
+                package_buffers,
+                prefix,
+                inventory,
+                subject,
+                subject_bytes,
+                scratch,
+                scratch_slabs,
+                selected,
+                product
+            )
+    }
+}
+
+public machine resolve(
+    snapshot: @mutable |wire|::Snapshot,
+    buffers: @|tickets|::ActivationBuffers,
+    published: @|names|::CompanionNames,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageStorage,
+    package_buffers: @mutable |packages|::ClosureBuffers,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
+    selected: @mutable |authored|::EntryImports
+) -> |wire|::Verdict
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outcome: |wire|::Verdict = match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> |wire|::Verdict::Invalid,
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned } -> {
+            mutable product: |frontend|::Stage06Workspace = move owned;
+            let valid: bool8 = blocks? walk(
+                snapshot,
+                |dynamic_buffer|::as_slice::<|tickets|::WireRequest>(@buffers.wire_sites),
+                |dynamic_buffer|::as_slice::<u64>(@buffers.wire_events),
+                0,
+                0,
+                0,
+                |wire|::Operand { .. },
+                published,
+                roots,
+                build,
+                build_slabs,
+                package_buffers,
+                prefix,
+                inventory,
+                subject,
+                subject_bytes,
+                scratch,
+                scratch_slabs,
+                selected,
+                @mutable product
+            );
+            |frontend|::stage06_workspace_release(move product);
+            match valid {
+                false -> |wire|::Verdict::Invalid,
+                true -> |wire|::evaluate(snapshot, |names|::bytes_slice(published))
+            }
+        }
+    };
+    outcome
+}
+
+public machine diagnose(
+    unmet: u8
+)
+    reaches |process|::StandardError
+{
+    match (unmet & 1u8) != 0 {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility demand failed `Readable`"),
+        false -> {}
+    };
+    match (unmet & 2u8) != 0 {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility demand failed `Writable`"),
+        false -> {}
+    };
+    match (unmet & 4u8) != 0 {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility demand failed `PreserveUnknown`"),
+        false -> {}
+    };
+    match (unmet & 8u8) != 0 {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility demand failed `Canonical`"),
+        false -> {}
+    };
+    match (unmet & 16u8) != 0 {
+        true -> |stderr|::ErrorConsole::write_line("omega: wire compatibility demand failed `CompleteMigration`"),
+        false -> {}
+    };
+}

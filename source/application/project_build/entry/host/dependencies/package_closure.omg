@@ -382,7 +382,7 @@ public machine retain_requests_scoped(
     let known: u64 = services +| pending_services;
     let reflected: bool8 = returned && known != 0 && known <= described && services <= host.roots.services.length && pending_services <= host.roots.deferred.length
         && host.roots.option_count <= host.roots.options.length;
-    let policy_tickets: u64 = host.roots.boundary_acceptances +| host.roots.representation_selections +| host.roots.service_audits +| host.roots.service_exclusions +| host.roots.mathematics_exports;
+    let policy_tickets: u64 = host.roots.boundary_acceptances +| host.roots.representation_selections +| host.roots.service_audits +| host.roots.service_exclusions +| host.roots.mathematics_exports +| host.roots.wire_count;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables +| policy_tickets;
     let consumed_after_commit: u64 = consumed -| committed;
     let audit_paths_ok: bool8 = host.roots.service_audits == 0 || (returned && host.roots.service_audits == |tickets|::service_audit_paths_slice(activation_buffers).length);
@@ -411,7 +411,7 @@ public machine retain_requests_scoped(
         groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
         host.roots.issued != consumed || consumed > |tickets|::pending_slice(activation_buffers).length || consumed < committed || consumed_after_commit != accounted ->
             ADMISSION_TICKET_MISMATCH,
-        !audit_paths_ok || !exclusion_paths_ok || host.roots.mathematics_exports != |tickets|::mathematics_slice(activation_buffers).length ->
+        (!application && host.roots.wire_count != 0) || host.roots.wire_count != activation_buffers.wire_events.length || !audit_paths_ok || !exclusion_paths_ok || host.roots.mathematics_exports != |tickets|::mathematics_slice(activation_buffers).length ->
             ADMISSION_TICKET_MISMATCH,
         !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
         !unsafe_ok -> ADMISSION_UNSAFE_INVALID,

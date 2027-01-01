@@ -1,3 +1,4 @@
+use {symbol_table}/resolved_syntax_side_table.omg as wire_symbols;
 use {build_entry}/activation/decode_storage.omg as decode;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use project_build/inputs/hosted_sources.omg;
@@ -192,7 +193,7 @@ machine refuse(
 // A Build activation can reflect declarations from multiple local Product files
 // (e.g. a boundary trait in one file and a layout struct in another). Reuse the
 // prepared Product page only when it matches the requested local path.
-machine prepared_matches_selection(
+public machine prepared_matches_selection(
     selected: @|authored|::EntryImports,
     scratch: @|sources|::Workspace,
     scratch_pool: @[u8]
@@ -206,8 +207,7 @@ machine prepared_matches_selection(
     )
 }
 
-public machine prepare<'stage, 'library>(
-    resolve_only: bool8,
+public machine resolve_selection<'stage, 'library>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     package_buffers: @mutable |packages|::ClosureBuffers,
     selected: @|authored|::EntryImports,
@@ -217,7 +217,8 @@ public machine prepare<'stage, 'library>(
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageStorage,
-    product: @mutable |frontend|::Stage03Workspace
+    parsed: @mutable |syntax|::ParsedText,
+    resolved: @mutable |wire_symbols|::ResolvedSyntaxSideTable
 ) -> bool8
     reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
@@ -283,26 +284,72 @@ public machine prepare<'stage, 'library>(
             let body: @[u8] = @pool[span_start..span_start + span_len];
             let path: @[u8] = @pool[location_start..location_start + location_len];
             match {
-                !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
-                !(blocks? |hosted_sources|::retain_with_packages(body, @product.parsed, path, prefix, inventory, scratch, package_buffers, scratch_slabs, origin) in |batch|::BatchResult::Complete) ->
+                !(|syntax|::parse_text(body, parsed) in |syntax|::ParseResult::Complete) -> false,
+                !(blocks? |hosted_sources|::retain_with_packages(body, @$parsed, path, prefix, inventory, scratch, package_buffers, scratch_slabs, origin) in |batch|::BatchResult::Complete) ->
                     false,
-                !(|sources|::resolve_entry(@product.parsed.roots, scratch, @scratch_slabs.additional, @mutable scratch_slabs.additional_bindings, @mutable scratch_slabs.scratch, |page_slabs|::slice_bytes(@scratch_slabs.product_pool), @mutable product.resolved) in |resolver|::ModuleResult::Complete) ->
-                    false,
-                resolve_only -> true,
                 _ ->
-                    |sources|::type_entry(
-                        @product.parsed.roots,
+                    |sources|::resolve_entry(
+                        @parsed.roots,
                         scratch,
                         @scratch_slabs.additional,
-                        |page_slabs|::slice_resolved(@scratch_slabs.additional_bindings),
-                        @mutable scratch_slabs.typed_pages,
+                        @mutable scratch_slabs.additional_bindings,
                         @mutable scratch_slabs.scratch,
                         |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
-                        @mutable product.resolved,
-                        @mutable product.typed
-                    ) in |typing|::ModuleResult::Complete
+                        resolved
+                    ) in |resolver|::ModuleResult::Complete
             }
         }
+    };
+    outcome
+}
+
+public machine prepare<'stage, 'library>(
+    resolve_only: bool8,
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    package_buffers: @mutable |packages|::ClosureBuffers,
+    selected: @|authored|::EntryImports,
+    prefix: @[u8],
+    subject: @mutable |subject|::Subject,
+    subject_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    inventory: @|capture|::Inventory,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageStorage,
+    product: @mutable |frontend|::Stage03Workspace
+) -> bool8
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let ready: bool8 = blocks? resolve_selection(
+        origin,
+        package_buffers,
+        selected,
+        prefix,
+        subject,
+        subject_bytes,
+        inventory,
+        scratch,
+        scratch_slabs,
+        @mutable product.parsed,
+        @mutable product.resolved
+    );
+    let outcome: bool8 = match {
+        !ready -> false,
+        resolve_only -> true,
+        _ ->
+            |sources|::type_entry(
+                @product.parsed.roots,
+                scratch,
+                @scratch_slabs.additional,
+                |page_slabs|::slice_resolved(@scratch_slabs.additional_bindings),
+                @mutable scratch_slabs.typed_pages,
+                @mutable scratch_slabs.scratch,
+                |page_slabs|::slice_bytes(@scratch_slabs.product_pool),
+                @mutable product.resolved,
+                @mutable product.typed
+            ) in |typing|::ModuleResult::Complete
     };
     outcome
 }

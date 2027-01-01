@@ -1034,7 +1034,7 @@ machine publish_sidecar_inline(
     blocks? publish_sidecar_in(directory, windows, final_leaf, pending_leaf, contents, @mutable destination[..], @mutable staging[..])
 }
 
-machine publish_sidecar(
+public machine publish_sidecar(
     directory: @[u8],
     windows: bool8,
     final_leaf: @[u8],

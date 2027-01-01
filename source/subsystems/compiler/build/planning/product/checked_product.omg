@@ -159,9 +159,12 @@ public machine plan_checked_targets(
                     },
                     false -> {}
                 };
-                collect(result_plan, bound, index + 1)
             }
         };
+        transition index < 15 {
+            true -> collect(result_plan, bound, index + 1),
+            false -> {}
+        }
     }
 
     machine add_to_partition(
@@ -173,6 +176,7 @@ public machine plan_checked_targets(
         requires index <= result_plan.partitions.length
         terminates by result_plan.partitions.length - index
     {
+        mutable advance: bool8 = false;
         match {
             index >= result_plan.partitions.length -> {
                 result_plan.status = CHECKED_ERR_CAPACITY_EXHAUSTED;
@@ -184,8 +188,14 @@ public machine plan_checked_targets(
             result_plan.partitions[index].pointer_bytes == width -> {
                 result_plan.partitions[index].calling_mask = result_plan.partitions[index].calling_mask | bit;
             },
-            _ -> add_to_partition(result_plan, width, bit, index + 1)
+            _ -> {
+                advance = true;
+            }
         };
+        transition advance && index < result_plan.partitions.length {
+            true -> add_to_partition(result_plan, width, bit, index + 1),
+            false -> {}
+        }
     }
 }
 
@@ -325,15 +335,10 @@ machine find_deployment_index(
     ensures result <= count
     terminates by count - row_index
 {
-    let outcome: u64 = match row_index < count {
-        true ->
-            match rows[row_index].target == target {
-                true -> row_index,
-                false -> find_deployment_index(rows, count, target, row_index + 1u64)
-            },
-        false -> count
-    };
-    outcome
+    transition {
+        row_index == count || rows[row_index].target == target -> row_index,
+        _ -> find_deployment_index(rows, count, target, row_index + 1)
+    }
 }
 
 // Backfills requested deployments that did not require target checking (`checked.rs:362-370`).
@@ -369,24 +374,18 @@ public machine checked_product_backfill_requested(
         ensures result <= 15u64
         terminates by 15u8 - position
     {
-        let outcome: u64 = match position < 15u8 {
+        let missing: bool8 = match position < 15u8 {
+            false -> false,
             true -> {
                 let profile: u8 = |catalog|::PROFILE_ALL_ORDER[position as u64];
-                let bit: u16 = target_profile_bit(profile);
-                match (req_mask & bit) != 0u16 {
-                    true -> {
-                        let found: u64 = find_deployment_index(destination, count, profile, 0u64);
-                        match found < count {
-                            true -> count_missing(destination, count, req_mask, position + 1u8, accumulator),
-                            false -> count_missing(destination, count, req_mask, position + 1u8, accumulator + 1u64)
-                        }
-                    },
-                    false -> count_missing(destination, count, req_mask, position + 1u8, accumulator)
-                }
-            },
-            false -> accumulator
+                (req_mask & target_profile_bit(profile)) != 0u16 && find_deployment_index(destination, count, profile, 0) == count
+            }
         };
-        outcome
+        transition {
+            position == 15u8 -> accumulator,
+            missing -> count_missing(destination, count, req_mask, position + 1u8, accumulator + 1),
+            _ -> count_missing(destination, count, req_mask, position + 1u8, accumulator)
+        }
     }
 
     machine walk(
@@ -408,7 +407,7 @@ public machine checked_product_backfill_requested(
                             true -> {
                                 let found: u64 = find_deployment_index(destination, st.deployment_count, profile, 0u64);
                                 match found < st.deployment_count {
-                                    true -> walk(st, destination, req_mask, position + 1u8),
+                                    true -> CHECKED_OK,
                                     false ->
                                         match st.deployment_count < destination.length {
                                             true -> {
@@ -422,7 +421,7 @@ public machine checked_product_backfill_requested(
                                                     program_id: 0u64
                                                 };
                                                 st.deployment_count = index + 1u64;
-                                                walk(st, destination, req_mask, position + 1u8)
+                                                CHECKED_OK
                                             },
                                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                                         }
@@ -430,12 +429,15 @@ public machine checked_product_backfill_requested(
                             },
                             false -> CHECKED_ERR_CAPACITY_EXHAUSTED
                         },
-                    false -> walk(st, destination, req_mask, position + 1u8)
+                    false -> CHECKED_OK
                 }
             },
             false -> CHECKED_OK
         };
-        outcome
+        transition {
+            position >= 15u8 || outcome != CHECKED_OK -> outcome,
+            _ -> walk(st, destination, req_mask, position + 1u8)
+        }
     }
 }
 
@@ -686,8 +688,10 @@ public machine evaluate_wire_compatibility_demand(
     peer_retired: @[u64],
     local_codec: |wire_compat|::WireCodecEvidence,
     peer_codec: |wire_compat|::WireCodecEvidence,
-    migrations: @[|wire_compat|::MigrationEdge]
+    migrations: @[|wire_compat|::MigrationEdge],
+    scratch: @mutable [|wire_compat|::Visit]
 ) -> |wire_compat|::WireEvaluationOutcome
+    requires scratch.length >= migrations.length
     reaches none
 {
     |wire_compat|::evaluate_wire_demand(
@@ -702,7 +706,8 @@ public machine evaluate_wire_compatibility_demand(
         peer_retired,
         local_codec,
         peer_codec,
-        migrations
+        migrations,
+        scratch
     )
 }
 
@@ -714,15 +719,11 @@ machine repr_dup_prior(
     requires current_index < selections.length && prior_index <= current_index
     terminates by current_index - prior_index
 {
-    let outcome: bool8 = match prior_index < current_index {
-        false -> false,
-        true ->
-            match selections[prior_index].opaque_decl_id == selections[current_index].opaque_decl_id {
-                true -> true,
-                false -> repr_dup_prior(selections, current_index, prior_index + 1u64)
-            }
-    };
-    outcome
+    transition {
+        prior_index == current_index -> false,
+        selections[prior_index].opaque_decl_id == selections[current_index].opaque_decl_id -> true,
+        _ -> repr_dup_prior(selections, current_index, prior_index + 1)
+    }
 }
 
 machine validate_repr_selection_core(
@@ -786,14 +787,17 @@ machine validate_repr_selections_loop(
                             let lifecycle_status: u8 = validate_repr_selection_lifecycle(selection);
                             match lifecycle_status != REPR_OK {
                                 true -> RepresentationValidationResult { status: lifecycle_status, failing_index: index },
-                                false -> validate_repr_selections_loop(selections, active_activation_id, target_profile, index + 1u64)
+                                false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0 }
                             }
                         }
                     }
             }
         }
     };
-    outcome
+    transition {
+        index == selections.length || outcome.status != REPR_OK -> outcome,
+        _ -> validate_repr_selections_loop(selections, active_activation_id, target_profile, index + 1u64)
+    }
 }
 
 machine find_repr_for_opaque(
@@ -804,15 +808,11 @@ machine find_repr_for_opaque(
     requires index <= selections.length
     terminates by selections.length - index
 {
-    let outcome: bool8 = match index < selections.length {
-        false -> false,
-        true ->
-            match selections[index].opaque_decl_id == opaque_declaration_id {
-                true -> true,
-                false -> find_repr_for_opaque(selections, opaque_declaration_id, index + 1u64)
-            }
-    };
-    outcome
+    transition {
+        index == selections.length -> false,
+        selections[index].opaque_decl_id == opaque_declaration_id -> true,
+        _ -> find_repr_for_opaque(selections, opaque_declaration_id, index + 1)
+    }
 }
 
 machine check_repr_demands_loop(
@@ -827,14 +827,17 @@ machine check_repr_demands_loop(
         false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
         true ->
             match find_repr_for_opaque(selections, required_by_value_opaques[index], 0u64) {
-                true -> check_repr_demands_loop(selections, required_by_value_opaques, index + 1u64),
+                true -> RepresentationValidationResult { status: REPR_OK, failing_index: 0 },
                 false -> RepresentationValidationResult {
                         status: REPR_ERR_MISSING_DEMAND_SELECTION,
                         failing_index: index
                     }
             }
     };
-    outcome
+    transition {
+        index == required_by_value_opaques.length || outcome.status != REPR_OK -> outcome,
+        _ -> check_repr_demands_loop(selections, required_by_value_opaques, index + 1u64)
+    }
 }
 
 /// Validates every explicit `Build::select_representation` row (even unused ones)
@@ -863,15 +866,10 @@ machine find_artifact_row(
     ensures result <= count
     terminates by count - index
 {
-    let outcome: u64 = match index < count {
-        false -> count,
-        true ->
-            match rows[index].artifact_id == artifact_id {
-                true -> index,
-                false -> find_artifact_row(rows, count, artifact_id, index + 1u64)
-            }
-    };
-    outcome
+    transition {
+        index == count || rows[index].artifact_id == artifact_id -> index,
+        _ -> find_artifact_row(rows, count, artifact_id, index + 1)
+    }
 }
 
 public machine require_artifact_transition(
@@ -985,19 +983,12 @@ machine scan_artifacts_for_completion(
     requires count <= rows.length && index <= count && completed <= index
     terminates by count - index
 {
-    let outcome: u8 = match index < count {
-        false ->
-            match completed == 0u64 {
-                true -> ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT,
-                false -> ARTIFACT_OK
-            },
-        true ->
-            match rows[index].state {
-                2u8 -> scan_artifacts_for_completion(rows, count, index + 1u64, completed + 1u64),
-                _ -> ARTIFACT_ERR_ONLY_PENDING_OR_FAILED
-            }
-    };
-    outcome
+    transition {
+        index == count && completed == 0 -> ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT,
+        index == count -> ARTIFACT_OK,
+        rows[index].state != ARTIFACT_STATE_COMPLETED -> ARTIFACT_ERR_ONLY_PENDING_OR_FAILED,
+        _ -> scan_artifacts_for_completion(rows, count, index + 1, completed + 1)
+    }
 }
 
 /// Enforces the `artifact_only` contract (`wiki/spec/build/scoped_execution.md:18`):
@@ -1089,11 +1080,14 @@ public machine check_bound_row_consents(
                                     failing_target: row.target,
                                     failing_index: row_index
                                 },
-                            false -> scan_rows(bound_rows, verify_all, row_index + 1u64)
+                            false -> BoundRowConsentOutcome { status: CONSENT_OK, .. }
                         }
                 }
             }
         };
-        outcome
+        transition {
+            row_index == bound_rows.length || outcome.status != CONSENT_OK -> outcome,
+            _ -> scan_rows(bound_rows, verify_all, row_index + 1u64)
+        }
     }
 }
