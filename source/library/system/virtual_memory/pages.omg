@@ -346,137 +346,23 @@ machine lemma_no_wrap_lt(
 {
 }
 
-data CheckedProduct {
+public data CheckedProduct [copy] {
     ok: bool8;
     total: u64;
 }
 
-machine lemma_mul_pred(
-    remaining: u64,
-    next_remaining: u64,
-    step: u64
-)
-    requires embed(next_remaining) + 1 == embed(remaining)
-    ensures embed(remaining) * embed(step) == embed(next_remaining) * embed(step) + embed(step)
-    reaches none
-{
-}
-
-machine lemma_mul_twice_left(
-    remaining: u64,
-    half: u64,
-    step: u64
-)
-    requires embed(remaining) == embed(half) + embed(half)
-    ensures embed(remaining) * embed(step) == embed(half) * embed(step) + embed(half) * embed(step)
-    reaches none
-{
-}
-
-machine lemma_mul_twice_right(
-    half: u64,
-    step: u64,
-    doubled: u64
-)
-    requires embed(doubled) == embed(step) + embed(step)
-    ensures embed(half) * embed(doubled) == embed(half) * embed(step) + embed(half) * embed(step)
-    reaches none
-{
-}
-
-data ProductStep [copy] {
-    ok: bool8;
-    remaining: u64;
-    step: u64;
-    accumulator: u64;
-}
-
-machine checked_mul_accum(
+// Widen before multiplying so the product is exact even when it cannot fit in a page extent.
+public machine checked_byte_count(
     count: u64,
-    stride: u64,
-    remaining: u64,
-    step: u64,
-    accumulator: u64
+    stride: u64
 ) -> CheckedProduct
     reaches none
-    requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
     ensures !result.ok || embed(result.total) == embed(count) * embed(stride)
-    terminates by remaining
 {
-    let next: ProductStep = product_step(count, stride, remaining, step, accumulator);
-    transition {
-        remaining == 0u64 -> CheckedProduct { ok: true, total: accumulator },
-        next.ok == false -> CheckedProduct { ok: false, total: 0u64 },
-        _ -> checked_mul_accum(count, stride, next.remaining, next.step, next.accumulator)
-    }
-}
-
-machine product_step(
-    count: u64,
-    stride: u64,
-    remaining: u64,
-    step: u64,
-    accumulator: u64
-) -> ProductStep
-    reaches none
-    requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
-    ensures !result.ok
-        || result.remaining < remaining, !result.ok
-        || embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
-{
-    let half: u64 = remaining / 2u64;
-    transition {
-        remaining == 0u64 -> ProductStep { ok: false, remaining: 0u64, step: 0u64, accumulator: 0u64 },
-        remaining == half + half && half < remaining && step <= 18446744073709551615u64 - step -> double_step(count, stride, remaining, step, accumulator, half),
-        remaining != half + half && step <= 18446744073709551615u64 - accumulator -> add_step(count, stride, remaining, step, accumulator),
-        _ -> ProductStep { ok: false, remaining: 0u64, step: 0u64, accumulator: 0u64 }
-    }
-
-    machine double_step(
-        count: u64,
-        stride: u64,
-        remaining: u64,
-        step: u64,
-        accumulator: u64,
-        half: u64
-    ) -> ProductStep
-        reaches none
-        requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
-        ensures result.remaining < remaining, embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
-        requires remaining > 0u64, half < remaining, embed(remaining) == embed(half) + embed(half), step <= 18446744073709551615u64 - step
-    {
-        let doubled: u64 = step + step;
-        lemma_mul_twice_left(remaining, half, step);
-        lemma_mul_twice_right(half, step, doubled);
-        ProductStep {
-            ok: true,
-            remaining: half,
-            step: doubled,
-            accumulator: accumulator
-        }
-    }
-
-    machine add_step(
-        count: u64,
-        stride: u64,
-        remaining: u64,
-        step: u64,
-        accumulator: u64
-    ) -> ProductStep
-        reaches none
-        requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
-        ensures result.remaining < remaining, embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
-        requires remaining > 0u64, step <= 18446744073709551615u64 - accumulator
-    {
-        let next_accumulator: u64 = accumulator + step;
-        let next_remaining: u64 = remaining - 1u64;
-        lemma_mul_pred(remaining, next_remaining, step);
-        ProductStep {
-            ok: true,
-            remaining: next_remaining,
-            step: step,
-            accumulator: next_accumulator
-        }
+    let total: u128 = (count as u128) * (stride as u128);
+    transition total > 18446744073709551615u128 {
+        true -> CheckedProduct { ok: false, total: 0u64 },
+        false -> CheckedProduct { ok: true, total: total as u64 }
     }
 }
 
@@ -504,7 +390,7 @@ machine allocate_elements<T>(
     requires stride == size_of::<T>(), align == align_of::<T>(), align > 0
     reaches |virtual_memory|::OsPageMemory
 {
-    let product: CheckedProduct = checked_mul_accum(needed, stride, needed, stride, 0u64);
+    let product: CheckedProduct = checked_byte_count(needed, stride);
     let total: u64 = product.total;
     let rounded: u64 = match product.ok {
         true -> |virtual_memory|::page_round_up_4k(total),
@@ -680,7 +566,7 @@ public machine zero_initialize_mapping<T>(
     let outcome: UnknownInitOutcome<T> = match stride == 0u64 || align == 0u64 || needed == 0u64 {
         true -> UnknownInitOutcome::<T>::Rejected { storage: move storage },
         false -> {
-            let product: CheckedProduct = checked_mul_accum(needed, stride, needed, stride, 0u64);
+            let product: CheckedProduct = checked_byte_count(needed, stride);
             match product.ok {
                 false -> UnknownInitOutcome::<T>::Rejected { storage: move storage },
                 true -> {
