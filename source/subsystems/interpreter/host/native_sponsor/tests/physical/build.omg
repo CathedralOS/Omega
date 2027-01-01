@@ -9,6 +9,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "sponsor_probe" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../compiler/psi-to-code/targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../compiler/psi-to-code/driver/foreign_adapters" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../native_worker" }));
     let launch: [BoundaryServiceReference; 1] = [Build::service::<|program_launch|::ProgramLaunch>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../.." }), @launch[..]);

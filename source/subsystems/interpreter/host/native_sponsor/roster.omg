@@ -1,119 +1,38 @@
+use {native_foreign_adapters}/foreign_adapters.omg as adapter;
 use {interpreter_host_native_worker}/install.omg;
 use {interpreter_host_native_worker}/ipc_wire.omg as wire;
-use {omega}/language/core/collections/slice.omg as slices;
-
-// Half-open ranges in the publication arena. Requests can use another
-// arena, so equal offsets never establish equal identities.
-public data Range [copy] {
-    start: u64;
-    end: u64;
-}
-
-public data Identity [copy] {
-    digest: Range;
-    application: Range;
-    locator: Range;
-    target: Range;
-    foreign_plan: Range;
-    scalar_parameters: Range;
-}
-
-public data Image [copy] {
-    identity: Identity;
-    symbol: Range;
-    contents: Range;
-}
 
 public const NOT_PUBLISHED: u8 = 7u8;
 
-machine same(
-    left: @[u8],
-    first: Range,
-    right: @[u8],
-    second: Range
-) -> bool8
-    reaches none
-{
-    first.start <= first.end && first.end <= left.length && second.start <= second.end && second.end <= right.length && |slices|::bytes_equal(
-        @left[first.start..first.end],
-        @right[second.start..second.end]
-    )
-}
-
-machine matches(
-    arena: @[u8],
-    published: Identity,
-    request: @[u8],
-    wanted: Identity
-) -> bool8
-    reaches none
-{
-    published.digest.start <= published.digest.end && published.digest.end - published.digest.start == 32 && published.application.start <= published.application.end
-        && published.application.end - published.application.start == 32 && published.locator.start < published.locator.end && published.target.start < published.target.end
-        && published.foreign_plan.start < published.foreign_plan.end && same(arena, published.digest, request, wanted.digest) && same(
-        arena,
-        published.application,
-        request,
-        wanted.application
-    ) && same(arena, published.locator, request, wanted.locator) && same(arena, published.target, request, wanted.target) && same(
-        arena,
-        published.foreign_plan,
-        request,
-        wanted.foreign_plan
-    ) && same(arena, published.scalar_parameters, request, wanted.scalar_parameters)
-}
-
-machine lookup(
-    images: @[Image],
-    arena: @[u8],
-    request: @[u8],
-    wanted: Identity,
+machine lookup<'published, 'request>(
+    images: @[|adapter|::ForeignAdapterPlan<'published>],
+    wanted: @|adapter|::Identity<'request>,
     index: u64
 ) -> u64
     requires index <= images.length
     terminates by images.length - index
     reaches none
 {
-    let advance: bool8 = index < images.length && !matches(arena, images[index].identity, request, wanted);
+    let advance: bool8 = index < images.length && !|adapter|::matches_runtime_identity(@images[index], wanted);
     transition advance {
-        true -> lookup(images, arena, request, wanted, index + 1),
+        true -> lookup(images, wanted, index + 1),
         false -> index
     }
 }
 
-public machine prepare_install(
-    images: @[Image],
-    arena: @[u8],
-    request: @[u8],
-    wanted: Identity,
+public machine prepare_install<'published, 'request>(
+    images: @[|adapter|::ForeignAdapterPlan<'published>],
+    wanted: @|adapter|::Identity<'request>,
     ordinal: u64,
     storage: @[u8],
     output: @mutable [u8]
 ) -> |wire|::IpcFrameEncodeResult
     reaches none
 {
-    let index: u64 = lookup(images, arena, request, wanted, 0);
-    let denied: |wire|::IpcFrameEncodeResult = |wire|::IpcFrameEncodeResult { status: NOT_PUBLISHED, written: 0 };
+    let index: u64 = lookup(images, wanted, 0);
     let outcome: |wire|::IpcFrameEncodeResult = match index < images.length {
-        false -> denied,
-        true -> {
-            let symbol: Range = images[index].symbol;
-            let contents: Range = images[index].contents;
-            let digest: Range = images[index].identity.digest;
-            match symbol.start < symbol.end && symbol.end <= arena.length && contents.start < contents.end && contents.end <= arena.length && digest.start <= digest.end
-                    && digest.end <= arena.length {
-                false -> denied,
-                true ->
-                    |install|::encode_install(
-                        ordinal,
-                        @arena[symbol.start..symbol.end],
-                        @arena[contents.start..contents.end],
-                        @arena[digest.start..digest.end],
-                        storage,
-                        output
-                    )
-            }
-        }
+        false -> |wire|::IpcFrameEncodeResult { status: NOT_PUBLISHED, written: 0 },
+        true -> |install|::encode_install(ordinal, images[index].export_name, images[index].contents, @images[index].identity.image_digest[..], storage, output)
     };
     outcome
 }
