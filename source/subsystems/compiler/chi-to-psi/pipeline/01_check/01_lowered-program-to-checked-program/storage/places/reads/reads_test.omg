@@ -349,8 +349,8 @@ public machine test_observations_history_and_diamond_field_invalidation_twins()
                                         |lp_ir|::OP_FIELD_READ,
                                         |lp_ty|::TYPE_U64,
                                         op_load_a,
-                                        0u32,
-                                        1u64
+                                        1u32,
+                                        0u64
                                     );
                                     let op_read_y: u32 = |lp_ir|::append_inst(
                                         @mutable program,
@@ -358,8 +358,8 @@ public machine test_observations_history_and_diamond_field_invalidation_twins()
                                         |lp_ir|::OP_FIELD_READ,
                                         |lp_ty|::TYPE_U64,
                                         op_load_a,
-                                        0u32,
-                                        2u64
+                                        2u32,
+                                        0u64
                                     );
                                     let op_cond: u32 = |lp_ir|::append_inst(@mutable program, b1, |lp_ir|::OP_CONST_BOOL, |lp_ty|::TYPE_BOOL, 0u32, 0u32, 1u64);
                                     |lp_ir|::set_block_terminator(@mutable program, b1, |lp_ir|::TERM_BRANCH, op_cond, 0u32, b2, b3);
@@ -1834,5 +1834,255 @@ machine test_place_id_canonicalization_prevents_collision_and_catches_write_twin
         // NEGATIVE (fail-closed): `OP_FIELD_WRITE(l_out = 2, field 1)` MUST invalidate `INTEGER_FIELD(p_out = 3 -> local 2, field 1)`!
         assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f1_gt0, entry_pt, end_pt));
         assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@program.wave_tables.places, @$work_arena, ctx, prop_f1_gt0));
+    }
+}
+
+// Regression twins for `FIX-S3-COLUMN-GROW-87X` (`column_set_growing` `43x kind=12`):
+// - Positive 1: `@mutable` callee writing only field 0 (`b.run`) preserves field 1 (`b.length`)
+//   while still invalidating field 0 (`b.run`).
+// - Positive 2: `as_mut_slice(b)` returning `@mutable b.run[..]` (field 0) followed by
+//   `OP_INDEX_WRITE(entries, slot, val)` preserves field 1 (`b.length`) across BOTH the call
+//   and the slice element write (zero false `record_unknown_write` clobber!).
+// - Negative 1 (fail-closed): `@mutable` callee writing field 1 (`b.length`) invalidates field 1.
+// - Negative 2 (fail-closed): `@mutable` callee overwriting whole `*b` invalidates field 1.
+// - Negative 3 (fail-closed): `@mutable` callee returning whole `*b` (unprojected) + write
+//   through returned ref invalidates field 1.
+public machine test_precise_callee_field_write_and_returned_mut_slice_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_mode(0u8);
+    run_mode(1u8);
+    run_mode(2u8);
+    run_mode(3u8);
+    run_mode(4u8);
+
+    machine run_mode(
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> {
+                crash Trap;
+            },
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
+                mutable program: |lp_ir|::LoweredProgram = move program_init;
+                match |sa|::symbolic_arena_create() {
+                    |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move program);
+                        crash Trap;
+                    },
+                    |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } -> {
+                        mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                        match |sr_mach|::machine_storage_context_create() {
+                            |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                                |sa|::symbolic_arena_release(move work_arena);
+                                |lp_ir|::lowered_program_release(move program);
+                                crash Trap;
+                            },
+                            |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } -> {
+                                mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                                run_with_buffers(@mutable program, @mutable work_arena, @mutable ctx, mode);
+                                |sr_mach|::machine_storage_context_release(move ctx);
+                                |sa|::symbolic_arena_release(move work_arena);
+                                |lp_ir|::lowered_program_release(move program);
+                            }
+                        };
+                    }
+                };
+            }
+        };
+    }
+
+    machine append_test_type(
+        pool: @mutable |lp_ty|::TypePool,
+        kind: u8,
+        data_a: u32,
+        data_b: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let base_count: u64 = match (pool.count as u64) < 20u64 {
+            true -> 20u64,
+            false -> pool.count as u64
+        };
+        let next_count: u64 = base_count +| 1u64;
+        assert_read(|lp_ty|::ensure_type_pool_capacity(pool, next_count));
+        let ks: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(pool);
+        assert_read(base_count < ks.length);
+        ks[base_count] = kind;
+        let das: @mutable [u32] = |lp_ty|::pool_data_a_mut_slice(pool);
+        assert_read(base_count < das.length);
+        das[base_count] = data_a;
+        let dbs: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(pool);
+        assert_read(base_count < dbs.length);
+        dbs[base_count] = data_b;
+        assert_read(next_count <= 4294967295u64);
+        pool.count = next_count as u32;
+        next_count as u32
+    }
+
+    machine run_with_buffers(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        ctx: @mutable |sr_mach|::MachineStorageContext,
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let rec_ty: u32 = append_test_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 10u32, 0u32);
+        let mut_rec_ty: u32 = append_test_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, rec_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+        let slice_u32_ty: u32 = append_test_type(@mutable program.types.pool, |lp_ty|::TY_KIND_SLICE, |lp_ty|::TYPE_U32, 0u32);
+        let mut_slice_ty: u32 = append_test_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, slice_u32_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+
+        // Machine 0 (spec 10): helper callee
+        let callee_buf: u32 = |lp_ir|::append_local(program, 10u32, mut_rec_ty, true, false);
+        let cb0: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, cb0);
+        let cp: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_PARAM, mut_rec_ty, callee_buf, 0u32, 0u64);
+        match {
+            mode == 0u8 -> {
+                // Positive 1: writes field 0 (`run`) only, preserving field 1 (`length`).
+                let cz: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 1u64);
+                _ = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_U64, cp, cz, 0u64);
+                |lp_ir|::set_block_terminator(program, cb0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            },
+            mode == 1u8 -> {
+                // Positive 2: `as_mut_slice(b)` reads field 1 (`length`), borrows field 0 (`items`), returns window.
+                let len_v: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_FIELD_READ, |lp_ty|::TYPE_U64, cp, 1u32, 0u64);
+                let items_v: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_FIELD_READ, slice_u32_ty, cp, 0u32, 0u64);
+                let zero_v: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+                let win_v: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_COLLECTION_WINDOW, mut_slice_ty, items_v, zero_v, len_v as u64);
+                |lp_ir|::set_block_terminator(program, cb0, |lp_ir|::TERM_RETURN, win_v, 0u32, 0u32, 0u32);
+            },
+            mode == 2u8 -> {
+                // Negative 1: writes field 1 (`length`) -> must invalidate field 1!
+                let cz: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 9u64);
+                _ = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_U64, cp, cz, 1u64);
+                |lp_ir|::set_block_terminator(program, cb0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            },
+            mode == 3u8 -> {
+                // Negative 2: deref-stores whole `*b` -> must invalidate field 1!
+                let zero_rec: u32 = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, rec_ty, 0u32, 0u32, 0u64);
+                _ = |lp_ir|::append_inst(program, cb0, |lp_ir|::OP_STORE_LOCAL, rec_ty, callee_buf, zero_rec, 0u64);
+                |lp_ir|::set_block_terminator(program, cb0, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+            },
+            _ -> {
+                // Negative 3: returns unprojected `@mutable *b` (not field-projected) -> caller write invalidates field 1!
+                |lp_ir|::set_block_terminator(program, cb0, |lp_ir|::TERM_RETURN, cp, 0u32, 0u32, 0u32);
+            }
+        };
+        let callee_ret_ty: u32 = match {
+            mode == 1u8 -> mut_slice_ty,
+            mode == 4u8 -> mut_rec_ty,
+            _ -> |lp_ty|::TYPE_UNIT
+        };
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 10u32,
+                spec_id: 10u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: callee_ret_ty,
+                entry_block: cb0,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        // Machine 1 (spec 20): caller calling helper(b) and (in modes 1/4) writing through returned ref
+        let caller_buf: u32 = |lp_ir|::append_local(program, 20u32, mut_rec_ty, true, false);
+        let b1: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b1);
+        let bp: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_PARAM, mut_rec_ty, caller_buf, 0u32, 0u64);
+        let arg_start: u32 = program.arg_count;
+        assert_read(|lp_ir|::append_arg(program, bp));
+        let call_res: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, callee_ret_ty, 10u32, arg_start, 1u64);
+        match {
+            mode == 1u8 -> {
+                let slot_c: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 2u64);
+                let val_c: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U32, 0u32, 0u32, 42u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_INDEX_WRITE, |lp_ty|::TYPE_U32, call_res, slot_c, val_c as u64);
+            },
+            mode == 4u8 -> {
+                let val_c: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 99u64);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_FIELD_WRITE, |lp_ty|::TYPE_U64, call_res, val_c, 1u64);
+            },
+            _ -> {}
+        };
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 20u32,
+                param_start: 1u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                local_start: 1u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let p_buf: u32 = |lp_bind|::place_table_intern_root(@mutable program.wave_tables.places, caller_buf);
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, |sb_terms|::unsigned(64u16));
+        let lit0: u32 = |sa|::symbolic_arena_intern_scalar_int(work_arena, u64_ity, 0u64, false);
+        let f0_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 0u64 }];
+        let f1_segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 1u64 }];
+        let field0_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_buf as u64,
+            u64_ity,
+            @f0_segs[..]
+        );
+        let field1_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            p_buf as u64,
+            u64_ity,
+            @f1_segs[..]
+        );
+        let prop_f0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, field0_term);
+        let prop_f1_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, field1_term);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 2u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 1u64, wave_span, work_arena, ctx));
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
+        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+        let f0_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f0_gt0, entry_pt, end_pt);
+        let f1_preserved: bool8 = |sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_f1_gt0, entry_pt, end_pt);
+
+        match {
+            mode == 0u8 -> {
+                assert_read(!f0_preserved);
+                assert_read(f1_preserved);
+            },
+            mode == 1u8 -> {
+                assert_read(!f0_preserved);
+                assert_read(f1_preserved);
+            },
+            _ -> {
+                assert_read(!f1_preserved);
+            }
+        };
     }
 }

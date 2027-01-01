@@ -1168,6 +1168,20 @@ machine compute_machine_inst_span(
     outcome
 }
 
+data CalleeParamEffect [copy] {
+    write_kind: u8;
+    write_field_mask: u64;
+    ret_kind: u8;
+    ret_field: u64;
+}
+
+data CalleeEffectAccum [copy] {
+    whole_write: bool8;
+    field_mask: u64;
+    saw_ret: bool8;
+    ret_tag: u8;
+}
+
 machine derive_machine_stores_and_reads(
     program: @|lp_ir|::LoweredProgram,
     lowered_machine: |lp_ir|::LoweredMachine,
@@ -1374,6 +1388,845 @@ machine derive_machine_stores_and_reads(
         outcome
     }
 
+    // Precision summary for a direct `OP_CALL` parameter `arg_index`, mirroring
+    // Rust `storage/places/log/log.rs::precise_call_write_regions` /
+    // `call_write_regions_indexed`.
+    // - `write_kind == 0u8`: fail-closed whole-parameter mutation
+    // - `write_kind == 1u8`: zero writes reachable through `arg_index`
+    // - `write_kind == 2u8`: only top-level fields in `write_field_mask` (0..63) may be written
+    // - `ret_kind == 0u8`: return value does not alias `arg_index`
+    // - `ret_kind == 1u8`: return value may alias whole `arg_index` (or mixed/unknown)
+    // - `ret_kind == 2u8`: every return path projects strictly `arg_index.field(ret_field)`
+    machine fail_closed_callee_effect(
+    ) -> CalleeParamEffect
+        reaches none
+    {
+        CalleeParamEffect {
+            write_kind: 0u8,
+            write_field_mask: 0u64,
+            ret_kind: 1u8,
+            ret_field: 0u64
+        }
+    }
+
+    machine merge_origin_tag(
+        first_tag: u8,
+        second_tag: u8
+    ) -> u8
+        reaches none
+    {
+        let merged: u8 = match {
+            first_tag == 0u8 -> second_tag,
+            second_tag == 0u8 -> first_tag,
+            first_tag == second_tag -> first_tag,
+            _ -> 1u8
+        };
+        merged
+    }
+
+    machine read_origin_tag(
+        inst_origins: @[u8],
+        inst_id: u32,
+        m_inst_start: u64,
+        m_inst_count: u64
+    ) -> u8
+        reaches none
+    {
+        let tag: u8 = match inst_id > 0u32 && ((inst_id - 1u32) as u64) >= m_inst_start && (((inst_id - 1u32) as u64) - m_inst_start) < m_inst_count
+                && (((inst_id - 1u32) as u64) - m_inst_start) < inst_origins.length {
+            true -> inst_origins[((inst_id - 1u32) as u64) - m_inst_start],
+            false -> 0u8
+        };
+        tag
+    }
+
+    machine merge_call_arg_origin_tags(
+        program: @|lp_ir|::LoweredProgram,
+        inst_origins: @[u8],
+        arg_start: u64,
+        arg_count: u64,
+        cursor: u64,
+        m_inst_start: u64,
+        m_inst_count: u64,
+        acc_tag: u8
+    ) -> u8
+        requires cursor <= arg_count
+        terminates by arg_count - cursor
+        reaches none
+    {
+        let merged: u8 = match cursor == arg_count {
+            true -> acc_tag,
+            false -> {
+                let arg_pos: u64 = arg_start +| cursor;
+                let next_tag: u8 = match arg_pos < program.args.length && arg_pos < (program.arg_count as u64) {
+                    false -> acc_tag,
+                    true -> {
+                        let arg_inst: u32 = |lp_ir|::args_at(program, arg_pos);
+                        let arg_tag: u8 = read_origin_tag(inst_origins, arg_inst, m_inst_start, m_inst_count);
+                        merge_origin_tag(acc_tag, arg_tag)
+                    }
+                };
+                merge_call_arg_origin_tags(program, inst_origins, arg_start, arg_count, cursor + 1u64, m_inst_start, m_inst_count, next_tag)
+            }
+        };
+        merged
+    }
+
+    machine analyze_callee_param_effect(
+        program: @|lp_ir|::LoweredProgram,
+        callee_spec: u32,
+        arg_index: u64
+    ) -> CalleeParamEffect
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let mid: u32 = |lp_ir|::find_machine_by_spec(program, callee_spec);
+        let outcome: CalleeParamEffect = match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= program.machines.length {
+            true -> fail_closed_callee_effect(),
+            false -> {
+                let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, (mid - 1u32) as u64);
+                let b_start: u64 = callee.block_start as u64;
+                let b_count: u64 = callee.block_count as u64;
+                let l_start: u64 = callee.local_start as u64;
+                let l_count: u64 = callee.local_count as u64;
+                let p_slot: u64 = (callee.param_start as u64) +| arg_index;
+                match callee.assembly_verbatim || b_count == 0u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start
+                        || arg_index >= (callee.param_count as u64) || l_count == 0u64 || l_start > program.locals.length || l_count > program.locals.length - l_start
+                        || p_slot < l_start || (p_slot - l_start) >= l_count {
+                    true -> fail_closed_callee_effect(),
+                    false -> {
+                        let span: MachineInstSpan = compute_machine_inst_span(program, b_start, b_count, 0u64, false, 0u64, 0u64);
+                        let m_start: u64 = span.start;
+                        let m_count: u64 = span.count;
+                        match m_count == 0u64 || m_count > 4096u64 || l_count > 1024u64 {
+                            true -> fail_closed_callee_effect(),
+                            false ->
+                                match |db|::allocate_zeroed::<u8>(m_count) {
+                                    |db|::CreateOutcome::<u8>::Failed -> fail_closed_callee_effect(),
+                                    |db|::CreateOutcome::<u8>::Ok { buffer as inst_orig_init } ->
+                                        match |db|::allocate_zeroed::<u8>(l_count) {
+                                            |db|::CreateOutcome::<u8>::Failed -> {
+                                                |db|::release::<u8>(move inst_orig_init);
+                                                fail_closed_callee_effect()
+                                            },
+                                            |db|::CreateOutcome::<u8>::Ok { buffer as loc_orig_init } ->
+                                                run_callee_effect_analysis(
+                                                    program,
+                                                    b_start,
+                                                    b_count,
+                                                    m_start,
+                                                    m_count,
+                                                    l_start,
+                                                    l_count,
+                                                    p_slot - l_start,
+                                                    move inst_orig_init,
+                                                    move loc_orig_init
+                                                )
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine run_callee_effect_analysis(
+            prog: @|lp_ir|::LoweredProgram,
+            b_start: u64,
+            b_count: u64,
+            m_start: u64,
+            m_count: u64,
+            l_start: u64,
+            l_count: u64,
+            target_param_rel: u64,
+            inst_orig_owned: |db|::DynamicBuffer<u8>,
+            loc_orig_owned: |db|::DynamicBuffer<u8>
+        ) -> CalleeParamEffect
+            requires b_start <= prog.
+            blocks.length && b_count <= prog.
+            blocks.length - b_start
+            reaches |virtual_memory|::OsPageMemory
+        {
+            mutable inst_orig: |db|::DynamicBuffer<u8> = move inst_orig_owned;
+            mutable loc_orig: |db|::DynamicBuffer<u8> = move loc_orig_owned;
+            let lo_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable loc_orig);
+            match target_param_rel < lo_mut.length {
+                true -> {
+                    lo_mut[target_param_rel] = 1u8;
+                },
+                false -> {}
+            };
+            let pass1_ok: bool8 = propagate_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, 0u64, @mutable inst_orig, @mutable loc_orig);
+            let pass2_ok: bool8 = pass1_ok && propagate_blocks(
+                prog,
+                b_start,
+                b_count,
+                m_start,
+                m_count,
+                l_start,
+                l_count,
+                0u64,
+                @mutable inst_orig,
+                @mutable loc_orig
+            );
+            let init_acc: CalleeEffectAccum = CalleeEffectAccum {
+                whole_write: !pass2_ok,
+                field_mask: 0u64,
+                saw_ret: false,
+                ret_tag: 0u8
+            };
+            let final_acc: CalleeEffectAccum = match !pass2_ok {
+                true -> init_acc,
+                false ->
+                    collect_blocks(
+                        prog,
+                        b_start,
+                        b_count,
+                        m_start,
+                        m_count,
+                        l_start,
+                        l_count,
+                        |db|::as_slice::<u8>(@inst_orig),
+                        |db|::as_slice::<u8>(@loc_orig),
+                        0u64,
+                        init_acc
+                    )
+            };
+            |db|::release::<u8>(move loc_orig);
+            |db|::release::<u8>(move inst_orig);
+            let w_kind: u8 = match {
+                final_acc.whole_write -> 0u8,
+                final_acc.field_mask == 0u64 -> 1u8,
+                _ -> 2u8
+            };
+            let r_kind: u8 = match {
+                !final_acc.saw_ret -> 0u8,
+                final_acc.ret_tag == 0u8 -> 0u8,
+                final_acc.ret_tag >= 2u8 && final_acc.ret_tag < 66u8 -> 2u8,
+                _ -> 1u8
+            };
+            let r_field: u64 = match r_kind == 2u8 {
+                true -> (final_acc.ret_tag - 2u8) as u64,
+                false -> 0u64
+            };
+            CalleeParamEffect {
+                write_kind: w_kind,
+                write_field_mask: final_acc.field_mask,
+                ret_kind: r_kind,
+                ret_field: r_field
+            }
+        }
+
+        machine propagate_blocks(
+            prog: @|lp_ir|::LoweredProgram,
+            b_start: u64,
+            b_count: u64,
+            m_start: u64,
+            m_count: u64,
+            l_start: u64,
+            l_count: u64,
+            b_off: u64,
+            inst_orig: @mutable |db|::DynamicBuffer<u8>,
+            loc_orig: @mutable |db|::DynamicBuffer<u8>
+        ) -> bool8
+            requires b_start <= prog.
+            blocks.length && b_count <= prog.
+            blocks.length - b_start && b_off <= b_count
+            terminates by b_count - b_off
+            reaches none
+        {
+            let ok: bool8 = match b_off == b_count {
+                true -> true,
+                false -> {
+                    let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, b_start + b_off);
+                    let i_start: u64 = blk.inst_start as u64;
+                    let i_count: u64 = blk.inst_count as u64;
+                    let step_ok: bool8 = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
+                        false -> false,
+                        true -> propagate_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, 0u64, inst_orig, loc_orig)
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> propagate_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, b_off + 1u64, inst_orig, loc_orig)
+                    }
+                }
+            };
+            ok
+        }
+
+        machine propagate_insts(
+            prog: @|lp_ir|::LoweredProgram,
+            i_start: u64,
+            i_count: u64,
+            m_start: u64,
+            m_count: u64,
+            l_start: u64,
+            l_count: u64,
+            offset: u64,
+            inst_orig: @mutable |db|::DynamicBuffer<u8>,
+            loc_orig: @mutable |db|::DynamicBuffer<u8>
+        ) -> bool8
+            requires i_start <= prog.insts.length && i_count <= prog.insts.length - i_start && offset <= i_count
+            terminates by i_count - offset
+            reaches none
+        {
+            let ok: bool8 = match offset == i_count {
+                true -> true,
+                false -> {
+                    let g_idx: u64 = i_start + offset;
+                    let m_slot: u64 = g_idx -| m_start;
+                    let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, g_idx);
+                    let op: u8 = inst.op;
+                    let step_ok: bool8 = match {
+                        op == |lp_ir|::OP_BLOCK_PARAM && is_mutable_ref_type(prog, inst.type_id) -> false,
+                        op == |lp_ir|::OP_BORROW_AT && is_mutable_ref_type(prog, inst.type_id) -> false,
+                        op == |lp_ir|::OP_STORAGE_ADDRESS -> read_origin_tag(|db|::as_slice::<u8>(@$inst_orig), inst.arg_a, m_start, m_count) == 0u8,
+                        op == |lp_ir|::OP_PARAM || op == |lp_ir|::OP_LOAD_LOCAL -> {
+                            let l_slot: u64 = local_slot_of(inst.arg_a, l_start, l_count);
+                            let lo_ro: @[u8] = |db|::as_slice::<u8>(@$loc_orig);
+                            let tag: u8 = match l_slot < lo_ro.length {
+                                true -> lo_ro[l_slot],
+                                false -> 0u8
+                            };
+                            let io_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(inst_orig);
+                            match m_slot < io_mut.length {
+                                true -> {
+                                    io_mut[m_slot] = merge_origin_tag(io_mut[m_slot], tag);
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_UPGRADE_MUTABILITY || op == |lp_ir|::OP_DEREF || op == |lp_ir|::OP_COLLECTION_WINDOW || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_CAST -> {
+                            let base_tag: u8 = read_origin_tag(|db|::as_slice::<u8>(@$inst_orig), inst.arg_a, m_start, m_count);
+                            let io_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(inst_orig);
+                            match m_slot < io_mut.length {
+                                true -> {
+                                    io_mut[m_slot] = merge_origin_tag(io_mut[m_slot], base_tag);
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        op == |lp_ir|::OP_FIELD_READ -> {
+                            let base_tag: u8 = read_origin_tag(|db|::as_slice::<u8>(@$inst_orig), inst.arg_a, m_start, m_count);
+                            let field_idx: u64 = inst.arg_b as u64;
+                            let next_tag: u8 = match {
+                                base_tag == 0u8 -> 0u8,
+                                base_tag == 1u8 ->
+                                    match field_idx < 64u64 {
+                                        true -> (field_idx as u8) + 2u8,
+                                        false -> 1u8
+                                    },
+                                _ -> base_tag
+                            };
+                            let io_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(inst_orig);
+                            match m_slot < io_mut.length {
+                                true -> {
+                                    io_mut[m_slot] = merge_origin_tag(io_mut[m_slot], next_tag);
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        op == |lp_ir|::OP_STORE_LOCAL -> {
+                            let l_slot: u64 = local_slot_of(inst.arg_a, l_start, l_count);
+                            let has_loc: bool8 = l_slot < l_count && l_start <= prog.locals.length && l_slot < prog.locals.length - l_start;
+                            let loc_ty: u32 = match has_loc {
+                                true -> |lp_ir|::locals_at(prog, l_start + l_slot).type_id,
+                                false -> 0u32
+                            };
+                            let is_deref_store: bool8 = has_loc && is_mutable_ref_type(prog, loc_ty) && inst.type_id != loc_ty;
+                            match !is_deref_store && has_loc {
+                                true -> {
+                                    let rhs_tag: u8 = read_origin_tag(|db|::as_slice::<u8>(@$inst_orig), inst.arg_b, m_start, m_count);
+                                    let lo_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(loc_orig);
+                                    match rhs_tag != 0u8 && l_slot < lo_mut.length {
+                                        true -> {
+                                            lo_mut[l_slot] = merge_origin_tag(lo_mut[l_slot], rhs_tag);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        (op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL) && (is_mutable_ref_type(prog, inst.type_id) || is_shared_ref_type(prog, inst.type_id)) -> {
+                            let merged: u8 = merge_call_arg_origin_tags(
+                                prog,
+                                |db|::as_slice::<u8>(@$inst_orig),
+                                inst.arg_b as u64,
+                                inst.imm_u64,
+                                0u64,
+                                m_start,
+                                m_count,
+                                0u8
+                            );
+                            let io_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(inst_orig);
+                            match merged != 0u8 && m_slot < io_mut.length {
+                                true -> {
+                                    io_mut[m_slot] = merge_origin_tag(io_mut[m_slot], merged);
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        _ -> true
+                    };
+                    match !step_ok {
+                        true -> false,
+                        false -> propagate_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, offset + 1u64, inst_orig, loc_orig)
+                    }
+                }
+            };
+            ok
+        }
+
+        machine record_ret_tag(
+            acc: CalleeEffectAccum,
+            tag: u8
+        ) -> CalleeEffectAccum
+            reaches none
+        {
+            let next: CalleeEffectAccum = match !acc.saw_ret {
+                true -> CalleeEffectAccum {
+                        whole_write: acc.whole_write,
+                        field_mask: acc.field_mask,
+                        saw_ret: true,
+                        ret_tag: tag
+                    },
+                false ->
+                    match acc.ret_tag == tag {
+                        true -> acc,
+                        false -> CalleeEffectAccum {
+                                whole_write: acc.whole_write,
+                                field_mask: acc.field_mask,
+                                saw_ret: true,
+                                ret_tag: 1u8
+                            }
+                    }
+            };
+            next
+        }
+
+        machine record_write_tag(
+            acc: CalleeEffectAccum,
+            tag: u8
+        ) -> CalleeEffectAccum
+            reaches none
+        {
+            let next: CalleeEffectAccum = match {
+                tag == 0u8 -> acc,
+                tag >= 2u8 && tag < 66u8 ->
+                    CalleeEffectAccum {
+                        whole_write: acc.whole_write,
+                        field_mask: acc.field_mask | (1u64 << ((tag - 2u8) as u64)),
+                        saw_ret: acc.saw_ret,
+                        ret_tag: acc.ret_tag
+                    },
+                _ -> CalleeEffectAccum {
+                        whole_write: true,
+                        field_mask: acc.field_mask,
+                        saw_ret: acc.saw_ret,
+                        ret_tag: acc.ret_tag
+                    }
+            };
+            next
+        }
+
+        machine collect_subcall_args(
+            prog: @|lp_ir|::LoweredProgram,
+            is_direct_call: bool8,
+            sub_spec: u32,
+            arg_start: u64,
+            arg_count: u64,
+            cursor: u64,
+            m_start: u64,
+            m_count: u64,
+            inst_orig: @[u8],
+            acc: CalleeEffectAccum
+        ) -> CalleeEffectAccum
+            requires cursor <= arg_count
+            terminates by arg_count - cursor
+            reaches none
+        {
+            let out: CalleeEffectAccum = match cursor == arg_count || acc.whole_write {
+                true -> acc,
+                false -> {
+                    let arg_pos: u64 = arg_start +| cursor;
+                    let next_acc: CalleeEffectAccum = match arg_pos >= prog.args.length || arg_pos >= (prog.arg_count as u64) {
+                        true -> acc,
+                        false -> {
+                            let arg_inst: u32 = |lp_ir|::args_at(prog, arg_pos);
+                            let arg_tag: u8 = read_origin_tag(inst_orig, arg_inst, m_start, m_count);
+                            match arg_tag == 0u8 {
+                                true -> acc,
+                                false ->
+                                    match is_direct_call {
+                                        false -> {
+                                            let arg_ty: u32 = match arg_inst > 0u32 && ((arg_inst - 1u32) as u64) < prog.insts.length {
+                                                true -> |lp_ir|::insts_at(prog, (arg_inst - 1u32) as u64).type_id,
+                                                false -> 0u32
+                                            };
+                                            match is_shared_ref_type(prog, arg_ty) && !is_mutable_ref_type(prog, arg_ty) {
+                                                true -> acc,
+                                                false -> record_write_tag(acc, arg_tag)
+                                            }
+                                        },
+                                        true -> {
+                                            let sub_pcls: u8 = callee_param_is_mutable_or_shared(prog, sub_spec, cursor);
+                                            match sub_pcls == 1u8 || sub_pcls == 3u8 {
+                                                true -> acc,
+                                                false -> record_write_tag(acc, arg_tag)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    };
+                    collect_subcall_args(prog, is_direct_call, sub_spec, arg_start, arg_count, cursor + 1u64, m_start, m_count, inst_orig, next_acc)
+                }
+            };
+            out
+        }
+
+        machine collect_insts(
+            prog: @|lp_ir|::LoweredProgram,
+            i_start: u64,
+            i_count: u64,
+            m_start: u64,
+            m_count: u64,
+            l_start: u64,
+            l_count: u64,
+            inst_orig: @[u8],
+            loc_orig: @[u8],
+            offset: u64,
+            acc: CalleeEffectAccum
+        ) -> CalleeEffectAccum
+            requires i_start <= prog.insts.length && i_count <= prog.insts.length - i_start && offset <= i_count
+            terminates by i_count - offset
+            reaches none
+        {
+            let out: CalleeEffectAccum = match offset == i_count {
+                true -> acc,
+                false -> {
+                    let inst: |lp_ir|::LoweredInst = |lp_ir|::insts_at(prog, i_start + offset);
+                    let op: u8 = inst.op;
+                    let next_acc: CalleeEffectAccum = match {
+                        op == |lp_ir|::OP_FIELD_WRITE -> {
+                            let base_tag: u8 = read_origin_tag(inst_orig, inst.arg_a, m_start, m_count);
+                            match {
+                                base_tag == 0u8 -> acc,
+                                base_tag == 1u8 ->
+                                    match inst.imm_u64 < 64u64 {
+                                        true ->
+                                            CalleeEffectAccum {
+                                                whole_write: acc.whole_write,
+                                                field_mask: acc.field_mask | (1u64 << inst.imm_u64),
+                                                saw_ret: acc.saw_ret,
+                                                ret_tag: acc.ret_tag
+                                            },
+                                        false -> CalleeEffectAccum {
+                                                whole_write: true,
+                                                field_mask: acc.field_mask,
+                                                saw_ret: acc.saw_ret,
+                                                ret_tag: acc.ret_tag
+                                            }
+                                    },
+                                _ -> record_write_tag(acc, base_tag)
+                            }
+                        },
+                        op == |lp_ir|::OP_STORE_LOCAL -> {
+                            let l_slot: u64 = local_slot_of(inst.arg_a, l_start, l_count);
+                            let has_loc: bool8 = l_slot < l_count && l_start <= prog.locals.length && l_slot < prog.locals.length - l_start;
+                            let loc_ty: u32 = match has_loc {
+                                true -> |lp_ir|::locals_at(prog, l_start + l_slot).type_id,
+                                false -> 0u32
+                            };
+                            let is_deref_store: bool8 = has_loc && is_mutable_ref_type(prog, loc_ty) && inst.type_id != loc_ty;
+                            match is_deref_store && l_slot < loc_orig.length {
+                                true -> record_write_tag(acc, loc_orig[l_slot]),
+                                false -> acc
+                            }
+                        },
+                        op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE ->
+                            record_write_tag(acc, read_origin_tag(inst_orig, inst.arg_a, m_start, m_count)),
+                        op == |lp_ir|::OP_ATOMIC_OP && inst.selection >= 2u32 && inst.selection <= 10u32 -> {
+                            let a_id: u32 = match (inst.arg_b as u64) < prog.args.length && (inst.arg_b as u64) < (prog.arg_count as u64) {
+                                true -> |lp_ir|::args_at(prog, inst.arg_b as u64),
+                                false -> 0u32
+                            };
+                            record_write_tag(acc, read_origin_tag(inst_orig, a_id, m_start, m_count))
+                        },
+                        op == |lp_ir|::OP_CALL ->
+                            collect_subcall_args(prog, true, inst.arg_a, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                        op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL ->
+                            collect_subcall_args(prog, false, 0u32, inst.arg_b as u64, inst.imm_u64, 0u64, m_start, m_count, inst_orig, acc),
+                        _ -> acc
+                    };
+                    collect_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, offset + 1u64, next_acc)
+                }
+            };
+            out
+        }
+
+        machine collect_blocks(
+            prog: @|lp_ir|::LoweredProgram,
+            b_start: u64,
+            b_count: u64,
+            m_start: u64,
+            m_count: u64,
+            l_start: u64,
+            l_count: u64,
+            inst_orig: @[u8],
+            loc_orig: @[u8],
+            b_off: u64,
+            acc: CalleeEffectAccum
+        ) -> CalleeEffectAccum
+            requires b_start <= prog.
+            blocks.length && b_count <= prog.
+            blocks.length - b_start && b_off <= b_count
+            terminates by b_count - b_off
+            reaches none
+        {
+            let out: CalleeEffectAccum = match b_off == b_count {
+                true -> acc,
+                false -> {
+                    let blk: |lp_ir|::LoweredBlock = |lp_ir|::blocks_at(prog, b_start + b_off);
+                    let i_start: u64 = blk.inst_start as u64;
+                    let i_count: u64 = blk.inst_count as u64;
+                    let after_insts: CalleeEffectAccum = match i_start <= prog.insts.length && i_count <= prog.insts.length - i_start {
+                        false -> CalleeEffectAccum {
+                                whole_write: true,
+                                field_mask: acc.field_mask,
+                                saw_ret: true,
+                                ret_tag: 1u8
+                            },
+                        true -> collect_insts(prog, i_start, i_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, 0u64, acc)
+                    };
+                    let after_term: CalleeEffectAccum = match {
+                        blk.terminator_kind == |lp_ir|::TERM_RETURN -> record_ret_tag(after_insts, read_origin_tag(inst_orig, blk.term_val_a, m_start, m_count)),
+                        blk.terminator_kind == |lp_ir|::TERM_TAIL_CALL -> {
+                            let tc_acc: CalleeEffectAccum = collect_subcall_args(
+                                prog,
+                                true,
+                                blk.term_val_a,
+                                blk.term_val_b as u64,
+                                blk.term_target_true as u64,
+                                0u64,
+                                m_start,
+                                m_count,
+                                inst_orig,
+                                after_insts
+                            );
+                            let merged_tc: u8 = merge_call_arg_origin_tags(
+                                prog,
+                                inst_orig,
+                                blk.term_val_b as u64,
+                                blk.term_target_true as u64,
+                                0u64,
+                                m_start,
+                                m_count,
+                                0u8
+                            );
+                            record_ret_tag(tc_acc, merged_tc)
+                        },
+                        _ -> after_insts
+                    };
+                    collect_blocks(prog, b_start, b_count, m_start, m_count, l_start, l_count, inst_orig, loc_orig, b_off + 1u64, after_term)
+                }
+            };
+            out
+        }
+    }
+
+    machine emit_field_mask_stores(
+        ctx: @mutable MachineStorageContext,
+        base_dest: |s_log|::PlacePathSpan,
+        block_id: u32,
+        block_slot: u32,
+        pos: u32,
+        op_id: u32,
+        field_mask: u64,
+        field_idx: u64
+    ) -> bool8
+        requires field_idx <= 64u64
+        terminates by 64u64 - field_idx
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let ok: bool8 = match field_idx == 64u64 || field_mask == 0u64 {
+            true -> true,
+            false -> {
+                let bit_set: bool8 = ((field_mask >> field_idx) & 1u64) != 0u64;
+                let step_ok: bool8 = match !bit_set {
+                    true -> true,
+                    false -> {
+                        let field_dest: |s_log|::PlacePathSpan = |s_log|::store_log_push_path_beneath_one(
+                            @mutable ctx.store_log,
+                            base_dest,
+                            |s_log|::LoggedSegment {
+                                kind: |s_log|::LOG_SEG_FIELD,
+                                value: encode_logged_member_id(field_idx),
+                                extra: 0u64
+                            }
+                        );
+                        record_store_row(ctx, field_dest, block_id, block_slot, pos, op_id, |s_log|::STORED_KIND_MAY_CHANGE, |s_log|::MUTATION_NONE, 0u64)
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false -> emit_field_mask_stores(ctx, base_dest, block_id, block_slot, pos, op_id, field_mask & ~(1u64 << field_idx), field_idx + 1u64)
+                }
+            }
+        };
+        ok
+    }
+
+    machine emit_precise_call_param_stores(
+        program: @|lp_ir|::LoweredProgram,
+        call_inst: |lp_ir|::LoweredInst,
+        arg_index: u64,
+        base_dest: |s_log|::PlacePathSpan,
+        is_slice_elem_mut: bool8,
+        block_id: u32,
+        block_slot: u32,
+        pos: u32,
+        op_id: u32,
+        ctx: @mutable MachineStorageContext
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let fallback_dest: |s_log|::PlacePathSpan = match is_slice_elem_mut {
+            true ->
+                |s_log|::store_log_push_path_beneath_one(
+                    @mutable ctx.store_log,
+                    base_dest,
+                    |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
+                ),
+            false -> base_dest
+        };
+        let ok: bool8 = match call_inst.op == |lp_ir|::OP_CALL {
+            false -> record_store_row(ctx, fallback_dest, block_id, block_slot, pos, op_id, |s_log|::STORED_KIND_MAY_CHANGE, |s_log|::MUTATION_NONE, 0u64),
+            true -> {
+                let eff: CalleeParamEffect = analyze_callee_param_effect(program, call_inst.arg_a, arg_index);
+                match {
+                    eff.write_kind == 1u8 -> true,
+                    eff.write_kind == 2u8 && !is_slice_elem_mut ->
+                        emit_field_mask_stores(ctx, base_dest, block_id, block_slot, pos, op_id, eff.write_field_mask, 0u64),
+                    _ -> record_store_row(ctx, fallback_dest, block_id, block_slot, pos, op_id, |s_log|::STORED_KIND_MAY_CHANGE, |s_log|::MUTATION_NONE, 0u64)
+                }
+            }
+        };
+        ok
+    }
+
+    // If a direct `OP_CALL` returning a `@mutable` reference has exactly one reference
+    // parameter `k` and every return path provably projects top-level field `f` of `k`,
+    // track the returned reference as `caller_arg[k].field(f)` instead of an opaque ref.
+    machine resolve_callee_returned_mut_ref(
+        program: @|lp_ir|::LoweredProgram,
+        call_inst: |lp_ir|::LoweredInst,
+        m_inst_start: u64,
+        m_inst_count: u64,
+        scratch: @mutable StoreBuildScratch
+    ) -> TrackedPlace
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let opaque: TrackedPlace = TrackedPlace {
+            root: 0u64,
+            seg_start: 0u32,
+            seg_len: 0u32,
+            is_mut_ref: true,
+            is_opaque: true
+        };
+        let mid: u32 = match call_inst.op == |lp_ir|::OP_CALL {
+            true -> |lp_ir|::find_machine_by_spec(program, call_inst.arg_a),
+            false -> |lp_ir|::MACHINE_NONE
+        };
+        let resolved: TrackedPlace = match mid == |lp_ir|::MACHINE_NONE || ((mid - 1u32) as u64) >= program.machines.length {
+            true -> opaque,
+            false -> {
+                let callee: |lp_ir|::LoweredMachine = |lp_ir|::machines_at(program, (mid - 1u32) as u64);
+                let p_count: u64 = callee.param_count as u64;
+                let unique_ref_idx: u64 = find_unique_ref_param(program, callee.param_start as u64, p_count, 0u64, p_count);
+                match unique_ref_idx >= p_count || unique_ref_idx >= call_inst.imm_u64 {
+                    true -> opaque,
+                    false -> {
+                        let arg_pos: u64 = (call_inst.arg_b as u64) +| unique_ref_idx;
+                        match arg_pos >= program.args.length || arg_pos >= (program.arg_count as u64) {
+                            true -> opaque,
+                            false -> {
+                                let arg_inst: u32 = |lp_ir|::args_at(program, arg_pos);
+                                let base_tp: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, arg_inst);
+                                match base_tp.is_opaque || base_tp.root == 0u64 {
+                                    true -> opaque,
+                                    false -> {
+                                        let eff: CalleeParamEffect = analyze_callee_param_effect(program, call_inst.arg_a, unique_ref_idx);
+                                        match eff.ret_kind == 2u8 {
+                                            false -> opaque,
+                                            true -> {
+                                                let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment {
+                                                    kind: |s_log|::LOG_SEG_FIELD,
+                                                    value: encode_logged_member_id(eff.ret_field),
+                                                    extra: 0u64
+                                                };
+                                                let proj: TrackedPlace = push_tracked_with_segment(scratch, base_tp, seg);
+                                                TrackedPlace {
+                                                    root: proj.root,
+                                                    seg_start: proj.seg_start,
+                                                    seg_len: proj.seg_len,
+                                                    is_mut_ref: true,
+                                                    is_opaque: proj.root == 0u64
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        resolved
+
+        machine find_unique_ref_param(
+            prog: @|lp_ir|::LoweredProgram,
+            p_start: u64,
+            p_count: u64,
+            cursor: u64,
+            found_idx: u64
+        ) -> u64
+            requires cursor <= p_count
+            terminates by p_count - cursor
+            reaches none
+        {
+            let found: u64 = match cursor == p_count {
+                true -> found_idx,
+                false -> {
+                    let l_idx: u64 = p_start +| cursor;
+                    let is_ref: bool8 = match l_idx < prog.locals.length {
+                        false -> true,
+                        true -> {
+                            let ty: u32 = |lp_ir|::locals_at(prog, l_idx).type_id;
+                            is_mutable_ref_type(prog, ty) || is_shared_ref_type(prog, ty)
+                        }
+                    };
+                    match is_ref {
+                        false -> find_unique_ref_param(prog, p_start, p_count, cursor + 1u64, found_idx),
+                        true ->
+                            match found_idx < p_count {
+                                true -> p_count,
+                                false -> find_unique_ref_param(prog, p_start, p_count, cursor + 1u64, cursor)
+                            }
+                    }
+                }
+            };
+            found
+        }
+    }
+
     machine emit_call_arg_stores(
         program: @|lp_ir|::LoweredProgram,
         inst: |lp_ir|::LoweredInst,
@@ -1422,25 +2275,17 @@ machine derive_machine_stores_and_reads(
                                         );
                                         let is_slice_elem_mut: bool8 = arg_inst_id > 0u32 && ((arg_inst_id - 1u32) as u64) < program.insts.length
                                             && is_mutable_slice_or_array_ref_type(program, |lp_ir|::insts_at(program, (arg_inst_id - 1u32) as u64).type_id);
-                                        let dest: |s_log|::PlacePathSpan = match is_slice_elem_mut {
-                                            true ->
-                                                |s_log|::store_log_push_path_beneath_one(
-                                                    @mutable ctx.store_log,
-                                                    base_dest,
-                                                    |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
-                                                ),
-                                            false -> base_dest
-                                        };
-                                        record_store_row(
-                                            ctx,
-                                            dest,
+                                        emit_precise_call_param_stores(
+                                            program,
+                                            inst,
+                                            arg_cursor,
+                                            base_dest,
+                                            is_slice_elem_mut,
                                             block_id,
                                             block_slot,
                                             pos,
                                             op_id,
-                                            |s_log|::STORED_KIND_MAY_CHANGE,
-                                            |s_log|::MUTATION_NONE,
-                                            0u64
+                                            ctx
                                         )
                                     }
                                 }
@@ -1571,25 +2416,17 @@ machine derive_machine_stores_and_reads(
                                     };
                                     let is_slice_elem_mut: bool8 = call_arg_inst > 0u32 && ((call_arg_inst - 1u32) as u64) < prog.insts.length
                                         && is_mutable_slice_or_array_ref_type(prog, |lp_ir|::insts_at(prog, (call_arg_inst - 1u32) as u64).type_id);
-                                    let dest: |s_log|::PlacePathSpan = match is_slice_elem_mut {
-                                        true ->
-                                            |s_log|::store_log_push_path_beneath_one(
-                                                @mutable storage_ctx.store_log,
-                                                base_dest,
-                                                |s_log|::LoggedSegment { kind: |s_log|::LOG_SEG_ANY_ELEMENT, value: 0u64, extra: 0u64 }
-                                            ),
-                                        false -> base_dest
-                                    };
-                                    record_store_row(
-                                        storage_ctx,
-                                        dest,
+                                    emit_precise_call_param_stores(
+                                        prog,
+                                        call_inst,
+                                        idx,
+                                        base_dest,
+                                        is_slice_elem_mut,
                                         blk_id,
                                         blk_slot,
                                         p,
                                         site_op,
-                                        |s_log|::STORED_KIND_MAY_CHANGE,
-                                        |s_log|::MUTATION_NONE,
-                                        0u64
+                                        storage_ctx
                                     )
                                 }
                             }
@@ -1743,9 +2580,10 @@ machine derive_machine_stores_and_reads(
                             },
                             op == |lp_ir|::OP_FIELD_READ -> {
                                 let base: TrackedPlace = lookup_inst_place(@$scratch, m_inst_start, m_inst_count, inst.arg_a);
+                                let field_idx: u64 = inst.arg_b as u64;
                                 let seg: |s_log|::LoggedSegment = |s_log|::LoggedSegment {
                                     kind: |s_log|::LOG_SEG_FIELD,
-                                    value: encode_logged_member_id(inst.imm_u64),
+                                    value: encode_logged_member_id(field_idx),
                                     extra: 0u64
                                 };
                                 let next_tp: TrackedPlace = match base.root != 0u64 && !base.is_opaque {
@@ -1763,7 +2601,7 @@ machine derive_machine_stores_and_reads(
                                     false -> 0u32
                                 };
                                 let field_term: u32 = match read_vid != 0u32 {
-                                    true -> find_current_field_term_in_arena(@$work_arena, next_tp.root, inst.imm_u64, 0u64),
+                                    true -> find_current_field_term_in_arena(@$work_arena, next_tp.root, field_idx, 0u64),
                                     false -> 0u32
                                 };
                                 match field_term != 0u32 {
@@ -1791,7 +2629,7 @@ machine derive_machine_stores_and_reads(
                                                 let coord_start: u64 = ctx.observed_coords.length;
                                                 let c_ok: bool8 = |db|::push_in_place::<|lp_bind|::PlaceSegment>(
                                                     @mutable ctx.observed_coords,
-                                                    |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: inst.imm_u64 }
+                                                    |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: field_idx }
                                                 );
                                                 let w_ok: bool8 = c_ok && |db|::push_in_place::<|s_log|::BackingSpan>(@mutable ctx.observed_watched, bs);
                                                 let obs: |sr_obs|::ObservedRead = |sr_obs|::ObservedRead {
@@ -2140,20 +2978,14 @@ machine derive_machine_stores_and_reads(
                                 }
                             },
                             op == |lp_ir|::OP_CALL || op == |lp_ir|::OP_BOUNDARY_CALL || op == |lp_ir|::OP_INDIRECT_CALL -> {
-                                // A call returning a reference produces an opaque ref unless tracked by an identity transfer.
+                                // A call returning a `@mutable` reference tracks its exact field projection
+                                // when provably derived from one reference parameter; otherwise fails closed
+                                // to an opaque ref.
                                 match is_mutable_ref_type(program, inst.type_id) {
-                                    true ->
-                                        set_inst_place(
-                                            scratch,
-                                            m_slot,
-                                            TrackedPlace {
-                                                root: 0u64,
-                                                seg_start: 0u32,
-                                                seg_len: 0u32,
-                                                is_mut_ref: true,
-                                                is_opaque: true
-                                            }
-                                        ),
+                                    true -> {
+                                        let ret_tp: TrackedPlace = resolve_callee_returned_mut_ref(program, inst, m_inst_start, m_inst_count, scratch);
+                                        set_inst_place(scratch, m_slot, ret_tp);
+                                    },
                                     false -> {}
                                 };
                                 emit_call_arg_stores(program, inst, m_inst_start, m_inst_count, block_id, block_slot, pos, op_id, @$scratch, ctx, 0u64)
