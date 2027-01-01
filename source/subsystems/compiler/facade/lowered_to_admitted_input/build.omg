@@ -11,11 +11,7 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
-    _ = |dependency|::add(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/representations/lowered-program" }),
-        @vm_services[..]
-    );
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../chi-to-psi/representations/lowered-program" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/calling-conventions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/runtime-abi" }));

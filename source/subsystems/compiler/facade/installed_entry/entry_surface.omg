@@ -4,8 +4,8 @@
 // keys; the surface below only contains the local provider table.
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_methods.omg as methods;
-use {compiler_source_to_psi}/driver/source_batch/entry/entry_policy.omg as text;
+use {compiler_source_to_chi}/driver/source_batch/entry/entry_methods.omg as methods;
+use {compiler_source_to_chi}/driver/source_batch/entry/entry_policy.omg as text;
 use {psi_service_surface}/identities.omg;
 use {psi_service_surface}/service_surface.omg as service;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;

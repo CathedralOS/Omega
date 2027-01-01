@@ -1,0 +1,102 @@
+// Explicit frontend-free handoff boundary between Stage 05 extraction
+// (which reads frozen `Ast` and Stage 02-04 side-tables once) and the
+// Stage 06 checking / Stage 07 canonical Psi publication phase.
+//
+// Zero syntax, parser, or Stage 02-04 side-table imports are allowed here.
+
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {chi_to_lowered_program}/wave_obligations/builder.omg as wave_obligations_builder;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data ExtractedChiHandoff [linear] {
+    program: |lowered_program|::LoweredProgram;
+    entry_machine_id: u64;
+    receiver_type: u32;
+    loaded_file_count: u64;
+    import_count: u64;
+}
+
+public data ExtractedChiHandoffCreateOutcome {
+    case Ok(handoff: ExtractedChiHandoff);
+    case Failed;
+}
+
+public machine extracted_chi_handoff_create(
+) -> ExtractedChiHandoffCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExtractedChiHandoffCreateOutcome = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> ExtractedChiHandoffCreateOutcome::Failed,
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created_program } ->
+            ExtractedChiHandoffCreateOutcome::Ok {
+                handoff: ExtractedChiHandoff {
+                    program: move created_program,
+                    entry_machine_id: 0u64,
+                    receiver_type: 0u32,
+                    loaded_file_count: 0u64,
+                    import_count: 0u64
+                }
+            }
+    };
+    outcome
+}
+
+public machine extracted_chi_handoff_release(
+    handoff: ExtractedChiHandoff
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { program, .. } = move handoff;
+    |lowered_program|::lowered_program_release(move program);
+}
+
+public machine extracted_chi_handoff_wave_count(
+    handoff: @ExtractedChiHandoff
+) -> u64
+    reaches none
+{
+    |lowered_program|::extracted_wave_count(@handoff.program)
+}
+
+public machine extracted_chi_handoff_machine_count(
+    handoff: @ExtractedChiHandoff
+) -> u32
+    reaches none
+{
+    handoff.program.machine_count
+}
+
+// Loads extracted wave `wave_index` into `program`'s active wave buffers and
+// builds its Stage 06 checking tables without reading any syntax tree or
+// Stage 02-04 side-table. Fails closed on unsealed programs, out-of-order
+// wave indices, capacity exhaustion, or malformed wave tables.
+public machine load_wave_for_checking(
+    program: @mutable |lowered_program|::LoweredProgram,
+    wave_index: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let loaded: bool8 = |lowered_program|::load_extracted_wave(program, wave_index);
+    let outcome: bool8 = match loaded {
+        false -> false,
+        true -> {
+            let built: |wave_obligations_builder|::WaveBuildOutcome = |wave_obligations_builder|::build_wave_tables(
+                program,
+                program.wave_start as u64,
+                program.wave_end as u64
+            );
+            let build_ok: bool8 = built.ok && built.error_kind == |wave_obligations_builder|::WAVE_BUILD_OK && |lowered_program|::is_ok(@$program);
+            match build_ok {
+                true -> true,
+                false -> {
+                    match |lowered_program|::is_ok(@$program) {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                        false -> {}
+                    };
+                    false
+                }
+            }
+        }
+    };
+    outcome
+}

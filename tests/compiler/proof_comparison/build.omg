@@ -31,10 +31,10 @@ machine build(
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../tools/xtask/shared" }), @services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }), @services[8..9]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-chi" }), @services[8..9]);
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi/representations/checked-program" }),
+        |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/chi-to-psi/representations/checked-program" }),
         @services[8..9]
     );
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

@@ -251,7 +251,7 @@ a process entry contract in the output artifact.
 
 [Source parsing](commands/parse.omg) and [profile listing](commands/compile/profiles.omg)
 share [one file reader and syntax page](parsed_file.omg). It reads through EOF, validates UTF-8
-and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
+and calls the [single-file parser](../subsystems/compiler/source-to-chi/source-syntax/source_syntax.omg).
 For malformed input, follow [source diagnostics](project_build/diagnostics/source_diagnostics.omg)
 for project builds or [single-file diagnostics](parsed_file.omg). Profile listing stops at the parsed
 root declarations. It never resolves imports or runs the Build.

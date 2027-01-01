@@ -428,8 +428,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
     let clean_audit_tsv: @[u8] = "TARGETS\t1\nTARGET\tsource/subsystems/compiler/psi/build.omg\nSUBJECT_BEGIN\t0\tsource/subsystems/compiler/psi/build.omg\nTARGET_BEGIN\tsource/subsystems/compiler/psi/build.omg\tlinux_x86_64\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/compiler/psi\t1\tcompiler_psi\nNODE\t1\t0\tsource/subsystems/compiler/foundation\t1\tcompiler_foundation\nEDGE\t0\t1\t1\tproduct\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t0\n";
     let clean_finish_matched: bool8 = check_tsv_and_finish(@single_options, clean_audit_tsv);
 
-    let forbidden_edge_tsv: @[u8] = "TARGETS\t1\nTARGET\tsource/subsystems/compiler/psi/build.omg\nSUBJECT_BEGIN\t0\tsource/subsystems/compiler/psi/build.omg\nTARGET_BEGIN\tsource/subsystems/compiler/psi/build.omg\tlinux_x86_64\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/compiler/psi\t1\tcompiler_psi\nNODE\t1\t0\tsource/subsystems/compiler/source-to-psi\t1\tomega_source_to_psi\nEDGE\t0\t1\t1\tproduct\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t0\n";
-    let forbidden_edge_matched: bool8 = check_tsv_produces_violation(@single_options, forbidden_edge_tsv, "source/subsystems/compiler/source-to-psi");
+    let forbidden_edge_tsv: @[u8] = "TARGETS\t1\nTARGET\tsource/subsystems/compiler/psi/build.omg\nSUBJECT_BEGIN\t0\tsource/subsystems/compiler/psi/build.omg\nTARGET_BEGIN\tsource/subsystems/compiler/psi/build.omg\tlinux_x86_64\nCLOSURE_BEGIN\tmain\nNODE\t0\t0\tsource/subsystems/compiler/psi\t1\tcompiler_psi\nNODE\t1\t0\tsource/subsystems/compiler/source-to-chi\t1\tcompiler_source_to_chi\nEDGE\t0\t1\t1\tproduct\nCLOSURE_END\nTARGET_END\nSUBJECT_END\t0\nENTRY_END\t0\t0\n";
+    let forbidden_edge_matched: bool8 = check_tsv_produces_violation(@single_options, forbidden_edge_tsv, "source/subsystems/compiler/source-to-chi");
     |evaluated|::options_release(move single_options);
 
     |byte_buffer|::buffer_release(move canonical_slash_buffer);

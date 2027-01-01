@@ -1,0 +1,605 @@
+// Frontend extraction half of service ceiling retention and body summarization.
+// Post-extraction closure, propagation, and private progress settlement live in
+// `chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program/service_ceilings_finish.omg`.
+use {compiler_chi_internal}/reach.omg;
+use {lowered_program_names}/borrow_facts.omg;
+use {lowered_program_names}/call_facts.omg;
+use {lowered_program_names}/field_effects.omg;
+use {lowered_program_names}/hardware_reach.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg;
+use {syntax_trees_text}/types/types.omg as references;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+const NEED_RAW_READ: u8 = 1u8;
+const NEED_RAW_WRITE: u8 = 2u8;
+const NEED_UPGRADE: u8 = 4u8;
+const EXTRACTED_WAVE_MACHINES: u64 = 256u64;
+
+public machine retain(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    machine_symbol: u32,
+    declaration: @|machines|::Machine,
+    slot: u64,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+    requires slot < 4294967294u64
+{
+    match (!|lowered_program|::is_ok(program)) {
+        true -> {},
+        false ->
+            match (!retain_row(types, resolved, typed, 0, declaration.service_reaches, declaration.service_reach_is_explicit, slot, @mutable program.reach)
+                    || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, false, slot, @mutable program.entries)) {
+                true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                false -> {}
+            }
+    };
+}
+
+machine retain_row(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    invocation_owner: u32,
+    span: |relocation|::PageHandleSpan,
+    explicit_empty: bool8,
+    slot: u64,
+    rows: @mutable |lowered_program|::ServiceRows
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot < 4294967294u64
+{
+    let first: u64 = span.start.arena_index as u64;
+    let entry_count: u64 = span.count as u64;
+    let outcome: bool8 = match {
+        entry_count == 0 -> !explicit_empty || |lowered_program|::set_service_row_authored(rows, slot, true),
+        first == 0 || types.argument_count > types.arguments.length -> false,
+        _ -> {
+            let base: u64 = |lowered_program|::reserve_service_row(rows, slot, entry_count);
+            let syms: @mutable [u64] = |lowered_program|::service_row_symbols_mut_slice(rows);
+            match base < syms.length && entry_count <= syms.length - base {
+                false -> false,
+                true -> {
+                    let count: u64 = collect(types, resolved, typed, invocation_owner, first - 1, entry_count, @mutable syms[base..base + entry_count], 0);
+                    match count <= entry_count {
+                        false -> false,
+                        true -> |lowered_program|::set_service_row_authored(rows, slot, true) && |lowered_program|::set_service_row_count(rows, slot, count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine collect(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    invocation_owner: u32,
+    index: u64,
+    remaining: u64,
+    row: @mutable [u64],
+    count: u64
+) -> u64
+    terminates by remaining
+{
+    let outcome: u64 = match {
+        remaining == 0 -> count,
+        index >= types.arguments.length || index >= types.argument_count || count > row.length -> row.length +| 1u64,
+        _ -> {
+            let handle: u64 = |references|::tref_arguments_get(types, index).arena_index as u64;
+            match {
+                handle == 0 || handle > resolved.type_syms.length -> row.length +| 1u64,
+                _ -> {
+                    let owner: u64 = |symbols|::type_syms_get(resolved, handle - 1) as u64;
+                    let slot: u64 = owner -| 1;
+                    match {
+                        owner == 0 || owner > resolved.symbol_count as u64 || slot >= resolved.symbol_is_boundary_trait.length -> row.length +| 1u64,
+                        // OP_INDIRECT_CALL retains the callable operand. Only boundary
+                        // services contribute identities to the synchronous entry row.
+                        invocation_owner != 0 && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, slot) == invocation_owner && slot < typed.sym_types.length && |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) == |types|::TY_KIND_MACHINE ->
+                            collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, count),
+                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) ->
+                            row.length +| 1u64,
+                        _ -> {
+                            let one: [u64; 1] = [owner];
+                            let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0, 1);
+                            match next.status == |reach|::REACH_OK {
+                                true -> collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, next.count),
+                                false -> row.length +| 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Resolve fixed boundary contracts on the declaring page just like
+// machine ceilings. The owner contributes only when explicitly named.
+public machine retain_requirements(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    signatures: @|machines|::MachinePage,
+    span: |relocation|::PageHandleSpan,
+    owner: u32,
+    program: @mutable |lowered_program|::LoweredProgram,
+    offset: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    let start: u64 = span.start.arena_index as u64;
+    let entry_index: u64 = start + (offset as u64);
+    match {
+        offset == span.count || !|lowered_program|::is_ok(program) -> {},
+        start == 0 || entry_index == 0 || entry_index > signatures.used as u64 ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        _ -> {
+            let index: u64 = entry_index - 1;
+            match {
+                index >= signatures.items.length || index > 4294967295u64 ->
+                    |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                _ -> {
+                    let declaration: |machines|::Machine = |machines|::mach_items_get(signatures, index);
+                    let service_reaches: |relocation|::PageHandleSpan = declaration.service_reaches;
+                    match declaration.service_reach_is_explicit || service_reaches.count != 0 || declaration.invokes.count != 0 {
+                        true -> {
+                            let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
+                            retain_one_requirement(
+                                types,
+                                resolved,
+                                typed,
+                                service_reaches,
+                                declaration.service_reach_is_explicit,
+                                declaration.invokes,
+                                declaration.parameters,
+                                owner,
+                                member,
+                                declaration.native_callback_parameters.count != 0,
+                                program
+                            );
+                        },
+                        false -> {}
+                    };
+                    retain_requirements(types, resolved, typed, signatures, span, owner, program, offset + 1)
+                }
+            }
+        }
+    };
+}
+
+machine retain_one_requirement(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    service_reaches: |relocation|::PageHandleSpan,
+    service_reach_is_explicit: bool8,
+    invokes: |relocation|::PageHandleSpan,
+    parameters_span: |relocation|::PageHandleSpan,
+    owner: u32,
+    member: u32,
+    native_callback: bool8,
+    program: @mutable |lowered_program|::LoweredProgram
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = (member as u64) -| 1;
+    let row: u64 = program.requirement_count;
+    let declared: u32 = |types|::boundary_owner_get(typed, slot);
+    let owner_slot: u64 = (owner as u64) -| 1;
+    let is_ordinary_trait_owner: bool8 = owner != 0 && owner_slot < resolved.symbol_is_boundary_trait.length && |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_TRAIT
+        && !|symbols|::symbol_is_boundary_trait_get(resolved, owner_slot);
+    match member == 0 || slot >= typed.boundary_owner.length {
+        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+        false ->
+            // A native callback registrar gets its application only at the
+            // closed call site. Keep the declaration's reach for that edge.
+            // Ordinary (non-boundary) trait requirements also carry service
+            // ceilings for conformance checking in Stage 06.
+            match declared != owner && !(declared == 0 && (native_callback || is_ordinary_trait_owner) && |symbols|::symbol_parent_get(resolved, slot) == owner) {
+                true -> {},
+                false ->
+                    match row >= 4294967294u64 {
+                        true -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
+                        false ->
+                            // Retain boundary service entries and invoked formal callable parameters separately.
+                            match retain_row(types, resolved, typed, 0, service_reaches, service_reach_is_explicit, row, @mutable program.requirement_reach)
+                                    && retain_row(types, resolved, typed, member, invokes, false, row, @mutable program.types.requirement_entries)
+                                    && retain_invoked_parameters(
+                                    types,
+                                    resolved,
+                                    typed,
+                                    member,
+                                    parameters_span,
+                                    invokes,
+                                    row,
+                                    @mutable program.requirement_invoked_params
+                                ) {
+                                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                                true ->
+                                    match |lowered_program|::append_requirement_member(program, member) {
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
+                                        true -> {}
+                                    }
+                            }
+                    }
+            }
+    };
+}
+
+machine retain_invoked_parameters(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    requirement_symbol: u32,
+    parameters_span: |relocation|::PageHandleSpan,
+    invokes_span: |relocation|::PageHandleSpan,
+    slot: u64,
+    rows: @mutable |lowered_program|::ServiceRows
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot < 4294967294u64
+{
+    let first: u64 = invokes_span.start.arena_index as u64;
+    let entry_count: u64 = invokes_span.count as u64;
+    let outcome: bool8 = match {
+        entry_count == 0u64 -> true,
+        first == 0u64 || types.argument_count > types.arguments.length -> false,
+        _ -> {
+            let base: u64 = |lowered_program|::reserve_service_row(rows, slot, entry_count);
+            let syms: @mutable [u64] = |lowered_program|::service_row_symbols_mut_slice(rows);
+            match base < syms.length && entry_count <= syms.length - base {
+                false -> false,
+                true -> {
+                    let count: u64 = collect_invoked_params(
+                        types,
+                        resolved,
+                        typed,
+                        requirement_symbol,
+                        parameters_span,
+                        first - 1u64,
+                        entry_count,
+                        @mutable syms[base..base + entry_count],
+                        0u64
+                    );
+                    match count <= entry_count {
+                        false -> false,
+                        true ->
+                            |lowered_program|::set_service_row_authored(rows, slot, count > 0u64) && |lowered_program|::set_service_row_count(rows, slot, count)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_invoked_params(
+        types: @|references|::TypeReferenceTable,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        requirement_symbol: u32,
+        parameters_span: |relocation|::PageHandleSpan,
+        index: u64,
+        remaining: u64,
+        row: @mutable [u64],
+        count: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let outcome: u64 = match {
+            remaining == 0u64 -> count,
+            index >= types.arguments.length || index >= types.argument_count || count > row.length -> row.length +| 1u64,
+            _ -> {
+                let handle: u64 = |references|::tref_arguments_get(types, index).arena_index as u64;
+                match handle == 0u64 || handle > resolved.type_syms.length {
+                    true -> row.length +| 1u64,
+                    false -> {
+                        let owner: u64 = |symbols|::type_syms_get(resolved, handle - 1u64) as u64;
+                        let owner_slot: u64 = owner -| 1u64;
+                        match {
+                            owner == 0u64 || owner >(resolved.symbol_count as u64) || owner_slot >= resolved.symbol_is_boundary_trait.length ->
+                                row.length +| 1u64,
+                            |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, owner_slot) == requirement_symbol && owner_slot < typed.sym_types.length && |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, owner_slot)) == |types|::TY_KIND_MACHINE -> {
+                                let param_start: u64 = (parameters_span.start.arena_index as u64) -| 1u64;
+                                let param_decl: u64 = |symbols|::symbol_decl_index_get(resolved, owner_slot) as u64;
+                                match parameters_span.start.arena_index != 0u32 && param_decl >= param_start && param_decl - param_start < (parameters_span.count as u64) {
+                                    false -> row.length +| 1u64,
+                                    true -> {
+                                        let one: [u64; 1] = [param_decl - param_start];
+                                        let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0u64, 1u64);
+                                        match next.status == |reach|::REACH_OK {
+                                            true ->
+                                                collect_invoked_params(
+                                                    types,
+                                                    resolved,
+                                                    typed,
+                                                    requirement_symbol,
+                                                    parameters_span,
+                                                    index + 1u64,
+                                                    remaining - 1u64,
+                                                    row,
+                                                    next.count
+                                                ),
+                                            false -> row.length +| 1u64
+                                        }
+                                    }
+                                }
+                            },
+                            |symbols|::symbol_kind_get(resolved, owner_slot) == |symbols|::KIND_TRAIT && |symbols|::symbol_is_boundary_trait_get(resolved, owner_slot) ->
+                                collect_invoked_params(types, resolved, typed, requirement_symbol, parameters_span, index + 1u64, remaining - 1u64, row, count),
+                            _ -> row.length +| 1u64
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Capture all body-dependent facts before the next specialization reuses
+// the instruction buffers. No service or callback target needs to be known yet.
+public machine summarize_body(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    first_literal: u64
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let end: u64 = program.machine_count as u64;
+    let delta_instructions: u64 = (program.inst_count -| program.extracted_waves.active_inst_base) as u64;
+    match {
+        !|lowered_program|::is_ok(program) -> {},
+        slot >= end || slot + 1 != end || program.total_instructions > 18446744073709551615u64 - delta_instructions ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !collect_services(typed, program, slot, end, first_literal) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        !|hardware_reach|::seed_hardware_op_reach(program, slot, end) ->
+            |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            |lowered_program|::index_local_stores_for(program, slot, end);
+            let kinds: @[u8] = |types|::pool_kind_slice(@typed.pool);
+            let access: @[u32] = |types|::pool_data_b_slice(@typed.pool);
+            match program.local_stores_indexed && |field_effects|::summarize(program, slot, kinds, access) && |call_facts|::summarize(
+                    program,
+                    slot,
+                    kinds,
+                    access
+                ) && |borrow_facts|::summarize(
+                    program,
+                    slot,
+                    kinds,
+                    |types|::pool_data_a_slice(@typed.pool),
+                    access,
+                    |types|::erased_data_slice(typed),
+                    typed.erased_data_count
+                ) {
+                false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    program.total_instructions = program.total_instructions +| delta_instructions;
+                    match program.extracted_waves.enabled {
+                        false -> |lowered_program|::clear_wave(program),
+                        true -> {
+                            program.extracted_waves.active_inst_base = program.inst_count;
+                            program.extracted_waves.active_arg_base = program.arg_count;
+                            match end -| (program.extracted_waves.active_wave_start as u64) >= EXTRACTED_WAVE_MACHINES {
+                                false -> {},
+                                true ->
+                                    match |lowered_program|::flush_extracted_wave(program, end as u32) {
+                                        true -> {},
+                                        false -> |lowered_program|::record_refusal(program, |lowered_program|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
+                                    }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
+data CallKinds [copy] {
+    opaque: bool8;
+    callbacks: bool8;
+}
+
+// Return origins are independent of callback edges. Without a machine
+// value or a direct call there is no callback target to store or forward.
+// Capture the same return choice without a second instruction walk.
+machine retain_origins(
+    program: @mutable |lowered_program|::LoweredProgram,
+    owner: |lowered_program|::LoweredMachine,
+    slot: u64,
+    callbacks: bool8
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let retained: bool8 = match {
+        !program.summarizing -> true,
+        slot >= program.machine_meta.length -> false,
+        callbacks -> |lowered_program|::summarize_returns(program, slot, slot + 1),
+        _ -> {
+            let origin: |lowered_program|::ReturnChoice = |lowered_program|::return_choice(program, owner);
+            let contracts: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+            contracts[slot].returned = origin;
+            true
+        }
+    };
+    retained
+}
+
+// Consume live block operands once. The service closure needs only the
+// callee specialization or boundary application and a native borrow mask.
+public machine collect_services(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |lowered_program|::LoweredProgram,
+    slot: u64,
+    end: u64,
+    first_literal: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    requires slot <= end
+    terminates by end - slot
+{
+    let outcome: bool8 = match {
+        slot == end -> true,
+        slot >= program.machines.length || slot >= program.machine_meta.length -> false,
+        _ -> {
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, slot);
+            let first: u64 = program.service_edges.length;
+            mutable summary: |lowered_program|::BodySummary = |lowered_program|::BodySummary {
+                location: program.location,
+                first_edge: first,
+                first_literal: first_literal,
+                literal_limit: program.literal_count,
+                instructions: program.inst_count -| program.extracted_waves.active_inst_base,
+                arguments: program.arg_count -| program.extracted_waves.active_arg_base,
+                ..
+            };
+            mutable calls: CallKinds;
+            match collect_blocks(typed, program, @mutable summary, @mutable calls, row.block_start as u64, row.block_count as u64) && retain_origins(
+                    program,
+                    row,
+                    slot,
+                    calls.callbacks
+                ) {
+                false -> false,
+                true -> {
+                    summary.edge_count = program.service_edges.length -| first;
+                    let contracts: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(program);
+                    match slot < contracts.length {
+                        false -> false,
+                        true -> {
+                            contracts[slot].body = summary;
+                            collect_services(typed, program, slot + 1, end, first_literal)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine collect_blocks(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
+        calls: @mutable CallKinds,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            at >= program.blocks.length || at >= program.block_count as u64 -> false,
+            _ -> {
+                let block: |lowered_program|::LoweredBlock = |lowered_program|::blocks_at(program, at);
+                let start: u64 = block.inst_start as u64;
+                let first: u64 = program.service_edges.length;
+                calls.opaque = false;
+                match collect_instructions(typed, program, summary, calls, start, start, block.inst_count as u64) {
+                    false -> false,
+                    true -> {
+                        let count: u64 = program.service_edges.length -| first;
+                        let rows: @mutable [|lowered_program|::LoweredBlock] = |lowered_program|::blocks_mut_slice(program);
+                        match at < rows.length && count <= 4294967295u64 {
+                            false -> false,
+                            true -> {
+                                rows[at].first_edge = first;
+                                rows[at].edge_count = count as u32;
+                                rows[at].opaque_call = calls.opaque;
+                                collect_blocks(typed, program, summary, calls, at + 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine collect_instructions(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |lowered_program|::LoweredProgram,
+        summary: @mutable |lowered_program|::BodySummary,
+        calls: @mutable CallKinds,
+        start: u64,
+        at: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            at >= program.insts.length || at >= program.inst_count as u64 -> false,
+            _ -> {
+                let inst: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, at);
+                calls.callbacks = calls.callbacks || inst.op == |lowered_program|::OP_MACHINE_VALUE || inst.op == |lowered_program|::OP_CALL;
+                calls.opaque = calls.opaque || inst.op == |lowered_program|::OP_INDIRECT_CALL || inst.op == |lowered_program|::OP_BOUNDARY_CALL
+                    || (inst.op == |lowered_program|::OP_CALL && inst.selection != 0);
+                let recorded: bool8 = match {
+                    inst.op == |lowered_program|::OP_REGISTER_ACCESS || inst.op == |lowered_program|::OP_DESCRIPTOR_OP -> {
+                        calls.opaque = true;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_BORROW_AT -> {
+                        let added: u8 = match |types|::type_kind(@typed.pool, inst.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                                @typed.pool,
+                                inst.type_id
+                            ) == |types|::REF_ACCESS_MUTABLE {
+                            true -> NEED_RAW_READ | NEED_RAW_WRITE,
+                            false -> NEED_RAW_READ
+                        };
+                        summary.native_borrows = summary.native_borrows | added;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_UPGRADE_MUTABILITY -> {
+                        summary.native_borrows = summary.native_borrows | NEED_UPGRADE;
+                        true
+                    },
+                    inst.op == |lowered_program|::OP_BOUNDARY_CALL -> {
+                        let application: u32 = inst.arg_a;
+                        program.service_boundary_count = program.service_boundary_count +| 1;
+                        application != 0 && |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { application: application, selection: inst.selection, .. }
+                        )
+                    },
+                    inst.op == |lowered_program|::OP_CALL || inst.op == |lowered_program|::OP_INDIRECT_CALL -> {
+                        let spec: u32 = match inst.op == |lowered_program|::OP_CALL {
+                            true -> inst.arg_a,
+                            false -> |lowered_program|::stored_callee(program, start, at)
+                        };
+                        (inst.op == |lowered_program|::OP_INDIRECT_CALL && spec == |lowered_program|::MACHINE_NONE) || |dynamic_buffer|::push_in_place::<|lowered_program|::ServiceEdge>(
+                            @mutable program.service_edges,
+                            |lowered_program|::ServiceEdge { spec_id: spec, .. }
+                        )
+                    },
+                    _ -> inst.op >= |lowered_program|::OP_CONST_UINT && inst.op <= |lowered_program|::OP_ATOMIC_FENCE
+                };
+                match recorded {
+                    false -> false,
+                    true -> collect_instructions(typed, program, summary, calls, start, at + 1, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+}

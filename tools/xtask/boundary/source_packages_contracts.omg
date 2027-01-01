@@ -68,9 +68,9 @@ machine counts_output(
 ) -> bool8
     reaches none
 {
-    let passes_prefix: @[u8] = "source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes";
+    let passes_prefix: @[u8] = "source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes";
     let direct: bool8 = |support|::pipe_contains(
-        "|source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks|source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph|",
+        "|chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/verdict/verdict_checks|chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/provider_supply|psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph|",
         consumer
     );
     let outcome: bool8 = match direct {
@@ -97,7 +97,7 @@ machine permits_arena(
 ) -> bool8
     reaches none
 {
-    let type_prefix: @[u8] = "source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees";
+    let type_prefix: @[u8] = "source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees";
     let outcome: bool8 = match consumer.length >= type_prefix.length && |byte_buffer|::bytes_starts_with(consumer, type_prefix) {
         false -> false,
         true -> {
@@ -150,18 +150,18 @@ machine permits_non_compiler_provider(
     let outcome: bool8 = match {
         |byte_buffer|::bytes_equal(consumer, "facade/geometry") && |byte_buffer|::bytes_equal(provider, "source/subsystems/source/analysis") ->
             reads_one(has_imported, imported, "layout/ordering.omg"),
-        |byte_buffer|::bytes_equal(consumer, "source-to-psi") && |byte_buffer|::bytes_equal(provider, "source/subsystems/source/complexity") ->
+        |byte_buffer|::bytes_equal(consumer, "chi-to-psi") && |byte_buffer|::bytes_equal(provider, "source/subsystems/source/complexity") ->
             reads_from(
                 owner,
                 file_path,
                 has_imported,
                 imported,
-                "|/driver/source_batch/complexity.omg|",
+                "|/driver/complexity.omg|",
                 "|inputs_and_estimate.omg|lengths_and_summaries.omg|paths.omg|report.omg|"
             ),
         |byte_buffer|::bytes_equal(provider, "source/subsystems/source/rewrite") ->
             match {
-                |byte_buffer|::bytes_equal(consumer, "source-to-psi") ->
+                |byte_buffer|::bytes_equal(consumer, "source-to-chi") ->
                     !has_imported || (|byte_buffer|::bytes_starts_with(file_path, owner) && |byte_buffer|::bytes_starts_with(
                         file_tail(owner, file_path),
                         "/driver/source_batch/rewrite/"
@@ -188,13 +188,13 @@ machine permits_facade_contracts(
     let outcome: bool8 = match {
         |byte_buffer|::bytes_equal(consumer, "facade/installed_entry") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi") ->
                     reads_any(
                         has_imported,
                         imported,
                         "|source-syntax/source_syntax.omg|driver/source_batch/entry/entry_calling.omg|driver/source_batch/entry/entry_candidates.omg|driver/source_batch/entry/entry_methods.omg|driver/source_batch/entry/entry_plan.omg|driver/source_batch/entry/entry_policy.omg|driver/source_batch/entry/entry_projection.omg|driver/source_batch/entry/entry_realization.omg|driver/source_batch/entry/entry_sources.omg|driver/source_batch/entry/entry_storage.omg|driver/source_batch/entry/entry_vocabulary.omg|"
                     ),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/driver/compile_product/entries/entry_targets_and_contracts") ->
                     reads_one(has_imported, imported, "source_targets.omg"),
                 |byte_buffer|::bytes_equal(input, "foundation") -> reads_one(has_imported, imported, "source-provenance/source_provenance.omg"),
                 |byte_buffer|::bytes_equal(input, exec_inputs) -> reads_any(has_imported, imported, "|build_imports.omg|installed/installed_core.omg|"),
@@ -213,21 +213,21 @@ machine permits_facade_contracts(
             },
         |byte_buffer|::bytes_equal(consumer, "facade/test_support") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi") -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/checked-program") || |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi") -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/checked-program") || |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/lowered-program") ->
                     !has_imported,
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, "facade") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi") ->
                     reads_from(
                         owner,
                         file_path,
                         has_imported,
                         imported,
                         "|/rewrite.omg|",
-                        "|source_to_psi_envelope.omg|driver/source_batch/rewrite/analysis.omg|"
+                        "|source_to_chi_envelope.omg|driver/source_batch/rewrite/analysis.omg|"
                     ),
                 |byte_buffer|::bytes_equal(input, "psi-to-code") -> reads_one(has_imported, imported, "driver/psi_to_native.omg"),
                 |byte_buffer|::bytes_equal(input, "psi-to-code/driver/canonical_native_pipeline") ->
@@ -237,18 +237,18 @@ machine permits_facade_contracts(
         |byte_buffer|::bytes_equal(consumer, "facade/build_entry") ->
             match {
                 |byte_buffer|::bytes_equal(input, exec_inputs) -> reads_one(has_imported, imported, "execution_and_snapshot.omg"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") -> reads_one(has_imported, imported, "storage/relocation.omg"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/symbol-resolved-trees/symbol-table") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/syntax-trees") -> reads_one(has_imported, imported, "storage/relocation.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/symbol-resolved-trees/symbol-table") ->
                     reads_any(has_imported, imported, "|resolved_syntax_side_table.omg|source_selection.omg|"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/typed-trees/type_records/type_system_indices") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/typed-trees/type_records/type_system_indices") ->
                     reads_one(has_imported, imported, "typed_syntax_side_table.omg"),
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, "facade/build_inputs") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/symbol-resolved-trees/symbol-table") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/symbol-resolved-trees/symbol-table") ->
                     reads_any(has_imported, imported, "|resolved_syntax_side_table.omg|source_selection.omg|"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/syntax-trees") ->
                     reads_any(has_imported, imported, "|names/identifiers.omg|storage/relocation.omg|"),
                 _ -> false
             },
@@ -266,7 +266,8 @@ machine permits_facade_contracts(
             },
         |byte_buffer|::bytes_equal(consumer, "facade/alpha") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                |byte_buffer|::bytes_equal(input, "chi/internal") -> reads_one(has_imported, imported, "wave_limits.omg"),
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/lowered-program") ->
                     reads_one(has_imported, imported, "lowered_program_ir.omg"),
                 |byte_buffer|::bytes_equal(input, "foundation") -> reads_one(has_imported, imported, "optimization-selections/selections.omg"),
                 |byte_buffer|::bytes_equal(input, "facade/lowered_to_admitted_input") -> reads_one(has_imported, imported, "lowered_to_admitted_input.omg"),
@@ -280,9 +281,9 @@ machine permits_facade_contracts(
             },
         |byte_buffer|::bytes_equal(consumer, "facade/lowered_to_admitted_input") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/lowered-program") ->
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/lowered-program") ->
                     reads_any(has_imported, imported, "|lowered_program_ir.omg|lowered_types.omg|publication_facts.omg|lowered_program.omg|"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/checked-program") ->
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/checked-program") ->
                     reads_one(has_imported, imported, "checked_program_verdict.omg"),
                 |byte_buffer|::bytes_equal(input, "foundation") ->
                     reads_any(
@@ -409,17 +410,17 @@ machine permits_source_and_build_contracts(
 {
     let exec_inputs: @[u8] = "build/inputs/build_execution/build-execution-inputs";
     let selection: @[u8] = "build/inputs/package/selection-and-generated";
-    let publish: @[u8] = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
+    let publish: @[u8] = "chi-to-psi/pipeline/02_publish/02_checked-program-to-psi";
     let wire: @[u8] = "psi/artifact/wire";
     let services: @[u8] = "codecs/sections/contracts/service_reach_catalog.omg";
     let outcome: bool8 = match {
-        |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans") ->
+        |byte_buffer|::bytes_equal(consumer, "chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/storage/places/loans") ->
             (!has_imported || |support|::pipe_contains("|/loans_verification.omg|/loans_verification_test.omg|", tail)) && ((|byte_buffer|::bytes_equal(
                 input,
                 "psi/types/structural/queries"
             ) && reads_any(has_imported, imported, "|fields.omg|queries.omg|")) || (|byte_buffer|::bytes_equal(input, "psi/semantics/supply/module-analyses")
                 && reads_any(has_imported, imported, "|machine_slots.omg|module_analyses.omg|"))),
-        |byte_buffer|::bytes_equal(consumer, "source-to-psi") ->
+        |byte_buffer|::bytes_equal(consumer, "source-to-chi") ->
             match {
                 |byte_buffer|::bytes_equal(input, "psi/identities/applications") ->
                     reads_from(
@@ -436,22 +437,22 @@ machine permits_source_and_build_contracts(
             },
         |byte_buffer|::bytes_equal(consumer, "build") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
                 |byte_buffer|::bytes_equal(input, "facade/build_inputs") -> reads_one(has_imported, imported, "selection.omg"),
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, exec_inputs) ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
                 |byte_buffer|::bytes_equal(input, "facade/build_inputs") -> reads_any(has_imported, imported, "|selection.omg|imports.omg|"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/bundled-declarations") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/source-files/bundled-declarations") ->
                     reads_one(has_imported, imported, "hardware.omg"),
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, selection) ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/source-files/custody") -> reads_one(has_imported, imported, "custody.omg"),
+                |byte_buffer|::bytes_equal(input, "source-to-chi/driver/compile_product/entries/entry_targets_and_contracts") ->
                     reads_one(has_imported, imported, "source_targets.omg") || fixture_reads(file_path, has_imported, imported, "|entry_contracts.omg|"),
                 _ -> false
             },
@@ -485,13 +486,13 @@ machine permits_source_and_build_contracts(
                 _ -> false
             },
         |byte_buffer|::bytes_equal(consumer, "build/planning/package-review") ->
-            |byte_buffer|::bytes_equal(input, "source-to-psi/representations/syntax-trees") && (!has_imported || |support|::pipe_contains(
+            |byte_buffer|::bytes_equal(input, "source-to-chi/representations/syntax-trees") && (!has_imported || |support|::pipe_contains(
                 "|/declaration-review/contract_operands.omg|/declaration-review/contract_operands_test.omg|",
                 tail
             )) && reads_any(has_imported, imported, "|expressions/values.omg|storage/relocation.omg|"),
         |byte_buffer|::bytes_equal(consumer, "build/planning/package-review/provider-review") ->
             match {
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/provider-choice-inputs") ->
+                |byte_buffer|::bytes_equal(input, "chi-to-psi/representations/provider-choice-inputs") ->
                     reads_from(
                         owner,
                         file_path,
@@ -500,7 +501,7 @@ machine permits_source_and_build_contracts(
                         "|/bindings/unused_generic_import.omg|/provider_review_test.omg|",
                         "|provider_choice_inputs.omg|"
                     ),
-                |byte_buffer|::bytes_equal(input, "source-to-psi/representations/source-files/custody") ->
+                |byte_buffer|::bytes_equal(input, "source-to-chi/representations/source-files/custody") ->
                     reads_from(owner, file_path, has_imported, imported, "|/bindings/unused_generic_import.omg|/provider_review_test.omg|", "|custody.omg|"),
                 _ -> false
             },
@@ -630,7 +631,7 @@ public machine permits(
                 false -> false,
                 true -> {
                     let consumer: @[u8] = @owner[compiler_prefix.length..owner.length];
-                    let publication_input: bool8 = |byte_buffer|::bytes_equal(consumer, "source-to-psi/pipeline/03_check/07_checked-program-to-psi/source");
+                    let publication_input: bool8 = |byte_buffer|::bytes_equal(consumer, "chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/source");
                     match {
                         |byte_buffer|::bytes_equal(provider, "source/foundation/record-storage") ->
                             publication_input && fixture_reads(file_path, has_imported, imported, "|limits.omg|reader.omg|writer.omg|"),

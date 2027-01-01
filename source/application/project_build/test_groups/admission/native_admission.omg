@@ -4,7 +4,7 @@
 // built-in numeric/core/process-exit primitives, and cpu_pause; fail closed on
 // unbound or external providers.
 use {compiler_foundation}/native_bindings.omg as build_bindings;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;

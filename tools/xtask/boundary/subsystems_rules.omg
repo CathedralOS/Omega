@@ -5,14 +5,14 @@ use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
 public const RULE_COUNT: u64 = 20u64;
-public const TOTAL_SUBSYSTEM_RULES: u64 = 28u64;
+public const TOTAL_SUBSYSTEM_RULES: u64 = 30u64;
 
 public machine subsystem_rule_owner(
     rule_index: u64
 ) -> @[u8]
     reaches none
 {
-    let owners: [@[u8]; 28] = [
+    let owners: [@[u8]; 30] = [
         "source/subsystems/compiler/facade",
         "source/subsystems/compiler/build",
         "source/subsystems/source",
@@ -34,12 +34,14 @@ public machine subsystem_rule_owner(
         "source/subsystems/compiler/psi/artifact/declaration-encoding",
         "source/subsystems/compiler/psi/identities/applications",
         "source/subsystems/compiler/psi",
-        "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
-        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/source-to-chi/driver/parse_source_batch",
+        "source/subsystems/compiler/source-to-chi",
+        "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
+        "source/subsystems/compiler/chi-to-psi",
         "source/subsystems/compiler/psi-to-code",
         "source/subsystems/interpreter",
         "source/subsystems/package-manager",
+        "source/subsystems/compiler/chi/internal",
         "source/subsystems/compiler/chi"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
@@ -64,11 +66,11 @@ public machine subsystem_rule_reason(
 ) -> @[u8]
     reaches none
 {
-    let reasons: [@[u8]; 28] = [
+    let reasons: [@[u8]; 30] = [
         "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
         "Build may depend on Build packages, foundation data and declared input contracts",
         "omega_source must not depend on compiler, interpreter, or package-manager subsystems",
-        "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
+        "compiler_foundation must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter",
         "compiler_math_kernel may only depend on omega and compiler_foundation",
         "artifact wire may only read portable wire, selection, encoding and registered schema inputs",
         "the artifact codec must stay below its source and execution consumers",
@@ -85,14 +87,16 @@ public machine subsystem_rule_reason(
         "callable-encoding may only depend on omega, wire, and its own child subpackages",
         "declaration-encoding may only depend on omega, wire and access policies",
         "application identities may only depend on omega, wire, and its own child subpackages",
-        "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
+        "portable Psi packages must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter",
         "the parse batch driver requires its declared source inputs, syntax trees, store, wire, advisories or diagnostics",
+        "compiler_source_to_chi must not depend on psi-to-code or interpreter",
         "checked publication consumes checked Psi and the portable artifact writer",
-        "compiler_source_to_psi must not depend on psi-to-code or interpreter",
-        "compiler_psi_to_code must not depend on omega_source, compiler_source_to_psi, or interpreter",
-        "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_code",
+        "compiler_chi_to_psi must stay frontend-free and must not depend on psi-to-code or interpreter",
+        "compiler_psi_to_code must not depend on omega_source, compiler_source_to_chi, compiler_chi_to_psi, or interpreter",
+        "omega_interpreter must not depend on omega_source, compiler_source_to_chi, compiler_chi_to_psi, or compiler_psi_to_code",
         "omega_package_manager must not depend on compiler pipelines or interpreter",
-        "portable Chi IR, admission, and wire packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter"
+        "compiler_chi_internal must stay wire-free and independent of public compiler_chi and compiler stages",
+        "portable Chi IR, admission, and wire packages must not depend on omega_source, source-to-chi, chi-to-psi, psi-to-code, or interpreter"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
         true -> reasons[rule_index],
@@ -106,7 +110,7 @@ public machine subsystem_rule_allows(
 ) -> bool8
     reaches none
 {
-    let allowed_tables: [@[u8]; 28] = [
+    let allowed_tables: [@[u8]; 30] = [
         "|omega|system|wire|omega_arena|compiler_build_manifest_planner|build_inputs|psi_artifact_codec|psi_artifact_wire|psi_publication_records|backend_target|native_driver_saved_psi_to_native|",
         "|omega|system|wire|omega_arena|omega_record_storage|omega_source_text|compiler_foundation|bounded_process_capture_and_syscalls|",
         "|omega|omega_source_text|wire|",
@@ -129,11 +133,13 @@ public machine subsystem_rule_allows(
         "|omega|wire|psi_application_identity_const_and_framing|psi_application_identity_display_and_package_apps|psi_application_identity_type_identity_grammar|psi_application_identity_type_identity_index|",
         "|omega|wire|omega_arena|omega_bignum|omega_source_text|omega_record_storage|omega_diagnostics|compiler_foundation|psi_default_integer_layouts|psi_semantics_module_analyses|",
         "|omega|compiler_driver_advisories|compiler_driver_parsed_files|omega_diagnostics|syntax_trees_text|wire|",
+        "|omega|system|hardware|wire|omega_arena|omega_source_text|omega_source|compiler_foundation|compiler_math_kernel|compiler_chi_internal|compiler_chi_to_psi|chi_to_lowered_program|lowered_program_names|checked_program|lowered_program_to_checked_program|checked_program_to_psi|stage07_build_custody|provider_choice_inputs|compiler_compile_time_fixed_layouts_reflection|compiler_compile_time_fixed_layouts_schema|compiler_psi|sync_model|stage06_proof_arithmetic|omega_bignum|source_admission|source_declarations|psi_tokens|syntax_trees_text|",
         "|omega|system|wire|compiler_foundation|compiler_psi|source_admission|psi_artifact_wire|psi_artifact_codec|",
-        "|omega|system|hardware|wire|omega_arena|omega_source_text|omega_source|compiler_foundation|compiler_math_kernel|compiler_compile_time_fixed_layouts_reflection|compiler_compile_time_fixed_layouts_schema|compiler_psi|sync_model|stage06_proof_arithmetic|omega_bignum|source_admission|source_declarations|psi_tokens|syntax_trees_text|",
+        "|omega|system|hardware|wire|omega_arena|omega_bignum|omega_source_text|compiler_foundation|compiler_chi_internal|compiler_psi|source_admission|source_declarations|psi_artifact_wire|psi_artifact_codec|stage06_proof_arithmetic|",
         "|omega|system|wire|omega_arena|omega_bignum|omega_source_text|omega_record_storage|omega_diagnostics|compiler_foundation|compiler_psi|psi_program_identity|backend_target|backend_register_model|backend_calling_conventions|backend_target_x86_64|backend_target_aarch64|backend_x86_64_encoding|backend_isa_x86_64|backend_isa_aarch64|backend_isa_alpha|backend_isa_riscv64|native_selected_instructions|bound_framed_machine|selected_instruction_operations|selected_aegraph_dp_extract|allocate_ipra|frame_admission|native_encoding_admission|backend_target_abi_driver|backend_target_layout|native_intrinsics|operation_evidence|image_macho|image_pe|native_image|native_image_elf|backend_wasm|backend_numeric_intrinsics|published_object_verification|native_pcc_verifier|native_pcc_witness|",
         "|omega|system|wire|compiler_foundation|compiler_psi|omega_bignum|interpreter_byte_sequences|interpreter_memory_extents|interpreter_storage_access|interpreter_host_numerics|interpreter_numeric_imports|interpreter_atomics_and_call_args|",
         "|omega|system|wire|omega_arena|compiler_foundation|omega_source|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|package_manager_review_build_session|package_manager_review_candidate|package_manager_review_compare|package_manager_review_inspect|package_manager_subject_text_framing|package_manager_transaction_review_and_state|package_review_decision|pm_candidate_review_and_roster|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|pm_lockfile_compilation_text|pm_lockfile_decisions|pm_lockfile_target_and_acceptance|pm_lockfile_text_and_framing|pm_publication_transaction|pm_review_document_and_report|source_acquisition_selection|",
+        "|omega|",
         "|omega|system|wire|"
     ];
     transition rule_index < TOTAL_SUBSYSTEM_RULES {
@@ -175,7 +181,7 @@ public machine is_build_only_registration(
 ) -> bool8
     reaches none
 {
-    |byte_buffer|::bytes_equal(build_file, "source/subsystems/compiler/source-to-psi/build.omg") && |support|::pipe_contains(
+    |byte_buffer|::bytes_equal(build_file, "source/subsystems/compiler/source-to-chi/build.omg") && |support|::pipe_contains(
         "|source/subsystems/compiler/psi/artifact/wire|source/subsystems/compiler/psi/artifact/codec|source/subsystems/source/lexer-literals|",
         directory
     )

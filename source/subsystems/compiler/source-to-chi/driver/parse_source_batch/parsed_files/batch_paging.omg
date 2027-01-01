@@ -1,0 +1,247 @@
+/*
+source-to-chi/driver/parse_source_batch/batch_paging.omg:
+Omega port of source-batch page partitioning, page-directory overflow
+checking and lexical/parse/reuse error precedence from:
+- `source-rust/subsystems/compiler/source-to-chi/driver/parse_source_batch/batch.rs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use {omega_diagnostics}/diagnostic.omg;
+
+public data Layout [copy] {
+    case Shared;
+    case Independent;
+    case Reuse;
+}
+
+public const PAGE_ID_U32_LIMIT: u64 = 4294967295u64;
+
+public data PageErrorKind [copy] {
+    case Lexical;
+    case Parse;
+    case Reuse;
+}
+
+// Each page retains at most one handle into the shared diagnostics.
+// Zero denotes a successful page regardless of the kind field.
+public data PageError [copy] {
+    diagnostic_id: u64;
+    kind: PageErrorKind;
+}
+
+// Uniform plans need no boundary storage. A zero width selects the live
+// prefix of the caller's split_ends slice for interrupted fresh runs.
+public data PageEnds [copy] {
+    count: u64;
+    files_per_page: u64;
+    page_count: u64;
+}
+
+public machine page_end(
+    plan: PageEnds,
+    page_index: u64,
+    split_ends: @[u64]
+) -> u64
+    reaches none
+    requires page_index < plan.page_count
+    requires plan.files_per_page > 0 || page_index < split_ends.length
+{
+    let outcome: u64 = match plan.files_per_page == 0 {
+        true -> split_ends[page_index],
+        false -> {
+            let page: u64 = page_index + 1;
+            // Before the last page the product is strictly below count.
+            match page < plan.page_count {
+                true -> page *% plan.files_per_page,
+                false -> plan.count
+            }
+        }
+    };
+    outcome
+}
+
+machine uniform_pages(
+    count: u64,
+    files_per_page: u64
+) -> PageEnds
+    reaches none
+    requires files_per_page > 0
+{
+    let pages: u64 = match count == 0 {
+        true -> 0,
+        false -> 1 + (count - 1) / files_per_page
+    };
+    PageEnds {
+        count: count,
+        files_per_page: files_per_page,
+        page_count: pages
+    }
+}
+
+// The worker budget supplies a positive count. Only Reuse takes retention
+// flags and scratch, with one possible exclusive end per captured file.
+public machine page_ends(
+    count: u64,
+    layout: Layout,
+    retained: @[bool8],
+    workers: u64,
+    split_ends: @mutable [u64]
+) -> PageEnds
+    reaches none
+    requires workers > 0
+    requires !(layout in Layout::Reuse) || retained.length == count
+    requires retained.length <= split_ends.length
+{
+    let outcome: PageEnds = match layout in Layout::Independent {
+        true -> uniform_pages(count, 1),
+        false -> {
+            let fresh: u64 = match layout in Layout::Reuse {
+                true -> count_fresh(retained, 0, 0),
+                false -> count
+            };
+            // ceil(fresh / (4 * workers)) without overflowing the worker product.
+            let width: u64 = match fresh == 0 {
+                true -> 1,
+                false -> 1 + ((fresh - 1) / 4) / workers
+            };
+            match fresh == count || width == 1 {
+                true -> uniform_pages(count, width),
+                false -> {
+                    let pages: u64 = split_pages(retained, width, 0, 0, split_ends, 0);
+                    PageEnds { count: count, page_count: pages, .. }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine count_fresh(
+        retained: @[bool8],
+        index: u64,
+        fresh: u64
+    ) -> u64
+        requires fresh <= index, index <= retained.length
+        terminates by retained.length - index
+    {
+        let outcome: u64 = match index < retained.length {
+            false -> fresh,
+            true -> {
+                let next: u64 = match retained[index] {
+                    true -> fresh,
+                    false -> fresh + 1
+                };
+                count_fresh(retained, index + 1, next)
+            }
+        };
+        outcome
+    }
+
+    machine split_pages(
+        retained: @[bool8],
+        width: u64,
+        index: u64,
+        start: u64,
+        ends: @mutable [u64],
+        pages: u64
+    ) -> u64
+        requires pages <= start, start <= index, index <= retained.length
+        requires retained.length <= ends.length
+        terminates by retained.length - index
+    {
+        let outcome: u64 = match index < retained.length {
+            false -> pages,
+            true -> {
+                let next: u64 = index + 1;
+                match retained[index] || next - start == width || next == retained.length || retained[next] {
+                    true -> {
+                        ends[pages] = next;
+                        split_pages(retained, width, next, next, ends, pages + 1)
+                    },
+                    false -> split_pages(retained, width, next, start, ends, pages)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Mirrors page-directory overflow guard in `batch::parse`.
+public machine page_directory_fits(
+    first_page: u64,
+    page_count: u64
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match first_page == 0u64 || first_page > PAGE_ID_U32_LIMIT {
+        true -> false,
+        false ->
+            match page_count == 0u64 {
+                true -> true,
+                false -> (page_count - 1u64) <= (PAGE_ID_U32_LIMIT - first_page)
+            }
+    };
+    outcome
+}
+
+// Pages stay in capture order. Only a strictly higher priority can replace
+// the first failure. A lexical failure wins immediately.
+public machine select_page_error(
+    pages: @[PageError]
+) -> PageError
+    reaches none
+{
+    select(pages, 0, PageError { .. })
+
+    machine select(
+        pages: @[PageError],
+        index: u64,
+        first: PageError
+    ) -> PageError
+        requires index <= pages.length
+        terminates by pages.length - index
+    {
+        let outcome: PageError = match index < pages.length {
+            false -> first,
+            true -> {
+                let candidate: PageError = pages[index];
+                match candidate.diagnostic_id != 0 && candidate.kind in PageErrorKind::Lexical {
+                    true -> candidate,
+                    false -> {
+                        let beats_reuse: bool8 = candidate.kind in PageErrorKind::Parse && first.kind in PageErrorKind::Reuse;
+                        let next: PageError = match candidate.diagnostic_id != 0 && (first.diagnostic_id == 0 || beats_reuse) {
+                            true -> candidate,
+                            false -> first
+                        };
+                        select(pages, index + 1, next)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// A failed relocation has lower priority than a fresh parse failure.
+// Both belong to the Parsing stage. Return false for an out-of-range
+// handle. An empty selection is a successful no-op.
+public machine attribute_page_error(
+    error: PageError,
+    diagnostics: @mutable [|diagnostic|::Diagnostic]
+) -> bool8
+    reaches none
+{
+    let outcome: bool8 = match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
+        false -> error.diagnostic_id == 0,
+        true -> {
+            let index: u64 = error.diagnostic_id - 1;
+            let stage: u8 = match error.kind in PageErrorKind::Lexical {
+                true -> |diagnostic|::STAGE_LEXING,
+                false -> |diagnostic|::STAGE_PARSING
+            };
+            diagnostics[index] = |diagnostic|::diagnostic_attribute_stage(diagnostics[index], stage);
+            true
+        }
+    };
+    outcome
+}

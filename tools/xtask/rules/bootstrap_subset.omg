@@ -846,8 +846,9 @@ machine is_forbidden_lean_pass1_path(
     |byte_buffer|::bytes_equal(path_text, "multi_file_compile.omg") || |byte_buffer|::bytes_ends_with(path_text, "/multi_file_compile.omg") || |byte_buffer|::bytes_equal(
         path_text,
         "alpha_native_pipeline.omg"
-    ) || |byte_buffer|::bytes_ends_with(path_text, "/alpha_native_pipeline.omg") || |byte_buffer|::bytes_equal(path_text, "source_to_psi_envelope.omg")
-        || |byte_buffer|::bytes_ends_with(path_text, "/source_to_psi_envelope.omg")
+    ) || |byte_buffer|::bytes_ends_with(path_text, "/alpha_native_pipeline.omg") || |byte_buffer|::bytes_equal(path_text, "source_to_chi_envelope.omg")
+        || |byte_buffer|::bytes_ends_with(path_text, "/source_to_chi_envelope.omg") || |byte_buffer|::bytes_equal(path_text, "chi_to_psi_envelope.omg")
+        || |byte_buffer|::bytes_ends_with(path_text, "/chi_to_psi_envelope.omg")
 }
 
 machine is_forbidden_lean_pass1_import(
@@ -857,6 +858,7 @@ machine is_forbidden_lean_pass1_import(
     reaches none
 {
     let is_hardware: bool8 = |byte_buffer|::bytes_equal(alias_name, "hardware");
+    let is_public_chi: bool8 = |byte_buffer|::bytes_equal(alias_name, "compiler_chi") || |byte_buffer|::bytes_equal(alias_name, "compiler_chi_to_psi");
     let is_psiart_or_stage07: bool8 = |byte_buffer|::bytes_equal(alias_name, "psi_artifact_wire") || |byte_buffer|::bytes_equal(
         alias_name,
         "psi_artifact_codec"
@@ -872,7 +874,7 @@ machine is_forbidden_lean_pass1_import(
     );
     let is_pcc_or_wasm: bool8 = |byte_buffer|::bytes_equal(alias_name, "native_pcc_verifier") || |byte_buffer|::bytes_equal(alias_name, "native_pcc_witness")
         || |byte_buffer|::bytes_equal(alias_name, "backend_wasm") || |byte_buffer|::bytes_starts_with(alias_name, "backend_wasm_");
-    is_hardware || is_psiart_or_stage07 || is_stage06 || is_interpreter || is_pcc_or_wasm || is_forbidden_lean_pass1_path(path_text)
+    is_hardware || is_public_chi || is_psiart_or_stage07 || is_stage06 || is_interpreter || is_pcc_or_wasm || is_forbidden_lean_pass1_path(path_text)
 }
 
 // Reject hosted-only imports and Lean Pass-1 forbidden dependencies

@@ -11,7 +11,7 @@ use saved_program/input.omg as snapshot;
 use arguments/build_inputs.omg as capture;
 use project_build/inputs/build_inputs.omg as inventory;
 use project_build/inputs/page_slabs.omg;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use commands/compile/saved_psi.omg as saved;
 use commands/compile/validators.omg;

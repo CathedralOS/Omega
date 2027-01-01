@@ -49,7 +49,7 @@ interface. The hosted runner also calls individual stage packages directly.
 | Decision | Start here | Next owner |
 | --- | --- | --- |
 | What should the project produce? | [Build](build/compiler_build.omg) | [Inputs](build/inputs) and [planning](build/planning) |
-| How does a file become a checked program? | [Source to Psi](source-to-psi/README.md) | [Source representations](source-to-psi/representations) |
+| How does a file become a checked program? | [Source to Psi](source-to-chi/README.md) | [Source representations](source-to-chi/representations) |
 | What does the checked program mean? | [Psi semantics](psi/semantics/README.md) | [Bounded](psi/semantics/proofs/bounded) and [mathematical](psi/semantics/proofs/mathematical) proofs |
 | What survives publication? | [Artifact codec](psi/artifact/codec) | [Wire records](psi/artifact/wire/README.md) and [verification](psi/verify) |
 | How does a host execute it? | [Interpreter](../interpreter/README.md) or [Psi to code](psi-to-code/README.md) | [Host services](../interpreter/host) or [target selection](psi-to-code/targets) |
@@ -69,7 +69,7 @@ checks direct registrations and follows dependency chains. The
 [shared inputs](../../../tools/xtask/boundary/source_packages_contracts.omg)
 identify which modules a particular consumer can read. For example,
 [Build activation](build/evaluation/activation/proof_policy.omg) reads the
-published layout. Only the [source publication stage](source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg)
+published layout. Only the [source publication stage](chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/publish_canonical_psiart.omg)
 writes those records on the source pipeline.
 
 ## Synchronization at publication

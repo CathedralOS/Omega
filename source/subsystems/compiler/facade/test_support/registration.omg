@@ -1,5 +1,5 @@
 // Negative registration tests invalidate checked facts. No fixture operation can grant a verdict.
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/entry/test_entry.omg as driver;
 
 public machine revoke(
     product: @mutable |driver|::CheckedProduct

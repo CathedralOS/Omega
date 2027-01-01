@@ -1,0 +1,31 @@
+// Frontend-free Stage 00 entrypoints finalizing an extracted `LoweredProgram`
+// (service parent closure, service ceiling propagation, private progress
+// settlement, and local store indexing) from frozen `program.types` and
+// `program.types.publication` alone.
+
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use service_ceilings_finish.omg as service_ceilings;
+use service_parents.omg;
+
+public machine finish_extracted_lowered_program(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    finish_extracted(|service_parents|::ServiceRoots::Module, program);
+}
+
+public machine finish_extracted_callable_projection(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    finish_extracted(|service_parents|::ServiceRoots::Callable, program);
+}
+
+public machine finish_extracted(
+    roots: |service_parents|::ServiceRoots,
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |service_ceilings|::finish_extracted(roots, program);
+    match |lowered_program|::is_ok(program) && !program.summarizing {
+        true -> |lowered_program|::index_local_stores(program),
+        false -> {}
+    };
+}

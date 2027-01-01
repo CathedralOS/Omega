@@ -1,4 +1,4 @@
-use {compiler_source_to_psi}/driver/source_batch/build_edit.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/build_edit.omg as driver;
 use source/source_declarations.omg as declarations;
 
 public data Discovery [copy] {

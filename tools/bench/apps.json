@@ -3,13 +3,13 @@
     {
       "id": "omega_self_host",
       "kind": "self_host",
-      "manifest": "source/subsystems/compiler/source-to-psi/build.omg",
+      "manifest": "source/subsystems/compiler/source-to-chi/build.omg",
       "name": "Omega Self-Host",
       "pillar": true,
       "posix_only": false,
       "private": false,
       "source": "in_tree",
-      "summary": "Omega interpreter, source-to-psi compiler, and Wave 6 SIMD lexer"
+      "summary": "Omega interpreter, source-to-chi compiler, and Wave 6 SIMD lexer"
     },
     {
       "comparator": {

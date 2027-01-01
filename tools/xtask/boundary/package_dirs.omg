@@ -3,26 +3,27 @@
 use support.omg;
 use {xtask_shared}/byte_buffer.omg;
 
-public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 99u64;
+public const SOURCE_PACKAGE_DIRS_COUNT: u64 = 101u64;
 
 machine directory_group(
     group_index: u64
 ) -> @[u8]
     reaches none
 {
-    let groups: [@[u8]; 10] = [
+    let groups: [@[u8]; 11] = [
         "|source/library/system|source/library/hardware|source/subsystems/source|source/subsystems/compiler/foundation|source/subsystems/compiler/math-kernel|source/subsystems/compiler/psi|source/subsystems/compiler/psi/access/capabilities|source/subsystems/compiler/psi/semantics/descriptors/lifetimes/regions|source/subsystems/compiler/psi/semantics/references/views|source/subsystems/compiler/psi/semantics/references/resident-references|",
         "|source/subsystems/compiler/psi/semantics/structural/projections|source/subsystems/compiler/psi/machines/calls|source/subsystems/compiler/psi/semantics/descriptors/results-core|source/subsystems/compiler/psi/semantics/access/ram|source/subsystems/compiler/psi/identities/applications|source/subsystems/compiler/psi/machines/effect-contracts|source/subsystems/compiler/psi/semantics/default-integer-layouts|source/subsystems/compiler/psi/semantics/storage/synchronization/model|source/subsystems/compiler/psi/identities/program|source/subsystems/compiler/psi/artifact/authorization|",
-        "|source/subsystems/compiler/psi/artifact/callable-encoding|source/subsystems/compiler/psi/artifact/declaration-encoding|source/subsystems/compiler/psi/artifact/wire|source/subsystems/compiler/psi/artifact/codec|source/subsystems/compiler/psi/artifact/optimization-selections|source/subsystems/compiler/psi/artifact/publication|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/witness|source/subsystems/compiler/source-to-psi|source/subsystems/compiler/source-to-psi/driver/advisories|source/subsystems/compiler/source-to-psi/representations/tokens|",
-        "|source/subsystems/compiler/source-to-psi/representations/syntax-trees|source/subsystems/compiler/source-to-psi/representations/source-files/custody|source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations|source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic|source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations|source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection|source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema|source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs|source/subsystems/compiler/source-to-psi/representations/checked-program|source/subsystems/compiler/psi-to-code|",
+        "|source/subsystems/compiler/psi/artifact/callable-encoding|source/subsystems/compiler/psi/artifact/declaration-encoding|source/subsystems/compiler/psi/artifact/wire|source/subsystems/compiler/psi/artifact/codec|source/subsystems/compiler/psi/artifact/optimization-selections|source/subsystems/compiler/psi/artifact/publication|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier/witness|source/subsystems/compiler/source-to-chi|source/subsystems/compiler/source-to-chi/driver/advisories|source/subsystems/compiler/source-to-chi/representations/tokens|",
+        "|source/subsystems/compiler/source-to-chi/representations/syntax-trees|source/subsystems/compiler/source-to-chi/representations/source-files/custody|source/subsystems/compiler/source-to-chi/representations/source-files/bundled-declarations|source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/proofs/arithmetic|source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/declarations|source/subsystems/compiler/source-to-chi/compile_time_invocations/fixed_layouts/reflection|source/subsystems/compiler/source-to-chi/compile_time_invocations/fixed_layouts/schema|source/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs|source/subsystems/compiler/chi-to-psi/representations/checked-program|source/subsystems/compiler/psi-to-code|",
         "|source/subsystems/compiler/psi-to-code/representations/operation-evidence|source/subsystems/compiler/psi/access/policies|source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission|source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission|source/subsystems/compiler/psi-to-code/targets/target|source/subsystems/compiler/psi-to-code/targets/intrinsics|source/subsystems/compiler/psi-to-code/targets/register-model|source/subsystems/compiler/psi-to-code/targets/calling-conventions|source/subsystems/compiler/psi-to-code/targets/target-x86_64|source/subsystems/compiler/psi-to-code/targets/target-aarch64|",
         "|source/subsystems/compiler/psi-to-code/targets/x86_64-encoding|source/subsystems/compiler/psi-to-code/targets/isa-x86_64|source/subsystems/compiler/psi-to-code/targets/isa-aarch64|source/subsystems/compiler/psi-to-code/targets/isa-alpha|source/subsystems/compiler/psi-to-code/representations/selected-instructions|source/subsystems/compiler/psi-to-code/representations/bound-framed-machine|source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol|source/subsystems/compiler/psi-to-code/targets/layout|source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra|source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image|",
         "|source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf|source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho|source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe|source/subsystems/compiler/psi-to-code/targets/wasm|source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions|source/subsystems/compiler/psi-to-code/verification/provider-admission/authority|source/subsystems/interpreter|source/subsystems/interpreter/instructions/structural/byte-sequences|source/subsystems/interpreter/memory/memory-extents|source/subsystems/interpreter/memory/storage-access|",
         "|source/subsystems/interpreter/host/numerics|source/subsystems/interpreter/numeric-imports|source/subsystems/interpreter/instructions/execution/atomics-and-call-args|source/subsystems/package-manager|source/subsystems/package-manager/dependencies/declarations-edit|source/subsystems/package-manager/dependencies/graph-reconcile|source/subsystems/package-manager/dependencies/subject-text-framing|source/subsystems/package-manager/source-acquisition/local/capture-policy-and-identity|source/subsystems/package-manager/lockfile|",
         "|source/subsystems/package-manager/lockfile/publication-transaction|source/subsystems/package-manager/review/build_session|source/subsystems/package-manager/review/compare|source/subsystems/package-manager/review/decision|source/subsystems/package-manager/source-acquisition|source/subsystems/package-manager/transaction/review-and-state|source/subsystems/package-manager/review/evidence|source/foundation/bignum|source/foundation/source-text|source/foundation/wire|",
-        "|source/foundation/record-storage|source/foundation/diagnostics|source/foundation/arena|source/subsystems/compiler/psi-to-code/targets/isa-riscv64|source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics|source/subsystems/compiler/psi-to-code/verification/published-objects|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier|source/foundation/bounded-process/capture_and_syscalls|source/subsystems/compiler/chi|"
+        "|source/foundation/record-storage|source/foundation/diagnostics|source/foundation/arena|source/subsystems/compiler/psi-to-code/targets/isa-riscv64|source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics|source/subsystems/compiler/psi-to-code/verification/published-objects|source/subsystems/compiler/psi-to-code/verification/native-pcc-verifier|source/foundation/bounded-process/capture_and_syscalls|source/subsystems/compiler/chi|source/subsystems/compiler/chi/internal|",
+        "|source/subsystems/compiler/chi-to-psi|"
     ];
-    transition group_index < 10u64 {
+    transition group_index < 11u64 {
         true -> groups[group_index],
         false -> ""
     }
@@ -33,19 +34,20 @@ machine name_group(
 ) -> @[u8]
     reaches none
 {
-    let groups: [@[u8]; 10] = [
+    let groups: [@[u8]; 11] = [
         "|system|hardware|omega_source|compiler_foundation|compiler_math_kernel|compiler_psi|psi_access_capabilities|descriptor_regions|psi_semantics_reference_views|psi_semantics_resident_references|",
         "|psi_semantics_structural_projections|psi_machine_calls|descriptor_results_core|psi_semantics_access_ram|psi_application_identity|psi_effect_contracts|psi_default_integer_layouts|sync_model|psi_program_identity|psi_artifact_authorization|",
-        "|psi_callable_encoding|psi_declaration_encoding|psi_artifact_wire|psi_artifact_codec|psi_optimization_selections|psi_publication_records|native_pcc_witness|compiler_source_to_psi|compiler_driver_advisories|psi_tokens|",
+        "|psi_callable_encoding|psi_declaration_encoding|psi_artifact_wire|psi_artifact_codec|psi_optimization_selections|psi_publication_records|native_pcc_witness|compiler_source_to_chi|compiler_driver_advisories|psi_tokens|",
         "|syntax_trees_text|source_admission|bundled_declarations|stage06_proof_arithmetic|source_declarations|compiler_compile_time_fixed_layouts_reflection|compiler_compile_time_fixed_layouts_schema|provider_choice_inputs|checked_program|compiler_psi_to_code|",
         "|operation_evidence|psi_access_policies|native_encoding_admission|frame_admission|backend_target|native_intrinsics|backend_register_model|backend_calling_conventions|backend_target_x86_64|backend_target_aarch64|",
         "|backend_x86_64_encoding|backend_isa_x86_64|backend_isa_aarch64|backend_isa_alpha|native_selected_instructions|bound_framed_machine|native_stage03_frame_protocol|backend_target_layout|allocate_ipra|native_image|",
         "|native_image_elf|image_macho|image_pe|backend_wasm|installation_conditions|terminal_authority_receipts|omega_interpreter|interpreter_byte_sequences|interpreter_memory_extents|interpreter_storage_access|",
         "|interpreter_host_numerics|interpreter_numeric_imports|interpreter_atomics_and_call_args|omega_package_manager|pm_dependency_declarations_edit|pm_dependency_graph_reconcile|package_manager_subject_text_framing|package_manager_local_capture_policy_and_identity|package_manager_lockfile_primitives|",
         "|pm_publication_transaction|package_manager_review_build_session|package_manager_review_compare|package_review_decision|source_acquisition_selection|package_manager_transaction_review_and_state|review_evidence|omega_bignum|omega_source_text|wire|",
-        "|omega_record_storage|omega_diagnostics|omega_arena|backend_isa_riscv64|backend_numeric_intrinsics|published_object_verification|native_pcc_verifier|bounded_process_capture_and_syscalls|compiler_chi|"
+        "|omega_record_storage|omega_diagnostics|omega_arena|backend_isa_riscv64|backend_numeric_intrinsics|published_object_verification|native_pcc_verifier|bounded_process_capture_and_syscalls|compiler_chi|compiler_chi_internal|",
+        "|compiler_chi_to_psi|"
     ];
-    transition group_index < 10u64 {
+    transition group_index < 11u64 {
         true -> groups[group_index],
         false -> ""
     }
@@ -88,11 +90,11 @@ machine find_in_groups(
         use_directories: bool8,
         group_index: u64
     ) -> |support|::IndexLookup
-        requires group_index <= 10u64
-        terminates by 10u64 - group_index
+        requires group_index <= 11u64
+        terminates by 11u64 - group_index
         reaches none
     {
-        let outcome: |support|::IndexLookup = match group_index >= 10u64 {
+        let outcome: |support|::IndexLookup = match group_index >= 11u64 {
             true -> |support|::IndexLookup::Missing,
             false -> {
                 let table: @[u8] = match use_directories {

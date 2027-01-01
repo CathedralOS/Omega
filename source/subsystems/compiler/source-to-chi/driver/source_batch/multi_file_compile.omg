@@ -1,0 +1,706 @@
+// Demand-driven multi-file and cross-package compilation from a caller-owned
+// source arena and Product dependency edge table through Stages 00-07 into
+// canonical PSIART v4 bytes. Unused dependency files are never lexed or parsed.
+
+use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {compiler_chi_to_psi}/driver/extracted_handoff.omg;
+use {compiler_chi_to_psi}/driver/handoff_publication.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use driver/source_batch/multi_file_lower.omg as multi_lower;
+use driver/source_batch/stages/lower_source_batch.omg as lower;
+use driver/source_batch/stages/parse_scalar_source_batch.omg as batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/support/packed_syntax.omg as packed;
+use source-syntax/scalar_syntax.omg as syntax;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const MULTI_FILE_OK: u8 = |handoff_publication|::HANDOFF_PUBLISH_OK;
+public const MULTI_FILE_ERR_PARSE: u8 = 1u8;
+public const MULTI_FILE_ERR_IMPORT: u8 = 2u8;
+public const MULTI_FILE_ERR_CHECK: u8 = |handoff_publication|::HANDOFF_PUBLISH_ERR_CHECK;
+public const MULTI_FILE_ERR_CAPACITY: u8 = |handoff_publication|::HANDOFF_PUBLISH_ERR_CAPACITY;
+public const MULTI_FILE_ERR_PUBLISH: u8 = |handoff_publication|::HANDOFF_PUBLISH_ERR_PUBLISH;
+
+public data MultiFileEntry [copy] {
+    package_index: u32;
+    path_start: u64;
+    path_len: u64;
+    source_start: u64;
+    source_len: u64;
+}
+
+public data MultiFileProductEdge [copy] {
+    requester_package: u32;
+    alias_start: u64;
+    alias_len: u64;
+    target_package: u32;
+}
+
+public data MultiFileCompileResult = |handoff_publication|::HandoffPublishResult;
+public data ExternalProofMachineInput = |handoff_publication|::ExternalProofMachineInput;
+public data ExternalProofSealInput = |handoff_publication|::ExternalProofSealInput;
+public data MultiFileProofReuseResult = |handoff_publication|::HandoffProofReuseResult;
+
+public data MultiFileCompileWorkspace [linear] {
+    queue: |multi_lower|::ImportQueue;
+    entry_parsed: |syntax|::ParsedText;
+    additional: |batch|::ParsedSource;
+    entry_binding: |resolve_batch|::ResolvedPage;
+    bindings: |dynamic_buffer|::DynamicBuffer<|resolve_batch|::ResolvedPage>;
+    typed_pages: |type_batch|::TypedBatch;
+    prepared_pages: |prepare|::PreparedBatch;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
+    prepared: |prep|::PreparedSyntaxSideTable;
+}
+
+public data MultiFileCompileWorkspaceCreateOutcome {
+    case Ok(workspace: MultiFileCompileWorkspace);
+    case Failed;
+}
+
+public machine multi_file_compile_workspace_create(
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> MultiFileCompileWorkspaceCreateOutcome::Failed,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_parsed } -> {
+            match |packed|::block_create() {
+                |packed|::BlockCreateOutcome::Failed -> {
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |packed|::BlockCreateOutcome::Ok { block as additional } -> {
+                    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            |packed|::block_release(move additional);
+                            |syntax|::parsed_text_release(move entry_parsed);
+                            MultiFileCompileWorkspaceCreateOutcome::Failed
+                        },
+                        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                            match |prep|::prepared_syntax_side_table_create() {
+                                |prep|::PreparedCreateOutcome::Failed -> {
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                                    |packed|::block_release(move additional);
+                                    |syntax|::parsed_text_release(move entry_parsed);
+                                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                                },
+                                |prep|::PreparedCreateOutcome::Ok { prepared } -> {
+                                    create_storage(move entry_parsed, move additional, move resolved, move prepared)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine create_storage(
+    entry_parsed: |syntax|::ParsedText,
+    additional: |batch|::ParsedSource,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: |prep|::PreparedSyntaxSideTable
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |prep|::prepared_syntax_side_table_release(move prepared);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+            |packed|::block_release(move additional);
+            |syntax|::parsed_text_release(move entry_parsed);
+            MultiFileCompileWorkspaceCreateOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as catalog } -> {
+            match |dynamic_buffer|::allocate::<|sources|::SourceImportBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move catalog);
+                    |prep|::prepared_syntax_side_table_release(move prepared);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    |packed|::block_release(move additional);
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as imports } -> {
+                    create_pages(move entry_parsed, move additional, move resolved, move prepared, move catalog, move imports)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine create_pages(
+    entry_parsed: |syntax|::ParsedText,
+    additional: |batch|::ParsedSource,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: |prep|::PreparedSyntaxSideTable,
+    catalog: |dynamic_buffer|::DynamicBuffer<u64>,
+    imports: |dynamic_buffer|::DynamicBuffer<|sources|::SourceImportBinding>
+) -> MultiFileCompileWorkspaceCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dynamic_buffer|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+            |dynamic_buffer|::release::<u64>(move catalog);
+            |prep|::prepared_syntax_side_table_release(move prepared);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+            |packed|::block_release(move additional);
+            |syntax|::parsed_text_release(move entry_parsed);
+            MultiFileCompileWorkspaceCreateOutcome::Failed
+        },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } -> {
+            match |type_batch|::create_batch() {
+                |type_batch|::BatchAllocation::Failed -> {
+                    |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                    |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                    |dynamic_buffer|::release::<u64>(move catalog);
+                    |prep|::prepared_syntax_side_table_release(move prepared);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                    |packed|::block_release(move additional);
+                    |syntax|::parsed_text_release(move entry_parsed);
+                    MultiFileCompileWorkspaceCreateOutcome::Failed
+                },
+                |type_batch|::BatchAllocation::Ready { storage as typed_pages } -> {
+                    match |prepare|::create_batch() {
+                        |prepare|::BatchAllocation::Failed -> {
+                            |type_batch|::release_batch(move typed_pages);
+                            |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                            |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                            |dynamic_buffer|::release::<u64>(move catalog);
+                            |prep|::prepared_syntax_side_table_release(move prepared);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+                            |packed|::block_release(move additional);
+                            |syntax|::parsed_text_release(move entry_parsed);
+                            MultiFileCompileWorkspaceCreateOutcome::Failed
+                        },
+                        |prepare|::BatchAllocation::Ready { storage as prepared_pages } -> {
+                            MultiFileCompileWorkspaceCreateOutcome::Ok {
+                                workspace: MultiFileCompileWorkspace {
+                                    queue: |multi_lower|::ImportQueue { catalog: move catalog, bindings: move imports },
+                                    entry_parsed: move entry_parsed,
+                                    additional: move additional,
+                                    resolved: move resolved,
+                                    prepared: move prepared,
+                                    bindings: move bindings,
+                                    typed_pages: move typed_pages,
+                                    prepared_pages: move prepared_pages,
+                                    ..
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine multi_file_compile_workspace_release(
+    workspace: MultiFileCompileWorkspace
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        entry_parsed,
+        additional,
+        resolved,
+        prepared,
+        queue,
+        bindings,
+        typed_pages,
+        prepared_pages,
+        ..
+    } = move workspace;
+    let { catalog, bindings as imports } = move queue;
+    |prepare|::release_batch(move prepared_pages);
+    |type_batch|::release_batch(move typed_pages);
+    |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+    |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+    |dynamic_buffer|::release::<u64>(move catalog);
+    |prep|::prepared_syntax_side_table_release(move prepared);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
+    |packed|::block_release(move additional);
+    |syntax|::parsed_text_release(move entry_parsed);
+}
+
+machine failed_result(
+    status: u8
+) -> MultiFileCompileResult
+    reaches none
+{
+    MultiFileCompileResult {
+        status: status,
+        written: 0u64,
+        entry_machine_id: 0u64,
+        loaded_file_count: 0u64,
+        import_count: 0u64
+    }
+}
+
+machine map_lower_load_status(
+    status: u8
+) -> u8
+    reaches none
+{
+    transition {
+        status == |multi_lower|::MULTI_LOWER_OK -> MULTI_FILE_OK,
+        status == |multi_lower|::MULTI_LOWER_ERR_PARSE -> MULTI_FILE_ERR_PARSE,
+        status == |multi_lower|::MULTI_LOWER_ERR_IMPORT -> MULTI_FILE_ERR_IMPORT,
+        status == |multi_lower|::MULTI_LOWER_ERR_CAPACITY -> MULTI_FILE_ERR_CAPACITY,
+        _ -> MULTI_FILE_ERR_CHECK
+    }
+}
+
+machine make_source_file(
+    entry: MultiFileEntry,
+    key: [u8; 32],
+    source_id: u64
+) -> |custody|::SourceFile
+    reaches none
+{
+    |multi_lower|::make_source_file(
+        |multi_lower|::MultiLowerEntry {
+            package_index: entry.package_index,
+            path_start: entry.path_start,
+            path_len: entry.path_len,
+            source_start: entry.source_start,
+            source_len: entry.source_len
+        },
+        key,
+        source_id
+    )
+}
+
+machine load_compile_pages(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[|blake3|::Digest32],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    queue: @mutable |multi_lower|::ImportQueue,
+    entry_parsed: @mutable |syntax|::ParsedText,
+    additional: @mutable |batch|::ParsedSource,
+    scratch: @mutable |syntax|::ParsedText
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: u8 = match |dynamic_buffer|::allocate::<|multi_lower|::MultiLowerEntry>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as lower_files_raw } -> {
+            mutable lower_files: |dynamic_buffer|::DynamicBuffer<|multi_lower|::MultiLowerEntry> = move lower_files_raw;
+            let copied_files: bool8 = pack_entries(files, @mutable lower_files, 0u64);
+            let status: u8 = match copied_files {
+                false -> MULTI_FILE_ERR_CAPACITY,
+                true ->
+                    match |dynamic_buffer|::allocate::<|multi_lower|::MultiLowerProductEdge>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lower_edges_raw } -> {
+                            mutable lower_edges: |dynamic_buffer|::DynamicBuffer<|multi_lower|::MultiLowerProductEdge> = move lower_edges_raw;
+                            let copied_edges: bool8 = pack_edges(edges, @mutable lower_edges, 0u64);
+                            let loaded_status: u8 = match copied_edges {
+                                false -> MULTI_FILE_ERR_CAPACITY,
+                                true -> {
+                                    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+                                    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+                                    map_lower_load_status(|multi_lower|::load_multi_file_pages(
+                                        bytes,
+                                        |dynamic_buffer|::as_slice::<|multi_lower|::MultiLowerEntry>(@lower_files),
+                                        keys,
+                                        |dynamic_buffer|::as_slice::<|multi_lower|::MultiLowerProductEdge>(@lower_edges),
+                                        @empty_providers[..],
+                                        @empty_type_args[..],
+                                        entry_index,
+                                        queue,
+                                        entry_parsed,
+                                        additional,
+                                        scratch
+                                    ))
+                                }
+                            };
+                            |dynamic_buffer|::release::<|multi_lower|::MultiLowerProductEdge>(move lower_edges);
+                            loaded_status
+                        }
+                    }
+            };
+            |dynamic_buffer|::release::<|multi_lower|::MultiLowerEntry>(move lower_files);
+            status
+        }
+    };
+    outcome
+
+    machine pack_entries(
+        source_entries: @[MultiFileEntry],
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<|multi_lower|::MultiLowerEntry>,
+        entry_cursor: u64
+    ) -> bool8
+        requires entry_cursor <= source_entries.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by source_entries.length - entry_cursor
+    {
+        let outcome: bool8 = match entry_cursor == source_entries.length {
+            true -> true,
+            false -> {
+                let row: MultiFileEntry = source_entries[entry_cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_lower|::MultiLowerEntry>(
+                        destination,
+                        |multi_lower|::MultiLowerEntry {
+                            package_index: row.package_index,
+                            path_start: row.path_start,
+                            path_len: row.path_len,
+                            source_start: row.source_start,
+                            source_len: row.source_len
+                        }
+                    ) {
+                    false -> false,
+                    true -> pack_entries(source_entries, destination, entry_cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine pack_edges(
+        source_edges: @[MultiFileProductEdge],
+        destination: @mutable |dynamic_buffer|::DynamicBuffer<|multi_lower|::MultiLowerProductEdge>,
+        edge_cursor: u64
+    ) -> bool8
+        requires edge_cursor <= source_edges.length
+        reaches |virtual_memory|::OsPageMemory
+        terminates by source_edges.length - edge_cursor
+    {
+        let outcome: bool8 = match edge_cursor == source_edges.length {
+            true -> true,
+            false -> {
+                let row: MultiFileProductEdge = source_edges[edge_cursor];
+                match |dynamic_buffer|::push_in_place::<|multi_lower|::MultiLowerProductEdge>(
+                        destination,
+                        |multi_lower|::MultiLowerProductEdge {
+                            requester_package: row.requester_package,
+                            alias_start: row.alias_start,
+                            alias_len: row.alias_len,
+                            target_package: row.target_package
+                        }
+                    ) {
+                    false -> false,
+                    true -> pack_edges(source_edges, destination, edge_cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine compile_multi_file(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[|blake3|::Digest32],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    workspace: @mutable MultiFileCompileWorkspace,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: MultiFileCompileResult = match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            // Phase 1 (frontend extraction): reads frozen syntax + Stage 02-04
+            // side-tables once, seals extracted waves into `handoff`, and
+            // releases transient frontend scratch before Stage 06/07 begins.
+            let extract_status: u8 = extract_multi_file_handoff(bytes, files, keys, edges, entry_index, workspace, @mutable handoff);
+            let result: MultiFileCompileResult = match extract_status != MULTI_FILE_OK {
+                true -> failed_result(extract_status),
+                false -> |handoff_publication|::publish_extracted_handoff(@mutable handoff, output)
+            };
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+            result
+        }
+    };
+    outcome
+}
+
+// Phase 1 (frontend extraction): loads pages, runs Stages 02-05 single-pass
+// extraction into `handoff`, selects the entry machine, and releases all
+// transient parser/typing/page scratch before returning.
+machine extract_multi_file_handoff(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[|blake3|::Digest32],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    workspace: @mutable MultiFileCompileWorkspace,
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+) -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: u8 = match |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
+            mutable scratch: |syntax|::ParsedText = move created_scratch;
+            let status: u8 = extract_with_scratch(bytes, files, keys, edges, entry_index, workspace, @mutable scratch, handoff);
+            |syntax|::parsed_text_release(move scratch);
+            status
+        }
+    };
+    outcome
+
+    machine extract_with_scratch(
+        bytes: @[u8],
+        files: @[MultiFileEntry],
+        keys: @[|blake3|::Digest32],
+        edges: @[MultiFileProductEdge],
+        entry_index: u64,
+        workspace: @mutable MultiFileCompileWorkspace,
+        scratch: @mutable |syntax|::ParsedText,
+        handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+    ) -> u8
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let status: u8 = load_compile_pages(
+            bytes,
+            files,
+            keys,
+            edges,
+            entry_index,
+            @mutable workspace.queue,
+            @mutable workspace.entry_parsed,
+            @mutable workspace.additional,
+            scratch
+        );
+        let count: u64 = workspace.queue.catalog.length;
+        let imports: u64 = workspace.queue.bindings.length;
+        let blocks: u64 = count -| 1u64;
+        let outcome: u8 = match {
+            status != MULTI_FILE_OK -> status,
+            entry_index >= files.length -> MULTI_FILE_ERR_CAPACITY,
+            count == 0u64 -> MULTI_FILE_ERR_CAPACITY,
+            !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1u64) -> MULTI_FILE_ERR_CAPACITY,
+            count - 1u64 > workspace.bindings.length -> MULTI_FILE_ERR_CAPACITY,
+            imports > workspace.queue.bindings.length -> MULTI_FILE_ERR_CAPACITY,
+            _ -> {
+                let entry: MultiFileEntry = files[entry_index];
+                let end: u64 = entry.source_start +| entry.source_len;
+                match {
+                    entry.source_start > end -> MULTI_FILE_ERR_IMPORT,
+                    end > bytes.length -> MULTI_FILE_ERR_IMPORT,
+                    (entry.package_index as u64) >= keys.length -> MULTI_FILE_ERR_IMPORT,
+                    _ ->
+                        extract_loaded(
+                            bytes,
+                            @bytes[entry.source_start..end],
+                            make_source_file(entry, keys[entry.package_index as u64].bytes, 0u64),
+                            count - 1u64,
+                            blocks,
+                            imports,
+                            workspace,
+                            scratch,
+                            handoff
+                        )
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine extract_loaded(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff
+) -> u8
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u8 = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
+            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
+            let status: u8 = match |lower|::stage_page_scratch_create() {
+                |lower|::StagePageScratchOutcome::Failed -> MULTI_FILE_ERR_CAPACITY,
+                |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
+                    mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
+                    let extracted_ok: bool8 = extract_loaded_with_pages(
+                        bytes,
+                        source,
+                        entry,
+                        count,
+                        blocks,
+                        imports,
+                        width,
+                        scratch,
+                        @mutable typed,
+                        @mutable handoff.program,
+                        @mutable pages_scratch.prior,
+                        @mutable pages_scratch.prior_facts
+                    );
+                    |lower|::stage_page_scratch_release(move pages_scratch);
+                    match extracted_ok && handoff.program.extracted_waves.sealed {
+                        false -> MULTI_FILE_ERR_CHECK,
+                        true -> {
+                            handoff.entry_machine_id = |stage07|::select_entry(@handoff.program, "main");
+                            handoff.receiver_type = 0u32;
+                            handoff.loaded_file_count = count +| 1u64;
+                            handoff.import_count = imports;
+                            MULTI_FILE_OK
+                        }
+                    }
+                }
+            };
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            status
+        }
+    };
+    outcome
+}
+
+machine extract_loaded_with_pages(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    width: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    prior: @mutable |type_batch|::TypedBatch,
+    prior_facts: @mutable |prepare|::PreparedBatch
+) -> bool8
+    requires count <= width.bindings.length && imports <= width.queue.bindings.length
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty_providers: [|multi_lower|::ManifestProviderSelection; 0] = [];
+    let empty_type_args: [|multi_lower|::ManifestTypeArg; 0] = [];
+    let empty_pool: [u8; 0] = [];
+    let outcome: bool8 = match blocks != count {
+        true -> false,
+        false ->
+            |multi_lower|::extract_loaded_pages(
+                bytes,
+                source,
+                entry,
+                @width.entry_parsed,
+                @width.additional,
+                count,
+                |dynamic_buffer|::as_slice::<u64>(@width.queue.catalog),
+                @|dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@width.queue.bindings)[..imports],
+                @empty_providers[..],
+                @empty_type_args[..],
+                @empty_pool[..],
+                @mutable width.entry_binding,
+                |dynamic_buffer|::as_mut_slice::<|resolve_batch|::ResolvedPage>(@mutable width.bindings),
+                @mutable width.typed_pages,
+                @mutable width.prepared_pages,
+                @mutable width.resolved,
+                typed,
+                @mutable width.prepared,
+                lowered,
+                prior,
+                prior_facts,
+                scratch
+            ) == |multi_lower|::MULTI_LOWER_OK
+    };
+    outcome
+}
+
+// Phase 2 (frontend-free check & publication): delegates directly to
+// `{compiler_chi_to_psi}/driver/handoff_publication.omg` with zero syntax
+// trees or Stage 02-04 side-tables.
+public machine publish_extracted_handoff(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |handoff_publication|::publish_extracted_handoff(handoff, output)
+}
+
+// =========================================================================
+// Tier 6A Mode A Workspace Proof-Certificate Reuse & Section 6 Emission
+// =========================================================================
+
+machine failed_proof_reuse_result(
+    status: u8
+) -> MultiFileProofReuseResult
+    reaches none
+{
+    MultiFileProofReuseResult {
+        compile: failed_result(status),
+        reused_machines: 0u64,
+        verified_certificates: 0u64,
+        stdlib_reused: 0u64,
+        dependency_reused: 0u64,
+        ledger_appended: false
+    }
+}
+
+// Compiles a multi-file / cross-package workspace through Stages 00-05
+// extraction into `ExtractedChiHandoff`, then delegates Stage 01/02 checking,
+// Mode A proof reuse, and canonical PSIART v4 + Section 6 emission to
+// `{compiler_chi_to_psi}/driver/handoff_publication.omg`.
+public machine compile_multi_file_with_proof_ledgers(
+    bytes: @[u8],
+    files: @[MultiFileEntry],
+    keys: @[|blake3|::Digest32],
+    edges: @[MultiFileProductEdge],
+    entry_index: u64,
+    compiler_identity: @[u8; 32],
+    external_machines: @[ExternalProofMachineInput],
+    external_seals: @[ExternalProofSealInput],
+    external_seal_payloads: @[u8],
+    workspace: @mutable MultiFileCompileWorkspace,
+    output: @mutable [u8]
+) -> MultiFileProofReuseResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let outcome: MultiFileProofReuseResult = match |extracted_handoff|::extracted_chi_handoff_create() {
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Failed -> failed_proof_reuse_result(MULTI_FILE_ERR_CHECK),
+        |extracted_handoff|::ExtractedChiHandoffCreateOutcome::Ok { handoff as created_handoff } -> {
+            mutable handoff: |extracted_handoff|::ExtractedChiHandoff = move created_handoff;
+            let extract_status: u8 = extract_multi_file_handoff(bytes, files, keys, edges, entry_index, workspace, @mutable handoff);
+            let result: MultiFileProofReuseResult = match extract_status != MULTI_FILE_OK {
+                true -> failed_proof_reuse_result(extract_status),
+                false ->
+                    |handoff_publication|::publish_extracted_handoff_with_proof_ledgers(
+                        @mutable handoff,
+                        compiler_identity,
+                        external_machines,
+                        external_seals,
+                        external_seal_payloads,
+                        output
+                    )
+            };
+            |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+            result
+        }
+    };
+    outcome
+}

@@ -1,5 +1,5 @@
 // Quoted-byte literal validator and single-pass decoder ported 1:1 from
-// `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/literals/quoted_bytes.rs`.
+// `source-rust/subsystems/compiler/source-to-chi/pipeline/00_ingest/00_source-files-to-tokens/src/literals/quoted_bytes.rs`.
 use byte_words.omg as words;
 use window_scans.omg as windows;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

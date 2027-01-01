@@ -8,9 +8,9 @@
 // pages so hosted commands run safely under default OS thread stacks.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as data_items;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as data_items;
+use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_chi}/source-syntax/source_syntax.omg as syntax;
 use {omega_package_manager}/driver/planning/accepted_graph.omg;
 use {omega_package_manager}/driver/review/build_edit.omg as edit;
 use {pm_dependency_declarations_edit}/rendering_and_layout.omg as rendering;

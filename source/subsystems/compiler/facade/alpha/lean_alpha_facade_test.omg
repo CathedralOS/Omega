@@ -6,7 +6,7 @@
 use {omega}/language/core/cryptography/blake3_portable.omg as blake3;
 use alpha.omg as facade;
 use core_fixture_test.omg as fixture_core;
-use {compiler_source_to_psi}/driver/source_batch/multi_file_lower.omg as multi_lower;
+use {compiler_source_to_chi}/driver/source_batch/multi_file_lower.omg as multi_lower;
 use {standalone_request}/standalone_request.omg as request;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;

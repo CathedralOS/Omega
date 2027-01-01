@@ -10,15 +10,23 @@ use {xtask_shared}/byte_buffer.omg;
 use {xtask_shared}/host_io.omg;
 use {xtask_shared}/text_list.omg;
 
-const PSI_STAGE_COUNT: u64 = 8u64;
+const SOURCE_STAGE_COUNT: u64 = 6u64;
+const CHI_STAGE_COUNT: u64 = 3u64;
 const NATIVE_STAGE_COUNT: u64 = 5u64;
-const TOTAL_ALIGNED_BUCKET_COUNT: u64 = 25u64;
+const TOTAL_ALIGNED_BUCKET_COUNT: u64 = 26u64;
 
-public machine source_to_psi_root(
+public machine source_to_chi_root(
 ) -> @[u8]
     reaches none
 {
-    "source/subsystems/compiler/source-to-psi"
+    "source/subsystems/compiler/source-to-chi"
+}
+
+public machine chi_to_psi_root(
+) -> @[u8]
+    reaches none
+{
+    "source/subsystems/compiler/chi-to-psi"
 }
 
 public machine psi_to_native_root(
@@ -32,7 +40,7 @@ machine typed_trees_root(
 ) -> @[u8]
     reaches none
 {
-    "source/subsystems/compiler/source-to-psi/representations/typed-trees"
+    "source/subsystems/compiler/source-to-chi/representations/typed-trees"
 }
 
 machine half_root(
@@ -41,8 +49,9 @@ machine half_root(
     reaches none
 {
     transition half_index {
-        0u64 -> source_to_psi_root(),
-        1u64 -> psi_to_native_root(),
+        0u64 -> source_to_chi_root(),
+        1u64 -> chi_to_psi_root(),
+        2u64 -> psi_to_native_root(),
         _ -> ""
     }
 }
@@ -53,8 +62,9 @@ machine half_package_name(
     reaches none
 {
     transition half_index {
-        0u64 -> "compiler_source_to_psi",
-        1u64 -> "compiler_psi_to_code",
+        0u64 -> "compiler_source_to_chi",
+        1u64 -> "compiler_chi_to_psi",
+        2u64 -> "compiler_psi_to_code",
         _ -> ""
     }
 }
@@ -65,8 +75,9 @@ machine half_envelope(
     reaches none
 {
     transition half_index {
-        0u64 -> "source_to_psi_envelope.omg",
-        1u64 -> "psi_to_code_envelope.omg",
+        0u64 -> "source_to_chi_envelope.omg",
+        1u64 -> "chi_to_psi_envelope.omg",
+        2u64 -> "psi_to_code_envelope.omg",
         _ -> ""
     }
 }
@@ -78,8 +89,9 @@ machine half_stage_count(
     reaches none
 {
     transition half_index {
-        0u64 -> PSI_STAGE_COUNT,
-        1u64 -> NATIVE_STAGE_COUNT,
+        0u64 -> SOURCE_STAGE_COUNT,
+        1u64 -> CHI_STAGE_COUNT,
+        2u64 -> NATIVE_STAGE_COUNT,
         _ -> 0u64
     }
 }
@@ -91,8 +103,9 @@ machine half_stage_phase(
     reaches none
 {
     transition half_index {
-        0u64 -> |support|::pipe_entry_at("|00_ingest|00_ingest|00_ingest|01_analyze|01_analyze|02_lower|03_check|03_check|", stage_index),
-        1u64 -> |support|::pipe_entry_at("|00_admit|01_select|01_select|02_allocate|03_emit|", stage_index),
+        0u64 -> |support|::pipe_entry_at("|00_ingest|00_ingest|00_ingest|01_analyze|01_analyze|02_extract|", stage_index),
+        1u64 -> |support|::pipe_entry_at("|00_lower|01_check|02_publish|", stage_index),
+        2u64 -> |support|::pipe_entry_at("|00_admit|01_select|01_select|02_allocate|03_emit|", stage_index),
         _ -> ""
     }
 }
@@ -106,10 +119,11 @@ machine half_stage_name(
     transition half_index {
         0u64 ->
             |support|::pipe_entry_at(
-                "|00_source-files-to-tokens|01_tokens-to-syntax-trees|02_syntax-trees-to-symbol-resolved-trees|03_symbol-resolved-trees-to-typed-trees|04_typed-trees-to-prepared-typed-trees|05_prepared-typed-trees-to-lowered-program|06_lowered-program-to-checked-program|07_checked-program-to-psi|",
+                "|00_source-files-to-tokens|01_tokens-to-syntax-trees|02_syntax-trees-to-symbol-resolved-trees|03_symbol-resolved-trees-to-typed-trees|04_typed-trees-to-prepared-typed-trees|05_prepared-typed-trees-to-chi|",
                 stage_index
             ),
-        1u64 ->
+        1u64 -> |support|::pipe_entry_at("|00_chi-to-lowered-program|01_lowered-program-to-checked-program|02_checked-program-to-psi|", stage_index),
+        2u64 ->
             |support|::pipe_entry_at(
                 "|00_admitted-native-inputs-to-abstract-operations|01_abstract-operations-to-selected-instructions|02_selected-instructions-to-selected-instructions|03_selected-instructions-to-bound-framed-machine|04_bound-framed-machine-to-image|",
                 stage_index
@@ -126,7 +140,8 @@ machine half_allows_subdirectory(
 {
     transition half_index {
         0u64 -> |support|::pipe_contains("|compile_time_invocations|source-syntax|driver|pipeline|representations|", name),
-        1u64 -> |support|::pipe_contains("|driver|pipeline|representations|targets|verification|", name),
+        1u64 -> |support|::pipe_contains("|driver|pipeline|representations|", name),
+        2u64 -> |support|::pipe_contains("|driver|pipeline|representations|targets|verification|", name),
         _ -> false
     }
 }
@@ -138,7 +153,8 @@ machine half_allowed_subdirectories_csv(
 {
     transition half_index {
         0u64 -> "compile_time_invocations, source-syntax, driver, pipeline, representations",
-        1u64 -> "driver, pipeline, representations, targets, verification",
+        1u64 -> "driver, pipeline, representations",
+        2u64 -> "driver, pipeline, representations, targets, verification",
         _ -> ""
     }
 }
@@ -268,7 +284,11 @@ public machine forbidden_stage_edge(
 ) -> bool8
     reaches none
 {
-    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+    let cross_root_stage: bool8 = (stage_index_of(file, 0u64) >= 0i64 && stage_index_of(dependency, 1u64) >= 0i64) || (stage_index_of(file, 1u64) >= 0i64
+        && stage_index_of(dependency, 0u64) >= 0i64);
+    let rep_to_other_stage: bool8 = (is_under_subdirectory(file, source_to_chi_root(), "representations") && stage_index_of(dependency, 1u64) >= 0i64)
+        || (is_under_subdirectory(file, chi_to_psi_root(), "representations") && stage_index_of(dependency, 0u64) >= 0i64);
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency) || check_half(2u64, file, dependency) || cross_root_stage || rep_to_other_stage
 
     machine check_half(
         half_index: u64,
@@ -283,11 +303,8 @@ public machine forbidden_stage_edge(
             true -> {
                 let owner: i64 = stage_index_of(file_path, half_index);
                 let root: @[u8] = half_root(half_index);
-                (owner >= 0i64 && owner != target) || is_under_subdirectory(file_path, root, "representations") || (is_under_subdirectory(
-                    file_path,
-                    root,
-                    "source-syntax"
-                ) && target > 1i64)
+                (owner >= 0i64 && owner != target) || is_under_subdirectory(file_path, root, "representations") || (half_index == 0u64
+                    && is_under_subdirectory(file_path, root, "source-syntax") && target > 1i64)
             }
         };
         outcome
@@ -300,7 +317,7 @@ public machine root_registration(
 ) -> bool8
     reaches none
 {
-    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency) || check_half(2u64, file, dependency)
 
     machine check_half(
         half_index: u64,
@@ -325,7 +342,7 @@ public machine local_dependency(
 ) -> bool8
     reaches none
 {
-    check_half(0u64, file, dependency) || check_half(1u64, file, dependency)
+    check_half(0u64, file, dependency) || check_half(1u64, file, dependency) || check_half(2u64, file, dependency)
 
     machine check_half(
         half_index: u64,
@@ -353,20 +370,20 @@ public machine local_dependency(
                             && (dep_stage == 0i64 || dep_stage == 1i64)) || (|byte_buffer|::bytes_equal(relative_area, "pipeline") && |byte_buffer|::bytes_equal(
                             provider_area,
                             "verification"
-                        ) && half_index == 1u64 && ((rel_stage == 0i64 && (|byte_buffer|::bytes_equal(provider, "verification/target-providers")
+                        ) && half_index == 2u64 && ((rel_stage == 0i64 && (|byte_buffer|::bytes_equal(provider, "verification/target-providers")
                             || |byte_buffer|::bytes_equal(provider, "verification/numeric-intrinsics"))) || (rel_stage == 4i64 && (|byte_buffer|::bytes_equal(
                             provider,
                             "verification/published-objects"
                         ) || |byte_buffer|::bytes_equal(provider, "verification/native-pcc-verifier/witness"))))) || (|byte_buffer|::bytes_equal(
                             relative_area,
                             "verification"
-                        ) && |byte_buffer|::bytes_equal(provider_area, "verification") && half_index == 1u64) || (|byte_buffer|::bytes_equal(
+                        ) && |byte_buffer|::bytes_equal(provider_area, "verification") && half_index == 2u64) || (|byte_buffer|::bytes_equal(
                             relative_area,
                             "pipeline"
                         ) && |byte_buffer|::bytes_equal(provider_area, "pipeline") && rel_stage >= 0i64 && dep_stage == rel_stage) || (|byte_buffer|::bytes_equal(
                             relative_area,
                             "driver"
-                        ) && (|support|::pipe_contains("|driver|pipeline|representations|compile_time_invocations|", provider_area) || (half_index == 1u64
+                        ) && (|support|::pipe_contains("|driver|pipeline|representations|compile_time_invocations|", provider_area) || (half_index == 2u64
                             && (|byte_buffer|::bytes_equal(provider, "verification/native-pcc-verifier") || |byte_buffer|::bytes_equal(
                             provider,
                             "verification/native-pcc-verifier/witness"
@@ -423,32 +440,30 @@ machine check_stage_representation_boundaries(
     let owner_phase: @[u8] = half_stage_phase(half_index, owner_index);
     let owner_stage: @[u8] = half_stage_name(half_index, owner_index);
     match half_index {
-        0u64 ->
-            match owner_index >= 6u64 {
-                false -> {},
-                true -> {
-                    let retired_source: [@[u8]; 4] = [
-                        "representations/syntax-trees",
-                        "representations/symbol-resolved-trees/symbol-table",
-                        "representations/typed-trees",
-                        "representations/tokens"
-                    ];
-                    check_retired_list(
-                        file,
-                        site_kind,
-                        site_value,
-                        source_to_psi_root(),
-                        owner_phase,
-                        owner_stage,
-                        resolved,
-                        @retired_source[..],
-                        0u64,
-                        "`; source-free checking and publication consume lowered/checked representations",
-                        violations
-                    );
-                }
-            },
-        1u64 ->
+        1u64 -> {
+            let retired_source: [@[u8]; 6] = [
+                "representations/syntax-trees",
+                "representations/symbol-resolved-trees/symbol-table",
+                "representations/typed-trees",
+                "representations/prepared-source",
+                "representations/tokens",
+                "pipeline"
+            ];
+            check_retired_list(
+                file,
+                site_kind,
+                site_value,
+                source_to_chi_root(),
+                owner_phase,
+                owner_stage,
+                resolved,
+                @retired_source[..],
+                0u64,
+                "`; source-free chi-to-psi stages consume lowered/checked representations",
+                violations
+            );
+        },
+        2u64 ->
             match {
                 owner_index == 2u64 && |support|::under(resolved, "source/subsystems/compiler/psi") -> {
                     let parts: [@[u8]; 7] = [
@@ -555,29 +570,35 @@ public machine check_package_import(
             check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, source_stage as u64, 0u64, provider_directory, violations),
         false -> {}
     };
-    let native_stage: i64 = stage_index_of(file, 1u64);
-    match native_stage >= 0i64 {
+    let chi_stage: i64 = stage_index_of(file, 1u64);
+    match chi_stage >= 0i64 {
         true ->
-            check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, native_stage as u64, 1u64, provider_directory, violations),
+            check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, chi_stage as u64, 1u64, provider_directory, violations),
         false -> {}
     };
-    match is_under_subdirectory(file, source_to_psi_root(), "source-syntax") {
+    let native_stage: i64 = stage_index_of(file, 2u64);
+    match native_stage >= 0i64 {
+        true ->
+            check_stage_representation_boundaries(file, |source_graph|::DEPENDENCY_SITE_LINE, line, native_stage as u64, 2u64, provider_directory, violations),
+        false -> {}
+    };
+    match is_under_subdirectory(file, source_to_chi_root(), "source-syntax") {
         false -> {},
         true -> {
             let allowed: bool8 = |byte_buffer|::bytes_starts_with(provider_directory, "source/foundation/") || |support|::pipe_contains(
                 "|source/subsystems/compiler/foundation|source/subsystems/source|source/subsystems/source/lexer-literals|",
                 provider_directory
-            ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "source-syntax") || is_under_subdirectory(
+            ) || is_under_subdirectory(provider_directory, source_to_chi_root(), "source-syntax") || is_under_subdirectory(
                 provider_directory,
-                source_to_psi_root(),
+                source_to_chi_root(),
                 "pipeline/00_ingest/00_source-files-to-tokens"
-            ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "pipeline/00_ingest/01_tokens-to-syntax-trees") || is_under_subdirectory(
+            ) || is_under_subdirectory(provider_directory, source_to_chi_root(), "pipeline/00_ingest/01_tokens-to-syntax-trees") || is_under_subdirectory(
                 provider_directory,
-                source_to_psi_root(),
+                source_to_chi_root(),
                 "representations/source-files"
-            ) || is_under_subdirectory(provider_directory, source_to_psi_root(), "representations/tokens") || is_under_subdirectory(
+            ) || is_under_subdirectory(provider_directory, source_to_chi_root(), "representations/tokens") || is_under_subdirectory(
                 provider_directory,
-                source_to_psi_root(),
+                source_to_chi_root(),
                 "representations/syntax-trees"
             );
             match allowed {
@@ -718,6 +739,7 @@ public machine check_edges(
     let total: u64 = |source_graph|::source_graph_module_count(graph);
     loop_half(graph, 0u64, 0u64, total, violations);
     loop_half(graph, 1u64, 0u64, total, violations);
+    loop_half(graph, 2u64, 0u64, total, violations);
 
     machine loop_half(
         source_graph: @|source_graph|::SourceGraph,
@@ -761,7 +783,7 @@ public machine check_edges(
         let root: @[u8] = half_root(half_index);
         let package_name: @[u8] = half_package_name(half_index);
         let stage: i64 = stage_index_of(file, half_index);
-        let source_free: bool8 = half_index == 0u64 && stage >= 0i64 && |byte_buffer|::bytes_equal(half_stage_phase(half_index, stage as u64), "03_check");
+        let source_free: bool8 = half_index == 1u64 && stage >= 0i64;
         check_imports(
             source_graph,
             file,
@@ -813,7 +835,7 @@ public machine check_edges(
                 match source_free && has_package && |byte_buffer|::bytes_equal(imp_package, "omega_source") {
                     false -> {},
                     true -> {
-                        let parts: [@[u8]; 1] = [" source-free phase `03_check` must not import `{omega_source}`"];
+                        let parts: [@[u8]; 1] = [" source-free `chi-to-psi` pipeline must not import `{omega_source}`"];
                         push_site_parts(target_violations, file, |source_graph|::DEPENDENCY_SITE_LINE, imp.line, @parts[..]);
                     }
                 };
@@ -876,7 +898,7 @@ public machine check_edges(
                 match source_free && |byte_buffer|::bytes_equal(directory, "source/subsystems/source") {
                     false -> {},
                     true -> {
-                        let parts: [@[u8]; 1] = [" source-free phase `03_check` must not depend on `source/subsystems/source`"];
+                        let parts: [@[u8]; 1] = [" source-free `chi-to-psi` pipeline must not depend on `source/subsystems/source`"];
                         push_site_parts(target_violations, file, dep.site_kind, dep.site_value, @parts[..]);
                     }
                 };
@@ -897,24 +919,25 @@ machine aligned_bucket_root(
 ) -> @[u8]
     reaches none
 {
-    let roots: [@[u8]; 25] = [
+    let roots: [@[u8]; 26] = [
         "source/application",
         "source/subsystems/package-manager",
         "source/subsystems/interpreter",
         "source/subsystems/compiler/build/inputs",
         "source/subsystems/compiler/psi/artifact/wire",
         "source/subsystems/compiler/psi/semantics",
-        "source/subsystems/compiler/source-to-psi/compile_time_invocations",
-        "source/subsystems/compiler/source-to-psi/driver",
-        "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees",
+        "source/subsystems/compiler/source-to-chi/compile_time_invocations",
+        "source/subsystems/compiler/source-to-chi/driver",
+        "source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees",
         typed_trees_root(),
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees",
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
-        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
-        "source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
-        "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program",
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program",
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/01_tokens-to-syntax-trees",
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees",
+        "source/subsystems/compiler/source-to-chi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees",
+        "source/subsystems/compiler/source-to-chi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees",
+        "source/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi",
+        "source/subsystems/compiler/chi-to-psi/pipeline/00_lower/00_chi-to-lowered-program",
+        "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program",
+        "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
         "source/subsystems/compiler/psi-to-code/driver",
         "source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
         "source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection",
@@ -935,7 +958,7 @@ machine aligned_bucket_allowlist_text(
 ) -> @[u8]
     reaches none
 {
-    let lists: [@[u8]; 25] = [
+    let lists: [@[u8]; 26] = [
         "arguments, project_build, commands, execution, inspection, saved_program",
         "dependencies, driver, facade, lockfile, project, review, source-acquisition, transaction",
         "embedding, engine, host, instructions, memory, numeric-imports",
@@ -950,7 +973,8 @@ machine aligned_bucket_allowlist_text(
         "constants, declarations, deferred_bodies, lookup, lowering, names, prelude, resolve, selections",
         "declarations, expressions, lowerer, patterns, statements, types",
         "passes",
-        "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
+        "body, callables, compilation, core, declare, elaboration, lower, read, references",
+        "components, wave_obligations",
         "calls, control_flow, discharge, effects, obligations, proofs, publication, reports, storage, verdict",
         "build, production, provider_supply, source",
         "alpha_native_pipeline, canonical_native_pipeline, front_half_pipeline, lean_native_pipeline, psiart_to_admitted_input, saved_psi_to_native",
@@ -1013,7 +1037,11 @@ public machine check(
         false -> false,
         true -> {
             check_all_typed_trees(graph, 0u64, |source_graph|::source_graph_module_count(graph), violations);
-            match blocks? check_half_layout(root, 0u64, violations) && blocks? check_half_layout(root, 1u64, violations) {
+            match blocks? check_half_layout(root, 0u64, violations) && blocks? check_half_layout(root, 1u64, violations) && blocks? check_half_layout(
+                root,
+                2u64,
+                violations
+            ) {
                 false -> false,
                 true -> {
                     check_edges(graph, violations);

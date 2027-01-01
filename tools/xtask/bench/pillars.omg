@@ -1831,7 +1831,7 @@ public machine run_pillars_command(
         let check_runs: u64 = |byte_buffer|::min_u64(|byte_buffer|::max_u64(runs, 1u64), 3u64);
         let interp_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "source/subsystems/interpreter");
         let psi_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "source/subsystems/compiler/psi");
-        let source_to_psi_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "source/subsystems/compiler/source-to-psi");
+        let source_to_psi_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(repo_root, "source/subsystems/compiler/source-to-chi");
         let interp_bytes_out: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(|byte_buffer|::buffer_as_bytes(@interp_dir));
         let psi_bytes_out: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(|byte_buffer|::buffer_as_bytes(@psi_dir));
         let stp_bytes_out: MeasureBytesOutcome = blocks? measure_dir_omg_bytes(|byte_buffer|::buffer_as_bytes(@source_to_psi_dir));
@@ -1881,7 +1881,7 @@ public machine run_pillars_command(
                     false -> {
                         let stp_passed: bool8 = stp_ns > 0u64;
                         match stp_passed {
-                            false -> |stderr|::ErrorConsole::write_line("  [WARN] source-to-psi --check skipped (upstream WIP failure)"),
+                            false -> |stderr|::ErrorConsole::write_line("  [WARN] source-to-chi --check skipped (upstream WIP failure)"),
                             true -> {}
                         };
                         let lexer_build_dir: |byte_buffer|::ByteBuffer = |host_io|::path_join(pillars_out_dir, "scratch_self_host_lexer");

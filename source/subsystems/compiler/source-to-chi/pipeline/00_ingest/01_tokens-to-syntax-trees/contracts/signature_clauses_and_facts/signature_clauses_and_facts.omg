@@ -1,0 +1,1371 @@
+// Stage 01 signature clauses, proof-fact membership lookahead, and conformance trait clauses.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/contracts/{signatures.rs,facts.rs,conformance.rs}.
+
+public const TOKEN_EOF: u32 = 0u32;
+public const TOKEN_SEMICOLON: u32 = 1u32;
+public const TOKEN_LEFT_BRACE: u32 = 2u32;
+public const TOKEN_RIGHT_BRACE: u32 = 3u32;
+public const TOKEN_COMMA: u32 = 4u32;
+public const TOKEN_PLUS: u32 = 5u32;
+public const TOKEN_QUESTION: u32 = 6u32;
+public const TOKEN_LESS: u32 = 7u32;
+public const TOKEN_GREATER: u32 = 8u32;
+public const TOKEN_LESS_EQUAL: u32 = 9u32;
+public const TOKEN_COLON_COLON: u32 = 10u32;
+public const TOKEN_APOSTROPHE: u32 = 11u32;
+public const TOKEN_AMPERSAND: u32 = 12u32;
+public const TOKEN_PIPE: u32 = 13u32;
+public const TOKEN_DOT_DOT: u32 = 14u32;
+public const TOKEN_DOT_DOT_EQUAL: u32 = 15u32;
+public const TOKEN_IDENTIFIER: u32 = 16u32;
+public const TOKEN_INTEGER: u32 = 17u32;
+public const TOKEN_KEYWORD_MACHINE: u32 = 18u32;
+public const TOKEN_KEYWORD_AS: u32 = 19u32;
+public const TOKEN_WORD_REQUIRES: u32 = 20u32;
+public const TOKEN_WORD_ENSURES: u32 = 21u32;
+public const TOKEN_WORD_TERMINATES: u32 = 22u32;
+public const TOKEN_WORD_BY: u32 = 23u32;
+public const TOKEN_WORD_REACHES: u32 = 24u32;
+public const TOKEN_WORD_EFFECTS: u32 = 25u32;
+public const TOKEN_WORD_INVOKES: u32 = 26u32;
+public const TOKEN_WORD_SUSPENDS: u32 = 27u32;
+public const TOKEN_WORD_BLOCKS: u32 = 28u32;
+public const TOKEN_WORD_CRASHES: u32 = 29u32;
+public const TOKEN_WORD_STACK: u32 = 30u32;
+public const TOKEN_WORD_BYTES: u32 = 31u32;
+public const TOKEN_WORD_NONE: u32 = 32u32;
+public const TOKEN_WORD_SATISFIES: u32 = 34u32;
+public const TOKEN_WORD_VIA: u32 = 35u32;
+public const TOKEN_WORD_TRAP: u32 = 36u32;
+public const TOKEN_WORD_ABORT: u32 = 37u32;
+public const TOKEN_FACT_BODY: u32 = 38u32;
+public const TOKEN_LABEL: u32 = 39u32;
+public const TOKEN_OTHER: u32 = 40u32;
+
+public const MODALITY_NEVER: u32 = 0u32;
+public const MODALITY_MAY: u32 = 1u32;
+public const MODALITY_MUST: u32 = 2u32;
+
+public const REACH_AXIS_OPEN: u32 = 0u32;
+public const REACH_AXIS_CLOSED: u32 = 1u32;
+
+public const CRASH_AXIS_OPEN: u32 = 0u32;
+public const CRASH_AXIS_CLOSED_NONE: u32 = 1u32;
+public const CRASH_AXIS_CLOSED_ROUTES: u32 = 2u32;
+
+public const SIGNATURE_STATUS_OK: u32 = 0u32;
+public const SIGNATURE_STATUS_ERR_UNEXPECTED_RIGHT_BRACE: u32 = 1u32;
+public const SIGNATURE_STATUS_ERR_RETIRED_EFFECTS: u32 = 2u32;
+public const SIGNATURE_STATUS_ERR_DUPLICATE_SUSPENDS: u32 = 3u32;
+public const SIGNATURE_STATUS_ERR_DUPLICATE_BLOCKS: u32 = 4u32;
+public const SIGNATURE_STATUS_ERR_RETIRED_CRASHES_NONE: u32 = 5u32;
+public const SIGNATURE_STATUS_ERR_UNKNOWN_CRASH_CAUSE: u32 = 6u32;
+public const SIGNATURE_STATUS_ERR_DUPLICATE_TERMINATES_QUESTION: u32 = 7u32;
+public const SIGNATURE_STATUS_ERR_TERMINATES_BY_ON_BODYLESS: u32 = 8u32;
+public const SIGNATURE_STATUS_ERR_RETIRED_BARE_TERMINATES: u32 = 9u32;
+public const SIGNATURE_STATUS_ERR_DUPLICATE_STACK: u32 = 10u32;
+public const SIGNATURE_STATUS_ERR_NON_POSITIVE_STACK: u32 = 11u32;
+public const SIGNATURE_STATUS_ERR_INVALID_REACHES: u32 = 12u32;
+public const SIGNATURE_STATUS_ERR_NAMED_MULTI_FACT: u32 = 13u32;
+public const SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN: u32 = 14u32;
+
+public const MEMBERSHIP_PLAN_SINGLE: u32 = 0u32;
+public const MEMBERSHIP_PLAN_CONJUNCTION_FACTS: u32 = 1u32;
+public const MEMBERSHIP_PLAN_EXPRESSION_CHAIN: u32 = 2u32;
+
+public const MEMBERSHIP_OP_AND: u32 = 1u32;
+public const MEMBERSHIP_OP_OR: u32 = 2u32;
+
+public const SATISFIES_STATUS_ABSENT: u32 = 0u32;
+public const SATISFIES_STATUS_OK: u32 = 1u32;
+public const SATISFIES_STATUS_ERR_MISSING_TRAIT: u32 = 2u32;
+public const SATISFIES_STATUS_ERR_LIFETIME_ORDER: u32 = 3u32;
+public const SATISFIES_STATUS_ERR_UNCLOSED_ARGS: u32 = 4u32;
+public const SATISFIES_STATUS_ERR_BARE_SATISFIES: u32 = 5u32;
+public const SATISFIES_STATUS_ERR_MISSING_REQUIREMENT: u32 = 6u32;
+public const SATISFIES_STATUS_ERR_MISSING_ALIAS: u32 = 7u32;
+public const SATISFIES_STATUS_ERR_RETIRED_VIA: u32 = 8u32;
+public const SATISFIES_STATUS_ERR_MULTIPLE_REQUIREMENTS: u32 = 9u32;
+
+public data ClauseToken [copy] {
+    kind: u32;
+    numeric_value: u64;
+    is_operand: bool8;
+}
+
+public data SignatureClausesSummary [copy] {
+    status: u32;
+    end_index: u64;
+    service_reach_count: u64;
+    service_reach_is_installation_bound: bool8;
+    invokes_count: u64;
+    suspend_modality: u32;
+    block_modality: u32;
+    admitted_same_stack_bytes: u64;
+    contract_count: u64;
+    has_crash_routes: bool8;
+    terminates_guarantee: bool8;
+    reaches_axis: u32;
+    crashes_axis: u32;
+}
+
+public data SatisfiesClauseSummary [copy] {
+    status: u32;
+    end_index: u64;
+    lifetime_argument_count: u64;
+    static_argument_count: u64;
+    has_alias: bool8;
+}
+
+public machine empty_signature_clauses(
+    end_index: u64
+) -> SignatureClausesSummary {
+    SignatureClausesSummary {
+        status: SIGNATURE_STATUS_OK,
+        end_index: end_index,
+        service_reach_count: 0u64,
+        service_reach_is_installation_bound: false,
+        invokes_count: 0u64,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER,
+        admitted_same_stack_bytes: 0u64,
+        contract_count: 0u64,
+        has_crash_routes: false,
+        terminates_guarantee: true,
+        reaches_axis: REACH_AXIS_OPEN,
+        crashes_axis: CRASH_AXIS_CLOSED_NONE
+    }
+}
+
+machine is_same_stack_demand_at(
+    tokens: @[ClauseToken],
+    token_index: u64
+) -> bool8 {
+    let token_count: u64 = tokens.length;
+    let outcome: bool8 = match token_index < token_count {
+        false -> false,
+        true -> {
+            let first: ClauseToken = tokens[token_index];
+            match first.kind == TOKEN_WORD_STACK {
+                false -> false,
+                true -> {
+                    let second_index: u64 = token_index + 1u64;
+                    match second_index < token_count {
+                        false -> false,
+                        true -> {
+                            let third_index: u64 = second_index + 1u64;
+                            match third_index < token_count {
+                                false -> false,
+                                true -> {
+                                    let second: ClauseToken = tokens[second_index];
+                                    let third: ClauseToken = tokens[third_index];
+                                    second.kind == TOKEN_INTEGER && third.kind == TOKEN_WORD_BYTES
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine is_signature_clause_boundary(
+    tokens: @[ClauseToken],
+    token_index: u64
+) -> bool8 {
+    let token_count: u64 = tokens.length;
+    let outcome: bool8 = match token_index < token_count {
+        false -> true,
+        true -> {
+            let token: ClauseToken = tokens[token_index];
+            match token.kind {
+                0u32 -> true, // TOKEN_EOF
+                1u32 -> true, // TOKEN_SEMICOLON
+                2u32 -> true, // TOKEN_LEFT_BRACE
+                20u32 -> true, // TOKEN_WORD_REQUIRES
+                21u32 -> true, // TOKEN_WORD_ENSURES
+                22u32 -> !token.is_operand, // TOKEN_WORD_TERMINATES
+                24u32 -> !token.is_operand, // TOKEN_WORD_REACHES
+                25u32 -> !token.is_operand, // TOKEN_WORD_EFFECTS
+                26u32 -> !token.is_operand, // TOKEN_WORD_INVOKES
+                27u32 -> !token.is_operand, // TOKEN_WORD_SUSPENDS
+                28u32 -> !token.is_operand, // TOKEN_WORD_BLOCKS
+                29u32 -> !token.is_operand, // TOKEN_WORD_CRASHES
+                30u32 -> is_same_stack_demand_at(tokens, token_index), // TOKEN_WORD_STACK
+                _ -> false
+            }
+        }
+    };
+    outcome
+}
+
+machine error_signature_summary(
+    status: u32,
+    token_index: u64
+) -> SignatureClausesSummary {
+    SignatureClausesSummary {
+        status: status,
+        end_index: token_index,
+        service_reach_count: 0u64,
+        service_reach_is_installation_bound: false,
+        invokes_count: 0u64,
+        suspend_modality: MODALITY_NEVER,
+        block_modality: MODALITY_NEVER,
+        admitted_same_stack_bytes: 0u64,
+        contract_count: 0u64,
+        has_crash_routes: false,
+        terminates_guarantee: true,
+        reaches_axis: REACH_AXIS_OPEN,
+        crashes_axis: CRASH_AXIS_CLOSED_NONE
+    }
+}
+
+data FactScanResult [copy] {
+    fact_count: u64;
+    next_index: u64;
+}
+
+machine scan_clause_facts_loop(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    fact_count: u64
+) -> FactScanResult
+    requires token_index <= tokens.length
+    requires fact_count <= token_index
+    ensures result.next_index >= token_index
+    ensures result.next_index <= tokens.length
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: FactScanResult = match token_index < token_count {
+        false -> FactScanResult { fact_count: fact_count, next_index: token_index },
+        true -> {
+            let at_boundary: bool8 = is_signature_clause_boundary(tokens, token_index);
+            match at_boundary {
+                true -> FactScanResult { fact_count: fact_count, next_index: token_index },
+                false -> {
+                    let token: ClauseToken = tokens[token_index];
+                    let next_fact_count: u64 = match token.kind == TOKEN_FACT_BODY {
+                        true -> fact_count + 1u64,
+                        false -> fact_count
+                    };
+                    scan_clause_facts_loop(tokens, token_index + 1u64, next_fact_count)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+data ReachesScanResult [copy] {
+    ok: bool8;
+    next_index: u64;
+    added_members: u64;
+}
+
+machine scan_reaches_members_loop(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    added_members: u64
+) -> ReachesScanResult
+    requires token_index <= tokens.length
+    requires added_members <= token_index
+    ensures result.next_index >= token_index
+    ensures result.next_index <= tokens.length
+    ensures result.added_members <= result.next_index
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: ReachesScanResult = match token_index < token_count {
+        false -> ReachesScanResult {
+                ok: true,
+                next_index: token_index,
+                added_members: added_members
+            },
+        true -> {
+            let at_boundary: bool8 = is_signature_clause_boundary(tokens, token_index);
+            match at_boundary {
+                true -> ReachesScanResult {
+                        ok: true,
+                        next_index: token_index,
+                        added_members: added_members
+                    },
+                false -> {
+                    let token: ClauseToken = tokens[token_index];
+                    match token.kind == TOKEN_IDENTIFIER {
+                        false -> ReachesScanResult {
+                                ok: false,
+                                next_index: token_index,
+                                added_members: added_members
+                            },
+                        true -> {
+                            let after_ident: u64 = token_index + 1u64;
+                            match after_ident < token_count {
+                                false -> ReachesScanResult {
+                                        ok: true,
+                                        next_index: after_ident,
+                                        added_members: added_members + 1u64
+                                    },
+                                true -> {
+                                    let sep: ClauseToken = tokens[after_ident];
+                                    let next_index: u64 = match sep.kind == TOKEN_PLUS || sep.kind == TOKEN_COMMA {
+                                        true -> after_ident + 1u64,
+                                        false -> after_ident
+                                    };
+                                    scan_reaches_members_loop(tokens, next_index, added_members + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine contract_fact_start_index(
+    after_keyword: u64,
+    has_label: bool8,
+    token_count: u64
+) -> u64
+    requires after_keyword < token_count
+    ensures result >= after_keyword
+    ensures result <= token_count
+{
+    transition has_label {
+        true -> after_keyword + 1u64,
+        false -> after_keyword
+    }
+}
+
+data SignatureClauseState [copy] {
+    service_reach_count: u64;
+    has_reaches_clause: bool8;
+    service_reach_is_installation_bound: bool8;
+    invokes_count: u64;
+    has_suspends_clause: bool8;
+    suspend_modality: u32;
+    has_blocks_clause: bool8;
+    block_modality: u32;
+    admitted_same_stack_bytes: u64;
+    contract_count: u64;
+    has_crash_routes: bool8;
+    terminates_guarantee: bool8;
+    terminates_question_declared: bool8;
+}
+
+data SignatureClauseStep [copy] {
+    is_error: bool8;
+    error_status: u32;
+    error_index: u64;
+    next_index: u64;
+    state: SignatureClauseState;
+}
+
+machine initial_signature_clause_state(
+) -> SignatureClauseState
+    ensures result.service_reach_count == 0u64
+    ensures result.invokes_count == 0u64
+    ensures result.contract_count == 0u64
+{
+    SignatureClauseState {
+        service_reach_count: 0u64,
+        has_reaches_clause: false,
+        service_reach_is_installation_bound: false,
+        invokes_count: 0u64,
+        has_suspends_clause: false,
+        suspend_modality: MODALITY_NEVER,
+        has_blocks_clause: false,
+        block_modality: MODALITY_NEVER,
+        admitted_same_stack_bytes: 0u64,
+        contract_count: 0u64,
+        has_crash_routes: false,
+        terminates_guarantee: true,
+        terminates_question_declared: false
+    }
+}
+
+machine finish_signature_summary(
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClausesSummary {
+    let reaches_axis: u32 = match state.has_reaches_clause {
+        true -> REACH_AXIS_CLOSED,
+        false -> REACH_AXIS_OPEN
+    };
+    let crashes_axis: u32 = match state.has_crash_routes {
+        true -> CRASH_AXIS_CLOSED_ROUTES,
+        false -> CRASH_AXIS_CLOSED_NONE
+    };
+    SignatureClausesSummary {
+        status: SIGNATURE_STATUS_OK,
+        end_index: token_index,
+        service_reach_count: state.service_reach_count,
+        service_reach_is_installation_bound: state.service_reach_is_installation_bound,
+        invokes_count: state.invokes_count,
+        suspend_modality: state.suspend_modality,
+        block_modality: state.block_modality,
+        admitted_same_stack_bytes: state.admitted_same_stack_bytes,
+        contract_count: state.contract_count,
+        has_crash_routes: state.has_crash_routes,
+        terminates_guarantee: state.terminates_guarantee,
+        reaches_axis: reaches_axis,
+        crashes_axis: crashes_axis
+    }
+}
+
+machine clause_step_err(
+    status: u32,
+    error_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep {
+    SignatureClauseStep {
+        is_error: true,
+        error_status: status,
+        error_index: error_index,
+        next_index: error_index,
+        state: state
+    }
+}
+
+machine clause_step_ok(
+    next_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep {
+    SignatureClauseStep {
+        is_error: false,
+        error_status: SIGNATURE_STATUS_OK,
+        error_index: 0u64,
+        next_index: next_index,
+        state: state
+    }
+}
+
+machine parse_stack_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+{
+    let outcome: SignatureClauseStep = match is_same_stack_demand_at(tokens, token_index) {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_index, state),
+        true -> {
+            match state.admitted_same_stack_bytes != 0u64 {
+                true -> clause_step_err(SIGNATURE_STATUS_ERR_DUPLICATE_STACK, token_index, state),
+                false -> {
+                    let number_index: u64 = token_index + 1u64;
+                    match number_index < tokens.length {
+                        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_index, state),
+                        true -> {
+                            let bytes_index: u64 = number_index + 1u64;
+                            match bytes_index < tokens.length {
+                                false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_index, state),
+                                true -> {
+                                    let bytes: u64 = tokens[number_index].numeric_value;
+                                    match bytes == 0u64 {
+                                        true -> clause_step_err(SIGNATURE_STATUS_ERR_NON_POSITIVE_STACK, number_index, state),
+                                        false -> {
+                                            mutable next_state: SignatureClauseState = state;
+                                            next_state.admitted_same_stack_bytes = bytes;
+                                            clause_step_ok(bytes_index + 1u64, next_state)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_reaches_bound_step(
+    tokens: @[ClauseToken],
+    after_keyword: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires after_keyword < tokens.length
+    requires state.service_reach_count <= after_keyword
+{
+    let outcome: SignatureClauseStep = match state.service_reach_is_installation_bound || state.service_reach_count != 0u64 {
+        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
+        false -> {
+            let bound_start: u64 = after_keyword + 1u64;
+            match is_signature_clause_boundary(tokens, bound_start) {
+                true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, bound_start, state),
+                false -> {
+                    let scan: ReachesScanResult = scan_reaches_members_loop(tokens, bound_start, state.service_reach_count);
+                    match scan.ok {
+                        false -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, scan.next_index, state),
+                        true -> {
+                            mutable next_state: SignatureClauseState = state;
+                            next_state.service_reach_count = scan.added_members;
+                            next_state.has_reaches_clause = true;
+                            next_state.service_reach_is_installation_bound = true;
+                            clause_step_ok(scan.next_index, next_state)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_reaches_members_step(
+    tokens: @[ClauseToken],
+    after_keyword: u64,
+    next_kind: u32,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires after_keyword < tokens.length
+    requires state.service_reach_count <= after_keyword
+{
+    let outcome: SignatureClauseStep = match state.service_reach_is_installation_bound {
+        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
+        false -> {
+            match next_kind == TOKEN_WORD_NONE {
+                true -> {
+                    let after_none: u64 = after_keyword + 1u64;
+                    match is_signature_clause_boundary(tokens, after_none) {
+                        false -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_none, state),
+                        true -> {
+                            mutable next_state: SignatureClauseState = state;
+                            next_state.has_reaches_clause = true;
+                            next_state.service_reach_is_installation_bound = false;
+                            clause_step_ok(after_none, next_state)
+                        }
+                    }
+                },
+                false -> {
+                    match is_signature_clause_boundary(tokens, after_keyword) {
+                        true -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
+                        false -> {
+                            let scan: ReachesScanResult = scan_reaches_members_loop(tokens, after_keyword, state.service_reach_count);
+                            match scan.ok {
+                                false -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, scan.next_index, state),
+                                true -> {
+                                    mutable next_state: SignatureClauseState = state;
+                                    next_state.service_reach_count = scan.added_members;
+                                    next_state.has_reaches_clause = true;
+                                    next_state.service_reach_is_installation_bound = false;
+                                    clause_step_ok(scan.next_index, next_state)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_reaches_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+    requires state.service_reach_count <= token_index
+{
+    let after_keyword: u64 = token_index + 1u64;
+    let outcome: SignatureClauseStep = match after_keyword < tokens.length {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_INVALID_REACHES, after_keyword, state),
+        true -> {
+            let next_kind: u32 = tokens[after_keyword].kind;
+            match next_kind == TOKEN_LESS_EQUAL {
+                true -> parse_reaches_bound_step(tokens, after_keyword, state),
+                false -> parse_reaches_members_step(tokens, after_keyword, next_kind, state)
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_invokes_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+    requires state.invokes_count <= token_index
+{
+    let target_index: u64 = token_index + 1u64;
+    let outcome: SignatureClauseStep = match target_index < tokens.length {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, target_index, state),
+        true -> {
+            match tokens[target_index].kind == TOKEN_IDENTIFIER {
+                false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, target_index, state),
+                true -> {
+                    mutable next_state: SignatureClauseState = state;
+                    next_state.invokes_count = state.invokes_count + 1u64;
+                    clause_step_ok(target_index + 1u64, next_state)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_modality_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState,
+    is_suspends: bool8
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+{
+    let already_declared: bool8 = match is_suspends {
+        true -> state.has_suspends_clause,
+        false -> state.has_blocks_clause
+    };
+    let dup_status: u32 = match is_suspends {
+        true -> SIGNATURE_STATUS_ERR_DUPLICATE_SUSPENDS,
+        false -> SIGNATURE_STATUS_ERR_DUPLICATE_BLOCKS
+    };
+    let outcome: SignatureClauseStep = match already_declared {
+        true -> clause_step_err(dup_status, token_index, state),
+        false -> {
+            let after_keyword: u64 = token_index + 1u64;
+            let has_question: bool8 = match after_keyword < tokens.length {
+                true -> tokens[after_keyword].kind == TOKEN_QUESTION,
+                false -> false
+            };
+            let next_index: u64 = match has_question {
+                true -> after_keyword + 1u64,
+                false -> after_keyword
+            };
+            let modality: u32 = match has_question {
+                true -> MODALITY_MAY,
+                false -> MODALITY_MUST
+            };
+            mutable next_state: SignatureClauseState = state;
+            match is_suspends {
+                true -> {
+                    next_state.has_suspends_clause = true;
+                    next_state.suspend_modality = modality;
+                },
+                false -> {
+                    next_state.has_blocks_clause = true;
+                    next_state.block_modality = modality;
+                }
+            };
+            clause_step_ok(next_index, next_state)
+        }
+    };
+    outcome
+}
+
+machine parse_crashes_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+    requires state.contract_count <= token_index
+{
+    let token_count: u64 = tokens.length;
+    let after_keyword: u64 = token_index + 1u64;
+    let has_question: bool8 = match after_keyword < token_count {
+        true -> tokens[after_keyword].kind == TOKEN_QUESTION,
+        false -> false
+    };
+    let cause_index: u64 = match has_question {
+        true -> after_keyword + 1u64,
+        false -> after_keyword
+    };
+    let outcome: SignatureClauseStep = match cause_index < token_count {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNKNOWN_CRASH_CAUSE, cause_index, state),
+        true -> {
+            let cause_kind: u32 = tokens[cause_index].kind;
+            match cause_kind == TOKEN_WORD_NONE {
+                true -> clause_step_err(SIGNATURE_STATUS_ERR_RETIRED_CRASHES_NONE, cause_index, state),
+                false -> {
+                    match cause_kind == TOKEN_WORD_TRAP || cause_kind == TOKEN_WORD_ABORT {
+                        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNKNOWN_CRASH_CAUSE, cause_index, state),
+                        true -> {
+                            let scan: FactScanResult = scan_clause_facts_loop(tokens, cause_index + 1u64, 0u64);
+                            mutable next_state: SignatureClauseState = state;
+                            next_state.contract_count = state.contract_count + 1u64;
+                            next_state.has_crash_routes = true;
+                            clause_step_ok(scan.next_index, next_state)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_contract_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+    requires state.contract_count <= token_index
+{
+    let token_count: u64 = tokens.length;
+    let after_keyword: u64 = token_index + 1u64;
+    let outcome: SignatureClauseStep = match after_keyword < token_count {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, after_keyword, state),
+        true -> {
+            let has_label: bool8 = tokens[after_keyword].kind == TOKEN_LABEL;
+            let fact_start: u64 = contract_fact_start_index(after_keyword, has_label, token_count);
+            let scan: FactScanResult = scan_clause_facts_loop(tokens, fact_start, 0u64);
+            match has_label && scan.fact_count != 1u64 {
+                true -> clause_step_err(SIGNATURE_STATUS_ERR_NAMED_MULTI_FACT, fact_start, state),
+                false -> {
+                    mutable next_state: SignatureClauseState = state;
+                    next_state.contract_count = state.contract_count + 1u64;
+                    clause_step_ok(scan.next_index, next_state)
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_terminates_clause_step(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+{
+    let after_keyword: u64 = token_index + 1u64;
+    let outcome: SignatureClauseStep = match after_keyword < tokens.length {
+        false -> clause_step_err(SIGNATURE_STATUS_ERR_RETIRED_BARE_TERMINATES, after_keyword, state),
+        true -> {
+            match tokens[after_keyword].kind {
+                6u32 -> { // TOKEN_QUESTION
+                    match state.terminates_question_declared {
+                        true -> clause_step_err(SIGNATURE_STATUS_ERR_DUPLICATE_TERMINATES_QUESTION, after_keyword, state),
+                        false -> {
+                            mutable next_state: SignatureClauseState = state;
+                            next_state.terminates_guarantee = false;
+                            next_state.terminates_question_declared = true;
+                            clause_step_ok(after_keyword + 1u64, next_state)
+                        }
+                    }
+                },
+                23u32 -> clause_step_err(SIGNATURE_STATUS_ERR_TERMINATES_BY_ON_BODYLESS, after_keyword, state), // TOKEN_WORD_BY
+                _ -> clause_step_err(SIGNATURE_STATUS_ERR_RETIRED_BARE_TERMINATES, after_keyword, state)
+            }
+        }
+    };
+    outcome
+}
+
+machine step_signature_clause(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClauseStep
+    requires token_index < tokens.length
+    requires state.service_reach_count <= token_index
+    requires state.invokes_count <= token_index
+    requires state.contract_count <= token_index
+{
+    transition tokens[token_index].kind {
+        3u32 -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_RIGHT_BRACE, token_index, state), // TOKEN_RIGHT_BRACE
+        25u32 -> clause_step_err(SIGNATURE_STATUS_ERR_RETIRED_EFFECTS, token_index, state), // TOKEN_WORD_EFFECTS
+        30u32 -> parse_stack_clause_step(tokens, token_index, state), // TOKEN_WORD_STACK
+        24u32 -> parse_reaches_clause_step(tokens, token_index, state), // TOKEN_WORD_REACHES
+        26u32 -> parse_invokes_clause_step(tokens, token_index, state), // TOKEN_WORD_INVOKES
+        27u32 -> parse_modality_clause_step(tokens, token_index, state, true), // TOKEN_WORD_SUSPENDS
+        28u32 -> parse_modality_clause_step(tokens, token_index, state, false), // TOKEN_WORD_BLOCKS
+        29u32 -> parse_crashes_clause_step(tokens, token_index, state), // TOKEN_WORD_CRASHES
+        20u32 -> parse_contract_clause_step(tokens, token_index, state), // TOKEN_WORD_REQUIRES
+        21u32 -> parse_contract_clause_step(tokens, token_index, state), // TOKEN_WORD_ENSURES
+        22u32 -> parse_terminates_clause_step(tokens, token_index, state), // TOKEN_WORD_TERMINATES
+        _ -> clause_step_err(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_index, state)
+    }
+}
+
+machine parse_signature_clauses_loop(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    state: SignatureClauseState
+) -> SignatureClausesSummary
+    requires token_index <= tokens.length
+    requires state.service_reach_count <= token_index
+    requires state.invokes_count <= token_index
+    requires state.contract_count <= token_index
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: SignatureClausesSummary = match token_index < token_count {
+        false -> finish_signature_summary(token_index, state),
+        true -> {
+            let kind: u32 = tokens[token_index].kind;
+            match kind == TOKEN_SEMICOLON || kind == TOKEN_LEFT_BRACE || kind == TOKEN_EOF {
+                true -> finish_signature_summary(token_index, state),
+                false -> {
+                    let step: SignatureClauseStep = step_signature_clause(tokens, token_index, state);
+                    match step.is_error {
+                        true -> error_signature_summary(step.error_status, step.error_index),
+                        false -> {
+                            match step.next_index <= token_count && step.next_index > token_index && step.state.service_reach_count <= step.next_index
+                                    && step.state.invokes_count <= step.next_index && step.state.contract_count <= step.next_index {
+                                false -> error_signature_summary(SIGNATURE_STATUS_ERR_UNEXPECTED_TOKEN, token_count),
+                                true -> parse_signature_clauses_loop(tokens, step.next_index, step.state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Parse bodyless/machine signature clauses with O(1) bare-signature fast path.
+public machine parse_signature_clauses(
+    tokens: @[ClauseToken],
+    start_index: u64
+) -> SignatureClausesSummary
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    let outcome: SignatureClausesSummary = match start_index < token_count {
+        false -> empty_signature_clauses(start_index),
+        true -> {
+            let first: ClauseToken = tokens[start_index];
+            match first.kind == TOKEN_LEFT_BRACE || first.kind == TOKEN_SEMICOLON || first.kind == TOKEN_EOF {
+                true -> empty_signature_clauses(start_index),
+                false -> parse_signature_clauses_loop(tokens, start_index, initial_signature_clause_state())
+            }
+        }
+    };
+    outcome
+}
+
+// Skip balanced `<...>` static argument list for domain membership lookahead.
+data AngleSkipResult [copy] {
+    closed: bool8;
+    next_index: u64;
+}
+
+machine skip_angle_arguments_loop(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    depth: u64
+) -> AngleSkipResult
+    requires token_index <= tokens.length
+    requires depth <= token_index
+    ensures result.next_index >= token_index
+    ensures result.next_index <= tokens.length
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: AngleSkipResult = match token_index < token_count {
+        false -> AngleSkipResult { closed: false, next_index: token_index },
+        true -> {
+            let token: ClauseToken = tokens[token_index];
+            match token.kind {
+                7u32 -> skip_angle_arguments_loop(tokens, token_index + 1u64, depth + 1u64), // TOKEN_LESS
+                8u32 -> { // TOKEN_GREATER
+                    match depth <= 1u64 {
+                        true -> AngleSkipResult { closed: true, next_index: token_index + 1u64 },
+                        false -> skip_angle_arguments_loop(tokens, token_index + 1u64, depth - 1u64)
+                    }
+                },
+                1u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_SEMICOLON
+                2u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_LEFT_BRACE
+                3u32 -> AngleSkipResult { closed: false, next_index: token_index }, // TOKEN_RIGHT_BRACE
+                _ -> skip_angle_arguments_loop(tokens, token_index + 1u64, depth)
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_qualified_path_tail_loop(
+    tokens: @[ClauseToken],
+    token_index: u64
+) -> u64
+    requires token_index <= tokens.length
+    ensures result >= token_index
+    ensures result <= tokens.length
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: u64 = match token_index < token_count {
+        false -> token_index,
+        true -> {
+            let member_index: u64 = token_index + 1u64;
+            match member_index < token_count {
+                false -> token_index,
+                true -> {
+                    let sep: ClauseToken = tokens[token_index];
+                    let member: ClauseToken = tokens[member_index];
+                    match sep.kind == TOKEN_COLON_COLON && member.kind == TOKEN_IDENTIFIER {
+                        true -> skip_qualified_path_tail_loop(tokens, member_index + 1u64),
+                        false -> token_index
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine domain_argument_start_index(
+    tokens: @[ClauseToken],
+    after_path: u64
+) -> u64
+    requires after_path <= tokens.length
+    ensures result >= after_path
+    ensures result <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    let outcome: u64 = match after_path < token_count {
+        false -> after_path,
+        true -> {
+            let maybe_sep: ClauseToken = tokens[after_path];
+            let after_sep: u64 = after_path + 1u64;
+            match maybe_sep.kind == TOKEN_COLON_COLON && after_sep < token_count {
+                true -> {
+                    match tokens[after_sep].kind == TOKEN_LESS {
+                        true -> after_sep,
+                        false -> after_path
+                    }
+                },
+                false -> after_path
+            }
+        }
+    };
+    outcome
+}
+
+machine skip_optional_domain_angles(
+    tokens: @[ClauseToken],
+    arg_start: u64
+) -> AngleSkipResult
+    requires arg_start <= tokens.length
+    ensures result.next_index >= arg_start
+    ensures result.next_index <= tokens.length
+{
+    let outcome: AngleSkipResult = match arg_start < tokens.length {
+        false -> AngleSkipResult { closed: false, next_index: arg_start },
+        true -> {
+            match tokens[arg_start].kind == TOKEN_LESS {
+                true -> skip_angle_arguments_loop(tokens, arg_start + 1u64, 1u64),
+                false -> AngleSkipResult { closed: true, next_index: arg_start }
+            }
+        }
+    };
+    outcome
+}
+
+machine begins_domain_membership_loop(
+    tokens: @[ClauseToken],
+    token_index: u64
+) -> bool8
+    requires token_index <= tokens.length
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: bool8 = match token_index < token_count {
+        false -> false,
+        true -> {
+            match tokens[token_index].kind == TOKEN_IDENTIFIER {
+                false -> false,
+                true -> {
+                    let after_path: u64 = skip_qualified_path_tail_loop(tokens, token_index + 1u64);
+                    let argument_start: u64 = domain_argument_start_index(tokens, after_path);
+                    let skipped: AngleSkipResult = skip_optional_domain_angles(tokens, argument_start);
+                    match skipped.closed {
+                        // EOF or unclosed `<` defers to the domain argument parser for diagnostics.
+                        false -> true,
+                        true -> {
+                            match skipped.next_index < token_count {
+                                false -> true,
+                                true -> {
+                                    let after_kind: u32 = tokens[skipped.next_index].kind;
+                                    match after_kind == TOKEN_AMPERSAND || after_kind == TOKEN_PIPE {
+                                        true -> begins_domain_membership_loop(tokens, skipped.next_index + 1u64),
+                                        false ->
+                                            is_signature_clause_boundary(tokens, skipped.next_index) || after_kind == TOKEN_COMMA || after_kind == TOKEN_SEMICOLON
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `facts.rs::begins_domain_membership`.
+public machine begins_domain_membership(
+    tokens: @[ClauseToken],
+    start_index: u64
+) -> bool8
+    requires start_index <= tokens.length
+{
+    begins_domain_membership_loop(tokens, start_index)
+}
+
+machine scan_membership_operators_loop(
+    operators: @[u32],
+    operator_index: u64
+) -> u32
+    requires operator_index <= operators.length
+    terminates by operators.length - operator_index
+{
+    let operator_count: u64 = operators.length;
+    let outcome: u32 = match operator_index < operator_count {
+        false -> MEMBERSHIP_PLAN_CONJUNCTION_FACTS,
+        true -> {
+            match operators[operator_index] == MEMBERSHIP_OP_OR {
+                true -> MEMBERSHIP_PLAN_EXPRESSION_CHAIN,
+                false -> scan_membership_operators_loop(operators, operator_index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `facts.rs` single vs `&`-conjunction vs `|`-expression membership lowering plan.
+public machine classify_membership_chain(
+    operators: @[u32]
+) -> u32 {
+    transition operators.length == 0u64 {
+        true -> MEMBERSHIP_PLAN_SINGLE,
+        false -> scan_membership_operators_loop(operators, 0u64)
+    }
+}
+
+data ConformanceArgsResult [copy] {
+    status: u32;
+    next_index: u64;
+    lifetime_count: u64;
+    static_count: u64;
+}
+
+data ConformanceArgStep [copy] {
+    done: bool8;
+    result: ConformanceArgsResult;
+    next_index: u64;
+    lifetime_count: u64;
+    static_count: u64;
+    saw_non_lifetime: bool8;
+}
+
+machine conformance_args_result(
+    status: u32,
+    next_index: u64,
+    lifetime_count: u64,
+    static_count: u64
+) -> ConformanceArgsResult {
+    ConformanceArgsResult {
+        status: status,
+        next_index: next_index,
+        lifetime_count: lifetime_count,
+        static_count: static_count
+    }
+}
+
+machine conformance_step_done(
+    status: u32,
+    next_index: u64,
+    lifetime_count: u64,
+    static_count: u64
+) -> ConformanceArgStep {
+    ConformanceArgStep {
+        done: true,
+        result: conformance_args_result(status, next_index, lifetime_count, static_count),
+        next_index: next_index,
+        lifetime_count: lifetime_count,
+        static_count: static_count,
+        saw_non_lifetime: false
+    }
+}
+
+machine finish_conformance_separator(
+    tokens: @[ClauseToken],
+    sep_index: u64,
+    lifetime_count: u64,
+    static_count: u64,
+    saw_non_lifetime: bool8
+) -> ConformanceArgStep
+    requires sep_index <= tokens.length
+{
+    let outcome: ConformanceArgStep = match sep_index < tokens.length {
+        false -> conformance_step_done(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, sep_index, lifetime_count, static_count),
+        true -> {
+            match tokens[sep_index].kind {
+                4u32 -> // TOKEN_COMMA
+                    ConformanceArgStep {
+                        done: false,
+                        result: conformance_args_result(SATISFIES_STATUS_OK, sep_index + 1u64, lifetime_count, static_count),
+                        next_index: sep_index + 1u64,
+                        lifetime_count: lifetime_count,
+                        static_count: static_count,
+                        saw_non_lifetime: saw_non_lifetime
+                    },
+                8u32 -> // TOKEN_GREATER
+                    conformance_step_done(SATISFIES_STATUS_OK, sep_index + 1u64, lifetime_count, static_count),
+                _ -> conformance_step_done(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, sep_index, lifetime_count, static_count)
+            }
+        }
+    };
+    outcome
+}
+
+machine step_conformance_lifetime_arg(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    lifetime_count: u64,
+    static_count: u64,
+    saw_non_lifetime: bool8
+) -> ConformanceArgStep
+    requires token_index < tokens.length
+    requires lifetime_count <= token_index
+{
+    let outcome: ConformanceArgStep = match saw_non_lifetime {
+        true -> conformance_step_done(SATISFIES_STATUS_ERR_LIFETIME_ORDER, token_index, lifetime_count, static_count),
+        false -> {
+            let name_index: u64 = token_index + 1u64;
+            match name_index < tokens.length {
+                false -> conformance_step_done(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, name_index, lifetime_count, static_count),
+                true -> {
+                    match tokens[name_index].kind == TOKEN_IDENTIFIER {
+                        false -> conformance_step_done(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, name_index, lifetime_count, static_count),
+                        true -> finish_conformance_separator(tokens, name_index + 1u64, lifetime_count + 1u64, static_count, false)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine step_conformance_arg(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    lifetime_count: u64,
+    static_count: u64,
+    saw_non_lifetime: bool8
+) -> ConformanceArgStep
+    requires token_index < tokens.length
+    requires lifetime_count <= token_index
+    requires static_count <= token_index
+{
+    let current_kind: u32 = tokens[token_index].kind;
+    let outcome: ConformanceArgStep = match current_kind == TOKEN_APOSTROPHE {
+        true -> step_conformance_lifetime_arg(tokens, token_index, lifetime_count, static_count, saw_non_lifetime),
+        false -> {
+            match current_kind == TOKEN_IDENTIFIER || current_kind == TOKEN_INTEGER {
+                false -> conformance_step_done(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, token_index, lifetime_count, static_count),
+                true -> finish_conformance_separator(tokens, token_index + 1u64, lifetime_count, static_count + 1u64, true)
+            }
+        }
+    };
+    outcome
+}
+
+machine parse_conformance_args_loop(
+    tokens: @[ClauseToken],
+    token_index: u64,
+    lifetime_count: u64,
+    static_count: u64,
+    saw_non_lifetime: bool8
+) -> ConformanceArgsResult
+    requires token_index <= tokens.length
+    requires lifetime_count <= token_index
+    requires static_count <= token_index
+    terminates by tokens.length - token_index
+{
+    let token_count: u64 = tokens.length;
+    let outcome: ConformanceArgsResult = match token_index < token_count {
+        false -> conformance_args_result(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, token_index, lifetime_count, static_count),
+        true -> {
+            let step: ConformanceArgStep = step_conformance_arg(tokens, token_index, lifetime_count, static_count, saw_non_lifetime);
+            match step.done {
+                true -> step.result,
+                false -> {
+                    match step.next_index <= token_count && step.next_index > token_index && step.lifetime_count <= step.next_index && step.static_count <= step.next_index {
+                        false -> conformance_args_result(SATISFIES_STATUS_ERR_UNCLOSED_ARGS, token_count, step.lifetime_count, step.static_count),
+                        true -> parse_conformance_args_loop(tokens, step.next_index, step.lifetime_count, step.static_count, step.saw_non_lifetime)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine satisfies_error(
+    status: u32,
+    token_index: u64
+) -> SatisfiesClauseSummary {
+    SatisfiesClauseSummary {
+        status: status,
+        end_index: token_index,
+        lifetime_argument_count: 0u64,
+        static_argument_count: 0u64,
+        has_alias: false
+    }
+}
+
+machine satisfies_ok(
+    end_index: u64,
+    args: ConformanceArgsResult,
+    has_alias: bool8
+) -> SatisfiesClauseSummary {
+    SatisfiesClauseSummary {
+        status: SATISFIES_STATUS_OK,
+        end_index: end_index,
+        lifetime_argument_count: args.lifetime_count,
+        static_argument_count: args.static_count,
+        has_alias: has_alias
+    }
+}
+
+machine parse_optional_conformance_args(
+    tokens: @[ClauseToken],
+    after_trait: u64
+) -> ConformanceArgsResult
+    requires after_trait <= tokens.length
+{
+    let outcome: ConformanceArgsResult = match after_trait < tokens.length {
+        false -> conformance_args_result(SATISFIES_STATUS_OK, after_trait, 0u64, 0u64),
+        true -> {
+            match tokens[after_trait].kind == TOKEN_LESS {
+                false -> conformance_args_result(SATISFIES_STATUS_OK, after_trait, 0u64, 0u64),
+                true -> parse_conformance_args_loop(tokens, after_trait + 1u64, 0u64, 0u64, false)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_satisfies_tail(
+    tokens: @[ClauseToken],
+    tail_index: u64,
+    args: ConformanceArgsResult,
+    has_alias: bool8
+) -> SatisfiesClauseSummary
+    requires tail_index <= tokens.length
+{
+    let outcome: SatisfiesClauseSummary = match tail_index < tokens.length {
+        false -> satisfies_ok(tail_index, args, has_alias),
+        true -> {
+            match tokens[tail_index].kind {
+                35u32 -> satisfies_error(SATISFIES_STATUS_ERR_RETIRED_VIA, tail_index), // TOKEN_WORD_VIA
+                4u32 -> satisfies_error(SATISFIES_STATUS_ERR_MULTIPLE_REQUIREMENTS, tail_index), // TOKEN_COMMA
+                34u32 -> satisfies_error(SATISFIES_STATUS_ERR_MULTIPLE_REQUIREMENTS, tail_index), // TOKEN_WORD_SATISFIES
+                _ -> satisfies_ok(tail_index, args, has_alias)
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_satisfies_after_req(
+    tokens: @[ClauseToken],
+    after_req: u64,
+    args: ConformanceArgsResult
+) -> SatisfiesClauseSummary
+    requires after_req <= tokens.length
+{
+    let has_as: bool8 = match after_req < tokens.length {
+        true -> tokens[after_req].kind == TOKEN_KEYWORD_AS,
+        false -> false
+    };
+    let outcome: SatisfiesClauseSummary = match has_as {
+        false -> validate_satisfies_tail(tokens, after_req, args, false),
+        true -> {
+            let alias_index: u64 = after_req + 1u64;
+            match alias_index < tokens.length {
+                false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_ALIAS, alias_index),
+                true -> {
+                    match tokens[alias_index].kind == TOKEN_IDENTIFIER {
+                        false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_ALIAS, alias_index),
+                        true -> validate_satisfies_tail(tokens, alias_index + 1u64, args, true)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine validate_satisfies_after_args(
+    tokens: @[ClauseToken],
+    args: ConformanceArgsResult
+) -> SatisfiesClauseSummary {
+    let token_count: u64 = tokens.length;
+    let sep_index: u64 = args.next_index;
+    let outcome: SatisfiesClauseSummary = match sep_index < token_count {
+        false -> satisfies_error(SATISFIES_STATUS_ERR_BARE_SATISFIES, sep_index),
+        true -> {
+            match tokens[sep_index].kind == TOKEN_COLON_COLON {
+                false -> satisfies_error(SATISFIES_STATUS_ERR_BARE_SATISFIES, sep_index),
+                true -> {
+                    let requirement_index: u64 = sep_index + 1u64;
+                    match requirement_index < token_count {
+                        false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, requirement_index),
+                        true -> {
+                            match tokens[requirement_index].kind == TOKEN_IDENTIFIER {
+                                false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_REQUIREMENT, requirement_index),
+                                true -> validate_satisfies_after_req(tokens, requirement_index + 1u64, args)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Mirrors `conformance.rs::parse_satisfies_traits` and `parse_conformance_trait_application`.
+public machine validate_satisfies_clause(
+    tokens: @[ClauseToken],
+    start_index: u64
+) -> SatisfiesClauseSummary
+    requires start_index <= tokens.length
+{
+    let token_count: u64 = tokens.length;
+    let outcome: SatisfiesClauseSummary = match start_index < token_count {
+        false -> satisfies_error(SATISFIES_STATUS_ABSENT, start_index),
+        true -> {
+            match tokens[start_index].kind == TOKEN_WORD_SATISFIES {
+                false -> satisfies_error(SATISFIES_STATUS_ABSENT, start_index),
+                true -> {
+                    let trait_index: u64 = start_index + 1u64;
+                    match trait_index < token_count {
+                        false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_TRAIT, trait_index),
+                        true -> {
+                            match tokens[trait_index].kind == TOKEN_IDENTIFIER {
+                                false -> satisfies_error(SATISFIES_STATUS_ERR_MISSING_TRAIT, trait_index),
+                                true -> {
+                                    let arguments: ConformanceArgsResult = parse_optional_conformance_args(tokens, trait_index + 1u64);
+                                    match arguments.status != SATISFIES_STATUS_OK {
+                                        true -> satisfies_error(arguments.status, arguments.next_index),
+                                        false -> validate_satisfies_after_args(tokens, arguments)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

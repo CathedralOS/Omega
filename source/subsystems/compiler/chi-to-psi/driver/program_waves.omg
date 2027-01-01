@@ -1,0 +1,185 @@
+// Frontend-free Stage 01/02 wave checking and canonical Psi publication over a
+// sealed `ExtractedChiHandoff` / `LoweredProgram`.
+// Zero syntax, token, symbol-table, typed-tree, or prepared-source imports.
+
+use driver/complexity.omg;
+use driver/extracted_handoff.omg;
+use driver/wave_publication.omg;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data ExtractedOutcome [copy] {
+    case WaveLoadFailed;
+    case VerificationFailed;
+    case Refused(status: u8);
+    case Published(artifact: |stage07|::CanonicalPsiCustodyPublishResult);
+}
+
+public data ExtractedSubmission [copy] {
+    case Complete;
+    case Failed(reason: ExtractedOutcome);
+}
+
+// Frontend-free Stage 01/02 publication over an `ExtractedChiHandoff`.
+// Takes zero syntax trees or Stage 02-04 side-tables.
+public machine publish_handoff(
+    handoff: @mutable |extracted_handoff|::ExtractedChiHandoff,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    ownership: @|stage07|::CanonicalPublicationCustody,
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    names: @mutable |build_requests|::CompanionNamePools,
+    output: @mutable [u8]
+) -> ExtractedOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    publish_extracted(@mutable handoff.program, checker, checked, ownership, publication, names, handoff.entry_machine_id, handoff.receiver_type, output)
+}
+
+// Frontend-free Stage 01/02 publication over a sealed extracted `LoweredProgram`.
+// Consumes sealed wave bodies directly without reading syntax trees or Stage 02-04 side-tables.
+public machine publish_extracted(
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    ownership: @|stage07|::CanonicalPublicationCustody,
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    names: @mutable |build_requests|::CompanionNamePools,
+    selected: u64,
+    receiver_type: u32,
+    output: @mutable [u8]
+) -> ExtractedOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let purpose: |stage07|::CallablePurpose = |stage07|::CallablePurpose::Application;
+    |build_requests|::companion_name_pools_clear(names);
+    let outcome: ExtractedOutcome = match !lowered.extracted_waves.sealed {
+        true -> ExtractedOutcome::Refused { status: |stage07|::CANONICAL_PUB_INVALID_CFG },
+        false ->
+            match |stage07|::begin_waves(lowered, ownership, selected, receiver_type, purpose, publication) {
+                |stage07|::WaveStart::Refused { status } -> ExtractedOutcome::Refused { status: status },
+                |stage07|::WaveStart::Ready { stream } -> {
+                    mutable active: |stage07|::WaveStream = move stream;
+                    let wave_count: u64 = |lowered_program|::extracted_wave_count(@$lowered);
+                    let result: ExtractedSubmission = match |complexity|::create_workspace() {
+                        |complexity|::WorkspaceOutcome::Failed ->
+                            ExtractedSubmission::Failed {
+                                reason: ExtractedOutcome::Refused { status: |stage07|::CANONICAL_PUB_CAPACITY }
+                            },
+                        |complexity|::WorkspaceOutcome::Ready { workspace } -> {
+                            mutable no_analysis: |complexity|::ExtractionWorkspace = move workspace;
+                            let submitted: ExtractedSubmission = submit_extracted_waves(
+                                lowered,
+                                checker,
+                                checked,
+                                ownership,
+                                publication,
+                                names,
+                                @mutable active,
+                                @mutable no_analysis,
+                                |checking|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                                0u64,
+                                wave_count
+                            );
+                            |complexity|::release_workspace(move no_analysis);
+                            submitted
+                        }
+                    };
+                    match result {
+                        ExtractedSubmission::Failed { reason } -> {
+                            |stage07|::release_waves(move active);
+                            reason
+                        },
+                        ExtractedSubmission::Complete -> {
+                            let staged: |stage07|::CanonicalPsiPublishResult = |stage07|::finish_waves(lowered, checked, ownership, publication, move active);
+                            match staged.ok {
+                                false -> ExtractedOutcome::Refused { status: staged.error_code },
+                                true -> {
+                                    let sealed: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::seal_publication(
+                                        ownership,
+                                        purpose,
+                                        staged.entry_machine_id,
+                                        staged.machine_count,
+                                        publication,
+                                        output
+                                    );
+                                    match {
+                                        !sealed.result.ok -> ExtractedOutcome::Refused { status: sealed.result.error_code },
+                                        sealed.result.entry_machine_id != selected ->
+                                            ExtractedOutcome::Refused { status: |stage07|::CANONICAL_PUB_INVALID_ENTRY },
+                                        sealed.result.written == 0u64 || sealed.result.written > output.length ->
+                                            ExtractedOutcome::Refused { status: |stage07|::CANONICAL_PUB_ENCODE_FAILED },
+                                        _ -> ExtractedOutcome::Published { artifact: sealed }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+// Frontend-free Stage 01/02 wave submission over sealed extracted wave bodies.
+public machine submit_extracted_waves(
+    lowered: @mutable |lowered_program|::LoweredProgram,
+    checker: @mutable |checking|::MachineCheckScratch,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    ownership: @|stage07|::CanonicalPublicationCustody,
+    publication: @mutable |stage07|::CanonicalPublishArena,
+    names: @mutable |build_requests|::CompanionNamePools,
+    stream: @mutable |stage07|::WaveStream,
+    analysis: @mutable |complexity|::ExtractionWorkspace,
+    terms: u64,
+    wave_index: u64,
+    wave_count: u64
+) -> ExtractedSubmission
+    requires wave_index <= wave_count
+    reaches |virtual_memory|::OsPageMemory
+    terminates by wave_count - wave_index
+{
+    let outcome: ExtractedSubmission = match wave_index == wave_count {
+        true -> {
+            |checking|::finish_waves(lowered, checker, checked);
+            match |checking|::is_admitted(checked) {
+                true -> ExtractedSubmission::Complete,
+                false -> ExtractedSubmission::Failed { reason: ExtractedOutcome::VerificationFailed }
+            }
+        },
+        false ->
+            match !|extracted_handoff|::load_wave_for_checking(lowered, wave_index) {
+                true -> ExtractedSubmission::Failed { reason: ExtractedOutcome::WaveLoadFailed },
+                false -> {
+                    let status: u8 = |wave_publication|::check_and_append(lowered, checker, checked, ownership, publication, stream, names, terms);
+                    match {
+                        status == |stage07|::CANONICAL_PUB_NOT_ADMITTED -> ExtractedSubmission::Failed { reason: ExtractedOutcome::VerificationFailed },
+                        status != |stage07|::CANONICAL_PUB_OK -> ExtractedSubmission::Failed { reason: ExtractedOutcome::Refused { status: status } },
+                        !|complexity|::collect_wave(lowered, analysis) ->
+                            ExtractedSubmission::Failed {
+                                reason: ExtractedOutcome::Refused { status: |stage07|::CANONICAL_PUB_INVALID_CFG }
+                            },
+                        _ ->
+                            submit_extracted_waves(
+                                lowered,
+                                checker,
+                                checked,
+                                ownership,
+                                publication,
+                                names,
+                                stream,
+                                analysis,
+                                terms,
+                                wave_index + 1u64,
+                                wave_count
+                            )
+                    }
+                }
+            }
+    };
+    outcome
+}

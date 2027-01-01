@@ -12,7 +12,7 @@ machine build(builder: @mutable BuildPlan) {
     ];
     _ = |dependency|::add(builder, system, @reach[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path {
-        location: "../../../../../../../../../../../../source/subsystems/compiler/source-to-psi/representations/lowered-program"
+        location: "../../../../../../../../../../../../source/subsystems/compiler/chi-to-psi/representations/lowered-program"
     }), @reach[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);

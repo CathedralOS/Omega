@@ -1,6 +1,6 @@
 // The runner needs the selected declaration and whether it can run directly.
 // Specializations and lowered body identities stay with the source driver.
-use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/entry/test_entry.omg as driver;
 
 public const ENTRY_CAPACITY: u64 = |driver|::ENTRY_CAPACITY;
 

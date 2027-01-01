@@ -1,4 +1,4 @@
-// Match source-rust/subsystems/compiler/source-to-psi/inspection.rs.
+// Match source-rust/subsystems/compiler/source-to-chi/inspection.rs.
 // The checked Product owns the file roster and source spans. Count each
 // file independently so two unterminated final lines stay distinct.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;

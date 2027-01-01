@@ -1,0 +1,52 @@
+// Root envelope for `compiler_chi_to_psi`: frontend-free Chi lowering, checking,
+// complexity extraction, and canonical Psi publication.
+
+use driver/complexity.omg;
+use driver/extracted_handoff.omg;
+use driver/handoff_publication.omg;
+use driver/program_waves.omg;
+use driver/wave_publication.omg;
+use {chi_to_lowered_program}/chi_to_lowered.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data ExtractedChiHandoff = |extracted_handoff|::ExtractedChiHandoff;
+public data ExtractedChiHandoffCreateOutcome = |extracted_handoff|::ExtractedChiHandoffCreateOutcome;
+public data HandoffPublishResult = |handoff_publication|::HandoffPublishResult;
+public data HandoffProofReuseResult = |handoff_publication|::HandoffProofReuseResult;
+
+public machine extracted_chi_handoff_create(
+) -> ExtractedChiHandoffCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    |extracted_handoff|::extracted_chi_handoff_create()
+}
+
+public machine extracted_chi_handoff_release(
+    handoff: ExtractedChiHandoff
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    |extracted_handoff|::extracted_chi_handoff_release(move handoff);
+}
+
+public machine finish_extracted_lowered_program(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |chi_to_lowered|::finish_extracted_lowered_program(program);
+}
+
+public machine finish_extracted_callable_projection(
+    program: @mutable |lowered_program|::LoweredProgram
+) {
+    |chi_to_lowered|::finish_extracted_callable_projection(program);
+}
+
+public machine publish_extracted_handoff(
+    handoff: @mutable ExtractedChiHandoff,
+    output: @mutable [u8]
+) -> HandoffPublishResult
+    reaches |virtual_memory|::OsPageMemory
+{
+    |handoff_publication|::publish_extracted_handoff(handoff, output)
+}

@@ -1,4 +1,4 @@
-use {compiler_source_to_psi}/driver/source_batch/parse_diagnostics.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/parse_diagnostics.omg as driver;
 
 public data Result [copy] {
     case Complete;

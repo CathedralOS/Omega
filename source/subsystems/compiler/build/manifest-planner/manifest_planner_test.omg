@@ -1181,7 +1181,7 @@ public machine test_compiler_sized_direct_dependency_set(
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, @mutable buffers.manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
     fill_two_letter_dependencies(@mutable manifest, @mutable buffers.manifest, 0u64);
-    let manifest_path: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/build.omg";
+    let manifest_path: @[u8] = "source/subsystems/compiler/source-to-chi/pipeline/02_extract/05_prepared-typed-trees-to-chi/build.omg";
 
     plan_default(@manifest, buffers, manifest_path, "linux_x86_64", @mutable plan);
     expect(plan.status == |planner|::PLAN_OK && plan.dependency_count == 256u64 && plan.path_dependency_count == 256u64);

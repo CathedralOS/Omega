@@ -1,8 +1,8 @@
 // Inspection publishes either the checked program or one selected callable.
 // Keep the target selection and publication policy identical for all clients.
-use {compiler_source_to_psi}/driver/source_batch/machine_selection.omg as selection;
-use {compiler_source_to_psi}/driver/source_batch/complexity.omg;
-use {compiler_source_to_psi}/driver/source_batch/inspection.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/machine_selection.omg as selection;
+use {compiler_chi_to_psi}/driver/complexity.omg;
+use {compiler_source_to_chi}/driver/source_batch/inspection.omg as driver;
 
 public data InspectionRequest [copy] {
     target: u8;

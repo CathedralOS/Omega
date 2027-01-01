@@ -16,7 +16,7 @@ use {backend_target}/target_profile.omg as targets;
 use {build_entry}/activation/layout_policy.omg;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/option.omg as core_option;

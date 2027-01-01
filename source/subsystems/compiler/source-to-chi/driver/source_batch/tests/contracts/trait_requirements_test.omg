@@ -1,0 +1,441 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use source-syntax/source_syntax.omg as syntax;
+use source_to_chi_envelope.omg as pipeline;
+use driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use driver/source_batch/stages/type_source_batch.omg as typing;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public trait TraitRequirementTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_requirement_signatures_keep_their_declaring_scope()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool8 reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool8) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable resolved, @mutable typed);
+    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::find_boolean(@typed.pool, 8), true);
+    requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
+    requirement(@resolved, @typed, "Other", 2, |types|::find_boolean(@typed.pool, 8), |types|::TYPE_U64, false);
+    requirement(@resolved, @typed, "Checked", 3, |types|::TYPE_U64, |types|::TYPE_U64, true);
+    |test_helpers|::require_true(|resolved_table|::lookup_lexical(
+        @resolved,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@resolved.names, "x"),
+        |resolved_table|::NS_VALUE
+    ) == 0);
+    invalid("trait Broken { machine read(x: Missing); }", |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    invalid("trait Broken { machine read(x: u32) -> Missing; }", |resolved_table|::REFUSAL_UNDECLARED_TYPE);
+    invalid("trait Broken { machine read(x: u32, x: u64); }", |resolved_table|::REFUSAL_DUPLICATE_PARAMETER);
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+machine requirement(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    name: @[u8],
+    ordinal: u32,
+    parameter: u32,
+    output: u32,
+    boundary: bool8
+)
+    crashes? Trap
+{
+    let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+        resolved,
+        |resolved_table|::ROOT_SYMBOL,
+        |resolved_table|::lookup_name_id(@resolved.names, name),
+        |resolved_table|::KIND_TRAIT
+    );
+    let member: u32 = |resolved_table|::find_child_by_decl_and_kind(resolved, owner, ordinal, |resolved_table|::KIND_STATE);
+    |test_helpers|::require_true(owner != 0);
+    |test_helpers|::require_true(member > 0);
+    |test_helpers|::require_true((member as u64) <= typed.sym_types.length);
+    let signature: u32 = |types|::sym_types_get(typed, (member - 1) as u64);
+    |test_helpers|::require_true((|types|::boundary_signature(typed, member) == signature) == boundary);
+    |test_helpers|::require_true(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
+    |test_helpers|::require_true(|types|::type_data_b(@typed.pool, signature) == 1);
+    |test_helpers|::require_true(|types|::type_data_c(@typed.pool, signature) == output);
+    let start: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    |test_helpers|::require_true(start < typed.pool.args.length);
+    |test_helpers|::require_true(|types|::pool_args_get(@typed.pool, start) == parameter);
+}
+
+machine invalid(
+    source: @[u8],
+    kind: u8
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    |test_helpers|::require_true(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    |test_helpers|::require_true(resolved.refusal.kind == kind);
+    |syntax|::parsed_text_release(move page);
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_static_requirement_calls_use_the_declared_trait()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool8) -> bool8 reaches none; } machine read(x: bool8) -> bool8 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_NONE,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_NONE,
+        1
+    );
+    invalid(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine missing(x: u64) -> u64 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::missing(x) }",
+        |resolved_table|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(true) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read() }",
+        |types|::TYPE_REFUSAL_ARITY_MISMATCH,
+        0
+    );
+    typed_call(
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> bool8 reaches Reader invokes Reader { Reader::read(x) }",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        0
+    );
+}
+
+machine typed_call(
+    source: @[u8],
+    refusal: u8,
+    ordinal: u32
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_and_resolve_single(source, @mutable page, @mutable resolved);
+    |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
+    |test_helpers|::require_true(typed.refusal.kind == refusal);
+    match refusal == |types|::TYPE_REFUSAL_NONE {
+        false -> {},
+        true -> {
+            let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+                @resolved,
+                |resolved_table|::ROOT_SYMBOL,
+                |resolved_table|::lookup_name_id(@resolved.names, "Reader"),
+                |resolved_table|::KIND_TRAIT
+            );
+            let member: u32 = |resolved_table|::find_child_by_decl_and_kind(@resolved, owner, ordinal, |resolved_table|::KIND_STATE);
+            let count: u64 = page.roots.tables.expressions.count;
+            |test_helpers|::require_true(owner != 0);
+            |test_helpers|::require_true(member != 0);
+            |test_helpers|::require_true(count > 0);
+            |test_helpers|::require_true(count <= resolved.expr_syms.length);
+            |test_helpers|::require_true(count <= typed.call_targets.length);
+            |test_helpers|::require_true(count <= typed.expr_types.length);
+            let slot: u64 = count - 1;
+            let selected: u32 = match |types|::call_targets_get(@typed, slot) == 0 {
+                true -> |resolved_table|::expr_syms_get(@resolved, slot),
+                false -> |types|::call_targets_get(@typed, slot)
+            };
+            |test_helpers|::require_true(selected == member);
+            |test_helpers|::require_true(|types|::expr_types_get(@typed, slot) == |types|::TYPE_U64);
+        }
+    };
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+}
+
+public machine test_boundary_requirements_admit_ensures_and_plain_generics_while_refusing_caller_obligations()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; } boundary trait GuardedTrap { machine check(x: u64) -> u64 reaches none crashes? Trap x == 0; } boundary trait GuardedGuaranteed { machine halt(x: u64) -> u64 reaches none crashes Trap x == 0; }";
+    mutable page: |syntax|::ParsedText = |test_helpers|::open_parsed_text();
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable = |test_helpers|::open_resolved_side_table();
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |test_helpers|::parse_resolve_and_type_single(source, @mutable page, @mutable resolved, @mutable typed);
+
+    // Positives: provider-only `ensures`, plain un-bounded type parameters,
+    // `requires` (enforced by Stage 06 `OP_BOUNDARY_CALL`), unconditional
+    // `crashes? Trap`, and conservatively guarded `crashes? Trap cond` are admitted.
+    check_boundary_owner(@resolved, @typed, "Guaranteed", 0, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "GenericMark", 1, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "Preconditioned", 2, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "Crashing", 3, true, |types|::BOUNDARY_CRASH_TRAP);
+    check_boundary_owner(@resolved, @typed, "BothClauses", 5, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "GuardedTrap", 6, true, |types|::BOUNDARY_CRASH_TRAP);
+
+    // Fail-closed negative twins: non-plain const generics and guarded guaranteed
+    // `crashes Trap cond` stay refused.
+    check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false, 0u8);
+    check_boundary_owner(@resolved, @typed, "GuardedGuaranteed", 7, false, 0u8);
+
+    |syntax|::parsed_text_release(move page);
+    |types|::typed_syntax_side_table_release(move typed);
+
+    |resolved_table|::resolved_syntax_side_table_release(move resolved);
+
+    machine check_boundary_owner(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8],
+        ordinal: u32,
+        expected: bool8,
+        expected_crash: u8
+    )
+        crashes? Trap
+    {
+        let owner: u32 = |resolved_table|::find_child_by_name_and_kind(
+            resolved,
+            |resolved_table|::ROOT_SYMBOL,
+            |resolved_table|::lookup_name_id(@resolved.names, name),
+            |resolved_table|::KIND_TRAIT
+        );
+        let member: u32 = |resolved_table|::find_child_by_decl_and_kind(resolved, owner, ordinal, |resolved_table|::KIND_STATE);
+        |test_helpers|::require_true(owner != 0);
+        |test_helpers|::require_true(member > 0);
+        |test_helpers|::require_true((member as u64) <= typed.sym_types.length);
+        |test_helpers|::require_true((member as u64) <= typed.boundary_crashes.length);
+        |test_helpers|::require_true((|types|::boundary_signature(typed, member) != |types|::TYPE_NONE) == expected);
+        |test_helpers|::require_true(|types|::boundary_crashes_get(typed, (member - 1) as u64) == expected_crash);
+    }
+}
+
+public machine test_boundary_requirement_preconditions_discharge_and_fail_closed()
+    satisfies TraitRequirementTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Like core backing-acquisition boundary contracts, this declaration
+    // has a domain guarantee without a scalar expression to prepare.
+    expect_check(
+        "data Token { id: u64; } domain Token::Granted; boundary trait Issue { machine grant(root: Token) -> Token reaches none ensures result in Token::Granted; } machine main() {}",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+
+    // Backing providers can also promise field equalities in the same
+    // clause. The domain fact defers scalar checking for the whole group.
+    expect_check(
+        "data Token { id: u64; } domain Token::Granted; boundary trait Issue { machine grant(root: Token) -> Token reaches none ensures result in Token::Granted, result.id == root.id; } machine main() {}",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+
+    // Scalar precondition: positive passes, negative twin refuses with CHECK_REFUSAL_PRECONDITION.
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(1) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(0) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+
+    // The second clause alone excludes 8. Each clause needs its own row.
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0 requires x < 8; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(7) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    |test_helpers|::require_true(workspace.lowered.boundary_requires_count == 2);
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0 requires x < 8; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(8) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+
+    // Zero-origin field precondition (`boundary_zero_origin/local` and `invalid_local`).
+    expect_check(
+        "data Request { internal: u64; } const ZERO: u64 = 0; boundary trait Io { machine acquire(request: @mutable Request) -> i32 reaches none requires request.internal == ZERO; } Actual satisfies Io { machine acquire(request: @mutable Request) -> i32 requires request.internal == ZERO { request.internal = 9; 7 } } machine main() crashes? Trap { mutable request: Request; let status: i32 = Io::acquire(@mutable request); transition status == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "data Request { internal: u64; } const ZERO: u64 = 0; boundary trait Io { machine acquire(request: @mutable Request) -> i32 reaches none requires request.internal == ZERO; } Actual satisfies Io { machine acquire(request: @mutable Request) -> i32 requires request.internal == ZERO { request.internal = 9; 7 } } machine main() crashes? Trap { mutable request: Request; request.internal = 1; let status: i32 = Io::acquire(@mutable request); transition status == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+
+    // Unsupported boundary `requires` predicate fails closed even with concrete arguments.
+    expect_check(
+        "boundary trait Relational { machine compare(a: u64, b: u64) -> u64 reaches none requires a < b; } machine caller() -> u64 reaches Relational invokes Relational { Relational::compare(1, 2) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+
+    |pipeline|::stage06_workspace_release(move workspace);
+
+    machine expect_check(
+        source: @[u8],
+        refusal: u8,
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+        let matches: bool8 = match result {
+            |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
+            |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
+            _ -> false
+        };
+        |test_helpers|::require_true(matches);
+    }
+}
+
+public trait SelectedCrashFormalTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_selected_crash_formal_local_and_fail_closed_twins()
+    satisfies SelectedCrashFormalTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+
+    // Exact `selected_crash_formal/local/main.omg` positive: applied generic conformance
+    // `Provider<Zero>` inherits `Reader::read`'s `value < Limit` (`Limit = 0`), discharged by `value >= 0`.
+    let positive_local: @[u8] = "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Implementation: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Implementation::read(value) } machine main() crashes? Trap { let input: i32 = 7; let observed: i32 = safe::<Provider<Zero>>(input); transition observed == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    expect_check(positive_local, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    |test_helpers|::require_true(workspace.lowered.trait_crash_template_count == 1u64);
+    |test_helpers|::require_true(has_compare_crash(@workspace.lowered, |lowered_program|::CRASH_COMPARE_LT, 0i128, 0u64));
+
+    // Exact `selected_crash_formal/invalid_local/main.omg` negative twin: `<` -> `<=` fails closed.
+    let invalid_local: @[u8] = "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value <= Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Implementation: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Implementation::read(value) } machine main() crashes? Trap { let input: i32 = 7; let observed: i32 = safe::<Provider<Zero>>(input); transition observed == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    expect_check(invalid_local, |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH, @mutable workspace);
+    |test_helpers|::require_true(has_compare_crash(@workspace.lowered, |lowered_program|::CRASH_COMPARE_LE, 0i128, 0u64));
+
+    // Distinct specializations of the same generic conformance (`Provider<Zero>` vs `Provider<One>`).
+    expect_check(
+        "public const Zero: i32 = 0; public const One: i32 = 1; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe_zero<const Impl: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine safe_one<const Impl: Reader<One>>(value: i32) -> i32 requires value >= 1 { Impl::read(value) } machine main() -> i32 { let a: i32 = safe_zero::<Provider<Zero>>(0); let b: i32 = safe_one::<Provider<One>>(1); a }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const One: i32 = 1; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe_one<const Impl: Reader<One>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } machine main() -> i32 { safe_one::<Provider<One>>(1) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Reversed comparison and negative signed bound (`const NegTwo: i32 = -2`, `Limit > value` vs `Limit >= value`).
+    expect_check(
+        "public const NegTwo: i32 = -2; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap Limit > value; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<NegTwo>>(value: i32) -> i32 requires value >= -2 { Impl::read(value) } machine main() -> i32 { safe::<Provider<NegTwo>>(-2) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const NegTwo: i32 = -2; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap Limit >= value; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<NegTwo>>(value: i32) -> i32 requires value >= -2 { Impl::read(value) } machine main() -> i32 { safe::<Provider<NegTwo>>(-2) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Applied generic conformance forwarded through an open generic caller (`outer<const N: i32>`).
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const M: i32, const Impl: Reader<M>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine outer<const N: i32>(value: i32) -> i32 requires value >= 0 { safe::<N, Provider<N>>(value) } machine main() -> i32 { outer::<Zero>(7) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value <= Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const M: i32, const Impl: Reader<M>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } public machine outer<const N: i32>(value: i32) -> i32 requires value >= 0 { safe::<N, Provider<N>>(value) } machine main() -> i32 { outer::<Zero>(7) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Unresolvable trait crash predicate fails closed (`CrashCondition::Unknown`).
+    expect_check(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32 crashes? Trap value + 1 < Limit; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 requires value >= 0 { Impl::read(value) } machine main() -> i32 { safe::<Provider<Zero>>(7) }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+        @mutable workspace
+    );
+
+    // Fail-closed Stage 04 applied conformance negatives: mismatched trait, unapplied generic conformance, wrong arity.
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } public trait Other<const Limit: i32> { machine read(value: i32) -> i32; } Wrong<const Bound: i32> satisfies Other<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Wrong<Zero>>(7) }",
+        @mutable workspace
+    );
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Provider>(7) }",
+        @mutable workspace
+    );
+    expect_refused(
+        "public const Zero: i32 = 0; public trait Reader<const Limit: i32> { machine read(value: i32) -> i32; } Provider<const Bound: i32> satisfies Reader<Bound> { machine read(value: i32) -> i32 { value } } public machine safe<const Impl: Reader<Zero>>(value: i32) -> i32 { Impl::read(value) } machine main() -> i32 { safe::<Provider<Zero, Zero>>(7) }",
+        @mutable workspace
+    );
+
+    |pipeline|::stage06_workspace_release(move workspace);
+
+    machine has_compare_crash(
+        program: @|lowered_program|::LoweredProgram,
+        expected_op: u8,
+        expected_literal: i128,
+        slot: u64
+    ) -> bool8
+        terminates by program.crash_route_count -| slot
+    {
+        let outcome: bool8 = match slot >= program.crash_route_count || slot >= program.crash_conditions.length {
+            true -> false,
+            false ->
+                match |lowered_program|::crash_conditions_at(program, slot) {
+                    |lowered_program|::CrashCondition::Compare { parameter, operator, literal } ->
+                        match parameter == 0u32 && operator == expected_op && literal == expected_literal {
+                            true -> true,
+                            false -> has_compare_crash(program, expected_op, expected_literal, slot + 1u64)
+                        },
+                    _ -> has_compare_crash(program, expected_op, expected_literal, slot + 1u64)
+                }
+        };
+        outcome
+    }
+
+    machine expect_check(
+        source: @[u8],
+        refusal: u8,
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+        let matches: bool8 = match result {
+            |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,
+            |pipeline|::ParseThroughCheckResult::CheckRefused { .. } -> refusal != |verdict|::CHECK_REFUSAL_NONE && workspace.verdict.refusal.kind == refusal,
+            _ -> false
+        };
+        |test_helpers|::require_true(matches);
+    }
+
+    machine expect_refused(
+        source: @[u8],
+        workspace: @mutable |pipeline|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
+        |test_helpers|::require_true(!(result in |pipeline|::ParseThroughCheckResult::Complete));
+    }
+}

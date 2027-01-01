@@ -87,7 +87,7 @@ public machine test_sibling_and_child_under_held_root()
         @mutable host,
         @mutable host_buffers,
         "symbols",
-        "../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
+        "../subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table"
     );
     let child: u64 = issue(@mutable host, @mutable host_buffers, "", "./commands/../inspection");
     mutable output: [u8; 192];
@@ -97,7 +97,7 @@ public machine test_sibling_and_child_under_held_root()
             check(|views|::view_bytes_equal(
                 @output[..],
                 |views|::FieldSpan { offset: 0, length: length },
-                "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table"
+                "source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table"
             ));
         },
         _ -> {

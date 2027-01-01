@@ -20,35 +20,35 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../entry" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/test_support" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }), @memory_services[..]);
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }), @memory_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-chi" }), @memory_services[..]);
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/driver/compile_product/policy/product_declarations" })
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-chi/driver/compile_product/policy/product_declarations" })
     );
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" }),
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table" }),
         @memory_services[..]
     );
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" }),
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/chi-to-psi/representations/lowered-program" }),
         @memory_services[..]
     );
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
+            location: "../../../subsystems/compiler/source-to-chi/representations/typed-trees/type_records/type_system_indices"
         })
     );
     _ = |dependency|::add(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" }),
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-chi/representations/syntax-trees" }),
         @memory_services[..]
     );
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-chi/representations/source-files/custody" })
     );
     _ = |dependency|::add(
         builder,

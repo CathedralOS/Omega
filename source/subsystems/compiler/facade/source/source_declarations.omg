@@ -1,4 +1,4 @@
-use {compiler_source_to_psi}/driver/source_batch/source_declarations.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/source_declarations.omg as driver;
 
 public data Page = |driver|::Page;
 public const NAME_CAPACITY: u64 = |driver|::NAME_CAPACITY;

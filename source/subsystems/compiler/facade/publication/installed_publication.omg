@@ -1,7 +1,7 @@
 use {system}/virtual_memory/virtual_memory.omg;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
 use {backend_target}/target_profile.omg as targets;
-use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as driver;
+use {compiler_source_to_chi}/driver/source_batch/entry/installed_publication.omg as driver;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
 
 public data InputScalarSnapshot = |driver|::InputScalarSnapshot;

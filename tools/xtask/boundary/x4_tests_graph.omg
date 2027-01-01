@@ -274,13 +274,13 @@ public machine test_package_review_contract_inputs()
     let reader: @[u8] = "source/subsystems/compiler/build/planning/package-review/declaration-review/contract_operands.omg";
     let test: @[u8] = "source/subsystems/compiler/build/planning/package-review/declaration-review/contract_operands_test.omg";
     let sibling: @[u8] = "source/subsystems/compiler/build/planning/package-review/package_review.omg";
-    let trees: @[u8] = "source/subsystems/compiler/source-to-psi/representations/syntax-trees";
+    let trees: @[u8] = "source/subsystems/compiler/source-to-chi/representations/syntax-trees";
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, reader, false, ""));
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, reader, true, "expressions/values.omg"));
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(owner, trees, test, true, "storage/relocation.omg"));
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, trees, reader, true, "syntax_trees.omg"));
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, trees, sibling, true, "expressions/values.omg"));
-    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, "source/subsystems/compiler/source-to-psi", reader, false, ""));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(owner, "source/subsystems/compiler/source-to-chi", reader, false, ""));
 }
 
 public machine test_build_clean_registration()
@@ -523,16 +523,16 @@ public machine test_portable_psi_descriptor_and_ram_edges()
     reaches |virtual_memory|::OsPageMemory
 {
     check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "psi_access_capabilities", "../../../../access/capabilities", true);
-    check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "compiler_source_to_psi", "../../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/lifetimes/regions", "compiler_source_to_chi", "../../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/access/capabilities", "descriptor_regions", "../../semantics/descriptors/lifetimes/regions", false);
     check_directory_edge_case("compiler/psi/semantics/references/views", "psi_access_capabilities", "../../../access/capabilities", true);
-    check_directory_edge_case("compiler/psi/semantics/references/views", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/references/views", "compiler_source_to_chi", "../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_reference_views", "../../semantics/references/views", false);
     check_directory_edge_case("compiler/psi/semantics/references/resident-references", "psi_access_capabilities", "../../../access/capabilities", true);
-    check_directory_edge_case("compiler/psi/semantics/references/resident-references", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/references/resident-references", "compiler_source_to_chi", "../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_resident_references", "../../semantics/references/resident-references", false);
     check_directory_edge_case("compiler/psi/semantics/structural/projections", "psi_access_capabilities", "../../../access/capabilities", true);
-    check_directory_edge_case("compiler/psi/semantics/structural/projections", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/structural/projections", "compiler_source_to_chi", "../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/access/capabilities", "psi_semantics_structural_projections", "../../semantics/structural/projections", false);
     check_directory_edge_case("compiler/psi/semantics/structural/projections", "compiler_foundation", "../../../../foundation", true);
     check_directory_edge_case("compiler/psi/semantics/structural/projections", "psi_semantics_reference_views", "../../references/views", false);
@@ -540,10 +540,10 @@ public machine test_portable_psi_descriptor_and_ram_edges()
     check_directory_edge_case("compiler/psi/semantics/references/views", "descriptor_regions", "../../descriptors/lifetimes/regions", false);
     check_directory_edge_case("compiler/psi/semantics/access/ram", "psi_access_capabilities", "../../../access/capabilities", false);
     check_directory_edge_case("compiler/psi/semantics/access/ram", "psi_machine_calls", "../../../machines/calls", true);
-    check_directory_edge_case("compiler/psi/semantics/access/ram", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/access/ram", "compiler_source_to_chi", "../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/machines/calls", "psi_semantics_access_ram", "../../semantics/access/ram", false);
     check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "psi_machine_calls", "../../../machines/calls", true);
-    check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "compiler_source_to_psi", "../../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "compiler_source_to_chi", "../../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/machines/calls", "descriptor_results_core", "../../semantics/descriptors/results-core", false);
     check_directory_edge_case("compiler/psi/semantics/access/ram", "descriptor_results_core", "../../descriptors/results-core", false);
     check_directory_edge_case("compiler/psi/semantics/descriptors/results-core", "psi_semantics_access_ram", "../../access/ram", false);
@@ -558,7 +558,7 @@ public machine test_portable_psi_native_target_edges()
 {
     check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "bound_framed_machine", "../../representations/bound-framed-machine", true);
     check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "native_selected_instructions", "../../representations/selected-instructions", true);
-    check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi-to-code/targets/isa-alpha", "compiler_source_to_chi", "../../../source-to-chi", false);
     check_directory_edge_case(
         "compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline",
         "backend_isa_alpha",
@@ -589,11 +589,11 @@ public machine test_portable_psi_artifact_edges()
     |x4_tests_helpers|::require_true(!|subsystems|::metadata_memory(owner, "other", true, buffer));
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_declaration_encoding", "../declaration-encoding", true);
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_callable_encoding", "../callable-encoding", true);
-    check_directory_edge_case("compiler/psi/artifact/wire", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/artifact/wire", "compiler_source_to_chi", "../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/artifact/wire", "compiler_psi_to_code", "../../../psi-to-code", false);
     check_directory_edge_case("compiler/psi/artifact/codec", "psi_declaration_encoding", "../declaration-encoding", true);
     check_directory_edge_case("compiler/psi/artifact/codec", "psi_callable_encoding", "../callable-encoding", true);
-    check_directory_edge_case("compiler/psi/artifact/codec", "compiler_source_to_psi", "../../../source-to-psi", false);
+    check_directory_edge_case("compiler/psi/artifact/codec", "compiler_source_to_chi", "../../../source-to-chi", false);
     check_directory_edge_case("compiler/psi/artifact/codec", "compiler_psi_to_code", "../../../psi-to-code", false);
     check_directory_edge_case("compiler/psi/artifact/wire", "psi_optimization_selections", "../optimization-selections", true);
     check_directory_edge_case("compiler/psi/artifact/codec", "psi_publication_records", "../publication", true);
@@ -610,17 +610,17 @@ public machine test_portable_psi_artifact_edges()
     check_directory_edge_case("compiler/psi/artifact/declaration-encoding", "psi_access_policies", "../../access/policies", true);
     check_directory_edge_case("compiler/psi/artifact/declaration-encoding", "psi_artifact_wire", "../wire", false);
     check_directory_edge_case("compiler/psi/artifact/publication", "psi_callable_encoding", "../callable-encoding", false);
-    check_directory_edge_case("compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi", "psi_artifact_wire", "../../../../psi/artifact/wire", true);
-    check_directory_edge_case("compiler/source-to-psi/pipeline/02_lower", "psi_artifact_wire", "../../../psi/artifact/wire", false);
+    check_directory_edge_case("compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi", "psi_artifact_wire", "../../../../psi/artifact/wire", true);
+    check_directory_edge_case("compiler/source-to-chi/pipeline/02_lower", "psi_artifact_wire", "../../../psi/artifact/wire", false);
     check_directory_edge_case(
-        "compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
         "psi_artifact_codec",
         "../../../../psi/artifact/codec",
         true
     );
-    check_directory_edge_case("compiler/source-to-psi/pipeline/02_lower", "psi_artifact_codec", "../../../psi/artifact/codec", false);
+    check_directory_edge_case("compiler/source-to-chi/pipeline/02_lower", "psi_artifact_codec", "../../../psi/artifact/codec", false);
     check_directory_edge_case(
-        "compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
         "psi_declaration_encoding",
         "../../../../psi/artifact/declaration-encoding",
         false
@@ -637,7 +637,7 @@ public machine test_portable_psi_build_only_registration()
     mutable step: MemoryGraphStep = new_step();
     add_file(
         @mutable step,
-        "compiler/source-to-psi/build.omg",
+        "compiler/source-to-chi/build.omg",
         "use {psi_artifact_wire}/semantic_prefix.omg;\nuse {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"consumer\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/wire\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/codec\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../psi/artifact/callable-encoding\" }));\n}\n"
     );
     let violations: |text_list|::TextList = finalize_and_check_subsystems_only(move step);
@@ -667,20 +667,20 @@ public machine test_portable_psi_clean_baseline()
     add_file(@mutable step, "compiler/psi/semantics/storage/synchronization/adapter/kernel.omg", "use {sync_model}/sync_model.omg as sm;\n");
     let adapter_dependencies: [@[u8]; 1] = ["../model"];
     add_build(@mutable step, "compiler/psi/semantics/storage/synchronization/adapter", "consumer", @adapter_dependencies[..]);
-    add_file(@mutable step, "compiler/source-to-psi/driver/parse_source_batch/import_advisories.omg", "use {compiler_driver_advisories}/advisories.omg;\n");
-    add_file(@mutable step, "compiler/source-to-psi/driver/parse_source_batch/batch_paging.omg", "use {omega_diagnostics}/diagnostic.omg;\n");
+    add_file(@mutable step, "compiler/source-to-chi/driver/parse_source_batch/import_advisories.omg", "use {compiler_driver_advisories}/advisories.omg;\n");
+    add_file(@mutable step, "compiler/source-to-chi/driver/parse_source_batch/batch_paging.omg", "use {omega_diagnostics}/diagnostic.omg;\n");
     let parse_batch_dependencies: [@[u8]; 2] = ["../advisories", "../../../../../foundation/diagnostics"];
-    add_build(@mutable step, "compiler/source-to-psi/driver/parse_source_batch", "consumer", @parse_batch_dependencies[..]);
+    add_build(@mutable step, "compiler/source-to-chi/driver/parse_source_batch", "consumer", @parse_batch_dependencies[..]);
     add_file(
         @mutable step,
-        "compiler/source-to-psi/representations/layout_fields.omg",
+        "compiler/source-to-chi/representations/layout_fields.omg",
         "use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;\nuse {compiler_compile_time_fixed_layouts_schema}/schema.omg;\n"
     );
-    add_file(@mutable step, "compiler/source-to-psi/parser.omg", "use {psi_tokens}/compact.omg as compact;\nuse {syntax_trees_text}/storage/relocation.omg;\n");
-    add_file(@mutable step, "compiler/source-to-psi/clean_sync.omg", "use {sync_model}/sync_model.omg as sm;\n");
+    add_file(@mutable step, "compiler/source-to-chi/parser.omg", "use {psi_tokens}/compact.omg as compact;\nuse {syntax_trees_text}/storage/relocation.omg;\n");
+    add_file(@mutable step, "compiler/source-to-chi/clean_sync.omg", "use {sync_model}/sync_model.omg as sm;\n");
     let frontend_dependencies: [@[u8]; 1] = ["../psi/semantics/storage/synchronization/model"];
-    add_build(@mutable step, "compiler/source-to-psi", "consumer", @frontend_dependencies[..]);
-    add_file(@mutable step, "compiler/source-to-psi/arithmetic.omg", "use {stage06_proof_arithmetic}/bounds_and_images.omg as images;\n");
+    add_build(@mutable step, "compiler/source-to-chi", "consumer", @frontend_dependencies[..]);
+    add_file(@mutable step, "compiler/source-to-chi/arithmetic.omg", "use {stage06_proof_arithmetic}/bounds_and_images.omg as images;\n");
     let violations: |text_list|::TextList = finalize_and_check_subsystems_only(move step);
     let matched: bool8 = |text_list|::text_list_count(@violations) == 0u64;
     |text_list|::text_list_release(move violations);
@@ -697,19 +697,19 @@ public machine test_portable_psi_cross_layer_rejections()
     mutable step: MemoryGraphStep = new_step();
     let bad_interpreter_dependencies: [@[u8]; 4] = [
         "../compiler/psi/semantics/storage/synchronization/model",
-        "../compiler/source-to-psi/representations/tokens",
-        "../compiler/source-to-psi/representations/syntax-trees",
-        "../compiler/source-to-psi/driver/advisories"
+        "../compiler/source-to-chi/representations/tokens",
+        "../compiler/source-to-chi/representations/syntax-trees",
+        "../compiler/source-to-chi/driver/advisories"
     ];
-    let bad_native_dependencies: [@[u8]; 1] = ["../source-to-psi"];
-    add_file(@mutable step, "compiler/psi-to-code/bad_emit.omg", "use {compiler_source_to_psi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n");
+    let bad_native_dependencies: [@[u8]; 1] = ["../source-to-chi"];
+    add_file(@mutable step, "compiler/psi-to-code/bad_emit.omg", "use {compiler_source_to_chi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n");
     add_build(@mutable step, "compiler/psi-to-code", "consumer", @bad_native_dependencies[..]);
-    add_file(@mutable step, "interpreter/bad_interp.omg", "use {compiler_source_to_psi}/check.omg as chk;\n");
+    add_file(@mutable step, "interpreter/bad_interp.omg", "use {compiler_source_to_chi}/check.omg as chk;\n");
     add_file(@mutable step, "compiler/psi/semantics/storage/synchronization/adapter/bad_protocol.omg", "use {omega_source}/lexer.omg as lex;\n");
     add_build(@mutable step, "interpreter", "consumer", @bad_interpreter_dependencies[..]);
     add_file(
         @mutable step,
-        "compiler/source-to-psi/representations/bad_driver_import.omg",
+        "compiler/source-to-chi/representations/bad_driver_import.omg",
         "use {compiler_driver_advisories}/advisories.omg;\nuse {omega_diagnostics}/diagnostic.omg;\n"
     );
     let violations: |text_list|::TextList = finalize_and_check_subsystems_only(move step);
@@ -726,12 +726,12 @@ public machine test_portable_psi_cross_layer_rejections()
         @violations,
         "bad_driver_import.omg:2",
         "omega_diagnostics"
-    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@violations, "bad_emit.omg:1", "{compiler_source_to_psi}") == 1u64 && |x4_tests_helpers|::violations_count_matching_both(
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@violations, "bad_emit.omg:1", "{compiler_source_to_chi}") == 1u64 && |x4_tests_helpers|::violations_count_matching_both(
         @violations,
         "bad_emit.omg:2",
         "{omega_source}"
-    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@violations, "psi-to-code/build.omg:3", "compiler_source_to_psi") == 1u64
-        && |x4_tests_helpers|::violations_count_matching_both(@violations, "bad_interp.omg:1", "{compiler_source_to_psi}") == 1u64;
+    ) == 1u64 && |x4_tests_helpers|::violations_count_matching_both(@violations, "psi-to-code/build.omg:3", "compiler_source_to_chi") == 1u64
+        && |x4_tests_helpers|::violations_count_matching_both(@violations, "bad_interp.omg:1", "{compiler_source_to_chi}") == 1u64;
     |text_list|::text_list_release(move violations);
     |x4_tests_helpers|::require_true(matched);
 }
@@ -805,8 +805,8 @@ public machine test_canonical_facades_and_verifiers()
     terminates?
     reaches |virtual_memory|::OsPageMemory
 {
-    let loans: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans";
-    let verifier: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/loans_verification.omg";
+    let loans: @[u8] = "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/storage/places/loans";
+    let verifier: @[u8] = "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/storage/places/loans/loans_verification.omg";
     let declarations: @[u8] = "source/subsystems/compiler/psi/types/structural/queries";
     let analyses: @[u8] = "source/subsystems/compiler/psi/semantics/supply/module-analyses";
     |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(loans, declarations, verifier, true, "queries.omg"));
@@ -815,7 +815,7 @@ public machine test_canonical_facades_and_verifiers()
     |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(
         loans,
         analyses,
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans/conflicts.omg",
+        "source/subsystems/compiler/chi-to-psi/pipeline/01_check/01_lowered-program-to-checked-program/storage/places/loans/conflicts.omg",
         true,
         "machine_slots.omg"
     ));
@@ -844,9 +844,9 @@ public machine test_canonical_facades_and_verifiers()
     |text_list|::text_list_release(move psi_clean_violations);
 
     mutable psi_bad: MemoryGraphStep = new_step();
-    add_file(@mutable psi_bad, "compiler/psi/bad_psi.omg", "use {compiler_source_to_psi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n");
+    add_file(@mutable psi_bad, "compiler/psi/bad_psi.omg", "use {compiler_source_to_chi}/check.omg as chk;\nuse {omega_source}/lexer.omg as lex;\n");
     let psi_bad_violations: |text_list|::TextList = finalize_and_check_memory_graph(move psi_bad);
-    let psi_bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@psi_bad_violations, "bad_psi.omg:1", "{compiler_source_to_psi}") == 1u64
+    let psi_bad_matched: bool8 = |x4_tests_helpers|::violations_count_matching_both(@psi_bad_violations, "bad_psi.omg:1", "{compiler_source_to_chi}") == 1u64
         && |x4_tests_helpers|::violations_count_matching_both(@psi_bad_violations, "bad_psi.omg:2", "{omega_source}") == 1u64;
     |text_list|::text_list_release(move psi_bad_violations);
 
@@ -1031,21 +1031,21 @@ public machine test_cycles_indirect_and_missing_owners()
     reaches |virtual_memory|::OsPageMemory
 {
     let empty_dependencies: [@[u8]; 0] = [];
-    let build_dependencies: [@[u8]; 1] = ["../source-to-psi"];
+    let build_dependencies: [@[u8]; 1] = ["../source-to-chi"];
     let psi_dependencies: [@[u8]; 1] = ["../build"];
     let absent_dependencies: [@[u8]; 1] = ["absent"];
     let cycle_dependencies: [@[u8]; 1] = ["../psi"];
 
     mutable indirect: MemoryGraphStep = new_step();
     add_build(@mutable indirect, "compiler/build", "compiler_build", @build_dependencies[..]);
-    add_build(@mutable indirect, "compiler/source-to-psi", "compiler_source_to_psi", @empty_dependencies[..]);
+    add_build(@mutable indirect, "compiler/source-to-chi", "compiler_source_to_chi", @empty_dependencies[..]);
     add_build(@mutable indirect, "compiler/psi", "compiler_psi", @psi_dependencies[..]);
     add_build(@mutable indirect, "unclassified", "unclassified", @empty_dependencies[..]);
     add_file(@mutable indirect, "compiler/facade/unowned.omg", "");
     let indirect_violations: |text_list|::TextList = finalize_and_check_memory_graph(move indirect);
     let indirect_matched: bool8 = |x4_tests_helpers|::violations_count_matching(
         @indirect_violations,
-        "forbidden dependency chain: source/subsystems/compiler/psi -> source/subsystems/compiler/build -> source/subsystems/compiler/source-to-psi"
+        "forbidden dependency chain: source/subsystems/compiler/psi -> source/subsystems/compiler/build -> source/subsystems/compiler/source-to-chi"
     ) == 1u64 && |x4_tests_helpers|::violations_count_matching(@indirect_violations, "no subsystem ownership rule") == 1u64 && |x4_tests_helpers|::violations_count_matching(
         @indirect_violations,
         "no enclosing build.omg"
@@ -1054,7 +1054,7 @@ public machine test_cycles_indirect_and_missing_owners()
 
     mutable cycle: MemoryGraphStep = new_step();
     add_build(@mutable cycle, "compiler/build", "compiler_build", @build_dependencies[..]);
-    add_build(@mutable cycle, "compiler/source-to-psi", "compiler_source_to_psi", @cycle_dependencies[..]);
+    add_build(@mutable cycle, "compiler/source-to-chi", "compiler_source_to_chi", @cycle_dependencies[..]);
     add_build(@mutable cycle, "compiler/psi", "compiler_psi", @psi_dependencies[..]);
     let cycle_violations: |text_list|::TextList = finalize_and_check_memory_graph(move cycle);
     let cycle_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@cycle_violations, "dependency cycle") >= 1u64;
@@ -1171,27 +1171,29 @@ public machine test_calls_composition_and_recent_contracts()
     );
     let provider_review_matched: bool8 = |source_packages_contracts|::permits(
         "source/subsystems/compiler/build/planning/package-review/provider-review",
-        "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        "source/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs",
         "source/subsystems/compiler/build/planning/package-review/provider-review/bindings/unused_generic_import.omg",
         true,
         "provider_choice_inputs.omg"
     ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/build/planning/package-review/provider-review",
-        "source/subsystems/compiler/source-to-psi/representations/source-files/custody",
+        "source/subsystems/compiler/source-to-chi/representations/source-files/custody",
         "source/subsystems/compiler/build/planning/package-review/provider-review/provider_review_test.omg",
         true,
         "custody.omg"
     ) && !|source_packages_contracts|::permits(
         "source/subsystems/compiler/build/planning/package-review/provider-review",
-        "source/subsystems/compiler/source-to-psi/representations/provider-choice-inputs",
+        "source/subsystems/compiler/chi-to-psi/representations/provider-choice-inputs",
         "source/subsystems/compiler/build/planning/package-review/provider-review/other.omg",
         true,
         "provider_choice_inputs.omg"
     );
     let facade_owner: @[u8] = "source/subsystems/compiler/facade";
-    let source_provider: @[u8] = "source/subsystems/compiler/source-to-psi";
+    let source_provider: @[u8] = "source/subsystems/compiler/source-to-chi";
+    let chi_provider: @[u8] = "source/subsystems/compiler/chi-to-psi";
     let native_provider: @[u8] = "source/subsystems/compiler/psi-to-code/driver/alpha_native_pipeline";
-    let source_package: @[u8] = "compiler_source_to_psi";
+    let source_package: @[u8] = "compiler_source_to_chi";
+    let chi_package: @[u8] = "compiler_chi_to_psi";
     let native_package: @[u8] = "alpha_native_pipeline";
     let facade_matched: bool8 = |subsystems|::facade_driver(facade_owner, source_provider, source_package, false, "") && |subsystems|::facade_driver(
         facade_owner,
@@ -1199,7 +1201,13 @@ public machine test_calls_composition_and_recent_contracts()
         source_package,
         true,
         "driver/source_batch/inspection.omg"
-    ) && |subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "driver/source_batch/complexity.omg") && |subsystems|::facade_driver(
+    ) && |subsystems|::facade_driver(facade_owner, chi_provider, chi_package, true, "driver/complexity.omg") && !|subsystems|::facade_driver(
+        facade_owner,
+        chi_provider,
+        chi_package,
+        true,
+        "chi_to_psi_envelope.omg"
+    ) && |subsystems|::facade_driver(
         facade_owner,
         source_provider,
         source_package,
@@ -1212,7 +1220,7 @@ public machine test_calls_composition_and_recent_contracts()
         true,
         "alpha_native_pipeline.omg"
     ) && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg")
-        && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "source_to_psi_envelope.omg") && !|subsystems|::facade_driver(
+        && !|subsystems|::facade_driver(facade_owner, source_provider, source_package, true, "source_to_chi_envelope.omg") && !|subsystems|::facade_driver(
         facade_owner,
         source_provider,
         source_package,
@@ -1238,9 +1246,9 @@ public machine test_build_cannot_register_or_import_frontend_storage()
     let build_owner: @[u8] = "source/subsystems/compiler/build";
     let execution_owner: @[u8] = "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs";
     let result_owner: @[u8] = "source/subsystems/compiler/build/evaluation/result";
-    let symbols_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table";
-    let syntax_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/syntax-trees";
-    let types_provider: @[u8] = "source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices";
+    let symbols_provider: @[u8] = "source/subsystems/compiler/source-to-chi/representations/symbol-resolved-trees/symbol-table";
+    let syntax_provider: @[u8] = "source/subsystems/compiler/source-to-chi/representations/syntax-trees";
+    let types_provider: @[u8] = "source/subsystems/compiler/source-to-chi/representations/typed-trees/type_records/type_system_indices";
     let build_rejected: bool8 = check_owner_rejects_storage(
         build_owner,
         "source/subsystems/compiler/build/build.omg",
@@ -1311,15 +1319,15 @@ public machine test_build_cannot_register_or_import_frontend_storage()
         true,
         "other.omg"
     ) && |source_packages_contracts|::permits(
-        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/chi-to-psi",
         "source/subsystems/source/complexity",
-        "source/subsystems/compiler/source-to-psi/driver/source_batch/complexity.omg",
+        "source/subsystems/compiler/chi-to-psi/driver/complexity.omg",
         true,
         "report.omg"
     ) && !|source_packages_contracts|::permits(
-        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/chi-to-psi",
         "source/subsystems/source/complexity",
-        "source/subsystems/compiler/source-to-psi/driver/source_batch/other.omg",
+        "source/subsystems/compiler/chi-to-psi/driver/other.omg",
         true,
         "report.omg"
     ) && |source_packages_contracts|::permits(
@@ -1336,31 +1344,31 @@ public machine test_build_cannot_register_or_import_frontend_storage()
         "driver/psi_to_native.omg"
     ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
-        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/source-to-chi",
         "source/subsystems/compiler/facade/test_support/registration.omg",
         true,
         "driver/source_batch/entry/test_entry.omg"
     ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
-        "source/subsystems/compiler/source-to-psi/representations/checked-program",
+        "source/subsystems/compiler/chi-to-psi/representations/checked-program",
         "source/subsystems/compiler/facade/test_support/build.omg",
         false,
         ""
     ) && |source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
-        "source/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source/subsystems/compiler/chi-to-psi/representations/lowered-program",
         "source/subsystems/compiler/facade/test_support/build.omg",
         false,
         ""
     ) && !|source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
-        "source/subsystems/compiler/source-to-psi/representations/lowered-program",
+        "source/subsystems/compiler/chi-to-psi/representations/lowered-program",
         "source/subsystems/compiler/facade/test_support/registration.omg",
         true,
         "lowered_program_ir.omg"
     ) && !|source_packages_contracts|::permits(
         "source/subsystems/compiler/facade/test_support",
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi",
+        "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi",
         "source/subsystems/compiler/facade/test_support/build.omg",
         false,
         ""
@@ -1436,23 +1444,23 @@ public machine test_application_cannot_register_storage_or_import_an_inline_stag
 
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
-        "source/subsystems/compiler/source-to-psi/build.omg",
-        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"compiler_source_to_psi\" }; }\n"
+        "source/subsystems/compiler/source-to-chi/build.omg",
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"compiler_source_to_chi\" }; }\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
-        "source/subsystems/compiler/source-to-psi/representations/syntax-trees/build.omg",
+        "source/subsystems/compiler/source-to-chi/representations/syntax-trees/build.omg",
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"syntax_trees_text\" }; }\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
         "source/application/commands/rewrite/product.omg",
-        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"example\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../../subsystems/compiler/source-to-psi/representations/syntax-trees\" }));\n}\n"
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"example\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../../subsystems/compiler/source-to-chi/representations/syntax-trees\" }));\n}\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
         "source/application/commands/rewrite/example.omg",
-        "use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;\nuse {syntax_trees_text}/storage/owner.omg;\n"
+        "use {compiler_source_to_chi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;\nuse {syntax_trees_text}/storage/owner.omg;\n"
     );
 
     mutable findings: |text_list|::TextList = |text_list|::text_list_create();
@@ -1710,17 +1718,17 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
 
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/build.omg",
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/01_tokens-to-syntax-trees/build.omg",
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"tokens_to_syntax_trees\" }; }\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
-        "source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/build.omg",
+        "source/subsystems/compiler/source-to-chi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/build.omg",
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"syntax_trees_to_symbol_resolved_trees\" }; }\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
-        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+        "source/subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi/build.omg",
         "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"checked_program_to_psi\" }; }\n"
     );
     blocks? |x4_tests_helpers|::write_relative_file(
@@ -1736,7 +1744,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
     blocks? |x4_tests_helpers|::write_relative_file(
         root_slice,
         "source/application/commands/build.omg",
-        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"app_commands\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi\" }));\n}\n"
+        "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"app_commands\" };\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-chi/pipeline/00_ingest/01_tokens-to-syntax-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/source-to-chi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees\" }));\n    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: \"../../subsystems/compiler/chi-to-psi/pipeline/02_publish/02_checked-program-to-psi\" }));\n}\n"
     );
 
     mutable findings: |text_list|::TextList = |text_list|::text_list_create();
@@ -1767,7 +1775,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
     let stage07_rejected: bool8 = |x4_tests_helpers|::violations_count_matching_both(
         @findings,
         "source/application/commands/build.omg",
-        "07_checked-program-to-psi"
+        "02_checked-program-to-psi"
     ) >= 1u64;
     |text_list|::text_list_release(move findings);
     |x4_tests_helpers|::require_true(psi_rejected && stage01_rejected && stage02_rejected && stage07_rejected);

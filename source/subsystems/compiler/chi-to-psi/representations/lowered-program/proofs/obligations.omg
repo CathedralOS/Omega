@@ -1,0 +1,325 @@
+// Closed obligation table and classification for lowered-program checking, ported 1:1 from
+// `source-rust/subsystems/compiler/chi-to-psi/representations/lowered-program/tables/obligations.rs`.
+// ProgramPoint kinds (matching `tables/mod.rs::ProgramPoint`).
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public const PT_BLOCK_ENTRY: u8 = 0u8;
+public const PT_AFTER_OPERATION: u8 = 1u8;
+public const PT_EDGE: u8 = 2u8;
+public const PT_BEFORE_CLEANUP: u8 = 3u8;
+public const PT_AFTER_CLEANUP: u8 = 4u8;
+
+// Conserved resource obligation kinds (0..4).
+public const OBL_CLAIM: u8 = 0u8;
+public const OBL_LOAN: u8 = 1u8;
+public const OBL_RESTORATION_WINDOW: u8 = 2u8;
+public const OBL_DOMAIN_DEBT: u8 = 3u8;
+public const OBL_ESTABLISHMENT_DEBT: u8 = 4u8;
+
+// Proof check obligation kinds (5..20).
+public const OBL_EXECUTABLE_MEMBERSHIP: u8 = 5u8;
+public const OBL_IRREFUTABLE_CASE: u8 = 6u8;
+public const OBL_INTEGER_WIDTH_POSITIVE: u8 = 7u8;
+public const OBL_RECORD_INDEX_COMPATIBILITY: u8 = 8u8;
+public const OBL_THEOREM_REQUIREMENT: u8 = 9u8;
+public const OBL_CALL_REQUIREMENT: u8 = 10u8;
+public const OBL_COLLECTION_REQUIREMENT: u8 = 11u8;
+public const OBL_OPERATION_SAFETY: u8 = 12u8;
+public const OBL_ASSEMBLY_INSTRUCTION_CONTRACT: u8 = 13u8;
+public const OBL_DATA_DOMAIN: u8 = 14u8;
+public const OBL_ARRIVAL_INVARIANT: u8 = 15u8;
+public const OBL_NORMAL_GUARANTEE: u8 = 16u8;
+public const OBL_PUBLISHED_GUARANTEE: u8 = 17u8;
+public const OBL_CRASH_COVERAGE: u8 = 18u8;
+public const OBL_WELL_FOUNDEDNESS: u8 = 19u8;
+public const OBL_RANK_COMPARISON: u8 = 20u8;
+public const OBL_KIND_COUNT: u8 = 21u8;
+
+// Checked-assembly architectural check kinds (matching `AssemblyInstructionCheck`).
+public const ASM_CR3_ROOT_ADDRESS: u8 = 0u8;
+public const ASM_IRET_CANONICAL_RIP: u8 = 1u8;
+public const ASM_IRET_CANONICAL_RSP: u8 = 2u8;
+public const ASM_IRET_SELECTORS: u8 = 3u8;
+public const ASM_TRAP_SAFE_RFLAGS: u8 = 4u8;
+public const ASM_SYSRET_CANONICAL_USER_RIP: u8 = 5u8;
+public const ASM_SYSRET_CANONICAL_USER_RSP: u8 = 6u8;
+public const ASM_SYSRET_STAR_CONFIGURATION: u8 = 7u8;
+public const ASM_SYSRET_LSTAR_CONFIGURATION: u8 = 8u8;
+public const ASM_MSR_SEALED_ENTRY_INDEX: u8 = 9u8;
+public const ASM_FX_STATE_BUFFER_ALIGNMENT: u8 = 10u8;
+
+// Loan lender kinds (matching `Lender`).
+public const LENDER_NATIVE_ADDRESS: u8 = 0u8;
+public const LENDER_OWNER: u8 = 1u8;
+public const LENDER_LOAN: u8 = 2u8;
+public const LENDER_SELECTED: u8 = 3u8;
+public const LENDER_INCOMING: u8 = 4u8;
+public const LENDER_PROVIDER: u8 = 5u8;
+
+// MembershipSubject kinds.
+public const MEM_SCALAR: u8 = 0u8;
+public const MEM_STRUCTURAL: u8 = 1u8;
+
+public data ProgramPoint [copy] {
+    kind: u8;
+    primary_id: u64;
+    action_ordinal: u32;
+}
+
+public data ObligationRow [copy] {
+    kind: u8;
+    // Primary subject ID (place, value, edge, invocation, operation, contract, component, or site).
+    primary_id: u64;
+    // Secondary subject ID (frontier/loan/domain/case/clause/published/edge/cause).
+    secondary_id: u64;
+    // Tertiary small tag (multiplicity, reference access, lender kind, asm check, or membership kind).
+    aux_tag: u8;
+    // Auxiliary ID (parent loan id for LENDER_LOAN, or published ObligationId for NormalGuarantee).
+    aux_id: u64;
+    created_at: ProgramPoint;
+}
+
+// True for the five conserved resource kinds every edge must account for exactly once.
+public machine obligation_kind_is_conserved(
+    kind: u8
+) -> bool8 {
+    kind == OBL_CLAIM || kind == OBL_LOAN || kind == OBL_RESTORATION_WINDOW || kind == OBL_DOMAIN_DEBT || kind == OBL_ESTABLISHMENT_DEBT
+}
+
+// True for proof checks discharged once at their reconstruction site (do not travel along edges).
+public machine obligation_kind_is_proof_question(
+    kind: u8
+) -> bool8 {
+    kind >= OBL_EXECUTABLE_MEMBERSHIP && kind < OBL_KIND_COUNT
+}
+
+// True when the obligation describes a question/resource immediately before execution,
+// so inserting a disposition before that execution must carry its precondition forward.
+public machine obligation_kind_precedes_execution(
+    kind: u8
+) -> bool8 {
+    kind == OBL_LOAN || kind == OBL_OPERATION_SAFETY || kind == OBL_ASSEMBLY_INSTRUCTION_CONTRACT || kind == OBL_CALL_REQUIREMENT || kind == OBL_COLLECTION_REQUIREMENT
+        || kind == OBL_DATA_DOMAIN || kind == OBL_CRASH_COVERAGE
+}
+
+public data ObligationPushSliceResult [copy] {
+    id: u64;
+    next_len: u64;
+}
+
+// Appends an obligation row into a caller-owned slice and returns its 1-based ObligationId,
+// or 0 if full or invalid kind.
+public machine obligation_slice_push(
+    rows: @mutable [ObligationRow],
+    byte_length: u64,
+    row: ObligationRow
+) -> ObligationPushSliceResult
+    ensures result.next_len <= rows.length || result.id == 0u64
+{
+    let outcome: ObligationPushSliceResult = match row.kind < OBL_KIND_COUNT && byte_length < rows.length && byte_length < 18446744073709551615u64 {
+        false -> ObligationPushSliceResult { id: 0u64, next_len: byte_length },
+        true -> {
+            rows[byte_length] = row;
+            let next_length: u64 = byte_length + 1u64;
+            ObligationPushSliceResult { id: next_length, next_len: next_length }
+        }
+    };
+    outcome
+}
+
+public machine obligation_slice_get(
+    rows: @[ObligationRow],
+    byte_length: u64,
+    obligation_id: u64,
+    out: @mutable ObligationRow
+) -> bool8 {
+    let outcome: bool8 = match obligation_id >= 1u64 && obligation_id <= byte_length && byte_length <= rows.length {
+        true -> {
+            let index: u64 = obligation_id - 1u64;
+            $out = rows[index];
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine obligation_slice_count_conserved_loop(
+    rows: @[ObligationRow],
+    index: u64,
+    limit: u64,
+    accumulator: u64
+) -> u64
+    requires index <= limit && limit <= rows.length && accumulator <= index
+    ensures result <= limit
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
+        true -> {
+            let row: ObligationRow = rows[index];
+            let inc: u64 = match obligation_kind_is_conserved(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_slice_count_conserved_loop(rows, index + 1u64, limit, accumulator + inc)
+        },
+        false -> accumulator
+    };
+    outcome
+}
+
+public machine obligation_slice_count_conserved(
+    rows: @[ObligationRow],
+    byte_length: u64
+) -> u64 {
+    let limit: u64 = match byte_length <= rows.length {
+        true -> byte_length,
+        false -> rows.length
+    };
+    obligation_slice_count_conserved_loop(rows, 0u64, limit, 0u64)
+}
+
+machine obligation_slice_count_preceding_loop(
+    rows: @[ObligationRow],
+    index: u64,
+    limit: u64,
+    accumulator: u64
+) -> u64
+    requires index <= limit && limit <= rows.length && accumulator <= index
+    ensures result <= limit
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
+        true -> {
+            let row: ObligationRow = rows[index];
+            let inc: u64 = match obligation_kind_precedes_execution(row.kind) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            obligation_slice_count_preceding_loop(rows, index + 1u64, limit, accumulator + inc)
+        },
+        false -> accumulator
+    };
+    outcome
+}
+
+public machine obligation_slice_count_preceding(
+    rows: @[ObligationRow],
+    byte_length: u64
+) -> u64 {
+    let limit: u64 = match byte_length <= rows.length {
+        true -> byte_length,
+        false -> rows.length
+    };
+    obligation_slice_count_preceding_loop(rows, 0u64, limit, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// Growable flat `DynamicBuffer` table wrapper (`ObligationTable`).
+// ---------------------------------------------------------------------------
+
+const OBLIGATION_HANDLE_LIMIT: u64 = 4294967294u64;
+
+public data ObligationLookup [copy] {
+    found: bool8;
+    row: ObligationRow;
+}
+
+public data ObligationTable [linear] {
+    rows: |dynamic_buffer|::DynamicBuffer<ObligationRow>;
+}
+
+public data ObligationTableCreateOutcome {
+    case Ok(table: ObligationTable);
+    case Failed;
+}
+
+public machine obligation_row_empty(
+) -> ObligationRow
+    reaches none
+{
+    ObligationRow {
+        kind: OBL_CLAIM,
+        primary_id: 0u64,
+        secondary_id: 0u64,
+        aux_tag: 0u8,
+        aux_id: 0u64,
+        created_at: ProgramPoint { kind: PT_BLOCK_ENTRY, primary_id: 0u64, action_ordinal: 0u32 }
+    }
+}
+
+public machine obligation_table_create(
+) -> ObligationTableCreateOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ObligationTableCreateOutcome = match |dynamic_buffer|::allocate::<ObligationRow>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ObligationTableCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as rows } -> ObligationTableCreateOutcome::Ok { table: ObligationTable { rows: move rows } }
+    };
+    outcome
+}
+
+public machine obligation_table_release(
+    table: ObligationTable
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let { rows } = move table;
+    |dynamic_buffer|::release::<ObligationRow>(move rows);
+}
+
+public machine obligation_table_clear(
+    table: @mutable ObligationTable
+)
+    reaches none
+{
+    |dynamic_buffer|::clear::<ObligationRow>(@mutable table.rows);
+}
+
+public machine obligation_table_len(
+    table: @ObligationTable
+) -> u64
+    reaches none
+{
+    table.rows.length
+}
+
+public machine obligation_table_push(
+    table: @mutable ObligationTable,
+    row: ObligationRow
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_count: u64 = table.rows.length;
+    let valid_row: bool8 = row.kind < OBL_KIND_COUNT && row.created_at.kind <= PT_AFTER_CLEANUP && current_count < OBLIGATION_HANDLE_LIMIT;
+    let outcome: u32 = match valid_row {
+        false -> 0u32,
+        true ->
+            match |dynamic_buffer|::push_in_place::<ObligationRow>(@mutable table.rows, row) {
+                false -> 0u32,
+                true -> (current_count + 1u64) as u32
+            }
+    };
+    outcome
+}
+
+public machine obligation_table_get(
+    table: @ObligationTable,
+    obligation_id: u32
+) -> ObligationLookup
+    reaches none
+{
+    let rows: @[ObligationRow] = |dynamic_buffer|::as_slice::<ObligationRow>(@table.rows);
+    let outcome: ObligationLookup = match obligation_id == 0u32 {
+        true -> ObligationLookup { found: false, row: obligation_row_empty() },
+        false -> {
+            let slot_index: u64 = (obligation_id - 1u32) as u64;
+            match slot_index < rows.length {
+                true -> ObligationLookup { found: true, row: rows[slot_index] },
+                false -> ObligationLookup { found: false, row: obligation_row_empty() }
+            }
+        }
+    };
+    outcome
+}

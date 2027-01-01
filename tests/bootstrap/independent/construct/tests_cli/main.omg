@@ -5520,8 +5520,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         let providers_own_settled_roster: bool8 = has_product_edge(graph, "compiler_build_providers", "build_providers_settled_roster");
         let driver_excludes_closure_recovery: bool8 = !has_product_edge(graph, "compiler_project_build_driver", "build_provider_closure_recovery");
         let driver_excludes_settled_roster: bool8 = !has_product_edge(graph, "compiler_project_build_driver", "build_providers_settled_roster");
-        let lowering_uses_components: bool8 = has_product_edge(graph, "prepared_typed_trees_to_lowered_program", "stage05_lowering_components");
-        let lowering_excludes_body: bool8 = !has_product_edge(graph, "prepared_typed_trees_to_lowered_program", "stage05_lowering_body");
+        let lowering_uses_components: bool8 = has_product_edge(graph, "chi_to_lowered_program", "chi_lowering_components");
+        let lowering_excludes_body: bool8 = !has_product_edge(graph, "prepared_typed_trees_to_chi", "stage05_lowering_body");
         test_groups_use_declaration_encoding && providers_use_source_text && providers_use_backend_target && providers_own_closure_recovery && providers_own_settled_roster
             && driver_excludes_closure_recovery && driver_excludes_settled_roster && lowering_uses_components && lowering_excludes_body
     }

@@ -1,0 +1,100 @@
+// Standalone unit-page coordinate relocation (`PageRelocation`).
+// Mirrors `source-rust/subsystems/compiler/source-to-chi/representations/syntax-trees/storage/relocation.rs` 1:1.
+
+public data PageHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data PageHandleSpan [copy] {
+    start: PageHandle;
+    count: u32;
+}
+
+// Convert zero-based page offsets [first, end) to a one-based handle range.
+// An empty range has no generation or start handle.
+public machine page_handle_span(
+    first: u32,
+    end: u32,
+    generation: u32
+) -> PageHandleSpan {
+    transition first < end && first < 4294967295u32 {
+        false -> PageHandleSpan { .. },
+        true -> PageHandleSpan {
+                start: PageHandle { arena_index: first + 1u32, generation: generation },
+                count: end - first
+            }
+    }
+}
+
+public data SyntaxSpan [copy] {
+    start: u32;
+    end: u32;
+}
+
+public data SyntaxSourceSpan [copy] {
+    source_id: u32;
+    span: SyntaxSpan;
+}
+
+public machine same_source_span(
+    left: SyntaxSourceSpan,
+    right: SyntaxSourceSpan
+) -> bool8 {
+    left.source_id == right.source_id && left.span.start == right.span.start && left.span.end == right.span.end
+}
+
+public data PageRelocation [copy] {
+    from_generation: u32;
+    generation: u32;
+    from_source: u64;
+    source: u64;
+}
+
+public machine relocate_handle(
+    handle: PageHandle,
+    relocation: PageRelocation
+) -> PageHandle {
+    transition handle.generation == relocation.from_generation {
+        true -> PageHandle {
+                arena_index: handle.arena_index,
+                generation: relocation.generation
+            },
+        _ -> handle
+    }
+}
+
+public machine relocate_handle_span(
+    span: PageHandleSpan,
+    relocation: PageRelocation
+) -> PageHandleSpan {
+    let outcome: PageHandleSpan = match span.count == 0u32 {
+        true -> PageHandleSpan { .. },
+        _ -> PageHandleSpan {
+                start: relocate_handle(span.start, relocation),
+                count: span.count
+            }
+    };
+    outcome
+}
+
+public machine relocate_source_id(
+    source_id: u64,
+    relocation: PageRelocation
+) -> u64 {
+    transition source_id == relocation.from_source {
+        true -> relocation.source,
+        _ -> source_id
+    }
+}
+
+public machine relocate_source_span(
+    source_span: SyntaxSourceSpan,
+    relocation: PageRelocation
+) -> SyntaxSourceSpan {
+    let relocated_id: u64 = relocate_source_id(source_span.source_id as u64, relocation);
+    transition relocated_id <= 4294967295u64 {
+        true -> SyntaxSourceSpan { source_id: relocated_id as u32, span: source_span.span },
+        false -> source_span
+    }
+}

@@ -2029,7 +2029,7 @@ public machine lookup_verified_span_by_content(
 // Mirrors Rust `execute_project_build_with_proof_ledgers` (`#29866`):
 // Threads an explicitly supplied verified `VerifiedProofLedgerSet` linearly
 // through `compiler_facade/publication/proof_reuse.omg` ->
-// `source-to-psi/driver/source_batch/multi_file_compile.omg` -> Stage 06
+// `source-to-chi/driver/source_batch/multi_file_compile.omg` -> Stage 06
 // `ProofSession` and appends canonical Mode A Section 6 `PSIALN\0\0` rev 4 to
 // the published `PSIART\0\0` v4 bytes.
 public machine execute_project_build_with_proof_ledgers(

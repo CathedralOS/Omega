@@ -9,7 +9,7 @@ use language_core::cpu_features::{Aarch64TargetFeature, X86TargetFeature};
 fn installed_hardware_declarations_match_library_bytes_and_feature_order() {
     let installed = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/hardware.omg"
+        "/../../../../../../../source/subsystems/compiler/source-to-chi/representations/source-files/bundled-declarations/hardware.omg"
     ));
     let x86 = X86TargetFeature::ALL.map(X86TargetFeature::source_case);
     let arm = Aarch64TargetFeature::ALL.map(Aarch64TargetFeature::source_case);
@@ -35,7 +35,7 @@ fn installed_hardware_declarations_match_library_bytes_and_feature_order() {
 fn boundary_primitive_sources_match_the_authenticated_library() {
     let declarations = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/bundled_declarations.omg"
+        "/../../../../../../../source/subsystems/compiler/source-to-chi/representations/source-files/bundled-declarations/bundled_declarations.omg"
     ));
     for (file, provider) in [
         (BundledFile::CoreProcessExit, "process_exit_bytes"),
@@ -281,7 +281,7 @@ fn check_installed_sources(installed: &str, files: &[BundledFile]) {
 fn foundation_import_digests_match_the_authenticated_library() {
     let foundation = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../../../../../source/subsystems/compiler/source-to-psi/driver/source_batch/imports/foundation_import.omg"
+        "/../../../../../../../source/subsystems/compiler/source-to-chi/driver/source_batch/imports/foundation_import.omg"
     ));
     for (variant, file) in [
         ("BF_CORE_LAYOUT", BundledFile::CoreLayout),

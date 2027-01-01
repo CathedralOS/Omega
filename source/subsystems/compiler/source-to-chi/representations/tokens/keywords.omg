@@ -1,0 +1,207 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+// Keyword vocabulary with length-dispatched classification and canonical spellings.
+// Mirrors `source-rust/subsystems/compiler/source-to-chi/representations/tokens/lexemes/keywords.rs` 1:1.
+
+public const KW_AS: u8 = 0u8;
+public const KW_CALLING_CONVENTION: u8 = 1u8;
+public const KW_CAPABILITY: u8 = 2u8;
+public const KW_CONTAINS: u8 = 3u8;
+public const KW_DATA: u8 = 4u8;
+public const KW_ELSE: u8 = 5u8;
+public const KW_FALSE: u8 = 6u8;
+public const KW_FOREIGN: u8 = 7u8;
+public const KW_HOST: u8 = 8u8;
+public const KW_IF: u8 = 9u8;
+public const KW_LET: u8 = 10u8;
+public const KW_LIBRARY: u8 = 11u8;
+public const KW_LOOP: u8 = 12u8;
+public const KW_MACHINE: u8 = 13u8;
+public const KW_MATCH: u8 = 14u8;
+public const KW_OWNS: u8 = 15u8;
+public const KW_PLATFORM: u8 = 16u8;
+public const KW_PUBLIC: u8 = 17u8;
+public const KW_RETURN: u8 = 18u8;
+public const KW_SELF_VALUE: u8 = 19u8;
+public const KW_STATE: u8 = 20u8;
+public const KW_STRUCT: u8 = 21u8;
+public const KW_TARGET: u8 = 22u8;
+public const KW_TRANSITION: u8 = 23u8;
+public const KW_TRUE: u8 = 24u8;
+public const KW_USE: u8 = 25u8;
+public const KW_WHEN: u8 = 26u8;
+public const KW_WHILE: u8 = 27u8;
+public const KW_COUNT: u8 = 28u8;
+
+public data KeywordMatch [copy] {
+    found: bool8;
+    kind: u8;
+}
+
+// Compare a borrowed token spelling with a keyword or contextual word.
+public machine lexeme_equals(
+    actual: @[u8],
+    expected: @[u8]
+) -> bool8 {
+    let length: u64 = actual.length;
+    let outcome: bool8 = match length == expected.length {
+        false -> false,
+        true -> {
+            match {
+                length == 0u64 -> true,
+                length == 1u64 -> actual[0u64] == expected[0u64],
+                length == 2u64 -> actual[0u64] == expected[0u64] && actual[1u64] == expected[1u64],
+                length == 3u64 -> actual[0u64] == expected[0u64] && actual[1u64] == expected[1u64] && actual[2u64] == expected[2u64],
+                length < 8u64 ->
+                    |byte_obs|::load_u32_le(actual, 0u64) == |byte_obs|::load_u32_le(expected, 0u64) && |byte_obs|::load_u32_le(actual, length - 4u64) == |byte_obs|::load_u32_le(
+                        expected,
+                        length - 4u64
+                    ),
+                length == 8u64 -> |byte_obs|::load_u64_le(actual, 0u64) == |byte_obs|::load_u64_le(expected, 0u64),
+                _ -> equal_words(actual, expected, 0u64, length)
+            }
+        }
+    };
+    outcome
+
+    machine equal_words(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64,
+        length: u64
+    ) -> bool8
+        requires length >= 8u64 && index <= length && actual.length == length && expected.length == length
+        terminates by length - index
+    {
+        let outcome: bool8 = match length - index >= 8u64 {
+            false -> |byte_obs|::load_u64_le(actual, length - 8u64) == |byte_obs|::load_u64_le(expected, length - 8u64),
+            true -> {
+                match |byte_obs|::load_u64_le(actual, index) == |byte_obs|::load_u64_le(expected, index) {
+                    false -> false,
+                    true -> equal_words(actual, expected, index + 8u64, length)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine keyword_lexeme(
+    kind: u8
+) -> @[u8] {
+    transition kind {
+        0u8 -> "as",
+        1u8 -> "calling_convention",
+        2u8 -> "capability",
+        3u8 -> "contains",
+        4u8 -> "data",
+        5u8 -> "else",
+        6u8 -> "false",
+        7u8 -> "foreign",
+        8u8 -> "host",
+        9u8 -> "if",
+        10u8 -> "let",
+        11u8 -> "library",
+        12u8 -> "loop",
+        13u8 -> "machine",
+        14u8 -> "match",
+        15u8 -> "owns",
+        16u8 -> "platform",
+        17u8 -> "public",
+        18u8 -> "return",
+        19u8 -> "self",
+        20u8 -> "state",
+        21u8 -> "struct",
+        22u8 -> "target",
+        23u8 -> "transition",
+        24u8 -> "true",
+        25u8 -> "use",
+        26u8 -> "when",
+        27u8 -> "while",
+        _ -> ""
+    }
+}
+
+// Length and first byte select at most one keyword. Check the complete
+// spelling before returning a hit so identifiers with the same prefix pass through.
+public machine keyword_from_lexeme(
+    lexeme: @[u8]
+) -> KeywordMatch {
+    let outcome: KeywordMatch = match lexeme.length == 0u64 {
+        true -> KeywordMatch { .. },
+        false -> {
+            let first_byte: u8 = lexeme[0u64];
+            let candidate: u8 = match lexeme.length {
+                2u64 ->
+                    match first_byte {
+                        97u8 -> KW_AS,
+                        105u8 -> KW_IF,
+                        _ -> KW_COUNT
+                    },
+                3u64 ->
+                    match first_byte {
+                        108u8 -> KW_LET,
+                        117u8 -> KW_USE,
+                        _ -> KW_COUNT
+                    },
+                4u64 ->
+                    match first_byte {
+                        100u8 -> KW_DATA,
+                        101u8 -> KW_ELSE,
+                        104u8 -> KW_HOST,
+                        108u8 -> KW_LOOP,
+                        111u8 -> KW_OWNS,
+                        115u8 -> KW_SELF_VALUE,
+                        116u8 -> KW_TRUE,
+                        119u8 -> KW_WHEN,
+                        _ -> KW_COUNT
+                    },
+                5u64 ->
+                    match first_byte {
+                        102u8 -> KW_FALSE,
+                        109u8 -> KW_MATCH,
+                        115u8 -> KW_STATE,
+                        119u8 -> KW_WHILE,
+                        _ -> KW_COUNT
+                    },
+                6u64 ->
+                    match first_byte {
+                        112u8 -> KW_PUBLIC,
+                        114u8 -> KW_RETURN,
+                        115u8 -> KW_STRUCT,
+                        116u8 -> KW_TARGET,
+                        _ -> KW_COUNT
+                    },
+                7u64 ->
+                    match first_byte {
+                        102u8 -> KW_FOREIGN,
+                        108u8 -> KW_LIBRARY,
+                        109u8 -> KW_MACHINE,
+                        _ -> KW_COUNT
+                    },
+                8u64 ->
+                    match first_byte {
+                        99u8 -> KW_CONTAINS,
+                        112u8 -> KW_PLATFORM,
+                        _ -> KW_COUNT
+                    },
+                10u64 ->
+                    match first_byte {
+                        99u8 -> KW_CAPABILITY,
+                        116u8 -> KW_TRANSITION,
+                        _ -> KW_COUNT
+                    },
+                18u64 ->
+                    match first_byte {
+                        99u8 -> KW_CALLING_CONVENTION,
+                        _ -> KW_COUNT
+                    },
+                _ -> KW_COUNT
+            };
+            match candidate < KW_COUNT && lexeme_equals(lexeme, keyword_lexeme(candidate)) {
+                true -> KeywordMatch { found: true, kind: candidate },
+                false -> KeywordMatch { .. }
+            }
+        }
+    };
+    outcome
+}

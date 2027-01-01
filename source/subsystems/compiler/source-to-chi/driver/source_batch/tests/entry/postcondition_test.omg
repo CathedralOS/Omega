@@ -1,0 +1,433 @@
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use driver/source_batch/tests/test_helpers.omg;
+use source_to_chi_envelope.omg as frontend;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+public trait PostconditionTests {
+    machine run(
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap;
+}
+
+machine require_postcondition_refusal(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    let refused: bool8 = match result {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION,
+        _ -> false
+    };
+    |test_helpers|::require_true(refused);
+}
+
+public machine test_signed_bounds_require_the_ordered_inputs(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine clamp(value: i32, lower: i32, upper: i32) -> i32 requires lower <= upper ensures result >= lower && result <= upper && ((value < lower && result == lower) || (value > upper && result == upper) || (value >= lower && value <= upper && result == value)) { transition { value < lower -> (lower), value > upper -> (upper), _ -> (value) } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "machine clamp(value: i32, lower: i32, upper: i32) -> i32 requires upper <= lower ensures result >= lower && result <= upper && ((value < lower && result == lower) || (value > upper && result == upper) || (value >= lower && value <= upper && result == value)) { transition { value < lower -> (lower), value > upper -> (upper), _ -> (value) } }",
+        work
+    );
+    require_postcondition_refusal(
+        "machine clamp(value: i32, lower: i32, upper: i32) -> i32 requires lower <= upper ensures result >= lower && result <= upper && ((value < lower && result == lower) || (value > upper && result == upper) || (value >= lower && value <= upper && result == value)) { transition { value < lower -> (lower), value > upper -> (lower), _ -> (value) } }",
+        work
+    );
+    require_postcondition_refusal(
+        "machine clamp(value: i32, lower: i32, upper: i32) -> i32 requires lower <= upper ensures result > lower && result <= upper && ((value < lower && result == lower) || (value > upper && result == upper) || (value >= lower && value <= upper && result == value)) { transition { value < lower -> (lower), value > upper -> (upper), _ -> (value) } }",
+        work
+    );
+}
+
+public machine test_signed_guard_preserves_the_exact_arithmetic(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures result >= 0 && ((value < 0 && result == 0 - value) || (value >= 0 && result == value)) { transition { value < 0 -> (0 - value), _ -> (value) } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures result >= 0 && ((value < 0 && result == 0 - value) || (value >= 0 && result == value)) { transition { value < 0 -> (1), _ -> (value) } }",
+        work
+    );
+    require_postcondition_refusal(
+        "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures result >= 0 && ((value < 0 && result == value - 0) || (value >= 0 && result == value)) { transition { value < 0 -> (0 - value), _ -> (value) } }",
+        work
+    );
+    require_postcondition_refusal(
+        "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures result >= 0 && ((value < 0 && result == 0 - value) || (value > 0 && result == value)) { transition { value < 0 -> (0 - value), _ -> (value) } }",
+        work
+    );
+}
+
+public machine test_standalone_equation_preserves_only_the_scalar_precondition(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures ((value < 0 && result == 0 - value) || (value >= 0 && result == value)) { transition { value < 0 -> (0 - value), _ -> (value) } }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(|lowered_ir|::guarantee_at(@work.lowered, 0) in |lowered_ir|::ScalarGuarantee::Precondition);
+    require_postcondition_refusal(
+        "machine magnitude(value: i32) -> i32 requires value > -2147483648 ensures ((value < 0 && result == value - 0) || (value >= 0 && result == value)) { transition { value < 0 -> (0 - value), _ -> (value) } }",
+        work
+    );
+}
+
+public machine test_float_operands_land_only_anonymous_literals(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    require_float_result(
+        "machine in_band(value: f64) -> bool8 { value >= (1.0 / 3.0 - 0.04) } machine main() { let accepted: bool8 = in_band(0.3f64); }",
+        |lowered_ir|::OP_GE,
+        4598955843480687302,
+        |types|::TYPE_F64,
+        work
+    );
+    require_float_result(
+        "machine within(value: f32) -> bool8 { value <= 0.000051 } machine main() { let close_enough: bool8 = within(0.0f32); }",
+        |lowered_ir|::OP_LE,
+        945154261,
+        |types|::TYPE_F32,
+        work
+    );
+    require_float_result(
+        "machine polynomial(value: f64) -> f64 { 1 + value } machine main() { let evaluated: f64 = polynomial(2.0f64); }",
+        |lowered_ir|::OP_ADD,
+        4607182418800017408,
+        |types|::TYPE_F64,
+        work
+    );
+    let invalid: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(
+        "machine within(value: f32) -> bool8 { value <= 0.000051f64 }",
+        work
+    );
+    |test_helpers|::require_true(
+        match invalid {
+            |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+            _ -> false
+        }
+    );
+}
+
+public machine test_integer_cast_uses_only_exact_float_conversions(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let byte: |lowered_ir|::LoweredInst = checked_return("machine sample(value: u8) -> f64 { value as f64 }", work);
+    |test_helpers|::require_true(byte.op == |lowered_ir|::OP_FLOAT_OPERATION && byte.arg_a == 36 && byte.imm_u64 == 1 && byte.type_id == |types|::TYPE_F64);
+    let signed: |lowered_ir|::LoweredInst = checked_return("machine sample(value: i16) -> f32 { value as f32 }", work);
+    |test_helpers|::require_true(signed.op == |lowered_ir|::OP_FLOAT_OPERATION && signed.arg_a == 25 && signed.imm_u64 == 1 && signed.type_id == |types|::TYPE_F32);
+    let word: |lowered_ir|::LoweredInst = checked_return("machine sample(value: u32) -> f64 { value as f64 }", work);
+    |test_helpers|::require_true(word.op == |lowered_ir|::OP_FLOAT_OPERATION && word.arg_a == 38 && word.imm_u64 == 1 && word.type_id == |types|::TYPE_F64);
+    require_unproved_cast("machine sample(value: u32) -> f32 { value as f32 }", work);
+    require_unproved_cast("machine sample(value: u64) -> f64 { value as f64 }", work);
+}
+
+machine require_unproved_cast(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    |test_helpers|::require_true(
+        match result {
+            |frontend|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+            _ -> false
+        }
+    );
+}
+
+machine checked_return(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+) -> |lowered_ir|::LoweredInst
+    crashes? Trap
+{
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+    let program: @|lowered_ir|::LoweredProgram = @work.lowered;
+    |test_helpers|::require_true(program.machine_count > 0 && program.machines.length > 0);
+    let entry: u64 = |lowered_ir|::machines_at(program, 0).entry_block as u64;
+    |test_helpers|::require_true(entry > 0 && entry <= program.blocks.length);
+    let block: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, entry - 1);
+    let value: u64 = block.term_val_a as u64;
+    |test_helpers|::require_true(block.terminator_kind == |lowered_ir|::TERM_RETURN && value > 0 && value <= program.insts.length);
+    |lowered_ir|::insts_at(program, value - 1)
+}
+
+machine require_float_result(
+    source: @[u8],
+    operation: u8,
+    expected: u64,
+    carrier: u32,
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let returned: |lowered_ir|::LoweredInst = checked_return(source, work);
+    let program: @|lowered_ir|::LoweredProgram = @work.lowered;
+    |test_helpers|::require_true(returned.op == operation);
+    let literal: |lowered_ir|::LoweredInst = match operation {
+        |lowered_ir|::OP_CONST_FLOAT -> returned,
+        _ -> {
+            let operand: u64 = match operation {
+                |lowered_ir|::OP_GE -> returned.arg_b as u64,
+                |lowered_ir|::OP_LE -> returned.arg_b as u64,
+                |lowered_ir|::OP_ADD -> returned.arg_a as u64,
+                _ -> 0
+            };
+            |test_helpers|::require_true(operand > 0 && operand <= (program.inst_count as u64) && operand <= program.insts.length);
+            |lowered_ir|::insts_at(program, operand - 1)
+        }
+    };
+    |test_helpers|::require_true(literal.op == |lowered_ir|::OP_CONST_FLOAT && literal.type_id == carrier && literal.imm_u64 == expected);
+}
+
+public machine test_anonymous_arithmetic_rounds_once_at_the_float_destination(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    // Rounding the operands separately would produce the next f64 after
+    // 0.3 in the first example and zero instead of one in the second.
+    require_float_result("machine total() -> f64 { 0.1 + 0.2 }", |lowered_ir|::OP_CONST_FLOAT, 4599075939470750515, |types|::TYPE_F64, work);
+    require_float_result("machine total() -> f32 { 16777216.0 + 1.0 - 16777216.0 }", |lowered_ir|::OP_CONST_FLOAT, 1065353216, |types|::TYPE_F32, work);
+    let invalid: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text("machine total() -> f64 { 1.0 / (0.5 - 0.5) }", work);
+    |test_helpers|::require_true(
+        match invalid {
+            |frontend|::ParseThroughCheckResult::PrepareRefused { refusal } -> refusal.kind == |prepared|::PREP_REFUSAL_DIV_BY_ZERO,
+            _ -> false
+        }
+    );
+}
+
+public machine test_cast_lands_anonymous_negative_values_in_the_signed_carrier(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine sample() -> i32 { -1 as i32 }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+    |test_helpers|::require_true(work.lowered.inst_count > 0 && work.lowered.insts.length > 0);
+    let literal: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(@work.lowered, 0);
+    |test_helpers|::require_true(literal.op == |lowered_ir|::OP_CONST_INT && literal.type_id == |types|::TYPE_I32 && literal.imm_u64 == 18446744073709551615u64);
+    let invalid: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text("machine sample() -> i32 { -2147483649 as i32 }", work);
+    |test_helpers|::require_true(
+        match invalid {
+            |frontend|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == |lowered_ir|::LOWER_REFUSAL_INTEGER_LANDING,
+            _ -> false
+        }
+    );
+}
+
+public machine test_widening_result_keeps_the_original_argument(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine widen(value: u32, other: u32) -> u64 ensures result >= 0 && result <= 4294967295, result == (value as u64) { value as u64 }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "machine widen(value: u32, other: u32) -> u64 ensures result >= 0 && result <= 4294967295, result == (value as u64) { other as u64 }",
+        work
+    );
+    let stored: @[u8] = "machine widen(value: u32) -> u64 ensures result == (value as u64) { let copy: u64 = value as u64; copy }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(stored, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal("machine widen(value: u32) -> u64 ensures result == (value as u64) { let copy: u64 = (value / 2) as u64; copy }", work);
+    require_postcondition_refusal(
+        "machine widen(value: u32, other: u32) -> u64 ensures result == (value as u64), result == (other as u64) { value as u64 }",
+        work
+    );
+}
+
+public machine test_mutable_postcondition_checks_the_final_store(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine replace(slot: @mutable i32, replacement: i32) requires replacement <= 60 ensures $slot <= 60 { $slot = replacement; }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "machine replace(slot: @mutable i32, replacement: i32) requires replacement <= 60 ensures $slot <= 60 { $slot = replacement; $slot = 61; }",
+        work
+    );
+}
+
+public machine test_call_equations_require_equal_singleton_results(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "machine sum(first: u64, second: u64) -> u64 ensures result == 3 { 3 } machine product(first: u64, second: u64) -> u64 ensures result == 3 { 3 } machine law(first_input: u64, second_input: u64, third_input: u64) ensures product(first_input, sum(second_input, third_input)) == sum(product(first_input, second_input), product(first_input, third_input)) { let inner: u64 = sum(second_input, third_input); let left: u64 = product(first_input, inner); let first: u64 = product(first_input, second_input); let second: u64 = product(first_input, third_input); let right: u64 = sum(first, second); }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "machine sum(first: u64, second: u64) -> u64 ensures result == 3 { 3 } machine product(first: u64, second: u64) -> u64 ensures result == 4 { 4 } machine law(first_input: u64, second_input: u64, third_input: u64) ensures product(first_input, sum(second_input, third_input)) == sum(product(first_input, second_input), product(first_input, third_input)) { let inner: u64 = sum(second_input, third_input); let left: u64 = product(first_input, inner); let first: u64 = product(first_input, second_input); let second: u64 = product(first_input, third_input); let right: u64 = sum(first, second); }",
+        work
+    );
+}
+
+public machine test_array_replacement_needs_the_right_operand(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "data Holder { items: [u64; 2]; } machine installed(values: @[u64; 2]) -> bool8 { values[0] == 7 && values[1] == 4 } machine install(holder: @mutable Holder, incoming: [u64; 2], other: [u64; 2]) requires installed(@incoming) == true ensures installed(@holder.items) == true { holder.items = incoming; }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    require_postcondition_refusal(
+        "data Holder { items: [u64; 2]; } machine installed(values: @[u64; 2]) -> bool8 { values[0] == 7 && values[1] == 4 } machine install(holder: @mutable Holder, incoming: [u64; 2], other: [u64; 2]) requires installed(@incoming) == true ensures installed(@holder.items) == true { holder.items = other; }",
+        work
+    );
+    require_postcondition_refusal(
+        "data Holder { items: [u64; 2]; } machine installed(values: @[u64; 2]) -> bool8 { values[0] == 7 && values[1] == 4 } machine install(holder: @mutable Holder, incoming: [u64; 2]) requires installed(@incoming) == true ensures installed(@holder.items) == true { holder.items = incoming; holder.items[1] = 8; }",
+        work
+    );
+}
+
+// An owned copy captures the field at the read. A subsequent caller
+// must see the replacement in the live record and the old array in the copy.
+machine require_array_precondition_refusal(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    let refused: bool8 = match result {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION,
+        _ -> false
+    };
+    |test_helpers|::require_true(refused);
+}
+
+public machine test_owned_array_arguments_preserve_the_replacement_and_the_earlier_copy(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [3, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); let packet: Packet = Packet { current: holder, saved: saved }; consume(@packet); }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    // The old element disagrees with the mutating call's premise.
+    require_array_precondition_refusal(
+        "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [4, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); let packet: Packet = Packet { current: holder, saved: saved }; consume(@packet); }",
+        work
+    );
+    // Correct current contents do not establish the saved contents.
+    require_array_precondition_refusal(
+        "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [3, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); let packet: Packet = Packet { current: holder, saved: [1, 3] }; consume(@packet); }",
+        work
+    );
+}
+
+public machine test_only_disjoint_writes_preserve_the_installed_element(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [3, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); holder.items[1] = 8; let packet: Packet = Packet { current: holder, saved: saved }; consume(@packet); }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    // A later indexed write invalidates the guarantee.
+    require_array_precondition_refusal(
+        "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [3, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); holder.items[0] = 8; let packet: Packet = Packet { current: holder, saved: saved }; consume(@packet); }",
+        work
+    );
+    // An exclusive alias can change the same element.
+    require_array_precondition_refusal(
+        "data Holder { before: u64; items: [u64; 2]; } data Packet { current: Holder; saved: [u64; 2]; } machine install(slot: @mutable Holder, incoming: [u64; 2]) requires slot.items[0] == 3 && incoming[0] == 7 ensures slot.items[0] == 7 { slot.items = incoming; } machine consume(packet: @Packet) requires packet.current.items[0] == 7 && packet.saved[0] == 3 {} machine main() { mutable holder: Holder = Holder { before: 0, items: [3, 1] }; let saved: [u64; 2] = holder.items; install(@mutable holder, [7, 4]); let alias: @mutable [u64; 2] = @mutable holder.items; alias[0] = 8; let packet: Packet = Packet { current: holder, saved: saved }; consume(@packet); }",
+        work
+    );
+}
+
+// A closed implementation returns a constant for every input. That does
+// not entitle an open caller to use an unstated law, or to change one
+// occurrence of an index parameter when applying the declared law.
+machine require_index_refusal(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    let outcome: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    let refused: bool8 = match outcome {
+        |frontend|::ParseThroughCheckResult::LowerRefused { refusal } -> refusal.kind == |lowered_ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        _ -> false
+    };
+    |test_helpers|::require_true(refused);
+}
+
+public machine test_selected_index_law_preserves_parameter_identity(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let valid: @[u8] = "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; machine swap(left: u64, right: u64) reaches none ensures sum(left, right) == sum(right, left); } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } machine swap(first: u64, second: u64) ensures sum(first, second) == sum(second, first) { let direct: u64 = sum(first, second); let reverse: u64 = sum(second, first); } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<First + Second>; let swapped: i64 in Tag<Second + First> = tagged; swapped as - Tag<Second + First> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(valid, work) in |frontend|::ParseThroughCheckResult::Complete);
+    // The supplier has no swap law.
+    require_index_refusal(
+        "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<First + Second>; let swapped: i64 in Tag<Second + First> = tagged; swapped as - Tag<Second + First> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }",
+        work
+    );
+    // The destination duplicates Second.
+    require_index_refusal(
+        "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; machine swap(left: u64, right: u64) reaches none ensures sum(left, right) == sum(right, left); } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } machine swap(first: u64, second: u64) ensures sum(first, second) == sum(second, first) { let direct: u64 = sum(first, second); let reverse: u64 = sum(second, first); } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<First + Second>; let swapped: i64 in Tag<Second + Second> = tagged; swapped as - Tag<Second + Second> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }",
+        work
+    );
+    // The removal names a different index.
+    require_index_refusal(
+        "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; machine swap(left: u64, right: u64) reaches none ensures sum(left, right) == sum(right, left); } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } machine swap(first: u64, second: u64) ensures sum(first, second) == sum(second, first) { let direct: u64 = sum(first, second); let reverse: u64 = sum(second, first); } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<First + Second>; let swapped: i64 in Tag<Second + First> = tagged; swapped as - Tag<Second + Second> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }",
+        work
+    );
+}
+
+public machine test_bodyless_requirement_has_typed_preconditions(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "trait Algebra { machine compute(input: u64) requires input != 0 reaches none; } Selected satisfies Algebra { machine compute(input: u64) {} } machine main() {}";
+    |test_helpers|::require_true(|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_index_transport_checks_the_initializer_and_law_premises(
+    work: @mutable |frontend|::Stage06Workspace
+)
+    satisfies PostconditionTests::run
+    crashes? Trap
+{
+    // The cast introduces a different index from the one on the binding.
+    require_index_refusal(
+        "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; machine swap(left: u64, right: u64) reaches none ensures sum(left, right) == sum(right, left); } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } machine swap(first: u64, second: u64) ensures sum(first, second) == sum(second, first) { let direct: u64 = sum(first, second); let reverse: u64 = sum(second, first); } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<Second + Second>; let swapped: i64 in Tag<Second + First> = tagged; swapped as - Tag<Second + First> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }",
+        work
+    );
+    // A conditional law cannot justify transport for every input.
+    require_index_refusal(
+        "domain<T, const Index: u64> T::Tag<Index>; trait Algebra { machine + sum(left: u64, right: u64) -> u64 reaches none; machine swap(left: u64, right: u64) requires left != 0 reaches none ensures sum(left, right) == sum(right, left); } machine constant(left: u64, right: u64) -> u64 ensures result == 3 { 3 } Selected satisfies Algebra { machine sum(left: u64, right: u64) -> u64 ensures result == 3 { constant(left, right) } machine swap(first: u64, second: u64) ensures sum(first, second) == sum(second, first) { let direct: u64 = sum(first, second); let reverse: u64 = sum(second, first); } } machine swap_index<const First: u64, const Second: u64, const Provider: Algebra>(input: i64) -> i64 { let tagged: i64 in Tag<First + Second> = input as + Tag<First + Second>; let swapped: i64 in Tag<Second + First> = tagged; swapped as - Tag<Second + First> } machine main() { let moved: i64 = swap_index::<1, 2, Selected>(41); }",
+        work
+    );
+}

@@ -9,7 +9,7 @@ use {backend_target}/target_profile.omg as targets;
 use {build_registered_tests_observations}/plan_and_wasm.omg as planner;
 use {build_registered_tests_observations}/result_assessment.omg as assess;
 use {build_registered_tests_observations}/wasm_memory.omg;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_chi}/source_to_chi_envelope.omg as frontend;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;

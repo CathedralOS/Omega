@@ -7,10 +7,10 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_facade_installed_entry" };
     let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
-    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-psi" }), @vm_reach[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../source-to-chi" }), @vm_reach[..]);
     _ = Build::dependency(
         builder,
-        |dependency|::from_source(Source::Path { location: "../../source-to-psi/driver/compile_product/entries/entry_targets_and_contracts" })
+        |dependency|::from_source(Source::Path { location: "../../source-to-chi/driver/compile_product/entries/entry_targets_and_contracts" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../build/inputs/package/selection-and-generated" }));
     _ = |dependency|::add(

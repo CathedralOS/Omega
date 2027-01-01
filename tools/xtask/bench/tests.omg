@@ -273,7 +273,7 @@ public machine test_bench_apps_and_pillars_helpers()
     crashes? Trap
     crashes? Abort
 {
-    let manifest_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"omega_self_host\",\"name\":\"Omega Self-Host\",\"summary\":\"Self host compiler\",\"manifest\":\"source/subsystems/compiler/source-to-psi/build.omg\",\"pillar\":true,\"kind\":\"self_host\",\"private\":false,\"posix_only\":false,\"source\":\"in_tree\",\"comparator\":{\"repo\":\"https://example.invalid/cmp.git\",\"revision\":\"cmp_rev_123\"}},{\"id\":\"squalr\",\"name\":\"Squalr\",\"summary\":\"Memory scanner\",\"manifest\":\"Cargo.toml\",\"pillar\":true,\"kind\":\"runtime\",\"private\":false,\"posix_only\":false,\"source\":\"git\",\"repo\":\"https://example.invalid/squalr.git\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\"}]}";
+    let manifest_json: @[u8] = "{\"schema\":\"omega-bench-apps/2\",\"apps\":[{\"id\":\"omega_self_host\",\"name\":\"Omega Self-Host\",\"summary\":\"Self host compiler\",\"manifest\":\"source/subsystems/compiler/source-to-chi/build.omg\",\"pillar\":true,\"kind\":\"self_host\",\"private\":false,\"posix_only\":false,\"source\":\"in_tree\",\"comparator\":{\"repo\":\"https://example.invalid/cmp.git\",\"revision\":\"cmp_rev_123\"}},{\"id\":\"squalr\",\"name\":\"Squalr\",\"summary\":\"Memory scanner\",\"manifest\":\"Cargo.toml\",\"pillar\":true,\"kind\":\"runtime\",\"private\":false,\"posix_only\":false,\"source\":\"git\",\"repo\":\"https://example.invalid/squalr.git\",\"revision\":\"0123456789abcdef0123456789abcdef01234567\"}]}";
     let app_ok: bool8 = match |apps|::parse_apps_manifest_bytes(manifest_json) {
         |apps|::AppManifestOutcome::ErrorDynamic { message } -> {
             |byte_buffer|::buffer_release(move message);

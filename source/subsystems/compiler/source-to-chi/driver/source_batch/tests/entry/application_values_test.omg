@@ -1,0 +1,1190 @@
+use driver/source_batch/tests/envelope_test_helpers.omg;
+use driver/source_batch/tests/test_helpers.omg;
+use driver/source_batch/entry/entry_policy.omg as policy;
+use {checked_program}/checked_program_verdict.omg as checks;
+use driver/source_batch/entry/application_values.omg as application;
+use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use source_to_chi_envelope.omg as frontend;
+
+public trait ApplicationValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait DeclarationPreflightTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait SymbolicProviderValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_paths_grow_and_reuse_storage()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    match |policy|::create_storage() {
+        |policy|::StorageOutcome::Failed -> {
+            crash Trap;
+        },
+        |policy|::StorageOutcome::Ready { storage as owned } -> {
+            mutable storage: |policy|::Receiver = move owned;
+            mutable prefix: [u8; 8193];
+            let large: bool8 = |policy|::encode(@prefix[..], "Policy", @mutable storage);
+            let complete: bool8 = large && storage.proof.length > prefix.length && storage.argument.length > prefix.length && storage.applied.length > prefix.length;
+            let small: bool8 = |policy|::encode("mod::", "Policy", @mutable storage);
+            let reused: bool8 = small && storage.callable_length > 0 && storage.proof.length < prefix.length && storage.applied.length < prefix.length;
+            |policy|::release_storage(move storage);
+            match complete && reused {
+                false -> {
+                    crash Trap;
+                },
+                true -> {}
+            };
+        }
+    };
+}
+
+public machine test_policy_integer_local_carriers()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |types|::init_typed_side_table(@mutable typed);
+    let qualified: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 7, 0);
+    let missing_domain: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 0, 0);
+    let wrong_carrier: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_F32, 7, 0);
+    match |application|::local_scalar(@typed, qualified) && !|application|::local_scalar(@typed, missing_domain) && !|application|::local_scalar(
+            @typed,
+            wrong_carrier
+        ) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    |types|::typed_syntax_side_table_release(move typed);
+}
+
+machine publish(
+    source: @[u8]
+)
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    mutable application: |frontend|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
+    mutable bytes: [u8; 32768];
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 1, @work, @mutable application, @mutable bytes[..]);
+    match result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+    |frontend|::application_publication_workspace_release(move application);
+}
+
+public machine test_comparison_uses_the_result_width()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("machine compare(a: u64, b: u64) -> bool24 { a != b } machine main() { let flag: bool24 = compare(1, 2); }");
+}
+
+public machine test_logical_result_has_its_own_carrier()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a } machine main() { let flag: bool24 = combine(false, true); }");
+}
+
+public machine test_boolean_constant_and_equal_operands()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("const READY: bool8 = true; machine check(flag: bool8) -> bool1 { flag == READY } machine main() { let flag: bool1 = check(false); }");
+}
+
+public machine test_default_and_store_keep_the_local_width()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("machine main() { mutable flag: bool24; flag = true; let value: bool24 = flag; }");
+}
+
+public machine test_unequal_storage_widths_stay_distinct()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let source: @[u8] = "machine compare(a: bool1, b: bool8) -> bool24 { a == b } machine main() {}";
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_closed_boolean_widths_reach_publication()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("machine fresh() -> bool8 { let flag: bool<2 + 3 + 3>; flag } machine main() {}");
+    publish("machine fresh() -> bool8 { let flag: bool<(1 + 3) * 2>; flag } machine main() {}");
+    publish("machine fresh() -> bool8 { let flag: bool<2 * 5 - 2>; flag } machine main() {}");
+    publish("machine fresh() -> bool8 { let flag: bool<17u64 / 2>; flag } machine main() {}");
+    publish("machine fresh() -> bool8 { let flag: bool<17u64 % 9>; flag } machine main() {}");
+}
+
+public machine test_invalid_boolean_widths_fail_during_typing()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    refuse("machine main() { let flag: bool<4 - 4>; }");
+    refuse("machine main() { let flag: bool<0 - 1>; }");
+    refuse("machine main() { let flag: bool<8 / 0>; }");
+    refuse("machine main() { let flag: bool<18446744073709551615 * 2>; }");
+    refuse("machine fresh() -> bool8 { let flag: bool<4 + 5>; flag } machine main() {}");
+
+    machine refuse(
+        source: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+        match |frontend|::parse_through_check_text(source, @mutable work) {
+            |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+            _ -> {
+                crash Trap;
+            }
+        };
+        |frontend|::stage06_workspace_release(move work);
+    }
+}
+
+public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("machine main() ensures true {}");
+    publish("machine main() ensures 1u32 == 1u32 {}");
+    publish("machine main() ensures !false {}");
+    publish("machine sample() -> u32 ensures true { 3 } machine main() { _ = sample(); }");
+    publish("machine main() ensures true ensures true {}");
+    refuse("machine main() ensures false {}");
+    refuse("machine main() ensures true ensures false {}");
+    refuse("machine main() ensures true && false {}");
+
+    machine refuse(
+        source: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+        match |frontend|::parse_through_check_text(source, @mutable work) {
+            |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {},
+            _ -> {
+                crash Trap;
+            }
+        };
+        |frontend|::stage06_workspace_release(move work);
+    }
+}
+
+public machine test_applied_case_constructor_requires_live_type_arguments()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let source: @[u8] = "data Choice<T> { case Some(value: T); case Empty; } machine wrap(value: u64) -> Choice<u64> { Choice::Some { value: value } } machine main() { let choice: Choice<u64> = wrap(7); }";
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match accepts(@work) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    work.typed.pool.args_count = 0;
+    match accepts(@work) {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+
+    |frontend|::stage06_workspace_release(move work);
+
+    machine accepts(
+        work: @|frontend|::Stage06Workspace
+    ) -> bool8 {
+        |frontend|::supported_expressions(@work.parsed.roots, @work.resolved, @work.typed, @work.prepared, 0)
+    }
+}
+
+machine suffix_program(
+) -> @[u8] {
+    "machine consume(bytes: @[u8]) {} machine suffix(bytes: @[u8], start: u64) requires start <= bytes.length { consume(bytes[start..]); } machine main() { suffix(\"abc\", 3); }"
+}
+
+public machine test_suffix_accepts_the_end_of_a_borrowed_slice()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish(suffix_program());
+}
+
+public machine test_suffix_refuses_unrelated_bounds()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let source: @[u8] = suffix_program();
+    match |frontend|::parse_through_check_text(source, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let count: u64 = work.lowered.inst_count as u64;
+    let slot: u64 = suffix_slot(@work, count);
+    match slot < |checks|::CHECKED_VALUE_HANDLE_LIMIT {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let original: |checks|::WindowOrigin = |checks|::window_origin_at(@work.verdict, slot);
+            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: 0u32, start: original.start });
+            refuse(@work);
+            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: original.collection, start: 0u32 });
+            refuse(@work);
+        }
+    };
+
+    |frontend|::stage06_workspace_release(move work);
+
+    machine suffix_slot(
+        work: @|frontend|::Stage06Workspace,
+        count: u64
+    ) -> u64
+        terminates by count
+    {
+        let outcome: u64 = match {
+            count == 0 || count > |checks|::CHECKED_VALUE_HANDLE_LIMIT -> |checks|::CHECKED_VALUE_HANDLE_LIMIT,
+            |checks|::window_origin_at(@work.verdict, count - 1u64).start != 0u32 -> count - 1u64,
+            _ -> suffix_slot(work, count - 1u64)
+        };
+        outcome
+    }
+
+    machine refuse(
+        work: @|frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        mutable application: |frontend|::ApplicationPublicationWorkspace = |envelope_test_helpers|::open_application_publication_workspace();
+        mutable bytes: [u8; 32768];
+        match |frontend|::publish_checked_application("main", 1, work, @mutable application, @mutable bytes[..]).ok {
+            true -> {
+                crash Trap;
+            },
+            false -> {}
+        };
+        |frontend|::application_publication_workspace_release(move application);
+    }
+}
+
+public machine test_borrowed_case_field_keeps_the_subject_reference()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("data Choice { case Some(value: u64); case Empty; } machine read(choice: @Choice) -> u64 { transition choice { Choice::Some { value } -> (value), Choice::Empty -> (0) } } machine main() { let choice: Choice = Choice::Some { value: 7 }; let result: u64 = read(@choice); }");
+}
+
+public machine test_case_numbers_are_independent_of_psi_case_ids()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    publish("data Choice { # 99 case Some(value: u64); # 7 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }");
+}
+
+public machine test_duplicate_case_numbers_are_refused_before_publication()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let source: @[u8] = "data Choice { # 99 case Some(value: u64); # 99 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }";
+    match |frontend|::parse_through_check_text(source, @mutable work) in |frontend|::ParseThroughCheckResult::ParseFailed {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_zeroed_first_case_requires_every_active_payload_bound()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let valid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level >= 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+    let invalid: @[u8] = "data Command [copy] requires ((self in Command::Set) && self.level > 0 && self.level <= 100) || (self in Command::Off) { case Set(level: i32); case Off; } data State [copy] { command: Command; } machine fresh() -> State { let state: State; state }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_field_length_guard_must_select_the_required_slice()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let valid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.bytes.length == 3 { true -> read(view), false -> 0 } }";
+    let invalid: @[u8] = "data View<'a> { bytes: @'a [u8]; other: @'a [u8]; } machine read<'a>(view: View<'a>) -> u8 requires view.bytes.length == 3 { view.bytes[2] } machine inspect<'a>(view: View<'a>) -> u8 { transition view.other.length == 3 { true -> read(view), false -> 0 } }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_embedded_weight_must_cover_the_recursive_increment()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
+    let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } if refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_address_comparison_against_untyped_zero_twins()
+    satisfies ApplicationValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let valid: @[u8] = "machine nonzero(ptr: address) -> bool8 { ptr != 0 && 0 < ptr }";
+    let invalid: @[u8] = "machine wrong_type(ptr: address, raw: u64) -> bool8 { ptr == raw }";
+    match |frontend|::parse_through_check_text(valid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(invalid, @mutable work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {
+            crash Trap;
+        },
+        _ -> {}
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_symbolic_and_lifetime_provider_arguments()
+    satisfies SymbolicProviderValueTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    check_complete(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Payload { value: u64; } Policy<const Marker: u64> satisfies Layout<Payload> {} machine run<const Value: u64>(x: @Storage<Payload, Policy<Value>>) {} machine main() {}",
+        @mutable work
+    );
+    check_type_refused(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Payload { value: u64; } Policy<const Marker: u64> satisfies Layout<Payload> {} machine run<const Value: u8>(x: @Storage<Payload, Policy<Value>>) {} machine main() {}",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable work
+    );
+    check_complete(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Payload { value: u64; } Policy<const Marker: u64> satisfies Layout<Payload> {} machine run<const Value: u64>(x: @Storage<Payload, Policy<(Value + 1u64)>>) {} machine main() {}",
+        @mutable work
+    );
+    check_type_refused(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Payload { value: u64; } Policy<const Marker: u64> satisfies Layout<Payload> {} machine run<const Value: u64>(x: @Storage<Payload, Policy<(Value + 1u8)>>) {} machine main() {}",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable work
+    );
+    check_complete(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Payload { value: u64; } Policy<const Marker: u64> satisfies Layout<Payload> {} data Envelope<'view, T> { value: u8; pointer: @'view T; } EnvelopeLayout<'view, T> satisfies Layout<Envelope<'view, T>> {} machine run<'source, const Marker: u64>(x: @Storage<Envelope<'source, Storage<Payload, Policy<Marker>>>, EnvelopeLayout<'source, Storage<Payload, Policy<Marker>>>>) {} machine main() {}",
+        @mutable work
+    );
+    check_type_refused(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Envelope<'view, T> { value: u8; pointer: @'view T; } data Other<'view, T> { value: u8; pointer: @'view T; } EnvelopeLayout<'view, T> satisfies Layout<Envelope<'view, T>> {} machine run<'source>(x: @Storage<Other<'source, u64>, EnvelopeLayout<'source, u64>>) {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable work
+    );
+    check_type_refused(
+        "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; data Envelope<'view, T> { value: u8; pointer: @'view T; } EnvelopeLayout<'view, T> satisfies Layout<Envelope<'view, T>> {} machine run<'source>(x: @Storage<Envelope<'source, u64>, EnvelopeLayout<u64>>) {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable work
+    );
+    check_complete(
+        "trait Tag {} Choice<'held, const Index: u64> satisfies Tag {} data Holder<const Implementation: Tag> { value: u64; } machine run<'storage, const N: u64>(x: Holder<Choice<'storage, N>>) -> Holder<Choice<'storage, N>> { x } machine main() {}",
+        @mutable work
+    );
+    match |frontend|::parse_through_check_text(
+            "trait Tag {} trait OtherTag {} WrongChoice<'held, const Index: u64> satisfies OtherTag {} data Holder<const Implementation: Tag> { value: u64; } machine run<'storage, const N: u64>(x: Holder<WrongChoice<'storage, N>>) -> Holder<WrongChoice<'storage, N>> { x } machine main() {}",
+            @mutable work
+        ) {
+        |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+
+    machine check_complete(
+        source: @[u8],
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        match |frontend|::parse_through_check_text(source, work) {
+            |frontend|::ParseThroughCheckResult::Complete -> {},
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine check_type_refused(
+        source: @[u8],
+        expected_kind: u8,
+        work: @mutable |frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        match |frontend|::parse_through_check_text(source, work) {
+            |frontend|::ParseThroughCheckResult::TypeRefused { refusal } if refusal.kind == expected_kind -> {},
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
+public machine test_parameterized_atomic_domains()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable stage04_work: |frontend|::Stage04Workspace = |envelope_test_helpers|::open_stage04_workspace();
+    let atomic_valid: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cells { level: Atomic<u32 in AtMost<100>>; } machine swap_level(level: @Atomic<u32 in AtMost<100>>, next: u32 in AtMost<100>) -> u32 { let prev: u32 in AtMost<100> = level.swap(next, NoOrdering); prev as - AtMost<100> } machine main() { let cells: Cells; cells.level.store(10 as + AtMost<100>, NoOrdering); _ = swap_level(@cells.level, 42 as + AtMost<100>); }";
+    let atomic_bad_arity: @[u8] = "domain <const Bound: u32> u32::AtMost<Bound> requires self <= Bound; data Cells { level: Atomic<u32 in AtMost<100, 200>>; } machine main() { let cells: Cells; }";
+    match |frontend|::parse_through_prepare_text(atomic_valid, @mutable stage04_work) {
+        |frontend|::ParseThroughPrepareResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_prepare_text(atomic_bad_arity, @mutable stage04_work) {
+        |frontend|::ParseThroughPrepareResult::TypeRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage04_workspace_release(move stage04_work);
+}
+
+public machine test_generic_callable_alias_and_callback()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable stage06_work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    let callable_valid: @[u8] = "const FOUR: u64 = 4; machine measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64 ensures result == Length { Length } data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64; machine apply<const Count: u64, const Callback: CountedCallback<Count>>(value: @[u8; Count]) -> u64 { Callback(value) } machine main() { let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = apply::<FOUR, measure::<FOUR>>(@four); }";
+    let callable_mismatch: @[u8] = "const FOUR: u64 = 4; const FIVE: u64 = 5; machine measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64 ensures result == Length { Length } data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64; machine apply<const Count: u64, const Callback: CountedCallback<Count>>(value: @[u8; Count]) -> u64 { Callback(value) } machine main() { let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = apply::<FOUR, measure::<FIVE>>(@four); }";
+    match |frontend|::parse_through_check_text(callable_valid, @mutable stage06_work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::parse_through_check_text(callable_mismatch, @mutable stage06_work) {
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move stage06_work);
+}
+
+public machine test_generic_math_definition_static_arguments()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable stage02_work: |frontend|::Stage02Workspace = |envelope_test_helpers|::open_stage02_workspace();
+    let math_valid: @[u8] = "let bounded<T, const Limit: u32>(value: T): u32 = Limit; let next<T, const Limit: u32>(value: T): u32 = bounded::<T, Limit>(value); machine main() {}";
+    let math_unresolved: @[u8] = "let bounded<T, const Limit: u32>(value: T): u32 = Limit; let bad<T, const Limit: u32>(value: T): u32 = bounded::<MissingType, Limit>(value); machine main() {}";
+    |envelope_test_helpers|::expect_stage02_ok(@mutable stage02_work, math_valid);
+    let math_type_arg: u32 = |resolved_table|::static_syms_get(@stage02_work.resolved, 0u64);
+    let math_const_arg: u32 = |resolved_table|::static_syms_get(@stage02_work.resolved, 1u64);
+    |test_helpers|::require_true(math_type_arg != |resolved_table|::SYMBOL_NONE && math_const_arg != |resolved_table|::SYMBOL_NONE && math_type_arg != math_const_arg);
+    |envelope_test_helpers|::expect_stage02_ok(@mutable stage02_work, math_unresolved);
+    |test_helpers|::require_true(|resolved_table|::static_syms_get(@stage02_work.resolved, 0u64) == |resolved_table|::SYMBOL_NONE && |resolved_table|::static_syms_get(
+        @stage02_work.resolved,
+        1u64
+    ) != |resolved_table|::SYMBOL_NONE);
+    |frontend|::stage02_workspace_release(move stage02_work);
+}
+
+public machine test_indirect_callable_input_index_substitution()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable index_work: |frontend|::Stage03Workspace = |envelope_test_helpers|::open_stage03_workspace();
+    let indirect_index_valid: @[u8] = "data Indexed<Limit: u32> { value: u32; } data FamilyRow = machine(first: u32, limit: u32) -> Indexed<limit> reaches none; machine create(selected: FamilyRow) -> Indexed<16> { let limit: u32 = 16; let item: Indexed<16> = invoke selected(7, limit); item } machine main() {}";
+    let indirect_index_mismatch: @[u8] = "data Indexed<Limit: u32> { value: u32; } data FamilyRow = machine(first: u32, limit: u32) -> Indexed<limit> reaches none; machine create(selected: FamilyRow) -> Indexed<17> { let limit: u32 = 16; let item: Indexed<17> = invoke selected(7, limit); item } machine main() {}";
+    let indirect_index_mutated: @[u8] = "data Indexed<Limit: u32> { value: u32; } data FamilyRow = machine(first: u32, limit: u32) -> Indexed<limit> reaches none; machine create(selected: FamilyRow) -> Indexed<16> { mutable limit: u32 = 16; let saved: u32 = limit; limit = 32; let item: Indexed<saved> = invoke selected(7, limit); item } machine main() {}";
+    |envelope_test_helpers|::expect_stage03_ok(@mutable index_work, indirect_index_valid);
+    |envelope_test_helpers|::expect_stage03_case(@mutable index_work, indirect_index_mismatch, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    |envelope_test_helpers|::expect_stage03_case(@mutable index_work, indirect_index_mutated, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    |frontend|::stage03_workspace_release(move index_work);
+}
+
+machine require_preflight_ready(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    match |frontend|::parse_through_check_text(source, work) {
+        |frontend|::ParseThroughCheckResult::Complete -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |frontend|::check_application_preflight("main", 1, work) {
+        |frontend|::ApplicationPreflight::Ready -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_declaration_preflight_constants_and_domains()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Unbounded integer constants and computed constant arrays.
+    require_preflight_ready(
+        "const SIGNED_SUM: i = -10i + 52i; const UNSIGNED_DIFF: u = 50u - 8u; const A: i32 = SIGNED_SUM as i32; const B: u32 = UNSIGNED_DIFF as u32; machine main() { let ok: bool8 = A == 42i32 && B == 42u32; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "const SIZE: u64 = 1 + 0; const SOURCE: [u64; SIZE] = [3 + 0]; const ALIAS: [u64; 1] = SOURCE; machine main() { let value: u64 = ALIAS[0]; }",
+        @mutable work
+    );
+
+    // Domains across bool8 predicate call, signed scalar, f64 + operator machine, and empty record markers.
+    require_preflight_ready(
+        "machine premise(kept: bool8) -> bool8 { kept } domain bool8::Held requires premise(self); machine main() { let kept: bool8 in Held = true as + Held; let raw: bool8 = kept as - Held; }",
+        @mutable work
+    );
+    require_preflight_ready("domain i64::Nonnegative requires self >= 0; machine main() { let ok: bool8 = 7i64 in Nonnegative; }", @mutable work);
+    require_preflight_ready(
+        "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool8 { false } machine main() { let value: f64 in Marked = 1.0 as + Marked; let same: bool8 = value == value; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Ticket [copy] { number: u64; } domain Ticket::Label; domain Ticket::Observed = Ticket::Label; machine main() { let ticket: Ticket in Ticket::Label = Ticket { number: 17 } as + Ticket::Label; }",
+        @mutable work
+    );
+
+    // Fail-closed negative twin: invalid bool8 domain predicate proof still fails Stage 06.
+    let bad_domain_pred: @[u8] = "machine premise(kept: bool8) -> bool8 { false } domain bool8::Held requires premise(self); machine main() { let kept: bool8 in Held = true as + Held; }";
+    match |frontend|::parse_through_check_text(bad_domain_pred, @mutable work) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_declaration_preflight_lifetimes_conformances_and_proofs()
+    satisfies DeclarationPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Lifetime-parameterized root machines returning plain values and nested lifetime helpers.
+    require_preflight_ready(
+        "machine read_both<'first, 'second>(first: @'first [u8], second: @'second [u8]) -> bool8 requires first.length == 1 && second.length == 1 { first[0] == 5 && second[0] == 29 } machine main() { let first: [u8; 1] = [5]; let second: [u8; 1] = [29]; _ = read_both(@first[..], @second[..]); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Subject<'view> [copy] { items: @'view [u8]; } machine update<'source, const N: u64>(value: @mutable Subject<'source>, bytes: @'source [u8; N]) { establish(value, @bytes[..]); machine establish<'source>(dst: @mutable Subject<'source>, src: @'source [u8]) { dst.items = src; } } machine main() { let first: [u8; 2] = [1u8, 2u8]; let second: [u8; 2] = [3u8, 4u8]; mutable subject: Subject = Subject { items: @first[..] }; update::<2>(@mutable subject, @second); }",
+        @mutable work
+    );
+
+    // Generic callable alias and generic conformance methods.
+    require_preflight_ready(
+        "const FOUR: u64 = 4; machine measure<'borrow, const Length: u64>(value: @'borrow [u8; Length]) -> u64 ensures result == Length { Length } data CountedCallback<const Count: u64> = machine(value: @[u8; Count]) -> u64; machine apply<const Count: u64, const Callback: CountedCallback<Count>>(value: @[u8; Count]) -> u64 { Callback(value) } machine main() { let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; _ = apply::<FOUR, measure::<FOUR>>(@four); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "trait Bounded { machine value<const Units: u64>(input: u64) -> u64 reaches none requires input <= Units ensures result <= Units; } Selected satisfies Bounded { machine value<const Units: u64>(input: u64) -> u64 requires input <= Units ensures result <= Units { input } } machine main() { let observed: u64 = Selected::value::<7>(7); }",
+        @mutable work
+    );
+
+    // Mathematical root definition passes preflight; non-inductive bodyless boundary machine remains refused at Stage 05.
+    require_preflight_ready("let trivial(value: u64): u64 = value; machine main() {}", @mutable work);
+    match |frontend|::parse_through_check_text(
+            "boundary machine axiom_id(value: u64) -> u64 reaches none ensures result == value; machine main() {}",
+            @mutable work
+        ) {
+        |frontend|::ParseThroughCheckResult::LowerRefused { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public trait Wave2BBodyPreflightTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_not_preflight_ready(
+    source: @[u8],
+    work: @mutable |frontend|::Stage06Workspace
+)
+    crashes? Trap
+{
+    match |frontend|::parse_through_check_text(source, work) {
+        |frontend|::ParseThroughCheckResult::Complete ->
+            match |frontend|::check_application_preflight("main", 1, work) {
+                |frontend|::ApplicationPreflight::Ready -> {
+                    crash Trap;
+                },
+                |frontend|::ApplicationPreflight::Entry -> {},
+                |frontend|::ApplicationPreflight::Declaration { .. } -> {},
+                |frontend|::ApplicationPreflight::Storage { .. } -> {},
+                |frontend|::ApplicationPreflight::Helpers -> {},
+                |frontend|::ApplicationPreflight::Statements -> {}
+            },
+        |frontend|::ParseThroughCheckResult::ParseFailed { .. } -> {},
+        |frontend|::ParseThroughCheckResult::ResolveRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::TypeRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::PrepareRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::LowerRefused { .. } -> {},
+        |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {}
+    };
+}
+
+// Body preflight positive + fail-closed negative twins (sharing one Stage06Workspace):
+// nominal/generic deref stores & reborrows, applied/lifetime defaults, ref-field &
+// enum-array stores, 3D arrays, shared-borrow atomics, TypeExpression equations, and
+// generic conformance default trait methods.
+public machine test_w2b_body_preflight_twins()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // 1. Nominal `@write`/`@mutable` deref stores, `@write $selected` reborrows, and generic-param derefs.
+    require_preflight_ready(
+        "data Cell [copy] { value: i32; } data Counter [copy] requires self.value <= 60 { cell: Cell; value: i32; } machine fill(counter: @write Counter, other: Counter) { $counter = other; } machine reborrow(counter: @write Counter, other: Counter) { fill(@write $counter, other); } machine main() { mutable counter: Counter = Counter { cell: Cell { value: 1 }, value: 10 }; let other: Counter = counter; reborrow(@write counter, other); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Item [copy] { case Empty; case Ready(count: u64); } machine clear(item: @mutable Item) { $item = Item::Empty; } machine main() { mutable item: Item = Item::Ready { count: 42 }; clear(@mutable item); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "machine write_generic<Kind [copy]>(value: @mutable Kind, incoming: Kind) { $value = incoming; } machine main() { mutable x: u64 = 1u64; write_generic::<u64>(@mutable x, 2u64); }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Counter [copy] { value: i32; } machine bad(counter: @Counter, other: Counter) { $counter = other; } machine main() {}",
+        @mutable work
+    );
+    // 2. Const-applied `Gate<0>` and lifetime-parameterized `Packet<'input>` default locals + `Gate<1>` negative twin.
+    require_preflight_ready(
+        "data Gate<const Number: u64> requires Number == 0 { code: u8; } machine read_gate<const Selected: u64>(gate: @Gate<Selected>) -> u8 { gate.code } machine main() { let value: Gate<0>; let code: u8 = read_gate(@value); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Segment<'input> { case Missing; case Bytes(values: @'input [u8]); } data Packet<'input> { sequence: u64; segments: [Segment<'input>; 2]; } machine main() { let storage: [u8; 4] = [1, 2, 3, 4]; let packet: Packet = Packet { sequence: 1, segments: [Segment::Bytes { values: @storage[0..2] }, Segment::Missing] }; let empty: Packet; }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Gate<const Number: u64> requires Number == 0 { code: u8; } machine main() { let bad: Gate<1>; let code: u8 = bad.code; }",
+        @mutable work
+    );
+    // 3. Reference-field stores (`view.cell`, `bundle.entries[0].first`, `@write Held`) + enum-array stores + negative twin.
+    require_preflight_ready(
+        "data Cell { value: u64; } data View<'s> { cell: @'s Cell; } machine observe(left: @Cell, right: @Cell) -> bool8 { mutable view: View = View { cell: left }; view.cell = right; view.cell.value == 9 } machine main() { let left: Cell = Cell { value: 5 }; let right: Cell = Cell { value: 9 }; _ = observe(@left, @right); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: i64; } data Views<'s> { first: @'s Cell; second: @'s Cell; } data Bundle<'s> { entries: [Views<'s>; 1]; } machine change<'s>(bundle: @mutable Bundle<'s>, incoming: @'s Cell) { bundle.entries[0].first = incoming; } machine main() { let a: Cell = Cell { value: 1 }; let b: Cell = Cell { value: 2 }; mutable bundle: Bundle = Bundle { entries: [Views { first: @a, second: @a }] }; change(@mutable bundle, @b); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: i64; } data Held<'s> { target: @'s Cell; stamp: i64; } machine main() { let left: Cell = Cell { value: 11 }; let right: Cell = Cell { value: 85 }; mutable held: Held = Held { target: @left, stamp: 17 }; let slot: @write Held = @write held; slot.target = @right; let ok: bool8 = held.target.value == 85 && held.stamp == 17 && left.value == 11; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Tile { case Wall; case Floor; } data Map { grid: [Tile; 2]; } machine main() { mutable map: Map; map.grid = [Tile::Wall, Tile::Floor]; }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "data Cell { value: u64; } data View<'s> { cell: @'s Cell; } machine bad<'s>(view: @View<'s>, right: @'s Cell) { view.cell = right; } machine main() {}",
+        @mutable work
+    );
+    // 4. 3D nested scalar arrays + shared-borrow atomics + negative twin.
+    require_preflight_ready(
+        "data Storage { cells: [[[f64; 2]; 2]; 2]; } machine read(storage: @Storage, layer: u64, row: u64, col: u64) -> f64 requires layer <= 1 requires row <= 1 requires col <= 1 { storage.cells[layer][row][col] } machine main() { mutable storage: Storage; storage.cells[1][0][1] = 41.0; _ = read(@storage, 1, 0, 1); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: AtomicU32; } machine publish(cell: @Cell, value: u32) { cell.value.store(value, Publish); } machine mark(cell: @Cell, bits: u32) -> u32 { cell.value.fetch_or(bits, ReceivePublish) } machine main() { mutable cell: Cell; publish(@cell, 10u32); _ = mark(@cell, 5u32); }",
+        @mutable work
+    );
+    require_not_preflight_ready("data Cell { value: AtomicU32; } machine bad(cell: @mutable Cell) { cell.value = 1u32; } machine main() {}", @mutable work);
+    // 5. `TypeExpression` array equations + generic conformance default trait method + negative twin.
+    require_preflight_ready(
+        "machine capacity<Length [copy], const Capacity: u64>(items: Length) -> u64 requires Length == [u8; Capacity] { Capacity } machine main() { let items: [u8; 2] = [7, 11]; let observed: u64 = capacity(items); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "const BIAS: u64 = 1u64; data Padded<const Count: u64> = [u8; Count + BIAS]; trait Forward<Value> { machine forward<const Count: u64>(value: Value) -> Value { value } } Selected<const Count: u64> satisfies Forward<Padded<Count>> {} machine main() { let items: Padded<3u64> = [17u8, 0u8, 0u8, 42u8]; let out: [u8; 4] = Selected::<3u64>::forward::<17u64>(items); }",
+        @mutable work
+    );
+    require_not_preflight_ready(
+        "machine capacity<Length [copy], const Capacity: u64>(items: Length) -> u64 requires Length == [u8; Capacity] { Capacity } machine main() { let items: [u8; 2] = [7, 11]; let observed: u64 = capacity::<[u8; 2], 3>(items); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+// Storage & declaration preflight positive + fail-closed negative twins (sharing one Stage06Workspace):
+// indexed array FieldBounds, constrained scalar record fields, `@write` reference fields,
+// transparent generic aliases, unit-case `CONST_CASE`, and `CONST_DEFERRED_CALL` constants.
+public machine test_w2b_storage_and_decl_preflight_twins()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "machine size_of<T>() -> u64 ensures result == 41u64 { 41 } const ANSWER: u64 = size_of::<u8>() + 1u64; machine main() { let ok: bool8 = ANSWER == 42u64; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Outer [copy] requires self.values[1] <= 60 { values: [i32; 3]; } machine main() { let outer: Outer = Outer { values: [17, 60, 53] }; }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "domain u64::SlotDomain requires self >= 100u64 && self <= 100u64; data BoxedSlot { value: u64 in SlotDomain; } machine init_slot(dst: @write BoxedSlot) { dst.value = 100u64 as + SlotDomain; } machine main() { mutable slot: BoxedSlot = BoxedSlot { value: 100u64 as + SlotDomain }; init_slot(@write slot); }",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Cell { value: u64; } data WriteCarrier<'s> { cell: @'s write Cell; } machine hold<'s>(left: @'s mutable Cell) -> WriteCarrier<'s> { WriteCarrier { cell: @write $left } } machine main() {}",
+        @mutable work
+    );
+    require_preflight_ready(
+        "data Choice<T [copy]> [copy] { case Some(value: T); case Empty; } data Chosen<T [copy]> = Choice<T>; data Saved [copy] { picked: Chosen<u64>; empty: Chosen<u64>; } const PICKED: Chosen<u64> = Chosen::Some { value: 42u64 }; const EMPTY: Chosen<u64> = Chosen::Empty; machine main() { let saved: Saved = Saved { picked: PICKED, empty: EMPTY }; }",
+        @mutable work
+    );
+    // Negative twin 1: constrained scalar record field cannot default-initialize.
+    require_not_preflight_ready(
+        "domain u64::SlotDomain requires self >= 100u64 && self <= 100u64; data BoxedSlot { value: u64 in SlotDomain; } machine main() { mutable slot: BoxedSlot; let raw: u64 = slot.value as - SlotDomain; }",
+        @mutable work
+    );
+    // Negative twin 2: indexed array FieldBound violation fails closed.
+    require_not_preflight_ready(
+        "data Outer [copy] requires self.values[1] <= 60 { values: [i32; 3]; } machine main() { let bad: Outer = Outer { values: [17, 61, 53] }; }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+// Unit twins for 3D `fixed_nested_scalar_array` and `TY_KIND_MATHEMATICAL_SORT` logical predicates.
+public machine test_w2b_math_sort_and_nested_array_queries()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable = |test_helpers|::open_typed_side_table();
+    |types|::init_typed_side_table(@mutable typed);
+    _ = |types|::ensure_expr_len(@mutable typed, 4u64);
+    let arr1: u32 = |types|::intern_array(@mutable typed.pool, |types|::TYPE_F64, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr2: u32 = |types|::intern_array(@mutable typed.pool, arr1, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let arr3: u32 = |types|::intern_array(@mutable typed.pool, arr2, |types|::FixedArrayLength::Literal { value: 2u64 });
+    let non_lit: u32 = |types|::intern_array(@mutable typed.pool, arr2, |types|::FixedArrayLength::ConstParameter { symbol: 9u32 });
+    match |application|::fixed_nested_scalar_array(@typed, arr3) && !|application|::fixed_nested_scalar_array(@typed, |types|::TYPE_F64) && !|application|::fixed_nested_scalar_array(
+            @typed,
+            non_lit
+        ) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let strict_sort: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MATHEMATICAL_SORT, 1u32, 0u32, 0u32);
+    |types|::expr_types_set(@mutable typed, 0u64, strict_sort);
+    |types|::expr_types_set(@mutable typed, 1u64, strict_sort);
+    let ok_and: bool8 = |application|::supported_boolean_operation(
+        @typed,
+        |values|::TableBinaryExpression {
+            left: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            right: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 },
+            operator: |values|::BinaryOperator::And,
+            policy: |numeric|::ARITH_EXACT,
+            negation: false,
+            ..
+        }
+    );
+    let bad_eq: bool8 = |application|::supported_boolean_operation(
+        @typed,
+        |values|::TableBinaryExpression {
+            left: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
+            right: |relocation|::PageHandle { arena_index: 2u32, generation: 1u32 },
+            operator: |values|::BinaryOperator::Equal,
+            policy: |numeric|::ARITH_EXACT,
+            negation: false,
+            ..
+        }
+    );
+    match ok_and && !bad_eq {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    |types|::typed_syntax_side_table_release(move typed);
+}
+
+// WD-FC-17 application preflight twins. Each positive family runs in its own test
+// so a failure names the exact construct:
+// (2A) untyped authored-assembly contract facts and `terminates by` rankings,
+// (2B) literal-length `[@[u8]; N]` / `[@mutable [u8]; N]` arrays and indexed `.length`,
+// (2C) deferred (`!scalar_guarantee`) `ensures` clauses holding untyped struct literals.
+public machine test_wdfc17_asm_flag_snapshot_contract()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "asm machine take_snapshot(snapshot: @mutable u64) ensures ($snapshot & 2261u64) == 85u64 { mov eax, 4294967295; add eax, 1; pushfq $snapshot; jmp observed; asm machine observed requires ($snapshot & 2261u64) == 85u64 { ret; } } machine main() { mutable snapshot: u64 = 0; take_snapshot(@mutable snapshot); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_asm_register_bound_contract()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "asm machine bounded_value() -> u32 ensures result <= 96 { mov eax, 36; jmp done; asm machine done requires eax <= 96 { ret; } } machine main() { let value: u32 = bounded_value(); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_asm_member_contract()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "data Counted [copy] requires length == 7 { length: u64; } asm machine read_length(output: @mutable u64, selected: Counted) ensures $output == 7 { mov $output, selected.length; transition -> done; asm machine done requires $output == 7 ensures $output == selected.length && $output == 7 { ret; } } machine main() { let selected: Counted = Counted { length: 7 }; mutable output: u64 = 99; read_length(@mutable output, selected); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_asm_ranking_contract()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "asm machine count_down(seed: u32) -> u32 requires seed == 2 ensures result == 0 { mov eax, seed; jmp loop; asm machine loop requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; jnz loop; transition -> done; } asm machine done requires eax == 0 { ret; } } machine main() { let out: u32 = count_down(2); }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_shared_byte_view_array()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "machine read(bytes: @[u8]) -> u8 requires bytes.length == 1 { bytes[0] } machine main() { let packet: [u8; 4] = [11, 23, 29, 31]; let windows: [@[u8]; 2] = [@packet[0..1], @packet[2..3]]; let first: @[u8] = windows[0]; let a: u8 = read(first); let b: u8 = read(windows[1]); let ok: bool8 = a == 11 && b == 29; }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_exclusive_byte_view_array()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "machine main() { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; let selected: [@mutable [u8]; 1] = windows; let length: u64 = selected[0].length; let ok: bool8 = selected[0][0] == 19 && length == 1; }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_deferred_ensures_struct_literal()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "data Inner [copy] { value: u64; } data Outer [copy] { inner: Inner; } machine same_outer(left: Outer, right: Outer) -> bool8 { left.inner.value == right.inner.value } machine id_outer(item: Outer) -> Outer { item } machine proof_like(x: u64) crashes Trap ensures same_outer(id_outer(Outer { inner: Inner { value: x } }), Outer { inner: Inner { value: x } }) { crash Trap; } machine main() {}",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+public machine test_wdfc17_non_byte_view_array_refused()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_not_preflight_ready(
+        "machine main() { let packet: [u16; 2] = [11, 23]; let windows: [@[u16]; 1] = [@packet[0..1]]; let first: u16 = windows[0][0]; }",
+        @mutable work
+    );
+    |frontend|::stage06_workspace_release(move work);
+}
+
+// Surgical fail-closed twins for 2B: `@write [u8]` array element, non-literal
+// array length, and `@write [u8]` indexed `.length` must be refused by
+// `supported_expressions`.
+public machine test_wdfc17_byte_view_negatives()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "machine main() { mutable backing: [u8; 1] = [19]; let windows: [@mutable [u8]; 1] = [@mutable backing[..]]; let length: u64 = windows[0].length; }",
+        @mutable work
+    );
+    let array_slot: u64 = find_byte_view_array_literal(@work);
+    let member_slot: u64 = find_indexed_length_member(@work);
+    match array_slot < work.typed.expr_types.length && member_slot < work.typed.expr_types.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let saved_array_ty: u32 = |types|::expr_types_get(@work.typed, array_slot);
+    let byte_slice_ty: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let write_bytes_ty: u32 = |types|::intern_type(@mutable work.typed.pool, |types|::TY_KIND_REFERENCE, byte_slice_ty, |types|::REF_ACCESS_WRITE_ONLY, 0u32);
+    let write_array_ty: u32 = |types|::intern_array(@mutable work.typed.pool, write_bytes_ty, |types|::FixedArrayLength::Literal { value: 1u64 });
+    let const_len_array_ty: u32 = |types|::intern_array(
+        @mutable work.typed.pool,
+        |types|::type_data_a(@work.typed.pool, saved_array_ty),
+        |types|::FixedArrayLength::ConstParameter { symbol: 99u32 }
+    );
+    |types|::expr_types_set(@mutable work.typed, array_slot, write_array_ty);
+    require_exprs_rejected(@work);
+    |types|::expr_types_set(@mutable work.typed, array_slot, const_len_array_ty);
+    require_exprs_rejected(@work);
+    |types|::expr_types_set(@mutable work.typed, array_slot, saved_array_ty);
+    let receiver_handle: u64 = match |values|::expr_nodes_get(@work.parsed.roots.tables.expressions, member_slot) {
+        |values|::ExpressionNode::Member { slot as member_table_slot } ->
+            |values|::member_at(@work.parsed.roots.tables.expressions, member_table_slot).receiver.arena_index as u64,
+        _ -> 0u64
+    };
+    match receiver_handle > 0u64 && receiver_handle <= work.typed.expr_types.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let indexed_slot: u64 = receiver_handle - 1u64;
+    let saved_indexed_ty: u32 = |types|::expr_types_get(@work.typed, indexed_slot);
+    |types|::expr_types_set(@mutable work.typed, indexed_slot, write_bytes_ty);
+    require_exprs_rejected(@work);
+    |types|::expr_types_set(@mutable work.typed, indexed_slot, saved_indexed_ty);
+    |frontend|::stage06_workspace_release(move work);
+
+    machine require_exprs_rejected(
+        work: @|frontend|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        match |frontend|::supported_expressions(@work.parsed.roots, @work.resolved, @work.typed, @work.prepared, 0u64) {
+            false -> {},
+            true -> {
+                crash Trap;
+            }
+        };
+    }
+
+    machine find_byte_view_array_literal(
+        work: @|frontend|::Stage06Workspace
+    ) -> u64 {
+        scan_array(work, 0u64)
+
+        machine scan_array(
+            work: @|frontend|::Stage06Workspace,
+            index: u64
+        ) -> u64
+            requires index <= work.parsed.roots.tables.expressions.nodes.length
+            terminates by work.parsed.roots.tables.expressions.nodes.length - index
+        {
+            let outcome: u64 = match {
+                index == work.parsed.roots.tables.expressions.count || index >= work.parsed.roots.tables.expressions.nodes.length ->
+                    work.parsed.roots.tables.expressions.nodes.length,
+                index < work.typed.expr_types.length && (|values|::expr_nodes_get(@work.parsed.roots.tables.expressions, index) in |values|::ExpressionNode::ArrayLiteral) && |types|::type_kind(@work.typed.pool, |types|::type_data_a(@work.typed.pool, |types|::expr_types_get(@work.typed, index))) == |types|::TY_KIND_REFERENCE ->
+                    index,
+                _ -> scan_array(work, index + 1u64)
+            };
+            outcome
+        }
+    }
+
+    machine find_indexed_length_member(
+        work: @|frontend|::Stage06Workspace
+    ) -> u64 {
+        scan_member(work, 0u64)
+
+        machine scan_member(
+            work: @|frontend|::Stage06Workspace,
+            index: u64
+        ) -> u64
+            requires index <= work.parsed.roots.tables.expressions.nodes.length
+            terminates by work.parsed.roots.tables.expressions.nodes.length - index
+        {
+            let outcome: u64 = match {
+                index == work.parsed.roots.tables.expressions.count || index >= work.parsed.roots.tables.expressions.nodes.length ->
+                    work.parsed.roots.tables.expressions.nodes.length,
+                _ ->
+                    match |values|::expr_nodes_get(@work.parsed.roots.tables.expressions, index) {
+                        |values|::ExpressionNode::Member { slot as member_table_slot } -> {
+                            let recv: u64 = |values|::member_at(@work.parsed.roots.tables.expressions, member_table_slot).receiver.arena_index as u64;
+                            let recv_is_indexed: bool8 = recv > 0u64 && recv <= work.parsed.roots.tables.expressions.nodes.length && (|values|::expr_nodes_get(
+                                @work.parsed.roots.tables.expressions,
+                                recv - 1u64
+                            ) in |values|::ExpressionNode::Indexed);
+                            match recv_is_indexed {
+                                true -> index,
+                                false -> scan_member(work, index + 1u64)
+                            }
+                        },
+                        _ -> scan_member(work, index + 1u64)
+                    }
+            };
+            outcome
+        }
+    }
+}
+
+// Surgical fail-closed twins for 2A + 2C: untyped Binary, Unary, Member, and
+// StructLiteral inside ordinary machine bodies (outside assembly contracts and
+// deferred `ensures` clauses) must be refused by `supported_expressions`.
+public machine test_wdfc17_untyped_body_negatives()
+    satisfies Wave2BBodyPreflightTests::run
+    crashes? Trap
+{
+    mutable work: |frontend|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    require_preflight_ready(
+        "data Box [copy] { value: u64; } machine observe(p: @u64) -> u64 { let b: Box = Box { value: $p }; b.value +% 1u64 } machine main() { let x: u64 = 3u64; let out: u64 = observe(@x); }",
+        @mutable work
+    );
+    assert_untyped_kind_refused(@mutable work, |values|::EXPR_BINARY);
+    assert_untyped_kind_refused(@mutable work, |values|::EXPR_UNARY);
+    assert_untyped_kind_refused(@mutable work, |values|::EXPR_MEMBER);
+    assert_untyped_kind_refused(@mutable work, |values|::EXPR_STRUCT_LITERAL);
+    |frontend|::stage06_workspace_release(move work);
+
+    machine assert_untyped_kind_refused(
+        work: @mutable |frontend|::Stage06Workspace,
+        wanted_kind: u8
+    )
+        crashes? Trap
+    {
+        let slot: u64 = find_first_expr_kind(work, wanted_kind, 0u64);
+        match slot < work.typed.expr_types.length {
+            true -> {},
+            false -> {
+                crash Trap;
+            }
+        };
+        let saved: u32 = |types|::expr_types_get(@work.typed, slot);
+        |types|::expr_types_set(@mutable work.typed, slot, |types|::TYPE_NONE);
+        match |frontend|::supported_expressions(@work.parsed.roots, @work.resolved, @work.typed, @work.prepared, 0u64) {
+            false -> {},
+            true -> {
+                crash Trap;
+            }
+        };
+        |types|::expr_types_set(@mutable work.typed, slot, saved);
+    }
+
+    machine find_first_expr_kind(
+        work: @|frontend|::Stage06Workspace,
+        wanted_kind: u8,
+        index: u64
+    ) -> u64
+        requires index <= work.parsed.roots.tables.expressions.nodes.length
+        terminates by work.parsed.roots.tables.expressions.nodes.length - index
+    {
+        let outcome: u64 = match {
+            index == work.parsed.roots.tables.expressions.count || index >= work.parsed.roots.tables.expressions.nodes.length ->
+                work.parsed.roots.tables.expressions.nodes.length,
+            |values|::expr_kind(@work.parsed.roots.tables.expressions, index) == wanted_kind -> index,
+            _ -> find_first_expr_kind(work, wanted_kind, index + 1u64)
+        };
+        outcome
+    }
+}

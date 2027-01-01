@@ -1,6 +1,6 @@
 // These fixtures exercise the real Stage 05 handoff before supplying
 // independently crafted affirmative and negative Stage 06 evidence.
-use {prepared_typed_trees_to_lowered_program}/lower/freeze_types.omg as lowering;
+use {prepared_typed_trees_to_chi}/lower/freeze_types.omg as lowering;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_types.omg as lowered;
