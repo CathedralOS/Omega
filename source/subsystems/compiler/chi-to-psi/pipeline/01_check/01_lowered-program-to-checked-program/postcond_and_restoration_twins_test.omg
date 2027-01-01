@@ -1326,3 +1326,61 @@ public machine test_p1_s06a_borrow_at_atomic_and_boundary_loan_twins()
 
     |lpir|::lowered_program_release(move program);
 }
+
+// Regression twins for `FIX-BUILD-LOAN-CONFLICT` (`psi/verify/build.omg:41:9`):
+// Passing a `@mutable T` param to an `OP_BOUNDARY_CALL` whose `BoundaryApplication.signature`
+// takes `@T` (shared) must NOT conflict with an active shared loan on that param, whereas
+// passing it to a boundary signature taking `@mutable T` MUST still fail closed with
+// `CHECK_REFUSAL_LOAN_CONFLICT`.
+machine build_boundary_sig_access_program(
+    program: @mutable |lpir|::LoweredProgram,
+    boundary_param_is_mutable: bool8
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let shared_ref_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, u64_ty);
+    let mut_ref_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, u64_ty);
+    let boundary_param_ty: u32 = match boundary_param_is_mutable {
+        true -> mut_ref_ty,
+        false -> shared_ref_ty
+    };
+    let arg_type_start: u32 = (|dynamic_buffer|::len::<u32>(@program.types.pool.args) & 4294967295u64) as u32;
+    require_ok(|dynamic_buffer|::push_in_place::<u32>(@mutable program.types.pool.args, boundary_param_ty));
+    program.types.pool.args_count = (|dynamic_buffer|::len::<u32>(@program.types.pool.args) & 4294967295u64) as u32;
+    let sig_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_MACHINE, arg_type_start, 1u32, u64_ty);
+    require_ok(|types|::push_boundary_application(@mutable program.types, |types|::BoundaryApplication { symbol: 10u32, signature: sig_ty,.. }));
+
+    let local_start: u32 = program.local_count;
+    let builder_id: u32 = |lpir|::append_local(program, 21u32, mut_ref_ty, true, false);
+    let b_id: u32 = |lpir|::append_block(program);
+    |lpir|::begin_block_insts(program, b_id);
+    let load_b1: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, mut_ref_ty, builder_id, 0u32, 0u64);
+    let shared_loan: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_BORROW, shared_ref_ty, load_b1, |types|::REF_ACCESS_SHARED, 0u64);
+    let load_b2: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_LOAD_LOCAL, mut_ref_ty, builder_id, 0u32, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(program, load_b2));
+    _ = |lpir|::append_inst(program, b_id, |lpir|::OP_BOUNDARY_CALL, u64_ty, 1u32, arg_start, 1u64);
+    let read_val: u32 = |lpir|::append_inst(program, b_id, |lpir|::OP_DEREF, u64_ty, shared_loan, 0u32, 0u64);
+    |lpir|::set_block_terminator(program, b_id, |lpir|::TERM_RETURN, read_val, 0u32, 0u32, 0u32);
+    require_ok(|lpir|::append_machine(
+        program,
+        |fixture|::row(5u32, u64_ty, |fixture|::frame(local_start, 1u32, 1u32), |fixture|::block_range(0u32, b_id, 1u32))
+    ) != |lpir|::MACHINE_NONE);
+}
+
+public machine test_boundary_call_shared_vs_mutable_sig_loan_twins()
+    satisfies PostcondAndRestorationTwinsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable program: |lpir|::LoweredProgram = make_program();
+    build_boundary_sig_access_program(@mutable program, false);
+    run_loan_phase_expect(@program, true, |cverdict|::CHECK_REFUSAL_NONE);
+    build_boundary_sig_access_program(@mutable program, true);
+    run_loan_phase_expect(@program, false, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |lpir|::lowered_program_release(move program);
+}
