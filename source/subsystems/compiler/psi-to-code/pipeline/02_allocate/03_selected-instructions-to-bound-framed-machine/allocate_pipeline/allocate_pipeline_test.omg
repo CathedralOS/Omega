@@ -2755,11 +2755,11 @@ public machine test_allocate_enforces_secret_data_oblivious_twins(
         ..
     };
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_SYSV_AMD64) == |bound_framed_machine_program|::ALLOC_OK
-        && bufs.bound.admitted);
+        && bufs.bound.admitted && bufs.bf_functions[0u64].has_secret_registers);
 
     bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_AARCH64;
     |allocate_pipeline_test_support|::require_true(allocate_program(bufs, |frame_protocol|::ABI_DARWIN_AAPCS64) == |bound_framed_machine_program|::ALLOC_OK
-        && bufs.bound.admitted);
+        && bufs.bound.admitted && bufs.bf_functions[0u64].has_secret_registers);
 
     // 2. Negative twin: secret division (OP_DIV_RR) fails closed with REFUSAL_SECRET_DIVISION (313).
     bufs.selected.target_arch = |selected_instruction_program|::SEL_ARCH_X86_64;
