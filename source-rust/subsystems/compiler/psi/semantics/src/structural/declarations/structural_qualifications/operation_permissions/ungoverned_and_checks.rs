@@ -298,9 +298,19 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 return !bodies.is_empty();
             }
             if formal.access == terminal_psi::StructuralAccess::MutableBorrow
-                && types
-                    .find(formal.structural_type)
-                    .is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::ElementView { .. }))
+                && types.find(formal.structural_type).is_some_and(|ty| {
+                    matches!(ty.shape, StructuralTypeShape::ElementView { .. })
+                        || (!bodies.is_empty()
+                            && matches!(
+                                ty.shape,
+                                StructuralTypeShape::ByteSequence(
+                                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                                        access: None
+                                            | Some(terminal_psi::StructuralAccess::MutableBorrow),
+                                    }
+                                )
+                            ))
+                })
             {
                 // ungoverned_boundary_call checks the element type and
                 // follows the slice to all of its possible backings.
@@ -545,7 +555,14 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 })
             || header.structural_parameters.len() != structural_arguments.len()
             || structural_arguments.len() != call.argument_contents.len()
-            || !header.reference_outputs.is_empty()
+            || (!header.reference_outputs.is_empty()
+                && !matches!(
+                    &call.target,
+                    crate::descriptor_results::DescriptorInvocationTarget::Provider {
+                        effects,
+                        ..
+                    } if self.reference_outputs_bounded_by_inputs(header, effects)
+                ))
             || !header.program_local_root_introductions.is_empty()
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
@@ -744,11 +761,67 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                                     access: None
                                         | Some(terminal_psi::StructuralAccess::MutableBorrow)
                                 }
-                            ) && self.module.boundary_calling_abi(*boundary).is_ok()
+                            ) && (self.module.boundary_calling_abi(*boundary).is_ok()
+                                || self.provider_operand_call(*boundary))
                         }
                         _ => false,
                     }
                 });
+            // A borrowed packed record whose fields are inline data and/or
+            // borrowed byte/element views (such as `SharedBytesArg` or
+            // `MutableBytesArg` at a native ABI boundary) lends access to the
+            // record storage and every projected view backing. Check every
+            // projected query fail-closed before discharging the operand.
+            if allowed_domains.is_empty()
+                && self.module.boundary_calling_abi(*boundary).is_ok()
+                && matches!(
+                    formal.access,
+                    terminal_psi::StructuralAccess::SharedBorrow
+                        | terminal_psi::StructuralAccess::MutableBorrow
+                )
+                && let Some(root_query) = query.as_ref()
+                && types.find(formal.structural_type).is_some_and(|decl| {
+                    matches!(
+                        decl.shape,
+                        terminal_psi::StructuralTypeShape::Record {
+                            storage: terminal_psi::StructuralRecordStorage::Packed,
+                            ..
+                        }
+                    )
+                })
+            {
+                let mut record_accesses = Vec::new();
+                if self.push_packed_record_borrow_accesses(
+                    types,
+                    formal.structural_type,
+                    root_query.clone(),
+                    formal.access == terminal_psi::StructuralAccess::MutableBorrow,
+                    4,
+                    &mut record_accesses,
+                ) {
+                    for projected in record_accesses {
+                        let projected_may_write = projected.operation != AccessOperation::Read;
+                        if !self.query_is_ungoverned(
+                            machine,
+                            position,
+                            &projected.query,
+                            projected_may_write,
+                        )? {
+                            if !allow_boundary_authority {
+                                self.memory_query(
+                                    machine,
+                                    position,
+                                    projected.operation,
+                                    projected.query,
+                                    projected.bytes,
+                                )?;
+                            }
+                            return Ok(false);
+                        }
+                    }
+                    continue;
+                }
+            }
             if !direct_bytes
                 && !crate::borrowed_result_leaves(
                     types,
@@ -938,7 +1011,6 @@ impl<'m, 'g> Permissions<'_, 'm, 'g> {
                 .is_some_and(|policy| {
                     policy.readers.is_empty()
                         && policy.reach.services().len() == 0
-                        && !policy.observations.is_empty()
                         && policy.observations.iter().all(|(_, demand)| {
                             matches!(
                                 demand,

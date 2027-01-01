@@ -857,18 +857,388 @@ fn admits_table_issuer(
         terminal_psi::StructuralEstablishmentRoute::ExactMachine {
             declaration,
             machine_identity,
-        } => admits_view_extent_wrapper_machine(
-            module,
-            retained,
-            profile,
-            carrier,
-            declaration,
-            *machine_identity,
-            visited,
-            index,
-        ),
+        } => {
+            admits_view_extent_wrapper_machine(
+                module,
+                retained,
+                profile,
+                carrier,
+                declaration,
+                *machine_identity,
+                visited,
+                index,
+            ) || admits_installed_entry_issuer_machine(
+                module,
+                retained,
+                profile,
+                carrier,
+                domain,
+                declaration,
+                *machine_identity,
+                index,
+            )
+        }
         terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
     }
+}
+
+/// Admits a function-pointer table whose carrier is a single-`address` record
+/// governed by a read-only (`writers.is_empty()`) sealed domain issued
+/// exclusively by a checked machine taking a borrowed record carrying a sealed,
+/// read-only custody domain whose own issuing machines reach a Build-admitted
+/// native memory boundary (such as `{system}/executable_installation`'s
+/// `resolve_installed_entry(@CodePlacement, offset)`).
+fn admits_installed_entry_issuer_machine(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    carrier: semantic_vocabulary::StructuralTypeId,
+    domain: semantic_vocabulary::StructuralDomainId,
+    declaration: &terminal_psi::NominalDeclarationIdentity,
+    machine_identity: terminal_psi::TerminalIdentityIndex,
+    index: &mut TableProvenanceIndex,
+) -> bool {
+    let Some(carrier_decl) = module.structural_type(carrier) else {
+        return false;
+    };
+    let StructuralTypeShape::Record { fields, .. } = &carrier_decl.shape else {
+        return false;
+    };
+    let live_fields: Vec<_> = fields
+        .iter()
+        .filter(|field| !field.relevance.is_erased())
+        .collect();
+    if live_fields.len() != 1
+        || !matches!(
+            live_fields[0].field_type,
+            StructuralFieldType::Scalar(ScalarType::Integer(integer)) if integer.is_address()
+        )
+    {
+        return false;
+    }
+    let Some(domain_decl) = module.structural_domain(domain) else {
+        return false;
+    };
+    let Some(policy) = domain_decl.access_policy.as_ref() else {
+        return false;
+    };
+    if !policy_denies_all_writes(policy) {
+        return false;
+    }
+
+    let matching_issuers: Vec<usize> = index
+        .machine_indices_by_decl_id(module, declaration.identity())
+        .iter()
+        .filter_map(|&(_, machine_index)| {
+            let machine = &module.machines[machine_index];
+            machine
+                .declaration
+                .as_ref()
+                .is_some_and(|contract| {
+                    machine_matches_route(module, contract, declaration, machine_identity)
+                })
+                .then_some(machine_index)
+        })
+        .collect();
+    if matching_issuers.is_empty() {
+        return false;
+    }
+
+    let mut type_search = StructuralTypeSearchScratch::default();
+    for machine_index in matching_issuers {
+        let issuer = &module.machines[machine_index];
+        // Prevent laundering an unsealed carrier through the issuer's inputs.
+        if issuer.structural_parameters.iter().any(|parameter| {
+            structural_type_contains(module, parameter.structural_type, carrier, &mut type_search)
+        }) {
+            return false;
+        }
+        // Require a borrowed placement parameter carrying a sealed, read-only
+        // custody domain (either on the parameter itself or on a projected
+        // field, e.g. `CodePlacement.custody: CodePlacementCustody::Live`)
+        // whose root-creating issuers reach a Build-admitted native `Import`
+        // or `Syscall` binding (such as `ExecutableMemoryHost` -> `mmap`/
+        // `mprotect`/`VirtualAlloc`/`VirtualProtect`).
+        let has_sealed_custody_parameter = issuer.structural_parameters.iter().any(|parameter| {
+            if !matches!(
+                parameter.access,
+                terminal_psi::StructuralAccess::SharedBorrow
+                    | terminal_psi::StructuralAccess::MutableBorrow
+            ) {
+                return false;
+            }
+            parameter
+                .qualifications
+                .iter()
+                .copied()
+                .chain(
+                    parameter
+                        .projected_qualifications
+                        .iter()
+                        .map(|projected| projected.domain),
+                )
+                .chain(
+                    parameter
+                        .additional_input_qualifications
+                        .iter()
+                        .map(|qualification| qualification.domain),
+                )
+                .any(|custody_domain_id| {
+                    custody_domain_id != domain
+                        && custody_domain_backed_by_native_binding(
+                            module,
+                            retained,
+                            profile,
+                            custody_domain_id,
+                            index,
+                        )
+                })
+        });
+        if !has_sealed_custody_parameter {
+            return false;
+        }
+    }
+    true
+}
+
+fn policy_denies_all_writes(policy: &terminal_psi::StructuralDomainAccessPlan) -> bool {
+    policy.writers.iter().any(|((node, path), callers)| {
+        *node == policy.schema.root() && path.as_deref() == Some(&[]) && callers.is_empty()
+    })
+}
+
+fn parameter_carries_domain(
+    parameter: &terminal_psi::StructuralParameterDeclaration,
+    domain: semantic_vocabulary::StructuralDomainId,
+) -> bool {
+    parameter.qualifications.contains(&domain)
+        || parameter
+            .projected_qualifications
+            .iter()
+            .any(|projected| projected.domain == domain)
+        || parameter
+            .additional_input_qualifications
+            .iter()
+            .any(|qualification| qualification.domain == domain)
+}
+
+fn boundary_is_admitted_native_import_or_syscall(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    retained.rows.iter().any(|row| {
+        row.boundary == boundary
+            && matches!(
+                row.binding,
+                build_providers::plans::EvaluatedNativeBinding::Import(_)
+                    | build_providers::plans::EvaluatedNativeBinding::Syscall(_)
+            )
+            && super::CheckedNativeBinding::admit_requirement(
+                row,
+                &retained.identities,
+                module,
+                profile,
+            )
+            .is_ok()
+    })
+}
+
+fn machine_reaches_admitted_native_binding(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    root_machine: semantic_vocabulary::MachineId,
+) -> bool {
+    let mut visited = Vec::new();
+    let mut worklist = vec![root_machine];
+    while let Some(machine_id) = worklist.pop() {
+        if visited.contains(&machine_id) || visited.len() >= 64 {
+            continue;
+        }
+        visited.push(machine_id);
+        let Some(machine_slot) = module
+            .machines
+            .iter()
+            .position(|machine| machine.id == machine_id)
+        else {
+            continue;
+        };
+        let machine = &module.machines[machine_slot];
+        if let Some((slab, span)) = module.machine_body(machine_slot) {
+            for block_row in slab.blocks(span) {
+                for op_row in slab.block_ops(block_row) {
+                    let operation = op_row.decode_operation(slab);
+                    if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } =
+                        &operation.kind
+                    {
+                        if boundary_is_admitted_native_import_or_syscall(
+                            module, retained, profile, *boundary,
+                        ) {
+                            return true;
+                        }
+                        for candidate in &module.interfaces.provider_candidates {
+                            if candidate.boundary == *boundary {
+                                worklist.push(candidate.candidate);
+                            }
+                        }
+                    }
+                    if let Some(call) = operation.module_invocation() {
+                        worklist.push(call.callee);
+                    }
+                }
+                let terminator = slab.terminator(block_row);
+                if let Some(callee) = terminator.direct_callee(slab) {
+                    worklist.push(callee);
+                }
+                if let terminal_psi::Terminator::ExternalCompletion { boundary, .. } =
+                    terminator.decode_terminator(slab)
+                {
+                    if boundary_is_admitted_native_import_or_syscall(
+                        module, retained, profile, boundary,
+                    ) {
+                        return true;
+                    }
+                    for candidate in &module.interfaces.provider_candidates {
+                        if candidate.boundary == boundary {
+                            worklist.push(candidate.candidate);
+                        }
+                    }
+                }
+            }
+        } else {
+            for block in &machine.blocks {
+                for operation in &block.operations {
+                    if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } =
+                        &operation.kind
+                    {
+                        if boundary_is_admitted_native_import_or_syscall(
+                            module, retained, profile, *boundary,
+                        ) {
+                            return true;
+                        }
+                        for candidate in &module.interfaces.provider_candidates {
+                            if candidate.boundary == *boundary {
+                                worklist.push(candidate.candidate);
+                            }
+                        }
+                    }
+                    if let Some(call) = operation.module_invocation() {
+                        worklist.push(call.callee);
+                    }
+                }
+                match &block.terminator {
+                    terminal_psi::Terminator::InvokeNoNormal { callee, .. } => {
+                        worklist.push(*callee);
+                    }
+                    terminal_psi::Terminator::ExternalCompletion { boundary, .. } => {
+                        if boundary_is_admitted_native_import_or_syscall(
+                            module, retained, profile, *boundary,
+                        ) {
+                            return true;
+                        }
+                        for candidate in &module.interfaces.provider_candidates {
+                            if candidate.boundary == *boundary {
+                                worklist.push(candidate.candidate);
+                            }
+                        }
+                    }
+                    terminal_psi::Terminator::EliminateEmpty { .. }
+                    | terminal_psi::Terminator::Jump { .. }
+                    | terminal_psi::Terminator::Conditional { .. }
+                    | terminal_psi::Terminator::StructuralCase { .. }
+                    | terminal_psi::Terminator::Return { .. }
+                    | terminal_psi::Terminator::ReturnUnit { .. }
+                    | terminal_psi::Terminator::ReturnStructural { .. }
+                    | terminal_psi::Terminator::Crash { .. }
+                    | terminal_psi::Terminator::PrivilegeExit { .. } => {}
+                }
+            }
+        }
+    }
+    false
+}
+
+fn custody_domain_backed_by_native_binding(
+    module: &TerminalModule,
+    retained: &super::RetainedNativeBindings,
+    profile: target::TargetProfile,
+    custody_domain_id: semantic_vocabulary::StructuralDomainId,
+    index: &mut TableProvenanceIndex,
+) -> bool {
+    let Some(custody_domain) = module.structural_domain(custody_domain_id) else {
+        return false;
+    };
+    let Some(policy) = custody_domain.access_policy.as_ref() else {
+        return false;
+    };
+    if !policy_denies_all_writes(policy) {
+        return false;
+    }
+
+    let mut routes: Vec<&terminal_psi::StructuralEstablishmentRoute> = Vec::new();
+    match custody_domain.establishment_routes.as_ref() {
+        Some(direct) if !direct.is_empty() => routes.extend(direct.iter()),
+        Some(_) => {
+            let Some(plan_routes) = policy.issuance.as_ref() else {
+                return false;
+            };
+            routes.extend(plan_routes.iter().map(|(_, route)| route));
+        }
+        None => return false,
+    }
+    if routes.is_empty() {
+        return false;
+    }
+
+    let mut issuer_machines = Vec::new();
+    for route in routes {
+        let terminal_psi::StructuralEstablishmentRoute::ExactMachine {
+            declaration,
+            machine_identity,
+        } = route
+        else {
+            return false;
+        };
+        // Unreferenced issuer machines (for example unused lifecycle helpers
+        // like `pin_entry`/`unpin_entry`) are pruned from `module.machines`
+        // and cannot execute in this module; every live issuer machine present
+        // in `module.machines` must still pass inductive custody verification.
+        for &(_, machine_index) in index.machine_indices_by_decl_id(module, declaration.identity())
+        {
+            let machine = &module.machines[machine_index];
+            if machine.declaration.as_ref().is_some_and(|contract| {
+                machine_matches_route(module, contract, declaration, *machine_identity)
+            }) {
+                issuer_machines.push(machine.id);
+            }
+        }
+    }
+
+    // Inductive soundness: every live custody issuer that creates fresh custody
+    // without consuming an existing `custody_domain_id` input must reach a
+    // Build-admitted native `Import` or `Syscall` binding, and at least one
+    // such root creator must exist (preventing unrooted custody cycles or
+    // all-dead route lists).
+    let mut verified_root_creators = 0usize;
+    for machine_id in issuer_machines {
+        let Some(machine) = module.machine(machine_id) else {
+            return false;
+        };
+        let preserves_existing_custody = machine
+            .structural_parameters
+            .iter()
+            .any(|parameter| parameter_carries_domain(parameter, custody_domain_id));
+        if preserves_existing_custody {
+            continue;
+        }
+        if !machine_reaches_admitted_native_binding(module, retained, profile, machine_id) {
+            return false;
+        }
+        verified_root_creators += 1;
+    }
+    verified_root_creators > 0
 }
 
 fn machine_matches_route(

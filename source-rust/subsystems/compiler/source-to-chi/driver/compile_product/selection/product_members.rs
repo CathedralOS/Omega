@@ -887,7 +887,7 @@ impl MemberFrontier<'_> {
             return Err("Product parameter requires one requirement".into());
         }
         let signature = syntax.items.state_signature(requirement);
-        if !signature.type_parameters.is_empty() || !signature.lifetime_parameters.is_empty() {
+        if !signature.type_parameters.is_empty() {
             return Err("Product parameter requires a closed requirement application".into());
         }
         let mut parameters = syntax

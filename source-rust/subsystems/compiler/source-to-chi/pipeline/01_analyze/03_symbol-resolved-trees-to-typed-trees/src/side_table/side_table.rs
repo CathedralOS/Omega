@@ -335,6 +335,19 @@ pub fn type_resolved_member_types(
                     if trait_def.name.source_span().source_id == span.source_id =>
                 {
                     typer.push_lifetimes(&trait_def.lifetime_parameters);
+                    for &sig_handle in ast.items.state_signatures(trait_def.machines) {
+                        let signature = ast.items.state_signature(sig_handle);
+                        let matches_signature = signature.name.source_span() == span
+                            || ast.items.state_parameters(signature.parameters).iter().any(
+                                |&param_handle| {
+                                    ast.items.state_parameter(param_handle).name.source_span()
+                                        == span
+                                },
+                            );
+                        if matches_signature {
+                            typer.push_lifetimes(&signature.lifetime_parameters);
+                        }
+                    }
                 }
                 Item::Conformance(_)
                 | Item::Const(_)

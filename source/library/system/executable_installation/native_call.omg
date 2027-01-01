@@ -1,0 +1,1650 @@
+use calling/calling.omg as abi;
+use calling/platforms/darwin/arm64/calling.omg as darwin_arm64_abi;
+use calling/platforms/darwin/x86_64/calling.omg as darwin_x64_abi;
+use calling/platforms/linux/arm64/calling.omg as linux_arm64_abi;
+use calling/platforms/linux/x86_64/calling.omg as linux_x64_abi;
+use calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
+use calling/platforms/windows/x86_64/calling.omg as windows_x64_abi;
+use executable_installation/executable_installation.omg as install;
+use virtual_memory/virtual_memory.omg;
+
+// Zero-`Unsafe`, zero-`dlopen` native invocation over verified W^X
+// `InstalledEntry` targets resolved from an `Installed` `CodePlacement`.
+//
+// Each platform dispatch leaf uses `TableArguments::DispatchOnly` on the
+// trailing `entry: @InstalledEntry in InstalledEntry::Verified` parameter, so
+// the preceding parameters cross in exact `ForeignExportInboundSpec::Plain`
+// C ABI order (matching `compile_chi_to_provider` / `omega chi compile-provider`).
+// Borrowed byte slices (`@[u8]` / `@mutable [u8]`) are carried by single-field
+// 16-byte `{ pointer: u64, length: u64 }` records passed by address.
+
+public data SharedBytesArg<'bytes> [copy] {
+    bytes: @'bytes [u8];
+}
+
+public data MutableBytesArg<'bytes> {
+    bytes: @'bytes mutable [u8];
+}
+
+// Target-selected runtime dispatcher over verified `InstalledEntry` pointers.
+public boundary trait InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+// Public zero-`Unsafe` invocation facades accepting ordinary `@[u8]` / `@mutable [u8]` slices.
+
+public machine invoke_u64_0(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_0(entry)
+}
+
+public machine invoke_u64_1(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    arg0: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_1(arg0, entry)
+}
+
+public machine invoke_u64_2(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    arg0: u64,
+    arg1: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_2(arg0, arg1, entry)
+}
+
+public machine invoke_u64_3(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    arg0: u64,
+    arg1: u64,
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_u64_3(arg0, arg1, arg2, entry)
+}
+
+public machine invoke_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    haystack: @[u8],
+    arg1: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_bytes_u64(haystack, arg1, entry)
+}
+
+public machine invoke_bytes_u8_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    haystack: @[u8],
+    arg1: u8,
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_bytes_u8_u64(haystack, arg1, arg2, entry)
+}
+
+public machine invoke_bytes_u64_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    haystack: @[u8],
+    arg1: u64,
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_bytes_u64_u64(haystack, arg1, arg2, entry)
+}
+
+public machine invoke_bytes_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    haystack: @[u8],
+    needle: @[u8],
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_bytes_bytes_u64(haystack, needle, arg2, entry)
+}
+
+public machine invoke_mut_bytes_u8(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    buffer: @mutable [u8],
+    arg1: u8
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_mut_bytes_u8(buffer, arg1, entry)
+}
+
+public machine invoke_mut_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    buffer: @mutable [u8],
+    arg1: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_mut_bytes_u64(buffer, arg1, entry)
+}
+
+public machine invoke_bytes_mut_bytes_u64(
+    entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified,
+    haystack: @[u8],
+    output: @mutable [u8],
+    arg2: u64
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    InstalledEntryCallHost::call_bytes_mut_bytes_u64(haystack, output, arg2, entry)
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch-only calling policies for all six hosted native targets
+// ---------------------------------------------------------------------------
+
+machine plan_dispatch_last_parameter<const BasePolicy: |abi|::CallingPolicy>(
+    signature: |abi|::BoundarySignature
+) -> |abi|::BoundaryPlanResult {
+    let outcome: |abi|::BoundaryPlanResult = match signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
+        true -> {
+            let dispatch_ordinal: u64 = signature.parameter_count - 1;
+            mutable forwarded_signature: |abi|::BoundarySignature = signature;
+            forwarded_signature.parameter_count = dispatch_ordinal;
+            forwarded_signature.native_parameter_count = dispatch_ordinal;
+            let native_plan: |abi|::BoundaryPlanResult = BasePolicy::plan(forwarded_signature);
+            match native_plan {
+                |abi|::BoundaryPlanResult::Accepted { plan } -> {
+                    mutable adjusted_plan: |abi|::BoundaryEntryPlan = plan;
+                    adjusted_plan.table_arguments = |abi|::TableArguments::DispatchOnly {
+                        parameter: signature.native_parameters[dispatch_ordinal].identity
+                    };
+                    |abi|::BoundaryPlanResult::Accepted { plan: adjusted_plan }
+                },
+                |abi|::BoundaryPlanResult::Rejected { reason } -> |abi|::BoundaryPlanResult::Rejected { reason: reason }
+            }
+        },
+        false ->
+            |abi|::BoundaryPlanResult::Rejected {
+                reason: |abi|::CallingPolicyRejection {
+                    reason: "missing installed entry dispatch parameter" as + |abi|::Utf8
+                }
+            }
+    };
+    outcome
+}
+
+LinuxX64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|linux_x64_abi|::LinuxX86_64CCalling>(signature)
+    }
+}
+
+LinuxArm64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|linux_arm64_abi|::LinuxArm64CCalling>(signature)
+    }
+}
+
+MacosArm64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|darwin_arm64_abi|::MacosArm64CCalling>(signature)
+    }
+}
+
+MacosX64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|darwin_x64_abi|::MacosX86_64CCalling>(signature)
+    }
+}
+
+WindowsX64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|windows_x64_abi|::WindowsX86_64CCalling>(signature)
+    }
+}
+
+WindowsArm64InstalledCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        plan_dispatch_last_parameter::<|windows_arm64_abi|::WindowsArm64CCalling>(signature)
+    }
+}
+
+// Package-private per-target `FunctionFieldBinding` leaf traits.
+
+boundary trait LinuxX64InstalledCalls: |abi|::Calling<LinuxX64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+boundary trait LinuxArm64InstalledCalls: |abi|::Calling<LinuxArm64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+boundary trait MacosArm64InstalledCalls: |abi|::Calling<MacosArm64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+boundary trait MacosX64InstalledCalls: |abi|::Calling<MacosX64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+boundary trait WindowsX64InstalledCalls: |abi|::Calling<WindowsX64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+boundary trait WindowsArm64InstalledCalls: |abi|::Calling<WindowsArm64InstalledCalling> {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u8_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_u64_u64<'bytes>(
+        haystack: @SharedBytesArg<'bytes>,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_bytes_u64<'haystack, 'needle>(
+        haystack: @SharedBytesArg<'haystack>,
+        needle: @SharedBytesArg<'needle>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u8<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_mut_bytes_u64<'bytes>(
+        buffer: @mutable MutableBytesArg<'bytes>,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+
+    machine call_bytes_mut_bytes_u64<'haystack, 'output>(
+        haystack: @SharedBytesArg<'haystack>,
+        output: @mutable MutableBytesArg<'output>,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory;
+}
+
+// Per-target providers satisfying `InstalledEntryCallHost`.
+
+public LinuxX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxX64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxX64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxX64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxX64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxX64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxX64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        LinuxX64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxX64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxX64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        LinuxX64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+public LinuxArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxArm64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxArm64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxArm64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        LinuxArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxArm64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxArm64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        LinuxArm64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        LinuxArm64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxArm64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        LinuxArm64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        LinuxArm64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+public MacosArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosArm64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosArm64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosArm64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosArm64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosArm64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosArm64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        MacosArm64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosArm64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosArm64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        MacosArm64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+public MacosX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosX64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosX64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosX64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        MacosX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosX64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosX64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        MacosX64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        MacosX64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosX64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        MacosX64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        MacosX64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+public WindowsX64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsX64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsX64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsX64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsX64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsX64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsX64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsX64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        WindowsX64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsX64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsX64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        WindowsX64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+public WindowsArm64InstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsArm64InstalledCalls::call_u64_0(entry)
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsArm64InstalledCalls::call_u64_1(arg0, entry)
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsArm64InstalledCalls::call_u64_2(arg0, arg1, entry)
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        WindowsArm64InstalledCalls::call_u64_3(arg0, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsArm64InstalledCalls::call_bytes_u64(@haystack_view, arg1, entry)
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsArm64InstalledCalls::call_bytes_u8_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        WindowsArm64InstalledCalls::call_bytes_u64_u64(@haystack_view, arg1, arg2, entry)
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        let needle_view: SharedBytesArg = SharedBytesArg { bytes: needle };
+        WindowsArm64InstalledCalls::call_bytes_bytes_u64(@haystack_view, @needle_view, arg2, entry)
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsArm64InstalledCalls::call_mut_bytes_u8(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        mutable buffer_view: MutableBytesArg = MutableBytesArg { bytes: buffer };
+        WindowsArm64InstalledCalls::call_mut_bytes_u64(@mutable buffer_view, arg1, entry)
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let haystack_view: SharedBytesArg = SharedBytesArg { bytes: haystack };
+        mutable output_view: MutableBytesArg = MutableBytesArg { bytes: output };
+        WindowsArm64InstalledCalls::call_bytes_mut_bytes_u64(@haystack_view, @mutable output_view, arg2, entry)
+    }
+}
+
+// Fail-closed stub for non-native targets (WebAssembly, Alpha bootstrap) that
+// cannot execute raw W^X native code pages.
+public UnsupportedInstalledEntryCallHost satisfies InstalledEntryCallHost {
+    machine call_u64_0(
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_u64_1(
+        arg0: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_u64_2(
+        arg0: u64,
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_u64_3(
+        arg0: u64,
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_bytes_u64(
+        haystack: @[u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_bytes_u8_u64(
+        haystack: @[u8],
+        arg1: u8,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_bytes_u64_u64(
+        haystack: @[u8],
+        arg1: u64,
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_bytes_bytes_u64(
+        haystack: @[u8],
+        needle: @[u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_mut_bytes_u8(
+        buffer: @mutable [u8],
+        arg1: u8,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_mut_bytes_u64(
+        buffer: @mutable [u8],
+        arg1: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+
+    machine call_bytes_mut_bytes_u64(
+        haystack: @[u8],
+        output: @mutable [u8],
+        arg2: u64,
+        entry: @|install|::InstalledEntry in |install|::InstalledEntry::Verified
+    ) -> u64
+        reaches |virtual_memory|::OsPageMemory
+    {
+        0u64
+    }
+}
