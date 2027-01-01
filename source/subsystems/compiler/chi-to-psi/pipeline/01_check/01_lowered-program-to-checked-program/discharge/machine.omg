@@ -56,6 +56,7 @@ use {stage06_proof_search}/splitting.omg;
 use {stage06_proof_search}/fact_tables.omg as search_tables;
 use {stage06_storage_bindings}/held.omg as sb_held;
 use {stage06_storage_bindings}/terms.omg as sb_terms;
+use {stage06_storage_structure}/scalar_goals.omg;
 use {stage06_storage_establishment}/declarations.omg as se_decl;
 use {stage06_storage_establishment}/entry_cells.omg as se_entry;
 use {stage06_storage_lifecycle}/cleanup.omg as lc_cleanup;
@@ -3667,52 +3668,20 @@ machine collect_exact_arith_goals_for_prop(
     ) -> u32
         reaches |virtual_memory|::OsPageMemory
     {
-        let il: |sa|::IntTypeLookup = |sa|::symbolic_arena_get_int_type(@$arena, ity_id);
-        let r: u32 = match !il.found || math_expr == |sa|::SYMBOLIC_NONE {
-            true -> |sa|::SYMBOLIC_NONE,
-            false -> {
-                let bits: u16 = match il.row.bits == 0u16 {
-                    true -> 64u16,
-                    false -> il.row.bits
-                };
-                let is_signed: bool8 = il.row.sign == |lp_val|::SYMBOLIC_INT_SIGN_SIGNED;
-                let max_u: u64 = match {
-                    !is_signed && bits == 8u16 -> 255u64,
-                    !is_signed && bits == 16u16 -> 65535u64,
-                    !is_signed && bits == 32u16 -> 4294967295u64,
-                    !is_signed -> 18446744073709551615u64,
-                    bits == 8u16 -> 127u64,
-                    bits == 16u16 -> 32767u64,
-                    bits == 32u16 -> 2147483647u64,
-                    _ -> 9223372036854775807u64
-                };
-                let min_neg_mag: u64 = match {
-                    !is_signed -> 0u64,
-                    bits == 8u16 -> 128u64,
-                    bits == 16u16 -> 32768u64,
-                    bits == 32u16 -> 2147483648u64,
-                    _ -> 9223372036854775808u64
-                };
-                let lo_m: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, min_neg_mag, is_signed && min_neg_mag > 0u64);
-                let hi_m: u32 = |sa|::symbolic_arena_intern_math_literal_inline(arena, max_u, false);
-                let p_lo: u32 = match lo_m != |sa|::SYMBOLIC_NONE {
-                    true -> |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, lo_m, math_expr),
-                    false -> |sa|::SYMBOLIC_NONE
-                };
-                let p_hi: u32 = match hi_m != |sa|::SYMBOLIC_NONE {
-                    true -> |sa|::symbolic_arena_intern_math_relation(arena, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, math_expr, hi_m),
-                    false -> |sa|::SYMBOLIC_NONE
-                };
-                match p_lo != |sa|::SYMBOLIC_NONE && p_hi != |sa|::SYMBOLIC_NONE {
-                    true -> {
-                        let pair: [u32; 2] = [p_lo, p_hi];
-                        |sa|::symbolic_arena_intern_conjunction(arena, @pair[..])
-                    },
-                    false -> |sa|::SYMBOLIC_NONE
-                }
-            }
-        };
-        r
+        // Entry expressions must satisfy the same carrier endpoints as
+        // executable operations, including multi-limb fixed integers.
+        let target: |sa|::ScalarTypeLookup = |sb_terms|::int_type(@$arena, ity_id);
+        transition target.found && math_expr != |sa|::SYMBOLIC_NONE {
+            true ->
+                |scalar_goals|::representable(
+                    arena,
+                    target.row,
+                    math_expr,
+                    target.row.int_carrier != |sb_terms|::UNBOUNDED || target.row.int_sign == |sb_terms|::UNSIGNED,
+                    target.row.int_carrier != |sb_terms|::UNBOUNDED
+                ),
+            false -> |sa|::SYMBOLIC_NONE
+        }
     }
 
     machine push_p_members(
@@ -3830,7 +3799,7 @@ machine collect_exact_arith_goals_for_prop(
                                 let gp: u32 = intern_int_type_bounds_goal(arena, me, lk.node.aux);
                                 match gp != |sa|::SYMBOLIC_NONE {
                                     true -> |dynamic_buffer|::push_in_place::<u32>(out_goals, gp),
-                                    false -> true
+                                    false -> false
                                 }
                             },
                             is_div -> {
@@ -3852,7 +3821,7 @@ machine collect_exact_arith_goals_for_prop(
                                 };
                                 match nz != |sa|::SYMBOLIC_NONE {
                                     true -> |dynamic_buffer|::push_in_place::<u32>(out_goals, nz),
-                                    false -> true
+                                    false -> false
                                 }
                             },
                             k == |st|::SCALAR_KIND_INTEGER_EXACT_CAST -> {
@@ -3860,7 +3829,7 @@ machine collect_exact_arith_goals_for_prop(
                                 let gp: u32 = intern_int_type_bounds_goal(arena, ma, lk.node.aux);
                                 match gp != |sa|::SYMBOLIC_NONE {
                                     true -> |dynamic_buffer|::push_in_place::<u32>(out_goals, gp),
-                                    false -> true
+                                    false -> false
                                 }
                             },
                             _ -> true

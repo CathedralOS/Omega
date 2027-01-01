@@ -56,6 +56,7 @@ machine build(
     _ = builder.tests.group::<|substitution_tests|::SubstitutionTests::run>();
     _ = builder.tests.group::<|machine_tests|::StorageDomainTests::run>();
     _ = builder.tests.group::<|machine_tests|::SymbolicMachineCoordinatorTests::run>();
+    _ = builder.tests.group::<|machine_tests|::WideArithmeticTests::run>();
     _ = builder.tests.group::<|machine_tests|::EffectsAndSyncGateTests::run>();
     _ = builder.tests.group::<|machine_tests|::ViewCapacityTests::run>();
     _ = builder.tests.group::<|machine_tests|::SnapshotReturnTests::run>();

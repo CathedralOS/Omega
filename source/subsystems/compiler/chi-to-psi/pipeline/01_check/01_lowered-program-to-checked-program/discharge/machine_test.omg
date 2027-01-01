@@ -10271,3 +10271,143 @@ machine check_columns(
         false -> {}
     };
 }
+
+public trait WideArithmeticTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine test_wide_ratio_multiplication()
+    satisfies WideArithmeticTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    run_product(10000u64, 10000u64, true, 0u8);
+    run_product(10000u64, 4000000u64, false, |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC);
+    run_product(4000000u64, 10000u64, false, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    machine run_product(
+        factor: u64,
+        entry_factor: u64,
+        admitted: bool8,
+        refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_coord(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+                mutable program: |lp_ir|::LoweredProgram = move initial;
+                check_product(@mutable program, factor, entry_factor, admitted, refusal);
+                |lp_ir|::lowered_program_release(move program);
+            }
+        };
+    }
+
+    machine check_product(
+        program: @mutable |lp_ir|::LoweredProgram,
+        factor: u64,
+        entry_factor: u64,
+        admitted: bool8,
+        refusal: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        assert_coord(|lp_ty|::ensure_type_pool_capacity(@mutable program.types.pool, 1u64));
+        let kinds: @mutable [u8] = |lp_ty|::pool_kind_mut_slice(@mutable program.types.pool);
+        assert_coord(kinds.length > 0u64);
+        kinds[0u64] = |lp_ty|::TY_KIND_INT;
+        let widths: @mutable [u32] = |lp_ty|::pool_data_b_mut_slice(@mutable program.types.pool);
+        assert_coord(widths.length > 0u64);
+        widths[0u64] = 128u32;
+        program.types.pool.count = 1u32;
+        let parameter: u32 = |lp_ir|::append_local(program, 1u32, 1u32, true, false);
+        let entry_block_id: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, entry_block_id);
+        let input: u32 = |lp_ir|::append_inst(program, entry_block_id, |lp_ir|::OP_LOAD_LOCAL, 1u32, parameter, 0u32, 0u64);
+        let scale: u32 = |lp_ir|::append_inst(program, entry_block_id, |lp_ir|::OP_CONST_UINT, 1u32, 0u32, 0u32, factor);
+        let product: u32 = |lp_ir|::append_inst(program, entry_block_id, |lp_ir|::OP_MUL, 1u32, input, scale, 0u64);
+        |lp_ir|::set_block_terminator(program, entry_block_id, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_UNIT,
+                entry_block: entry_block_id,
+                block_count: 1u32,
+                local_count: 1u32,
+                ..
+            }
+        );
+        let carrier: u32 = |sa|::symbolic_arena_intern_int_type(
+            @mutable program.wave_tables.body_props,
+            |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                bits: 128u16,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED
+            }
+        );
+        let scalar_type: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            @mutable program.wave_tables.body_props,
+            |sa|::ScalarTypeRow {
+                kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                int_carrier: |lp_val|::INT_CARRIER_FIXED,
+                int_sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                int_bits: 128u16,
+                ..
+            }
+        );
+        let numerator: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable program.wave_tables.body_props, input, scalar_type);
+        // 10^32, in little-endian limbs.
+        let limit_words: [u64; 2] = [9632337040368467968u64, 5421010862427u64];
+        let maximum_words: [u64; 2] = [18446744073709551615u64, 18446744073709551615u64];
+        let limit: u32 = |sa|::symbolic_arena_intern_scalar_wide_int(@mutable program.wave_tables.body_props, carrier, false, @limit_words[..]);
+        let maximum: u32 = |sa|::symbolic_arena_intern_math_literal_wide(@mutable program.wave_tables.body_props, false, @maximum_words[..]);
+        let premise: u32 = |sa|::symbolic_arena_intern_scalar_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_LESS_OR_EQUAL, numerator, limit);
+        let operand: u32 = |sa|::symbolic_arena_intern_math_value(@mutable program.wave_tables.body_props, carrier, input);
+        let multiplier: u32 = |sa|::symbolic_arena_intern_math_literal_inline(@mutable program.wave_tables.body_props, factor, false);
+        let value: u32 = |sa|::symbolic_arena_intern_math_binary(@mutable program.wave_tables.body_props, |st|::MATH_KIND_MULTIPLY, operand, multiplier);
+        let goal: u32 = |sa|::symbolic_arena_intern_math_relation(@mutable program.wave_tables.body_props, |sa|::PROP_NODE_MATH_LESS_OR_EQUAL, value, maximum);
+        assert_coord(push_entry_knowledge(@mutable program.wave_tables, premise, entry_block_id as u64) != 0u32);
+        let entry_scale: u32 = |sa|::symbolic_arena_intern_scalar_int(@mutable program.wave_tables.body_props, carrier, entry_factor, false);
+        let entry_product: u32 = |sa|::symbolic_arena_intern_scalar_binary(
+            @mutable program.wave_tables.body_props,
+            |st|::SCALAR_KIND_EXACT_MULTIPLY,
+            numerator,
+            entry_scale,
+            carrier
+        );
+        let entry_requirement: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+            @mutable program.wave_tables.body_props,
+            |sa|::PROP_NODE_LESS_OR_EQUAL,
+            numerator,
+            entry_product
+        );
+        assert_coord(push_entry_knowledge(@mutable program.wave_tables, entry_requirement, entry_block_id as u64) != 0u32);
+        assert_coord(push_return_edge(@mutable program.wave_tables, entry_block_id) != 0u32);
+        assert_coord(push_storage_safety_obligation(@mutable program.wave_tables, product, scale, goal) != 0u32);
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+            @mutable program.symbolic_catalog.machine_spans,
+            |prep|::empty_machine_contract_span(1u32)
+        ));
+        assert_coord(|dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+            @mutable program.wave_tables.machine_spans,
+            |sym_tables|::MachineWaveSpan {
+                machine_id: 1u32,
+                knowledge_len: 2u32,
+                edge_len: 1u32,
+                obligation_len: 1u32,
+                ..
+            }
+        ));
+        program.wave_start = 0u32;
+        program.wave_end = 1u32;
+        run_single_wave_expect(@$program, admitted, refusal);
+    }
+}
