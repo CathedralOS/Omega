@@ -34,12 +34,12 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
         FromInteger(I8 | I16 | U8 | U16) => ((26, 28), (23, 24)),
         TruncateToInteger { target, domain } => {
             let ((min32, max32), (min64, max64)) = match target {
-                I32 => ((60, 64), (57, 60)),
+                I32 => ((60, 65), (57, 61)),
                 I64 => ((60, 61), (57, 57)),
                 U32 => ((53, 54), (50, 50)),
                 U64 => ((169, 170), (166, 166)),
-                I8 | I16 => ((66, 68), (63, 64)),
-                U8 | U16 => ((52, 54), (49, 50)),
+                I8 | I16 => ((66, 69), (63, 65)),
+                U8 | U16 => ((52, 55), (49, 51)),
             };
             // Trapping float-to-int adds 72 bytes of NaN and range-bound guards.
             let check = match domain {

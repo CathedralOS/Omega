@@ -740,6 +740,17 @@ impl PreparedEmissionSession {
                 ),
             )));
         }
+        // Frame code and post-allocation rewrites are now present. Check the complete
+        // instruction stream before publishing any bytes for an AVX-disabled target.
+        if self.target.architecture == Architecture::X86_64
+            && self
+                .contracts
+                .x86_disabled_features()
+                .contains(target::X86TargetFeature::Avx)
+        {
+            check_no_vex(fragment.machine, &fragment.bytes)
+                .map_err(|error| Ok(StreamedEmissionError::Layout(error)))?;
+        }
         let mut placement = PlacementCapture {
             architecture: self.target.architecture,
             function: &fragment,
@@ -2214,4 +2225,49 @@ fn streamed_text_patches_cross_chunk_calls_in_source_order() {
         emissions.len()
     );
     assert_eq!(serial, place(16));
+}
+
+// Immediates, displacements and ModRM bytes can all look like prefixes.
+// Only decode candidate functions, and only for an explicit prohibition.
+fn check_no_vex(machine: MachineId, bytes: &[u8]) -> Result<(), FunctionTextLayoutError> {
+    if !bytes.iter().any(|byte| matches!(byte, 0xc4 | 0xc5 | 0x62)) {
+        return Ok(());
+    }
+    let mut decoder = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE);
+    while decoder.can_decode() {
+        let offset = decoder.position() as u64;
+        let instruction = decoder.decode();
+        if instruction.is_invalid() {
+            return Err(FunctionTextLayoutError::InvalidX86Instruction { machine, offset });
+        }
+        if matches!(
+            instruction.encoding(),
+            iced_x86::EncodingKind::VEX | iced_x86::EncodingKind::EVEX
+        ) {
+            return Err(FunctionTextLayoutError::DisabledAvxEncoding { machine, offset });
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn disabled_avx_checks_instruction_boundaries() {
+    let machine = MachineId::new(1).unwrap();
+    let immediate = [0xb8, 0xc4, 0xc5, 0x62, 0x00];
+    check_no_vex(machine, &immediate).unwrap();
+    for encoding in [
+        &[0xc5, 0xf8, 0x77][..],
+        &[0xc4, 0xe1, 0xf9, 0x6e, 0xc0],
+        &[0x62, 0xf1, 0x7d, 0x48, 0xef, 0xc0],
+    ] {
+        let bytes = [immediate.as_slice(), encoding].concat();
+        assert!(matches!(
+            check_no_vex(machine, &bytes),
+            Err(FunctionTextLayoutError::DisabledAvxEncoding { offset: 5, .. })
+        ));
+    }
+    assert!(matches!(
+        check_no_vex(machine, &[0xc5]),
+        Err(FunctionTextLayoutError::InvalidX86Instruction { offset: 0, .. })
+    ));
 }
