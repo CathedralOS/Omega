@@ -47,22 +47,22 @@ machine return_dependency(
 machine flow_node(
     is_block_entry: bool8,
     is_return: bool8,
-    produced_mask: u64,
+    produced_start: u64,
     successor_start: u64,
     successor_length: u64
 ) -> |membership_analysis|::FlowNode {
     |membership_analysis|::FlowNode {
         is_block_entry: is_block_entry,
         is_return: is_return,
-        required_mask: 0u64,
+        required_start: 0u64,
         required_site: 0u64,
-        premise_mask: 0u64,
+        premise_start: 0u64,
         premise_site: 0u64,
-        invalidate_mask: 0u64,
+        invalidate_start: 0u64,
         transfer_src_bit: 0u64,
         transfer_dst_bit: 0u64,
         has_transfer: false,
-        produced_mask: produced_mask,
+        produced_start: produced_start,
         succ_start: successor_start,
         succ_len: successor_length
     }
@@ -70,10 +70,10 @@ machine flow_node(
 
 machine flow_edge(
     target: u64,
-    kill_mask: u64,
-    gen_mask: u64
+    kill_start: u64,
+    gen_start: u64
 ) -> |membership_analysis|::FlowEdge {
-    |membership_analysis|::FlowEdge { target: target, kill_mask: kill_mask, gen_mask: gen_mask }
+    |membership_analysis|::FlowEdge { target: target, kill_start: kill_start, gen_start: gen_start }
 }
 
 machine position_key(
@@ -98,9 +98,22 @@ machine run_single_node_dataflow(
     is_terminating: bool8
 ) -> |membership_analysis|::DataflowResult {
     let nodes: [|membership_analysis|::FlowNode; 1] = [node];
+    let masks: [u64; 3] = [0u64, 1u64, 2u64];
+    mutable after: [u64; 1] = [0u64];
     mutable before: [u64; 1] = [0u64];
     mutable positions: [|membership_analysis|::MembershipPosition; 1] = zero_value::<[|membership_analysis|::MembershipPosition; 1]>();
-    |membership_analysis|::run_membership_dataflow_into(@nodes[..], edges, entry_node, 0u64, 0u64, is_terminating, @mutable before[..], @mutable positions[..])
+    |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        edges,
+        entry_node,
+        0u64,
+        0u64,
+        is_terminating,
+        @mutable before[..],
+        @mutable positions[..]
+    )
 }
 
 public machine test_joins_case_roots_and_capture_return()
@@ -153,12 +166,16 @@ public machine test_linear_membership_survives_only_unmodified_fallthrough()
         flow_node(false, false, 0u64, 1u64, 1u64),
         flow_node(false, true, 0u64, 2u64, 0u64)
     ];
-    nodes[2].required_mask = 1u64;
+    nodes[2].required_start = 1u64;
     nodes[2].required_site = 42u64;
     let edges: [|membership_analysis|::FlowEdge; 2] = [flow_edge(1u64, 0u64, 0u64), flow_edge(2u64, 0u64, 0u64)];
+    let masks: [u64; 2] = [0, 1];
+    mutable after: [u64; 1] = [0];
     mutable before: [u64; 3] = [0u64, 0u64, 0u64];
     mutable positions: [|membership_analysis|::MembershipPosition; 3] = zero_value::<[|membership_analysis|::MembershipPosition; 3]>();
     let kept: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -169,8 +186,10 @@ public machine test_linear_membership_survives_only_unmodified_fallthrough()
         @mutable positions[..]
     );
     require_true(kept.status == |membership_analysis|::STATUS_OK && kept.straight_line_steps == 2u64 && before[2] == 1u64);
-    nodes[1].invalidate_mask = 1u64;
+    nodes[1].invalidate_start = 1u64;
     let lost: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -189,11 +208,11 @@ public machine test_membership_dataflow_fixpoint_and_checks()
 {
     // CFG: 0 -> {1 (bit1|bit2), 2 (bit1|bit3)} -> 3 (join: bit0|bit1) -> 4 (call + transfer + return).
     mutable terminal_node: |membership_analysis|::FlowNode = flow_node(false, true, 0u64, 5u64, 0u64);
-    terminal_node.required_mask = 2u64;
+    terminal_node.required_start = 2u64;
     terminal_node.required_site = 77u64;
-    terminal_node.premise_mask = 4u64;
+    terminal_node.premise_start = 4u64;
     terminal_node.premise_site = 88u64;
-    terminal_node.invalidate_mask = 1u64;
+    terminal_node.invalidate_start = 1u64;
     terminal_node.transfer_src_bit = 0u64;
     terminal_node.transfer_dst_bit = 4u64;
     terminal_node.has_transfer = true;
@@ -213,11 +232,17 @@ public machine test_membership_dataflow_fixpoint_and_checks()
         flow_edge(4u64, 0u64, 0u64)
     ];
 
+    let masks: [u64; 19] = [
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+    ];
+    mutable after: [u64; 1] = [0u64];
     mutable before: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable positions: [|membership_analysis|::MembershipPosition; 5] = zero_value::<[|membership_analysis|::MembershipPosition; 5]>();
 
-    // Non-terminating machine ignores premise_mask (bit2); straight-line carry used for 3 -> 4.
+    // Non-terminating machine ignores premise_start (bit2); straight-line carry used for 3 -> 4.
     let result_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -232,6 +257,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
 
     // Terminating machine requires premise bit2 (dropped at join) -> STATUS_UNCOVERED_PREMISE at site 88.
     let uncovered_premise: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -245,6 +272,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
 
     // Promising invalidated bit0 on return -> STATUS_UNMET_RESULT.
     let unmet_return: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -263,6 +292,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     shared_edges_graph[3u64].succ_start = 3u64;
     shared_edges_graph[3u64].succ_len = 0u64;
     let joined: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @shared_edges_graph[..],
         @edges[0u64..3u64],
         0u64,
@@ -282,6 +313,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     ];
     let backedges: [|membership_analysis|::FlowEdge; 2] = [flow_edge(1u64, 0u64, 0u64), flow_edge(0u64, 2u64, 0u64)];
     let repeated: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @loop_nodes[..],
         @backedges[..],
         0u64,
@@ -410,11 +443,15 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     let base_node: |membership_analysis|::FlowNode = flow_node(true, false, 0u64, 0u64, 0u64);
     let no_edges: [|membership_analysis|::FlowEdge; 0] = [];
     let no_nodes: [|membership_analysis|::FlowNode; 0] = [];
+    let masks: [u64; 1] = [0u64];
+    mutable after: [u64; 1] = [0u64];
     mutable small_before: [u64; 1] = [0u64];
     mutable positions: [|membership_analysis|::MembershipPosition; 1] = zero_value::<[|membership_analysis|::MembershipPosition; 1]>();
 
     // Empty graph, invalid entry, and undersized output/scratch must fail closed.
     require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @no_nodes[..],
         @no_edges[..],
         0u64,
@@ -429,6 +466,8 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     let single_node: [|membership_analysis|::FlowNode; 1] = [base_node];
     mutable zero_before: [u64; 0] = [];
     require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @single_node[..],
         @no_edges[..],
         0u64,
@@ -445,20 +484,20 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     let invalid_target_edge: [|membership_analysis|::FlowEdge; 1] = [flow_edge(5u64, 0u64, 0u64)];
     require_true(run_single_node_dataflow(flow_node(true, false, 0u64, 0u64, 1u64), @invalid_target_edge[..], 0u64, false).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
-    // Invalid transfer bit index (>= 64) must fail closed.
+    // Transfer outside the single-word fixture must fail closed.
     mutable invalid_transfer: |membership_analysis|::FlowNode = base_node;
     invalid_transfer.transfer_src_bit = 64u64;
     invalid_transfer.has_transfer = true;
     require_true(run_single_node_dataflow(invalid_transfer, @no_edges[..], 0u64, false).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
 
-    // Unmet required_mask or premise_mask at site 0 must still fail (never masked by 0 sentinel).
+    // Unmet required_start or premise_start at site 0 must still fail (never masked by 0 sentinel).
     mutable site_zero_call_node: |membership_analysis|::FlowNode = base_node;
-    site_zero_call_node.required_mask = 1u64;
+    site_zero_call_node.required_start = 1u64;
     let site_zero_call: |membership_analysis|::DataflowResult = run_single_node_dataflow(site_zero_call_node, @no_edges[..], 0u64, false);
     require_true(site_zero_call.status == |membership_analysis|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
 
     mutable site_zero_premise_node: |membership_analysis|::FlowNode = base_node;
-    site_zero_premise_node.premise_mask = 2u64;
+    site_zero_premise_node.premise_start = 2u64;
     let site_zero_premise: |membership_analysis|::DataflowResult = run_single_node_dataflow(site_zero_premise_node, @no_edges[..], 0u64, true);
     require_true(site_zero_premise.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
 }
@@ -589,10 +628,14 @@ public machine test_membership_analysis_unbounded_slices()
     mutable edges: [|membership_analysis|::FlowEdge; 40] = zero_value::<[|membership_analysis|::FlowEdge; 40]>();
     init_forty_flow_chain(@mutable nodes[..], @mutable edges[..], 0u64);
 
+    let masks: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    mutable after: [u64; 1] = [0u64];
     mutable before: [u64; 40] = zero_value::<[u64; 40]>();
     mutable positions: [|membership_analysis|::MembershipPosition; 40] = zero_value::<[|membership_analysis|::MembershipPosition; 40]>();
 
     let dataflow_ok: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -607,6 +650,8 @@ public machine test_membership_analysis_unbounded_slices()
 
     // Reuse dirty scratch requiring bit 1 (only set on one arm of the diamond) -> STATUS_UNMET_RESULT.
     require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -619,6 +664,8 @@ public machine test_membership_analysis_unbounded_slices()
 
     // Undersized position slice (16 < 40) fails closed.
     require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
         @nodes[..],
         @edges[..],
         0u64,
@@ -701,4 +748,189 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     let second_count: u64 = |membership_analysis|::filter_case_declared_roots(@sorted_first[..], @mutable sorted_second[..]);
     require_true(second_count == 48u64);
     verify_ascending_declared_facts(@sorted_second[..], 0u64);
+}
+
+public machine test_wide_flow()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    // Three-word rows at offsets 0 (empty), 3 (63), 6 (64), 9 (128),
+    // 12 (63 and 64), 15 (64 and 128).
+    let masks: [u64; 18] = [
+        0, 0, 0, 9223372036854775808u64, 0, 0, 0, 1, 0, 0, 0, 1, 9223372036854775808u64, 1, 0, 0, 1, 1
+    ];
+    mutable nodes: [|membership_analysis|::FlowNode; 3] = [
+        flow_node(true, false, 6, 0, 2),
+        flow_node(true, false, 0, 2, 1),
+        flow_node(false, true, 0, 3, 0)
+    ];
+    mutable edges: [|membership_analysis|::FlowEdge; 3] = [flow_edge(1, 0, 9), flow_edge(1, 0, 0), flow_edge(2, 3, 0)];
+    nodes[1].required_start = 12;
+    nodes[2].required_start = 6;
+    nodes[2].required_site = 82;
+    nodes[2].premise_start = 6;
+    nodes[2].premise_site = 91;
+    nodes[2].has_transfer = true;
+    nodes[2].transfer_src_bit = 64;
+    nodes[2].transfer_dst_bit = 128;
+    nodes[2].invalidate_start = 6;
+    mutable before: [u64; 9] = zero_value::<[u64; 9]>();
+    mutable after: [u64; 3] = zero_value::<[u64; 3]>();
+    mutable positions: [|membership_analysis|::MembershipPosition; 3] = zero_value::<[|membership_analysis|::MembershipPosition; 3]>();
+    let success: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(success.status == |membership_analysis|::STATUS_OK && success.straight_line_steps == 1);
+    require_true(before[3] == masks[3] && before[4] == 1 && before[5] == 0 && before[6] == 0 && before[7] == 1 && before[8] == 0);
+    require_true(after[0] == 0 && after[1] == 0 && after[2] == 1);
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        15,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_UNMET_RESULT);
+    nodes[2].required_start = 15;
+    nodes[2].premise_start = 9;
+    let missing: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(missing.status == |membership_analysis|::STATUS_UNMET_INPUT && missing.blamed_site == 82);
+    nodes[2].required_start = 6;
+    let premise: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(premise.status == |membership_analysis|::STATUS_UNCOVERED_PREMISE && premise.blamed_site == 91);
+    edges[1].gen_start = 9;
+    nodes[2].transfer_src_bit = 128;
+    nodes[2].transfer_dst_bit = 63;
+    nodes[2].invalidate_start = 15;
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        3,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_OK && after[0] == masks[3] && after[2] == 0);
+    nodes[2].transfer_dst_bit = 192;
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
+    nodes[2].transfer_dst_bit = 63;
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[0..8],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
+    edges[1].kill_start = 16;
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
+    edges[1].kill_start = 0;
+    nodes[2].required_start = 18446744073709551615u64;
+    require_true(|membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        3,
+        9,
+        true,
+        @mutable before[..],
+        @mutable positions[..]
+    ).status == |membership_analysis|::STATUS_CAPACITY_OR_INVALID);
+}
+
+public machine test_wide_backedge()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    let masks: [u64; 6] = [0, 0, 1, 1, 0, 1];
+    mutable nodes: [|membership_analysis|::FlowNode; 2] = [
+        flow_node(true, false, 0, 0, 2),
+        flow_node(true, false, 0, 2, 0)
+    ];
+    nodes[1].required_start = 4;
+    nodes[1].required_site = 77;
+    let edges: [|membership_analysis|::FlowEdge; 2] = [flow_edge(0, 4, 0), flow_edge(1, 0, 0)];
+    mutable before: [u64; 4] = [0, 0, 0, 0];
+    mutable after: [u64; 2] = [0, 0];
+    mutable positions: [|membership_analysis|::MembershipPosition; 2] = zero_value::<[|membership_analysis|::MembershipPosition; 2]>();
+    let result: |membership_analysis|::DataflowResult = |membership_analysis|::run_membership_dataflow_into(
+        @masks[..],
+        @mutable after[..],
+        @nodes[..],
+        @edges[..],
+        0,
+        2,
+        0,
+        false,
+        @mutable before[..],
+        @mutable positions[..]
+    );
+    require_true(result.status == |membership_analysis|::STATUS_UNMET_INPUT && result.blamed_site == 77 && result.iterations == 3);
+    require_true(before[0] == 1 && before[1] == 0 && before[2] == 1 && before[3] == 0);
 }
