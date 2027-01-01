@@ -3,6 +3,7 @@
 // description binding, `#28267` policy/carrier/custody enforcement) and
 // `frame_get_scalar` / `frame_get_place` `max_id` fast-paths.
 
+use {interpreter_host_executable_installation}/executable_installation.omg as exec_install;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -344,6 +345,64 @@ public machine test_load_provider_boundary_positive_and_fail_closed_twins(
     expect_true(installed_lookup.found && installed_lookup.index == 0u64);
     let slots_read_only: @[|storage|::OwnedProviderSlot] = |storage|::opt_as_slice::<|storage|::OwnedProviderSlot>(@bufs.vm.owned_providers);
     expect_true(slots_read_only.length >= 1u64 && slots_read_only[0u64].exported_machine_id == 444u64 && !slots_read_only[0u64].retired);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_INSTALLED);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 0u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 99u64) == |owned_provider_boundary|::PLACEMENT_PHASE_ABSENT);
+
+    // 1b. Positive twin: convention-only W^X mode also drives placement to PHASE_INSTALLED.
+    mutable convention_candidate: |storage|::OwnedProviderCandidate = valid_a;
+    convention_candidate.policy_input.request.wx_mode = |fixed_image|::WX_CONVENTION_ONLY;
+    let convention_ev: |engine|::RunEvent = run_load_provider_once(
+        bufs,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
+        blocks_end,
+        empty_offset,
+        crash_offset,
+        true,
+        img_a_offset,
+        img_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
+        convention_candidate,
+        true,
+        false,
+        false
+    );
+    expect_true(convention_ev in |engine|::RunEvent::CompleteUnit);
+    expect_true(bufs.vm.owned_provider_count == 1u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_INSTALLED);
+
+    // 1c. Negative twin: WX_UNSUPPORTED fails closed at both boundary and direct load API.
+    mutable unsupported_wx: |storage|::OwnedProviderCandidate = valid_a;
+    unsupported_wx.policy_input.request.wx_mode = |fixed_image|::WX_UNSUPPORTED;
+    let unsupported_wx_ev: |engine|::RunEvent = run_load_provider_once(
+        bufs,
+        @sem_buffer[..blocks_end],
+        blocks_offset,
+        blocks_end,
+        empty_offset,
+        crash_offset,
+        true,
+        img_a_offset,
+        img_a.length,
+        descriptor_a_offset,
+        descriptor_a.length,
+        unsupported_wx,
+        true,
+        false,
+        false
+    );
+    expect_true(unsupported_wx_ev in |engine|::RunEvent::Crashed);
+    expect_true(bufs.vm.owned_provider_count == 0u64);
+    let direct_wx_outcome: |owned_provider_boundary|::ProviderLoadOutcome = |owned_provider_boundary|::load_owned_provider(
+        @mutable bufs.vm,
+        71u64,
+        img_a,
+        descriptor_a
+    );
+    expect_true(direct_wx_outcome.status == |fixed_image|::PROVIDER_LOAD_ERR_WX_UNSUPPORTED && direct_wx_outcome.era_pin == 0u64);
+    expect_true(bufs.vm.owned_provider_count == 0u64);
 
     // 2. Negative twin A: description for image A paired with image B fails closed with Trap (0 installed).
     let swap_ev: |engine|::RunEvent = run_load_provider_once(
@@ -523,9 +582,13 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
     expect_true(load_ev in |engine|::RunEvent::CompleteUnit);
     expect_true(|storage|::install_owned_provider_candidate(@mutable bufs.vm, cand_b));
 
-    // Borrow + extracted callable loan block replacement and retirement (BA1-04).
+    // Borrow + extracted callable loan pin placement and block replacement and retirement (BA1-04).
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_INSTALLED);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 0u64);
     expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 1u64);
     expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, true) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 2u64);
     let blocked_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
         @mutable bufs.vm,
         1u64,
@@ -536,9 +599,12 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
     expect_true(blocked_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN && blocked_replace.new_era_pin == 0u64);
     expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 1u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
 
-    // End loans: tampered replacement still refuses and leaves era 1 active.
+    // End loans: unpins lockstep; tampered replacement refuses and preserves era 1 as PHASE_INSTALLED.
     expect_true(|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, true));
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 1u64);
     expect_true(|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, false));
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 0u64);
+    expect_true(!|owned_provider_boundary|::end_provider_borrow(@mutable bufs.vm, 1u64, false));
     let bad_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
         @mutable bufs.vm,
         1u64,
@@ -547,8 +613,9 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
         descriptor_a
     );
     expect_true(bad_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_INSTALLED);
 
-    // Valid quiescent replacement installs era 2 and retires era 1.
+    // Valid quiescent replacement installs era 2 (PHASE_INSTALLED) and retires era 1 (PHASE_WRITABLE).
     let ok_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
         @mutable bufs.vm,
         1u64,
@@ -557,10 +624,13 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
         descriptor_b
     );
     expect_true(ok_replace.status == |fixed_image|::PROVIDER_CUSTODY_OK && ok_replace.new_era_pin == 2u64 && ok_replace.exported_machine_id == 555u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_WRITABLE);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 2u64) == |exec_install|::PHASE_INSTALLED);
     expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
 
-    // Once-only retirement of era 2.
+    // Once-only retirement of era 2 returns placement to PHASE_WRITABLE.
     expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 2u64) == |exec_install|::PHASE_WRITABLE);
     expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 2u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN);
 
     // Regression twin for `frame_get_scalar` / `frame_get_place` `max_id` fast-path.
@@ -580,4 +650,126 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
     expect_true(!|storage|::frame_get_place(@bufs.vm, 16u64).found);
     expect_true(!|storage|::frame_get_place(@bufs.vm, 0u64).found);
     expect_true(|storage|::frame_get_place(@bufs.vm, 15u64).found);
+}
+
+public machine test_executable_installation_quarantine_and_policy_parity(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies OwnedProviderEngineTests::run
+    terminates?
+    crashes? Trap
+{
+    |storage|::reset_interpreter_state(@mutable bufs.vm);
+    let image_alpha: @[u8] = "PROVIDER-EXEC-IMAGE-ALPHA";
+    let description_alpha: @[u8] = "PROVIDER-EXEC-DESC-ALPHA";
+    let image_beta: @[u8] = "PROVIDER-EXEC-IMAGE-BETA";
+    let description_beta: @[u8] = "PROVIDER-EXEC-DESC-BETA";
+    let image_gamma: @[u8] = "PROVIDER-EXEC-IMAGE-GAMMA";
+    let description_gamma: @[u8] = "PROVIDER-EXEC-DESC-GAMMA";
+
+    let candidate_alpha: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, image_alpha, description_alpha, 910u64, 1u8, 701u64);
+    let candidate_beta: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, image_beta, description_beta, 910u64, 1u8, 702u64);
+    mutable candidate_gamma_unsupported_wx: |storage|::OwnedProviderCandidate = make_valid_candidate(71u64, image_gamma, description_gamma, 910u64, 1u8, 703u64);
+    candidate_gamma_unsupported_wx.policy_input.request.wx_mode = |fixed_image|::WX_UNSUPPORTED;
+
+    expect_true(|storage|::install_owned_provider_candidate(@mutable bufs.vm, candidate_alpha));
+    expect_true(|storage|::install_owned_provider_candidate(@mutable bufs.vm, candidate_beta));
+    expect_true(|storage|::install_owned_provider_candidate(@mutable bufs.vm, candidate_gamma_unsupported_wx));
+
+    // 1. Live entry pin during explicit-facts retirement transitions placement to PHASE_QUARANTINED.
+    let loaded_alpha: |owned_provider_boundary|::ProviderLoadOutcome = |owned_provider_boundary|::load_owned_provider(
+        @mutable bufs.vm,
+        71u64,
+        image_alpha,
+        description_alpha
+    );
+    expect_true(loaded_alpha.status == |fixed_image|::PROVIDER_LOAD_OK && loaded_alpha.era_pin == 1u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_INSTALLED);
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_OK);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 1u64);
+
+    let full_facts: |exec_install|::RetirementCompletionFacts = |exec_install|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: true,
+        write_restored: true,
+        provider_completed: true
+    };
+    expect_true(|owned_provider_boundary|::retire_owned_provider_with_facts(@mutable bufs.vm, 1u64, full_facts) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 1u64) == |exec_install|::PHASE_QUARANTINED);
+    expect_true(|owned_provider_boundary|::placement_active_entry_pins_by_era_pin(@bufs.vm, 1u64) == 1u64);
+
+    // Quarantined placement refuses future borrows, replacements, and retirements (fail-closed).
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 1u64, false) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    let quarantined_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
+        @mutable bufs.vm,
+        1u64,
+        71u64,
+        image_beta,
+        description_beta
+    );
+    expect_true(quarantined_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT && quarantined_replace.new_era_pin == 0u64);
+    expect_true(|owned_provider_boundary|::retire_owned_provider(@mutable bufs.vm, 1u64) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+
+    // 2. Incomplete drain facts (even with 0 active pins) quarantine the placement without reclaiming it.
+    let loaded_beta: |owned_provider_boundary|::ProviderLoadOutcome = |owned_provider_boundary|::load_owned_provider(
+        @mutable bufs.vm,
+        71u64,
+        image_beta,
+        description_beta
+    );
+    expect_true(loaded_beta.status == |fixed_image|::PROVIDER_LOAD_OK && loaded_beta.era_pin == 2u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 2u64) == |exec_install|::PHASE_INSTALLED);
+
+    // Replacing era 2 with WX_UNSUPPORTED candidate fails closed and keeps era 2 installed.
+    let wx_failed_replace: |owned_provider_boundary|::ProviderReplaceOutcome = |owned_provider_boundary|::replace_owned_provider(
+        @mutable bufs.vm,
+        2u64,
+        71u64,
+        image_gamma,
+        description_gamma
+    );
+    expect_true(wx_failed_replace.status == |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED && wx_failed_replace.new_era_pin == 0u64);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 2u64) == |exec_install|::PHASE_INSTALLED);
+
+    let incomplete_facts: |exec_install|::RetirementCompletionFacts = |exec_install|::RetirementCompletionFacts {
+        quiescent: true,
+        execute_removed: false,
+        write_restored: true,
+        provider_completed: true
+    };
+    expect_true(|owned_provider_boundary|::retire_owned_provider_with_facts(@mutable bufs.vm, 2u64, incomplete_facts) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+    expect_true(|owned_provider_boundary|::placement_phase_by_era_pin(@bufs.vm, 2u64) == |exec_install|::PHASE_QUARANTINED);
+    expect_true(|owned_provider_boundary|::begin_provider_borrow(@mutable bufs.vm, 2u64, false) == |fixed_image|::PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT);
+
+    // 3. Policy parity with Rust `terminal-runtime` (`PROVIDER_OP_VIEW_BACKING` & `PROVIDER_OP_CUSTODY_TRANSFER`).
+    let detached_without_pin: |fixed_image|::OwnedProviderCustodyState = |fixed_image|::OwnedProviderCustodyState {
+        installed_era_pin: 0u64,
+        active_borrow_loans: 0u64,
+        active_extracted_callable_loans: 0u64,
+        active_era_pins: 0u64,
+        foreign_or_leaked_retention: false,
+        replacement_admission_status: |fixed_image|::PROVIDER_LOAD_OK,
+        checked_duplication_is_non_copy: true,
+        view_backing_detached_or_permanent: true,
+        view_linked_to_era_pin_input: false,
+        custody_established_not_postcondition_only: true,
+        receiver_acknowledgement_or_receipt: true
+    };
+    expect_true(|fixed_image|::validate_owned_provider_custody_op(detached_without_pin, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_OK);
+
+    mutable unretained_view: |fixed_image|::OwnedProviderCustodyState = detached_without_pin;
+    unretained_view.installed_era_pin = 1u64;
+    unretained_view.view_backing_detached_or_permanent = false;
+    unretained_view.view_linked_to_era_pin_input = false;
+    expect_true(|fixed_image|::validate_owned_provider_custody_op(unretained_view, |fixed_image|::PROVIDER_OP_VIEW_BACKING) == |fixed_image|::PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING);
+
+    mutable active_borrow_transfer: |fixed_image|::OwnedProviderCustodyState = detached_without_pin;
+    active_borrow_transfer.installed_era_pin = 1u64;
+    active_borrow_transfer.active_borrow_loans = 1u64;
+    expect_true(|fixed_image|::validate_owned_provider_custody_op(active_borrow_transfer, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
+
+    mutable active_extracted_transfer: |fixed_image|::OwnedProviderCustodyState = detached_without_pin;
+    active_extracted_transfer.installed_era_pin = 1u64;
+    active_extracted_transfer.active_extracted_callable_loans = 1u64;
+    expect_true(|fixed_image|::validate_owned_provider_custody_op(active_extracted_transfer, |fixed_image|::PROVIDER_OP_CUSTODY_TRANSFER) == |fixed_image|::PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN);
 }

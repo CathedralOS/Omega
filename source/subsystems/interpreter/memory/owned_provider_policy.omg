@@ -10,6 +10,7 @@ public const SI_TAG_OWNED_PROVIDER_DATA: u8 = 15u8;
 
 public const WX_HARDWARE_ENFORCED: u8 = 0u8;
 public const WX_CONVENTION_ONLY: u8 = 1u8;
+public const WX_UNSUPPORTED: u8 = 2u8;
 
 public const PLACEMENT_DECODED_ADMITTED: u8 = 0u8;
 public const PLACEMENT_MATERIALIZED_RW_NO_EXEC: u8 = 1u8;
@@ -258,19 +259,15 @@ public machine validate_owned_provider_custody_op(
             }
         },
         6u8 -> {
-            match {
-                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
-                _ -> {
-                    match state.view_backing_detached_or_permanent || !state.view_linked_to_era_pin_input {
-                        true -> PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING,
-                        false -> PROVIDER_CUSTODY_OK
-                    }
-                }
+            match state.view_backing_detached_or_permanent || (state.installed_era_pin != 0u64 && state.view_linked_to_era_pin_input) {
+                true -> PROVIDER_CUSTODY_OK,
+                false -> PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING
             }
         },
         7u8 -> {
             match {
                 state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                provider_has_active_loans(state) -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
                 _ -> {
                     match !state.custody_established_not_postcondition_only || !state.receiver_acknowledgement_or_receipt {
                         true -> PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER,
