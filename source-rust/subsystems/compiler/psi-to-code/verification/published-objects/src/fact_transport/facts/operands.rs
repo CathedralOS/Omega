@@ -22,9 +22,134 @@ pub(super) struct OperandDefinitions {
     pub(super) forwarded: Vec<(MachineId, ValueId, ValueId)>, // Sorted `(machine, derived, canonical)` triples.
 }
 
-/// In a run of primitive reads, the same direct field retains its value.
-/// Indexed reads cannot alter that field, but do not themselves establish
-/// an identity. End the run at any other operation or ownership event.
+/// Pure scalar computations and primitive reads with no ownership events cannot
+/// mutate any structural place, so a direct field retains its value across them.
+/// Any store, borrow, establishment, call, or ownership event fails closed.
+fn preserves_all_direct_fields(row: legalized_operations::native_geometry::NativeRow<'_>) -> bool {
+    use LegalizedScalarInstructionKind as Kind;
+    if !row.ownership.is_empty() {
+        return false;
+    }
+    match row.kind().as_ref() {
+        Kind::PrimitiveScalarRead { .. }
+        | Kind::Constant(_)
+        | Kind::WideIntegerConstant { .. }
+        | Kind::BooleanNot { .. }
+        | Kind::IntegerWiden { .. }
+        | Kind::ScalarRepresentationView { .. }
+        | Kind::ScalarSelect { .. }
+        | Kind::ScalarClassify { .. }
+        | Kind::ScalarDeclassify { .. }
+        | Kind::IntegerExactCast { .. }
+        | Kind::SaturatingBinary { .. }
+        | Kind::TrappingBinary { .. }
+        | Kind::TrappingConvert { .. }
+        | Kind::WrappingRemainder { .. }
+        | Kind::WrappingDivide { .. }
+        | Kind::WrappingAdd { .. }
+        | Kind::WrappingSubtract { .. }
+        | Kind::WrappingMultiply { .. }
+        | Kind::WrappingShiftLeft { .. }
+        | Kind::WrappingShiftRight { .. }
+        | Kind::ExactShiftLeft { .. }
+        | Kind::ExactShiftRight { .. }
+        | Kind::ExactBinary { .. }
+        | Kind::BitwiseAnd { .. }
+        | Kind::BitwiseOr { .. }
+        | Kind::BitwiseXor { .. }
+        | Kind::BitwiseNot { .. }
+        | Kind::BitOp { .. }
+        | Kind::Compare { .. }
+        | Kind::IeeeFloatCompare { .. }
+        | Kind::IeeeFloatClassify { .. }
+        | Kind::NearestIeeeFloatArithmetic { .. }
+        | Kind::PackedIntegerUnary { .. }
+        | Kind::PackedIntegerBinary { .. }
+        | Kind::PackedFloatUnary { .. }
+        | Kind::PackedFloatBinary { .. }
+        | Kind::PackedIntegerTernary { .. }
+        | Kind::PackedFloatTernary { .. }
+        | Kind::FloatResultPolicy { .. }
+        | Kind::SelectMachine { .. }
+        | Kind::ProgramImageAddress { .. }
+        | Kind::MachineAddress { .. } => true,
+        Kind::InstallStaticInterrupt { .. }
+        | Kind::StaticInterrupt { .. }
+        | Kind::AccessLifecycle { .. }
+        | Kind::EstablishActivationClaim { .. }
+        | Kind::ReleaseActivationClaim { .. }
+        | Kind::SplitActivationClaim { .. }
+        | Kind::MergeActivationClaim { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
+        | Kind::EstablishNativeCodeLayout { .. }
+        | Kind::ObserveStorageLocation { .. }
+        | Kind::ActivateTaskRegister { .. }
+        | Kind::ReloadSegmentDescriptors { .. }
+        | Kind::ReadSegmentSelector { .. }
+        | Kind::ReadTaskRegister { .. }
+        | Kind::GlobalDescriptorTable { .. }
+        | Kind::FxState { .. }
+        | Kind::RegisterAccess { .. }
+        | Kind::PortWrite { .. }
+        | Kind::AccessorScalarAccess { .. }
+        | Kind::AtomicFence { .. }
+        | Kind::AtomicAccess { .. }
+        | Kind::EstablishByteSequenceConcatenation { .. }
+        | Kind::EstablishStructuralArray { .. }
+        | Kind::EstablishScalarArray { .. }
+        | Kind::EstablishRecord { .. }
+        | Kind::EstablishZeroedStructural { .. }
+        | Kind::EstablishStructuralLocal { .. }
+        | Kind::EstablishCase { .. }
+        | Kind::EstablishAccessReference { .. }
+        | Kind::ElementViewFixedArray { .. }
+        | Kind::BorrowAt { .. }
+        | Kind::UpgradeMutability { .. }
+        | Kind::EstablishReference { .. }
+        | Kind::ReleaseReference { .. }
+        | Kind::EstablishPrimitiveLocal { .. }
+        | Kind::PrimitiveLocalStore { .. }
+        | Kind::StructuralScalarFieldRead { .. }
+        | Kind::StructuralByteSequenceFieldRead { .. }
+        | Kind::StructuralByteSequenceFieldLength { .. }
+        | Kind::ByteSequenceStore { .. }
+        | Kind::StructuralByteSequenceFieldStore { .. }
+        | Kind::StructuralByteViewFieldStore { .. }
+        | Kind::StructuralByteSequenceFieldByteStore { .. }
+        | Kind::StructuralCaseMembership { .. }
+        | Kind::StructuralLeafCopy { .. }
+        | Kind::StoreStructuralField { .. }
+        | Kind::DecomposeStructuralValue { .. }
+        | Kind::EstablishTrivialAffineLocal { .. }
+        | Kind::WriteOnlyPrimitiveStore { .. }
+        | Kind::HostedWriteByteI32 { .. }
+        | Kind::AlphaConsoleReadByte { .. }
+        | Kind::AlphaConsoleWriteByte { .. }
+        | Kind::StructuralScalarFieldStore { .. }
+        | Kind::EstablishByteSequenceLiteral { .. }
+        | Kind::ByteSequenceSubslice { .. }
+        | Kind::ByteSequenceWrite { .. }
+        | Kind::ByteSequenceRead { .. }
+        | Kind::ByteSequenceLength { .. }
+        | Kind::ByteSequencePredicate { .. }
+        | Kind::ByteSequenceEqual { .. }
+        | Kind::EstablishElementView { .. }
+        | Kind::ElementViewWrite { .. }
+        | Kind::ElementViewSubslice { .. }
+        | Kind::ElementViewRead { .. }
+        | Kind::ElementViewLength { .. }
+        | Kind::Call(_)
+        | Kind::BoundarySettlement(_)
+        | Kind::NormalizedForeignCall(_) => false,
+    }
+}
+
+/// In a run of primitive reads and pure scalar operations, the same direct
+/// field retains its value. Indexed reads cannot alter that field, but do not
+/// themselves establish an identity. End the run at any memory/structural
+/// effect, call, or ownership event.
 pub(super) fn collect_field_reads(
     machine: MachineId,
     instructions: legalized_operations::native_geometry::NativeRows<'_>,
@@ -33,16 +158,8 @@ pub(super) fn collect_field_reads(
     let mut reads = Vec::new();
     let mut start = 0;
     for end in 0..=instructions.len() {
-        if end < instructions.len() {
-            let row = instructions.at(end);
-            if row.ownership.is_empty()
-                && matches!(
-                    row.structural(),
-                    Some(LegalizedScalarInstructionKind::PrimitiveScalarRead { .. })
-                )
-            {
-                continue;
-            }
+        if end < instructions.len() && preserves_all_direct_fields(instructions.at(end)) {
+            continue;
         }
         let run = instructions.slice(start..end);
         start = end + 1;
