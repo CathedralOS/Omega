@@ -1289,3 +1289,203 @@ machine run_context_case(
         };
     }
 }
+
+public machine test_view_extent_survives_element_and_slice_call_writes_twins()
+    satisfies StorageReadsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    // Modes:
+    //   0 = OP_INDEX_WRITE `out_line[0] = 1` -> VIEW_EXTENT(out_line) survives, out_line[0] invalidated
+    //   1 = OP_CALL `write_one(out_line)` (`@mutable [u8]`) -> VIEW_EXTENT(out_line) survives, out_line[0] invalidated
+    //   2 = OP_STORE_LOCAL `out_line = other` (slice rebind) -> VIEW_EXTENT(out_line) invalidated, out_line[0] invalidated
+    //   3 = OP_CALL `mutate_owner(@mutable obj)` (struct ref) -> VIEW_EXTENT(obj.slice_field) invalidated
+    run_mode(0u8);
+    run_mode(1u8);
+    run_mode(2u8);
+    run_mode(3u8);
+
+    machine register_pool_type(
+        pool: @mutable |lp_ty|::TypePool,
+        kind: u8,
+        da: u32,
+        db_val: u32
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let next_slot: u64 = (pool.count as u64) +| 1u64;
+        let slot_count: u64 = match next_slot < 20u64 {
+            true -> 20u64,
+            false -> next_slot
+        };
+        assert_read(|lp_ty|::ensure_type_pool_capacity(pool, slot_count));
+        let ty_idx: u64 = slot_count - 1u64;
+        let kinds_m: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pool.kind);
+        assert_read(ty_idx < kinds_m.length);
+        kinds_m[ty_idx] = kind;
+        let da_m: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable pool.data_a);
+        assert_read(ty_idx < da_m.length);
+        da_m[ty_idx] = da;
+        let db_m: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable pool.data_b);
+        assert_read(ty_idx < db_m.length);
+        db_m[ty_idx] = db_val;
+        assert_read(slot_count <= 4294967295u64);
+        pool.count = slot_count as u32;
+        slot_count as u32
+    }
+
+    machine run_mode(
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        match |lp_ir|::lowered_program_create() {
+            |lp_ir|::LoweredProgramCreateOutcome::Failed -> assert_read(false),
+            |lp_ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } ->
+                match |sa|::symbolic_arena_create() {
+                    |sa|::SymbolicPropArenaCreateOutcome::Failed -> {
+                        |lp_ir|::lowered_program_release(move prog_init);
+                        assert_read(false);
+                    },
+                    |sa|::SymbolicPropArenaCreateOutcome::Ok { arena as arena_init } ->
+                        match |sr_mach|::machine_storage_context_create() {
+                            |sr_mach|::MachineStorageContextCreateOutcome::Failed -> {
+                                |sa|::symbolic_arena_release(move arena_init);
+                                |lp_ir|::lowered_program_release(move prog_init);
+                                assert_read(false);
+                            },
+                            |sr_mach|::MachineStorageContextCreateOutcome::Ok { ctx as ctx_init } -> {
+                                mutable program: |lp_ir|::LoweredProgram = move prog_init;
+                                mutable work_arena: |sa|::SymbolicPropArena = move arena_init;
+                                mutable ctx: |sr_mach|::MachineStorageContext = move ctx_init;
+                                verify_mode(@mutable program, @mutable work_arena, @mutable ctx, mode);
+                                |sr_mach|::machine_storage_context_release(move ctx);
+                                |sa|::symbolic_arena_release(move work_arena);
+                                |lp_ir|::lowered_program_release(move program);
+                            }
+                        }
+                }
+        };
+    }
+
+    machine verify_mode(
+        program: @mutable |lp_ir|::LoweredProgram,
+        work_arena: @mutable |sa|::SymbolicPropArena,
+        ctx: @mutable |sr_mach|::MachineStorageContext,
+        mode: u8
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        |lp_ir|::init_lowered_program(program);
+        let slice_ty: u32 = register_pool_type(@mutable program.types.pool, |lp_ty|::TY_KIND_SLICE, |lp_ty|::TYPE_U64, 0u32);
+        let mut_slice_ty: u32 = register_pool_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, slice_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+        let owner_ty: u32 = register_pool_type(@mutable program.types.pool, |lp_ty|::TY_KIND_DATA, 42u32, 0u32);
+        let mut_owner_ty: u32 = register_pool_type(@mutable program.types.pool, |lp_ty|::TY_KIND_REFERENCE, owner_ty, |lp_ty|::REF_ACCESS_MUTABLE);
+
+        let local_ty: u32 = match mode == 3u8 {
+            true -> mut_owner_ty,
+            false -> mut_slice_ty
+        };
+        let l_param: u32 = |lp_ir|::append_local(program, 10u32, local_ty, true, mode == 2u8);
+        let b1: u32 = |lp_ir|::append_block(program);
+        |lp_ir|::begin_block_insts(program, b1);
+        let op_param: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_PARAM, local_ty, l_param, 0u32, 0u64);
+        let op_zero: u32 = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CONST_UINT, |lp_ty|::TYPE_U64, 0u32, 0u32, 0u64);
+        match {
+            mode == 0u8 -> {
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_INDEX_WRITE, |lp_ty|::TYPE_UNIT, op_param, op_zero, 1u64);
+            },
+            mode == 1u8 || mode == 3u8 -> {
+                let arg_start: u32 = program.arg_count;
+                _ = |lp_ir|::append_arg(program, op_param);
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_CALL, |lp_ty|::TYPE_U64, 999u32, arg_start, 1u64);
+            },
+            _ -> {
+                _ = |lp_ir|::append_inst(program, b1, |lp_ir|::OP_STORE_LOCAL, local_ty, l_param, op_param, 0u64);
+            }
+        };
+        |lp_ir|::set_block_terminator(program, b1, |lp_ir|::TERM_RETURN, op_zero, 0u32, 0u32, 0u32);
+        _ = |lp_ir|::append_machine(
+            program,
+            |lp_ir|::LoweredMachine {
+                sym_id: 777u32,
+                spec_id: 777u32,
+                param_start: 0u32,
+                param_count: 1u32,
+                return_type: |lp_ty|::TYPE_U64,
+                entry_block: b1,
+                block_start: 0u32,
+                block_count: 1u32,
+                local_start: 0u32,
+                local_count: 1u32,
+                assembly_verbatim: false
+            }
+        );
+
+        let u64_sty: |sa|::ScalarTypeRow = |sb_terms|::unsigned(64u16);
+        let u64_ity: u32 = |sb_terms|::int_id(work_arena, u64_sty);
+        let lit0: u32 = |sb_terms|::literal(work_arena, u64_sty, 0u64, false);
+        let p_empty: [|sa|::PathSegmentRow; 0] = [];
+        let p_field0: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 0u64 }];
+        let p_elem0: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIXED_INDEX, payload: 0u64 }];
+
+        let ext_term: u32 = match mode == 3u8 {
+            true ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    work_arena,
+                    |st|::SCALAR_KIND_VIEW_EXTENT,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    1u64,
+                    u64_ity,
+                    @p_field0[..]
+                ),
+            false ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                    work_arena,
+                    |st|::SCALAR_KIND_VIEW_EXTENT,
+                    |st|::PLACE_VERSION_CURRENT,
+                    0u8,
+                    1u64,
+                    u64_ity,
+                    @p_empty[..]
+                )
+        };
+        let elem0_term: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+            work_arena,
+            |st|::SCALAR_KIND_INTEGER_FIELD,
+            |st|::PLACE_VERSION_CURRENT,
+            0u8,
+            1u64,
+            u64_ity,
+            @p_elem0[..]
+        );
+        let prop_ext_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, ext_term);
+        let prop_elem0_gt0: u32 = |sb_terms|::relation(work_arena, |sa|::PROP_NODE_LESS_THAN, lit0, elem0_term);
+        assert_read(prop_ext_gt0 != 0u32 && prop_elem0_gt0 != 0u32);
+
+        let wave_span: |sym_tables|::MachineWaveSpan = |sym_tables|::MachineWaveSpan { machine_id: 1u32, .. };
+        assert_read(|sr_mach|::machine_storage_context_build(@$program, 0u64, wave_span, work_arena, ctx));
+        let entry_pt: |sr_flow|::Point = |sr_flow|::point(b1, 0u64);
+        let end_pt: |sr_flow|::Point = |sr_mach|::block_end_point(@$program, @$ctx, 1u32);
+
+        // Element read `out_line[0]` MUST be invalidated in ALL modes!
+        assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_elem0_gt0, entry_pt, end_pt));
+
+        // VIEW_EXTENT survives element writes (mode 0) and `@mutable [u8]` slice calls (mode 1),
+        // and MUST be invalidated on slice rebind (mode 2) and `@mutable Owner` struct calls (mode 3)!
+        match mode == 0u8 || mode == 1u8 {
+            true -> {
+                assert_read(|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, end_pt));
+                assert_read(|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+            },
+            false -> {
+                assert_read(!|sr_mach|::prop_storage_unchanged_at(@$program, @$work_arena, ctx, prop_ext_gt0, entry_pt, end_pt));
+                assert_read(!|sr_mach|::prop_is_write_invariant_in_machine(@$work_arena, ctx, prop_ext_gt0));
+            }
+        };
+    }
+}
