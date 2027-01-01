@@ -601,7 +601,7 @@ mod product_tests {
             &manifest.join("../../../source/library"),
         )
         .unwrap();
-        let fixtures = manifest.join("../../application/tests/fixtures/linux_window/run");
+        let fixtures = manifest.join("../../application/tests/fixtures");
         let mut session = crate::PackageBuildSession::create(workspace.path()).unwrap();
         let open = |session: &mut crate::PackageBuildSession, case: &str| {
             let (product, _) = super::super::open_products_with_scoped(
@@ -625,8 +625,8 @@ mod product_tests {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        assert!(!open(&mut session, "selection").is_empty());
-        let handoffs = open(&mut session, "paste");
+        assert!(!open(&mut session, "linux_window/run/selection").is_empty());
+        let handoffs = open(&mut session, "linux_window/run/paste");
         // Live Products need not precompute any handoffs. Seed a real target
         // slot with a mismatched input digest and a different package's handoff.
         // Accepting it by target alone would lose a required dependency.
@@ -634,9 +634,16 @@ mod product_tests {
             .iter()
             .find(|handoff| handoff.purpose() == DependencyPurpose::Product)
             .unwrap();
-        let other = handoffs
+        // All window fixtures now use the same bundled system package.
+        // Obtain another product handoff for the same target from hardware.
+        let hardware = open(&mut session, "simd/positive/i8x32");
+        let other = hardware
             .iter()
-            .find(|handoff| handoff.package() != expected.package())
+            .find(|handoff| {
+                handoff.package() != expected.package()
+                    && handoff.target() == expected.target()
+                    && handoff.purpose() == expected.purpose()
+            })
             .unwrap();
         let record = session
             .bundled
@@ -650,7 +657,7 @@ mod product_tests {
             (expected.purpose(), expected.target(), digest),
             other.clone(),
         )]);
-        let replanned = open(&mut session, "portable");
+        let replanned = open(&mut session, "linux_window/run/portable");
         assert!(
             replanned
                 .iter()
