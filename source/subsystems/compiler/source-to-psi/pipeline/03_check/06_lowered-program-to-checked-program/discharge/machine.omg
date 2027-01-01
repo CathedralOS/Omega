@@ -2061,6 +2061,100 @@ machine eval_pure_decl_app_machine(
     }
 }
 
+data WaveSymBloom [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+machine wave_sym_bloom_insert(
+    bloom: WaveSymBloom,
+    sym: u64
+) -> WaveSymBloom
+    reaches none
+{
+    let bit_lo: u64 = 1u64 << (sym & 63u64);
+    let bit_hi: u64 = 1u64 << ((sym >> 6u64) & 63u64);
+    WaveSymBloom { lo: bloom.lo | bit_lo, hi: bloom.hi | bit_hi }
+}
+
+machine wave_sym_bloom_may_contain(
+    bloom: WaveSymBloom,
+    sym: u64
+) -> bool8
+    reaches none
+{
+    let bit_lo: u64 = 1u64 << (sym & 63u64);
+    let bit_hi: u64 = 1u64 << ((sym >> 6u64) & 63u64);
+    (bloom.lo & bit_lo) != 0u64 && (bloom.hi & bit_hi) != 0u64
+}
+
+machine build_wave_sym_bloom(
+    program: @|lp_ir|::LoweredProgram,
+    machines: @[|lp_ir|::LoweredMachine],
+    cursor: u64,
+    limit: u64,
+    acc: WaveSymBloom
+) -> WaveSymBloom
+    requires cursor <= limit && limit <= machines.length
+    reaches none
+    terminates by limit - cursor
+{
+    let out: WaveSymBloom = match cursor == limit {
+        true -> acc,
+        false -> {
+            let b1: WaveSymBloom = wave_sym_bloom_insert(acc, machines[cursor].sym_id as u64);
+            let b2: WaveSymBloom = match cursor < program.machine_meta.length {
+                true -> {
+                    let req_id: u64 = |lp_ir|::machine_requirement_at(program, cursor) as u64;
+                    match req_id != 0u64 {
+                        true -> wave_sym_bloom_insert(b1, req_id),
+                        false -> b1
+                    }
+                },
+                false -> b1
+            };
+            build_wave_sym_bloom(program, machines, cursor + 1u64, limit, b2)
+        }
+    };
+    out
+}
+
+public machine find_decl_app_machine_in_live_wave(
+    program: @|lp_ir|::LoweredProgram,
+    arena: @|sa|::SymbolicPropArena,
+    sym_id: u64,
+    arg_terms: @[u32]
+) -> u64
+    reaches none
+{
+    let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let wave_streaming: bool8 = program.wave_end != 0u32;
+    let scan_start: u64 = match wave_streaming && (program.wave_start as u64) <= machines_ro.length {
+        true -> program.wave_start as u64,
+        false -> 0u64
+    };
+    let scan_limit: u64 = match wave_streaming && (program.wave_end as u64) <= machines_ro.length {
+        true -> program.wave_end as u64,
+        false -> machines_ro.length
+    };
+    let clamped_start: u64 = match scan_start <= scan_limit {
+        true -> scan_start,
+        false -> scan_limit
+    };
+    let bloom: WaveSymBloom = build_wave_sym_bloom(program, machines_ro, clamped_start, scan_limit, WaveSymBloom { lo: 0u64, hi: 0u64 });
+    let slot: u64 = match wave_sym_bloom_may_contain(bloom, sym_id) {
+        false -> machines_ro.length,
+        true -> {
+            let found: u64 = find_machine_by_sym_id_matching(program, arena, @machines_ro[..scan_limit], sym_id, arg_terms, clamped_start, scan_limit);
+            match found < scan_limit {
+                true -> found,
+                false -> machines_ro.length
+            }
+        }
+    };
+    slot
+}
+
 machine inject_decl_app_unfolding_facts_range(
     program: @|lp_ir|::LoweredProgram,
     work_arena: @mutable |sa|::SymbolicPropArena,
@@ -2069,20 +2163,39 @@ machine inject_decl_app_unfolding_facts_range(
 ) -> bool8
     reaches |virtual_memory|::OsPageMemory
 {
+    let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+    let wave_streaming: bool8 = program.wave_end != 0u32;
+    let scan_start: u64 = match wave_streaming && (program.wave_start as u64) <= machines_ro.length {
+        true -> program.wave_start as u64,
+        false -> 0u64
+    };
+    let scan_limit: u64 = match wave_streaming && (program.wave_end as u64) <= machines_ro.length {
+        true -> program.wave_end as u64,
+        false -> machines_ro.length
+    };
+    let clamped_start: u64 = match scan_start <= scan_limit {
+        true -> scan_start,
+        false -> scan_limit
+    };
+    let bloom: WaveSymBloom = build_wave_sym_bloom(program, machines_ro, clamped_start, scan_limit, WaveSymBloom { lo: 0u64, hi: 0u64 });
     let init_end: u64 = work_arena.scalars.scalar_nodes.length +| 1u64;
     let s0: u64 = match start_id <= init_end {
         true -> start_id,
         false -> init_end
     };
-    run_unfold_passes(program, work_arena, discharge_scratch, s0, 6u64)
+    run_unfold_passes(program, work_arena, discharge_scratch, clamped_start, scan_limit, bloom, s0, 6u64)
 
     machine run_unfold_passes(
         program: @|lp_ir|::LoweredProgram,
         work_arena: @mutable |sa|::SymbolicPropArena,
         discharge_scratch: @mutable |goals|::DischargeScratch,
+        scan_start: u64,
+        scan_limit: u64,
+        bloom: WaveSymBloom,
         cursor_start: u64,
         remaining_passes: u64
     ) -> bool8
+        requires scan_start <= scan_limit && scan_limit <= program.machines.length
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining_passes
     {
@@ -2090,9 +2203,9 @@ machine inject_decl_app_unfolding_facts_range(
         let outcome: bool8 = match remaining_passes == 0u64 || cursor_start >= end_excl {
             true -> true,
             false ->
-                match !pass_unfold(program, work_arena, discharge_scratch, cursor_start, end_excl) {
+                match !pass_unfold(program, work_arena, discharge_scratch, scan_start, scan_limit, bloom, cursor_start, end_excl) {
                     true -> false,
-                    false -> run_unfold_passes(program, work_arena, discharge_scratch, end_excl, remaining_passes - 1u64)
+                    false -> run_unfold_passes(program, work_arena, discharge_scratch, scan_start, scan_limit, bloom, end_excl, remaining_passes - 1u64)
                 }
         };
         outcome
@@ -2102,10 +2215,13 @@ machine inject_decl_app_unfolding_facts_range(
         program: @|lp_ir|::LoweredProgram,
         work_arena: @mutable |sa|::SymbolicPropArena,
         discharge_scratch: @mutable |goals|::DischargeScratch,
+        scan_start: u64,
+        scan_limit: u64,
+        bloom: WaveSymBloom,
         cursor: u64,
         end_excl: u64
     ) -> bool8
-        requires cursor <= end_excl
+        requires scan_start <= scan_limit && scan_limit <= program.machines.length && cursor <= end_excl
         reaches |virtual_memory|::OsPageMemory
         terminates by end_excl - cursor
     {
@@ -2119,62 +2235,65 @@ machine inject_decl_app_unfolding_facts_range(
                     true -> true,
                     false -> {
                         let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(@$work_arena, lk.node.a);
-                        match !clk.found {
+                        match !clk.found || !wave_sym_bloom_may_contain(bloom, clk.row.primary_id) {
                             true -> true,
                             false -> {
                                 let as_: u64 = clk.row.span_start as u64;
                                 let al: u64 = clk.row.span_len as u64;
-                                match as_ > work_arena.scalars.cold_children.length || al > work_arena.scalars.cold_children.length - as_ {
+                                let cold_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@work_arena.scalars.cold_children);
+                                match as_ > cold_ro.length || al > cold_ro.length - as_ {
                                     true -> true,
-                                    false ->
-                                        match |dynamic_buffer|::allocate::<u32>(al) {
-                                            |dynamic_buffer|::CreateOutcome::Failed -> false,
-                                            |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_init } -> {
-                                                mutable ab: |dynamic_buffer|::DynamicBuffer<u32> = move ab_init;
-                                                let copied: bool8 = copy_args(
-                                                    |dynamic_buffer|::as_slice::<u32>(@work_arena.scalars.cold_children),
-                                                    as_,
-                                                    al,
-                                                    0u64,
-                                                    @mutable ab
-                                                );
-                                                let args_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@ab);
-                                                let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
-                                                let mslot: u64 = match copied {
-                                                    true ->
-                                                        find_machine_by_sym_id_matching(
-                                                            program,
-                                                            @$work_arena,
-                                                            machines_ro,
-                                                            clk.row.primary_id,
-                                                            args_ro,
+                                    false -> {
+                                        let machines_ro: @[|lp_ir|::LoweredMachine] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredMachine>(@program.machines);
+                                        let mslot: u64 = find_machine_by_sym_id_matching(
+                                            program,
+                                            @$work_arena,
+                                            @machines_ro[..scan_limit],
+                                            clk.row.primary_id,
+                                            @cold_ro[as_..as_ + al],
+                                            scan_start,
+                                            scan_limit
+                                        );
+                                        match mslot >= scan_limit {
+                                            true -> true,
+                                            false ->
+                                                match |dynamic_buffer|::allocate::<u32>(al) {
+                                                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                                                    |dynamic_buffer|::CreateOutcome::Ok { buffer as ab_init } -> {
+                                                        mutable ab: |dynamic_buffer|::DynamicBuffer<u32> = move ab_init;
+                                                        let copied: bool8 = copy_args(
+                                                            |dynamic_buffer|::as_slice::<u32>(@work_arena.scalars.cold_children),
+                                                            as_,
+                                                            al,
                                                             0u64,
-                                                            machines_ro.length
-                                                        ),
-                                                    false -> machines_ro.length
-                                                };
-                                                let unfolded: u32 = match mslot < machines_ro.length {
-                                                    true -> eval_pure_decl_app_machine(program, machines_ro[mslot], args_ro, work_arena, 12u64),
-                                                    false -> |sa|::SYMBOLIC_NONE
-                                                };
-                                                |dynamic_buffer|::release::<u32>(move ab);
-                                                match unfolded == |sa|::SYMBOLIC_NONE {
-                                                    true -> true,
-                                                    false -> {
-                                                        let eq_p: u32 = |sa|::symbolic_arena_intern_scalar_relation(
-                                                            work_arena,
-                                                            |sa|::PROP_NODE_EQUAL,
-                                                            tid,
-                                                            unfolded
+                                                            @mutable ab
                                                         );
-                                                        match eq_p == |sa|::SYMBOLIC_NONE {
+                                                        let args_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@ab);
+                                                        let unfolded: u32 = match copied {
+                                                            true -> eval_pure_decl_app_machine(program, machines_ro[mslot], args_ro, work_arena, 12u64),
+                                                            false -> |sa|::SYMBOLIC_NONE
+                                                        };
+                                                        |dynamic_buffer|::release::<u32>(move ab);
+                                                        match unfolded == |sa|::SYMBOLIC_NONE {
                                                             true -> true,
-                                                            false -> |dynamic_buffer|::push_in_place::<u32>(@mutable discharge_scratch.extra_axioms, eq_p)
+                                                            false -> {
+                                                                let eq_p: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                                                    work_arena,
+                                                                    |sa|::PROP_NODE_EQUAL,
+                                                                    tid,
+                                                                    unfolded
+                                                                );
+                                                                match eq_p == |sa|::SYMBOLIC_NONE {
+                                                                    true -> true,
+                                                                    false ->
+                                                                        |dynamic_buffer|::push_in_place::<u32>(@mutable discharge_scratch.extra_axioms, eq_p)
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
+                                    }
                                 }
                             }
                         }
@@ -2182,7 +2301,7 @@ machine inject_decl_app_unfolding_facts_range(
                 };
                 match !step_ok {
                     true -> false,
-                    false -> pass_unfold(program, work_arena, discharge_scratch, cursor + 1u64, end_excl)
+                    false -> pass_unfold(program, work_arena, discharge_scratch, scan_start, scan_limit, bloom, cursor + 1u64, end_excl)
                 }
             }
         };
