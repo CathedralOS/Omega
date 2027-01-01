@@ -1,0 +1,845 @@
+// Unit tests for `stage06_storage_structure`:
+// - `shapes.omg`: `lookup_declaration`, `resolve_root_type`, `resolve_shape`,
+//   `prepare`, `declared_child`, `stored_at`, `canonical_stored_at`,
+//   `storage_access`, `descriptor_length_leaf`, `read_leaf`,
+//   `collection_contract_canonical_goal`, `safety_goal`
+// - `collection.omg`: `supported`, `write`, `width`, `index_goal`,
+//   `subslice_goal`, `projection_goal`
+// - `safety.omg`: multi-layout `Geometry` alignment/extent/access verification
+//   (`reference_byte_window_goal`, `count_goal`) and fail-closed negative twins
+// - `scalar_goals.omg`: exact arithmetic / division / shift / cast safety goals
+
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lp_ir;
+use {lowered_program_names}/proofs/obligations.omg as lp_obl;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {stage06_storage_bindings}/terms.omg as sb_terms;
+use {stage06_storage_establishment}/declarations.omg as est_decl;
+use {stage06_storage_establishment}/establishment.omg as est_layout;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use collection.omg as str_coll;
+use safety.omg as str_safe;
+use scalar_goals.omg as str_scalar;
+use shapes.omg as str_shapes;
+
+public trait StorageStructureTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine assert_struct(
+    cond: bool8
+)
+    ensures cond
+    reaches none
+    crashes? Trap
+{
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_val(
+    wave: @mutable |sym_tables|::WaveCheckTables,
+    scalar_type: u8,
+    origin_kind: u8,
+    primary_id: u64,
+    secondary_id: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let ok: bool8 = |db|::push_in_place::<|lp_val|::ValueRow>(
+        @mutable wave.values,
+        |lp_val|::ValueRow {
+            scalar_type: scalar_type,
+            origin: |lp_val|::ValueOrigin {
+                kind: origin_kind,
+                primary_id: primary_id,
+                secondary_id: secondary_id,
+                after_op: 0u64
+            },
+            is_rigid: false,
+            rigid_param: 0u32
+        }
+    );
+    assert_struct(ok);
+    (|db|::len::<|lp_val|::ValueRow>(@wave.values) & 4294967295u64) as u32
+}
+
+machine mk_inst(
+    op: u8,
+    arg_a: u32,
+    arg_b: u32,
+    imm_u64: u64
+) -> |lp_ir|::LoweredInst {
+    |lp_ir|::LoweredInst {
+        imm_u64: imm_u64,
+        selection: 0u32,
+        arg_a: arg_a,
+        arg_b: arg_b,
+        type_id: 0u32,
+        op: op,
+        implicit_discard: false
+    }
+}
+
+machine empty_operation(
+) -> |str_coll|::Operation {
+    |str_coll|::Operation {
+        block: 0u32,
+        operation: 0u32,
+        point: |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_BLOCK_ENTRY,
+            primary_id: 0u64,
+            action_ordinal: 0u32
+        },
+        obligation: 0u32,
+        form: 0u8,
+        primitive: 0u8,
+        collection: 0u32,
+        index: 0u32,
+        end: 0u32,
+        length: 0u32,
+        extent_term: 0u32,
+        result_place: 0u32,
+        scalar_type: 0u32,
+        value: 0u32
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 1: `shapes` resolution, `prepare`, `declared_child`, `stored_at`,
+//         `canonical_stored_at`, `descriptor_length_leaf`, and `read_leaf`
+// ---------------------------------------------------------------------------
+machine test_shapes_resolve_and_prepare()
+    satisfies StorageStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_struct(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> run_owned(move wave_init)
+    };
+
+    machine run_owned(
+        wave_init: |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable wave: |sym_tables|::WaveCheckTables = move wave_init;
+        run_body(@mutable wave);
+        |sym_tables|::wave_check_tables_release(move wave);
+    }
+
+    machine run_body(
+        wave: @mutable |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(64u16));
+        let u8_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(8u16));
+        assert_struct(u64_ty != 0u32 && u8_ty != 0u32);
+
+        // Type 1: Record { field 1 (identity=101): u64, field 2 (identity=102): u64 }
+        // Type 2: Sum { case 10: { field 3 (identity=103): u64 } }
+        // Type 3: ByteView (shared)
+        // Type 4: ElementView (mutable, element=Type 1)
+        let types: [|str_shapes|::StructuralTypeDecl; 4] = [
+            |str_shapes|::StructuralTypeDecl {
+                packed: false,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                has_quotient_carrier: false,
+                access: |est_layout|::NO_ID,
+                zero_case: 0u64,
+                type_id: 1u64,
+                shape_kind: |str_shapes|::TYPE_RECORD,
+                target_id: 0u64,
+                has_literal_length: false,
+                literal_length: 0u64,
+                fields_off: 0u64,
+                fields_len: 2u64,
+                cases_off: 0u64,
+                cases_len: 0u64
+            },
+            |str_shapes|::StructuralTypeDecl {
+                packed: false,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                has_quotient_carrier: false,
+                access: |est_layout|::NO_ID,
+                zero_case: 10u64,
+                type_id: 2u64,
+                shape_kind: |str_shapes|::TYPE_SUM,
+                target_id: 0u64,
+                has_literal_length: false,
+                literal_length: 0u64,
+                fields_off: 0u64,
+                fields_len: 0u64,
+                cases_off: 0u64,
+                cases_len: 1u64
+            },
+            |str_shapes|::StructuralTypeDecl {
+                packed: false,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                has_quotient_carrier: false,
+                access: |est_layout|::ACCESS_SHARED_BORROW,
+                zero_case: 0u64,
+                type_id: 3u64,
+                shape_kind: |str_shapes|::TYPE_BYTE_VIEW,
+                target_id: 0u64,
+                has_literal_length: false,
+                literal_length: 0u64,
+                fields_off: 0u64,
+                fields_len: 0u64,
+                cases_off: 0u64,
+                cases_len: 0u64
+            },
+            |str_shapes|::StructuralTypeDecl {
+                packed: false,
+                owns_linear_claim: false,
+                has_nominal_cleanup: false,
+                has_quotient_carrier: false,
+                access: |est_layout|::ACCESS_MUTABLE_BORROW,
+                zero_case: 0u64,
+                type_id: 4u64,
+                shape_kind: |str_shapes|::TYPE_ELEMENT_VIEW,
+                target_id: 1u64,
+                has_literal_length: false,
+                literal_length: 0u64,
+                fields_off: 0u64,
+                fields_len: 0u64,
+                cases_off: 0u64,
+                cases_len: 0u64
+            }
+        ];
+        let fields: [|str_shapes|::StructuralFieldDecl; 3] = [
+            |str_shapes|::StructuralFieldDecl {
+                erased: false,
+                identity: 101u64,
+                field_id: 1u64,
+                field_kind: |str_shapes|::FIELD_SCALAR,
+                target_id: u64_ty as u64
+            },
+            |str_shapes|::StructuralFieldDecl {
+                erased: false,
+                identity: 102u64,
+                field_id: 2u64,
+                field_kind: |str_shapes|::FIELD_SCALAR,
+                target_id: u64_ty as u64
+            },
+            |str_shapes|::StructuralFieldDecl {
+                erased: false,
+                identity: 103u64,
+                field_id: 3u64,
+                field_kind: |str_shapes|::FIELD_SCALAR,
+                target_id: u64_ty as u64
+            }
+        ];
+        let cases: [|str_shapes|::StructuralCaseDecl; 1] = [|str_shapes|::StructuralCaseDecl { case_id: 10u64, fields_off: 2u64, fields_len: 1u64 }];
+        let root_decls: [|str_shapes|::StructuralPlaceDecl; 3] = [
+            |str_shapes|::StructuralPlaceDecl {
+                access: |est_layout|::ACCESS_OWNED,
+                place_id: 1u64,
+                kind: |str_shapes|::ROOT_TRIVIAL_AFFINE_LOCAL,
+                structural_type: 1u64,
+                producer_or_block: 0u64,
+                position: 0u64
+            },
+            |str_shapes|::StructuralPlaceDecl {
+                access: |est_layout|::ACCESS_OWNED,
+                place_id: 2u64,
+                kind: |str_shapes|::ROOT_TRIVIAL_AFFINE_LOCAL,
+                structural_type: 2u64,
+                producer_or_block: 0u64,
+                position: 1u64
+            },
+            |str_shapes|::StructuralPlaceDecl {
+                access: |est_layout|::ACCESS_SHARED_BORROW,
+                place_id: 3u64,
+                kind: |str_shapes|::ROOT_PARAMETER,
+                structural_type: 3u64,
+                producer_or_block: 0u64,
+                position: 0u64
+            }
+        ];
+        let params: [|str_shapes|::StructuralParamDecl; 1] = [|str_shapes|::StructuralParamDecl { place_id: 3u64, block_id: 0u64, position: 0u64, structural_type: 3u64, access: |est_layout|::ACCESS_SHARED_BORROW }];
+
+        // 1. `resolve_shape` on record field, variant payload field, and invalid field.
+        let seg_f1: [|str_shapes|::PathSegment; 1] = [|str_shapes|::PathSegment { kind: |str_shapes|::SEG_FIELD, primary: 1u64, secondary: 0u64 }];
+        let shape_f1: |str_shapes|::ShapeValue = |str_shapes|::resolve_shape(
+            @root_decls[..],
+            @params[..],
+            false,
+            0u64,
+            0u64,
+            @types[..],
+            @fields[..],
+            @cases[..],
+            1u64,
+            @seg_f1[..],
+            0u64,
+            1u64
+        );
+        assert_struct(shape_f1.valid && shape_f1.kind == |str_shapes|::SHAPE_SCALAR && shape_f1.id == (u64_ty as u64) && shape_f1.field_identity == 101u64);
+
+        let seg_case_field: [|str_shapes|::PathSegment; 2] = [
+            |str_shapes|::PathSegment {
+                kind: |str_shapes|::SEG_CASE,
+                primary: 10u64,
+                secondary: 0u64
+            },
+            |str_shapes|::PathSegment {
+                kind: |str_shapes|::SEG_FIELD,
+                primary: 3u64,
+                secondary: 0u64
+            }
+        ];
+        let shape_payload_f3: |str_shapes|::ShapeValue = |str_shapes|::resolve_shape(
+            @root_decls[..],
+            @params[..],
+            false,
+            0u64,
+            0u64,
+            @types[..],
+            @fields[..],
+            @cases[..],
+            2u64,
+            @seg_case_field[..],
+            0u64,
+            2u64
+        );
+        assert_struct(shape_payload_f3.valid && shape_payload_f3.kind == |str_shapes|::SHAPE_SCALAR && shape_payload_f3.field_identity == 103u64);
+
+        // Negative twin: unknown field 99 fails closed.
+        let seg_bad: [|str_shapes|::PathSegment; 1] = [|str_shapes|::PathSegment { kind: |str_shapes|::SEG_FIELD, primary: 99u64, secondary: 0u64 }];
+        let shape_bad: |str_shapes|::ShapeValue = |str_shapes|::resolve_shape(
+            @root_decls[..],
+            @params[..],
+            false,
+            0u64,
+            0u64,
+            @types[..],
+            @fields[..],
+            @cases[..],
+            1u64,
+            @seg_bad[..],
+            0u64,
+            1u64
+        );
+        assert_struct(!shape_bad.valid && shape_bad.refusal_code == |str_shapes|::REFUSAL_FOREIGN_IDENTITY);
+
+        // 2. Intern places and run `shapes::prepare`.
+        let p_root1: u32 = |lp_bind|::place_table_intern_root(@mutable wave.places, 1u32);
+        let p_r1_f1: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_root1,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 1u64 }
+        );
+        let p_r1_f2: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_root1,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 2u64 }
+        );
+        let p_root2: u32 = |lp_bind|::place_table_intern_root(@mutable wave.places, 2u32);
+        let p_r2_c10: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_root2,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_CASE, value: 10u64 }
+        );
+        let p_r2_c10_f3: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_r2_c10,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_FIELD, value: 3u64 }
+        );
+        let p_root3: u32 = |lp_bind|::place_table_intern_root(@mutable wave.places, 3u32);
+        let p_r3_ext: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_root3,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_EXTENT, value: 0u64 }
+        );
+        assert_struct(p_r1_f1 != 0u32 && p_r1_f2 != 0u32 && p_r2_c10_f3 != 0u32 && p_r3_ext != 0u32);
+
+        let decls: |str_shapes|::Declarations = |str_shapes|::Declarations {
+            roots: @root_decls[..],
+            parameters: @params[..],
+            result_place: 0u64,
+            result_type: 0u64,
+            types: @types[..],
+            fields: @fields[..],
+            cases: @cases[..]
+        };
+
+        match |db|::allocate::<|est_layout|::Root>(0u64) {
+            |db|::CreateOutcome::Failed -> assert_struct(false),
+            |db|::CreateOutcome::Ok { buffer as roots_buf } -> {
+                mutable roots_db: |db|::DynamicBuffer<|est_layout|::Root> = move roots_buf;
+                match |db|::allocate::<|est_layout|::Cell>(0u64) {
+                    |db|::CreateOutcome::Failed -> {
+                        |db|::release::<|est_layout|::Root>(move roots_db);
+                        assert_struct(false);
+                    },
+                    |db|::CreateOutcome::Ok { buffer as cells_buf } -> {
+                        mutable cells_db: |db|::DynamicBuffer<|est_layout|::Cell> = move cells_buf;
+                        let prep_ok: bool8 = |str_shapes|::prepare(@mutable wave.body_props, @decls, @wave.places, @mutable roots_db, @mutable cells_db);
+                        assert_struct(prep_ok);
+
+                        let roots_sl: @[|est_layout|::Root] = |db|::as_slice::<|est_layout|::Root>(@roots_db);
+                        let cells_sl: @[|est_layout|::Cell] = |db|::as_slice::<|est_layout|::Cell>(@cells_db);
+
+                        // `declared_child` and `stored_at` by declaration identity.
+                        let step_f1: |est_layout|::PathStep = |est_layout|::PathStep { kind: |est_layout|::STEP_FIELD, value: 101u64 };
+                        assert_struct(|str_shapes|::declared_child(@wave.places, cells_sl, p_root1, step_f1) == p_r1_f1);
+                        let authored_path: [|est_layout|::PathStep; 2] = [
+                            |est_layout|::PathStep { kind: |est_layout|::STEP_CASE, value: 10u64 },
+                            |est_layout|::PathStep { kind: |est_layout|::STEP_FIELD, value: 103u64 }
+                        ];
+                        assert_struct(|str_shapes|::stored_at(@wave.places, cells_sl, 2u64, @authored_path[..]) == p_r2_c10_f3);
+
+                        // `canonical_stored_at` by canonical field IDs.
+                        let canon_path: [|sa|::PathSegmentRow; 2] = [
+                            |sa|::PathSegmentRow { kind: |st|::PATH_SEG_CASE, payload: 10u64 },
+                            |sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: 3u64 }
+                        ];
+                        assert_struct(|str_shapes|::canonical_stored_at(@wave.places, cells_sl, 2u64, @canon_path[..]) == p_r2_c10_f3);
+
+                        // `descriptor_length_leaf` and `read_leaf`.
+                        assert_struct(|str_shapes|::descriptor_length_leaf(@wave.places, cells_sl, p_root3, false) == p_r3_ext);
+                        assert_struct(|str_shapes|::descriptor_length_leaf(@wave.places, cells_sl, p_root3, true) == 0u32);
+
+                        let empty_quals: [|est_decl|::Qualification; 0] = [];
+                        let empty_paths: [|est_layout|::PathStep; 0] = [];
+                        let schema: |est_decl|::Schema = |est_decl|::Schema {
+                            roots: roots_sl,
+                            cells: cells_sl,
+                            qualifications: @empty_quals[..],
+                            paths: @empty_paths[..]
+                        };
+
+                        let read_f1: |str_shapes|::Read = |str_shapes|::read(|str_shapes|::READ_SCALAR_FIELD, p_root1, 1u64, 0u32, u64_ty);
+                        assert_struct(|str_shapes|::read_leaf(@wave.body_props, @wave.places, @schema, read_f1) == p_r1_f1);
+
+                        let read_len: |str_shapes|::Read = |str_shapes|::read(|str_shapes|::READ_BYTE_LENGTH, p_root3, 0u64, 0u32, u64_ty);
+                        assert_struct(|str_shapes|::read_leaf(@wave.body_props, @wave.places, @schema, read_len) == p_r3_ext);
+
+                        // Negative twin: wrong scalar type on `read_leaf` fails closed.
+                        let read_wrong_ty: |str_shapes|::Read = |str_shapes|::read(|str_shapes|::READ_SCALAR_FIELD, p_root1, 1u64, 0u32, u8_ty);
+                        assert_struct(|str_shapes|::read_leaf(@wave.body_props, @wave.places, @schema, read_wrong_ty) == 0u32);
+
+                        // Access check: shared byte view permits shared borrow, refuses mutable borrow.
+                        assert_struct(|str_shapes|::storage_access(@wave.places, @schema, p_root3, |est_layout|::ACCESS_SHARED_BORROW));
+                        assert_struct(!|str_shapes|::storage_access(@wave.places, @schema, p_root3, |est_layout|::ACCESS_MUTABLE_BORROW));
+
+                        |db|::release::<|est_layout|::Cell>(move cells_db);
+                    }
+                };
+                |db|::release::<|est_layout|::Root>(move roots_db);
+            }
+        };
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 2: `safety::Geometry` multi-layout byte-view window positive & negative twins
+// ---------------------------------------------------------------------------
+machine test_safety_geometry_multi_layout_twins()
+    satisfies StorageStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_struct(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> run_owned(move wave_init)
+    };
+
+    machine run_owned(
+        wave_init: |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable wave: |sym_tables|::WaveCheckTables = move wave_init;
+        run_body(@mutable wave);
+        |sym_tables|::wave_check_tables_release(move wave);
+    }
+
+    machine run_body(
+        wave: @mutable |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(64u16));
+        assert_struct(u64_ty != 0u32);
+
+        let v_start: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_MACHINE_PARAMETER, 1u64, 0u64);
+        let v_end: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_MACHINE_PARAMETER, 2u64, 0u64);
+        let t_start: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_start, u64_ty);
+        let t_end: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_end, u64_ty);
+        let terms_arr: [u32; 2] = [t_start, t_end];
+        let ops_empty: [|lp_ir|::LoweredInst; 0] = [];
+        let meas_empty: [|str_coll|::Measurement; 0] = [];
+        let inputs: |str_coll|::Inputs = |str_coll|::Inputs {
+            operations: @ops_empty[..],
+            terms: @terms_arr[..],
+            measurements: @meas_empty[..]
+        };
+
+        mutable op: |str_coll|::Operation = empty_operation();
+        op.block = 1u32;
+        op.operation = 3u32;
+        op.form = |str_coll|::REFERENCE_WINDOW;
+        op.collection = 1u32;
+        op.result_place = 2u32;
+        op.index = v_start;
+        op.end = v_end;
+
+        // Positive twin: two valid retained target layouts (64-bit & 32-bit).
+        let valid_layouts: [|str_safe|::Geometry; 2] = [
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 64u64,
+                target_size: 16u64,
+                target_alignment: 8u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            },
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        let good_prop: u32 = |str_safe|::reference_byte_window_goal(wave, op, @inputs, @valid_layouts[..], true);
+        assert_struct(good_prop != 0u32 && |sa|::symbolic_arena_get_prop(@wave.body_props, good_prop).found);
+
+        // Negative twin 1: second retained layout has non-power-of-two alignment (6) -> refused (0).
+        let bad_align_layouts: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 6u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @bad_align_layouts[..], false) == 0u32);
+
+        // Negative twin 2: second retained layout has `start_residue >= target_alignment` -> refused (0).
+        let bad_residue_layouts: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 4u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @bad_residue_layouts[..], false) == 0u32);
+
+        // Negative twin 3: second retained layout has `target_size > extent` -> refused (0).
+        let bad_extent_layouts: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 8u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: true
+            }
+        ];
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @bad_extent_layouts[..], false) == 0u32);
+
+        // Negative twin 4: mutable access when second layout is not writable -> refused (0).
+        let ro_layouts: [|str_safe|::Geometry; 2] = [
+            valid_layouts[0u64],
+            |str_safe|::Geometry {
+                source: 1u32,
+                result_place: 2u32,
+                extent: 48u64,
+                target_size: 12u64,
+                target_alignment: 4u64,
+                start_residue: 0u64,
+                readable: true,
+                writable: false
+            }
+        ];
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @ro_layouts[..], false) != 0u32);
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @ro_layouts[..], true) == 0u32);
+
+        // Negative twin 5: empty layouts slice -> refused (0).
+        let empty_layouts: [|str_safe|::Geometry; 0] = [];
+        assert_struct(|str_safe|::reference_byte_window_goal(wave, op, @inputs, @empty_layouts[..], false) == 0u32);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 3: `collection` contract canonical goals (`READ`, `WRITE`, `RANGE`, `ARRAY_VIEW`)
+//         and `scalar_goals::safety_goal`
+// ---------------------------------------------------------------------------
+machine test_collection_and_scalar_goals()
+    satisfies StorageStructureTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |sym_tables|::wave_check_tables_create() {
+        |sym_tables|::WaveCheckTablesCreateOutcome::Failed -> assert_struct(false),
+        |sym_tables|::WaveCheckTablesCreateOutcome::Ok { tables as wave_init } -> run_owned(move wave_init)
+    };
+
+    machine run_owned(
+        wave_init: |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        mutable wave: |sym_tables|::WaveCheckTables = move wave_init;
+        run_body(@mutable wave);
+        |sym_tables|::wave_check_tables_release(move wave);
+    }
+
+    machine run_body(
+        wave: @mutable |sym_tables|::WaveCheckTables
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        let u8_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(8u16));
+        let u64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(@mutable wave.body_props, |sb_terms|::unsigned(64u16));
+        let i64_ty: u32 = |sa|::symbolic_arena_intern_scalar_type(
+            @mutable wave.body_props,
+            |sb_terms|::integer(|sa|::IntTypeRow { sign: |sb_terms|::SIGNED, carrier: |sb_terms|::FIXED, bits: 64u16 })
+        );
+        assert_struct(u8_ty != 0u32 && u64_ty != 0u32 && i64_ty != 0u32);
+
+        // Width catalog check (u8=1, u64=8, signed=0 fail-closed).
+        assert_struct(|str_coll|::width(@wave.body_props, u8_ty) == 1u64);
+        assert_struct(|str_coll|::width(@wave.body_props, u64_ty) == 8u64);
+        assert_struct(|str_coll|::width(@wave.body_props, i64_ty) == 0u64);
+
+        // Direct `index_goal`, `subslice_goal`, and `projection_goal`.
+        let v_idx: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_MACHINE_PARAMETER, 1u64, 0u64);
+        let v_end: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_MACHINE_PARAMETER, 2u64, 1u64);
+        let v_len: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_OPERATION, 2u64, 0u64);
+        let v_sum: u32 = push_val(wave, |sb_terms|::INTEGER, |lp_val|::ORIGIN_OPERATION, 4u64, 0u64);
+        let t_idx: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_idx, u64_ty);
+        let t_end: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_end, u64_ty);
+        let t_len: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_len, u64_ty);
+        let t_sum: u32 = |sa|::symbolic_arena_intern_scalar_value(@mutable wave.body_props, v_sum, u64_ty);
+
+        let g_idx1: u32 = |str_coll|::index_goal(@mutable wave.body_props, t_idx, t_len, 1u64);
+        let g_idx8: u32 = |str_coll|::index_goal(@mutable wave.body_props, t_idx, t_len, 8u64);
+        let g_sub: u32 = |str_coll|::subslice_goal(@mutable wave.body_props, t_idx, t_end, t_len);
+        assert_struct(g_idx1 != 0u32 && g_idx8 != 0u32 && g_sub != 0u32);
+        assert_struct(|str_coll|::index_goal(@mutable wave.body_props, t_idx, t_len, 3u64) == 0u32);
+
+        // Full `collection_contract_canonical_goal` for `READ` (`BYTE_ACCESS`) and negative twin for `WRITE` on shared view.
+        let p_view: u32 = |lp_bind|::place_table_intern_root(@mutable wave.places, 1u32);
+        let p_ext: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_view,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_EXTENT, value: 0u64 }
+        );
+        let p_res: u32 = |lp_bind|::place_table_intern_projection(
+            @mutable wave.places,
+            p_view,
+            |lp_bind|::PlaceSegment { kind: |lp_bind|::SEG_RUNTIME_INDEX, value: 1u64 }
+        );
+        assert_struct(p_view != 0u32 && p_ext != 0u32 && p_res != 0u32);
+
+        let roots: [|est_layout|::Root; 1] = [|est_layout|::Root { place: 1u64, kind: |est_layout|::ROOT_PARAMETER, access: |est_layout|::ACCESS_SHARED_BORROW, producer_or_block: 0u64 }];
+        let cells: [|est_layout|::Cell; 3] = [
+            |est_layout|::Cell {
+                shape: |est_layout|::SHAPE_BYTE_VIEW,
+                carrier: 1u32,
+                scalar_type: 0u32,
+                identity: 0u64,
+                zero_case: 0u64,
+                access: |est_layout|::ACCESS_SHARED_BORROW,
+                known_length: false,
+                length: 0u64
+            },
+            |est_layout|::cell(|est_layout|::SHAPE_EXTENT, 0u32, u64_ty),
+            |est_layout|::cell(|est_layout|::SHAPE_SCALAR, 0u32, u8_ty)
+        ];
+        let empty_quals: [|est_decl|::Qualification; 0] = [];
+        let empty_paths: [|est_layout|::PathStep; 0] = [];
+        let schema: |est_decl|::Schema = |est_decl|::Schema {
+            roots: @roots[..],
+            cells: @cells[..],
+            qualifications: @empty_quals[..],
+            paths: @empty_paths[..]
+        };
+
+        // Inst 1: OP_PARAM(arg_a=0) -> v_idx
+        // Inst 2: OP_COLLECTION_LENGTH(arg_a=1) -> v_len
+        // Inst 3: OP_INDEX_READ(arg_a=1, arg_b=1) -> reads byte at v_idx (immediately after op 2)
+        // Inst 4: OP_ADD(arg_a=1, arg_b=2) -> v_sum
+        let insts: [|lp_ir|::LoweredInst; 4] = [
+            mk_inst(|lp_ir|::OP_PARAM, 0u32, 0u32, 0u64),
+            mk_inst(|lp_ir|::OP_COLLECTION_LENGTH, 1u32, 0u32, 0u64),
+            mk_inst(|lp_ir|::OP_INDEX_READ, 1u32, 1u32, 0u64),
+            mk_inst(|lp_ir|::OP_ADD, 1u32, 2u32, 0u64)
+        ];
+        let terms_arr: [u32; 4] = [t_idx, t_end, t_len, t_sum];
+        let meas_arr: [|str_coll|::Measurement; 1] = [|str_coll|::Measurement { block: 1u32, operation: 2u32, extent_place: p_ext, length: v_len }];
+        let inputs: |str_coll|::Inputs = |str_coll|::Inputs {
+            operations: @insts[..],
+            terms: @terms_arr[..],
+            measurements: @meas_arr[..]
+        };
+
+        // Register obligation 1 for op 3 (`OP_INDEX_READ` on `p_view`).
+        let obl_pt: |lp_obl|::ProgramPoint = |lp_obl|::ProgramPoint {
+            kind: |lp_obl|::PT_AFTER_OPERATION,
+            primary_id: 3u64,
+            action_ordinal: 0u32
+        };
+        let obl_id: u32 = |lp_obl|::obligation_table_push(
+            @mutable wave.obligations,
+            |lp_obl|::ObligationRow {
+                kind: |lp_obl|::OBL_COLLECTION_REQUIREMENT,
+                primary_id: p_view as u64,
+                secondary_id: 3u64,
+                aux_tag: |lp_ir|::OP_INDEX_READ,
+                aux_id: 1u64,
+                created_at: obl_pt
+            }
+        );
+        assert_struct(obl_id == 1u32);
+
+        // Pool: [0]=g_idx1 (requires), [1]=t_idx (scalar_actual), [2]=obl_id (requirement_obl).
+        assert_struct(|db|::push_in_place::<u32>(@mutable wave.collection_u32_pool, g_idx1));
+        assert_struct(|db|::push_in_place::<u32>(@mutable wave.collection_u32_pool, t_idx));
+        assert_struct(|db|::push_in_place::<u32>(@mutable wave.collection_u32_pool, obl_id));
+        assert_struct(|db|::push_in_place::<|sym_tables|::CollectionContractRow>(
+            @mutable wave.collection_contracts,
+            |sym_tables|::CollectionContractRow {
+                site_block: 1u32,
+                site_operation: 3u32,
+                point: obl_pt,
+                primitive_kind: 1u8,
+                collection_place_id: p_view,
+                has_result_place: true,
+                result_place_id: p_res,
+                has_collection_length: true,
+                collection_length_value_id: v_len,
+                has_extent: false,
+                extent_term_id: 0u32,
+                has_terminal_obligation: true,
+                terminal_obligation_id: obl_id,
+                scalar_actual_start: 1u32,
+                scalar_actual_len: 1u32,
+                requires_start: 0u32,
+                requires_len: 1u32,
+                ensures_start: 0u32,
+                ensures_len: 0u32,
+                requirement_obl_start: 2u32,
+                requirement_obl_len: 1u32
+            }
+        ));
+
+        // Positive twin: `collection_contract_canonical_goal` succeeds for `READ` (`BYTE_ACCESS`)
+        // and produces the canonical `v_idx < v_len` bound (`g_idx1`).
+        let read_op: |str_coll|::Operation = |str_coll|::Operation {
+            block: 1u32,
+            operation: 3u32,
+            point: |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 2u64,
+                action_ordinal: 0u32
+            },
+            obligation: obl_id,
+            form: |str_coll|::BYTE_ACCESS,
+            primitive: |str_coll|::READ,
+            collection: p_view,
+            index: v_idx,
+            end: 0u32,
+            length: v_len,
+            extent_term: 0u32,
+            result_place: p_res,
+            scalar_type: u8_ty,
+            value: 0u32
+        };
+        let read_goal: |str_coll|::Goal = |str_shapes|::collection_contract_canonical_goal(wave, @schema, 1u32, read_op, @inputs);
+        assert_struct(read_goal.valid && read_goal.required && read_goal.prop == g_idx1);
+
+        // Scalar safety goal (`SCALAR_LEAF`) on exact add (`op 4`).
+        let op_add: |str_coll|::Operation = |str_coll|::Operation {
+            block: 1u32,
+            operation: 4u32,
+            point: |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 3u64,
+                action_ordinal: 0u32
+            },
+            obligation: 0u32,
+            form: |str_coll|::SCALAR_LEAF,
+            primitive: |st|::SCALAR_KIND_EXACT_ADD,
+            collection: 0u32,
+            index: v_idx,
+            end: v_end,
+            length: 0u32,
+            extent_term: 0u32,
+            result_place: 0u32,
+            scalar_type: u64_ty,
+            value: v_sum
+        };
+        let add_goal: u32 = |str_scalar|::safety_goal(wave, op_add, @inputs);
+        assert_struct(add_goal != 0u32 && |sa|::symbolic_arena_get_prop(@wave.body_props, add_goal).found);
+
+        // Negative twin: `collection_contract_canonical_goal` refuses WRITE on shared-only byte view.
+        let write_op: |str_coll|::Operation = |str_coll|::Operation {
+            block: 1u32,
+            operation: 3u32,
+            point: |lp_obl|::ProgramPoint {
+                kind: |lp_obl|::PT_AFTER_OPERATION,
+                primary_id: 2u64,
+                action_ordinal: 0u32
+            },
+            obligation: obl_id,
+            form: |str_coll|::BYTE_ACCESS,
+            primitive: |str_coll|::WRITE,
+            collection: p_view,
+            index: v_idx,
+            end: 0u32,
+            length: v_len,
+            extent_term: 0u32,
+            result_place: p_res,
+            scalar_type: u8_ty,
+            value: 0u32
+        };
+        let write_goal: |str_coll|::Goal = |str_shapes|::collection_contract_canonical_goal(wave, @schema, 1u32, write_op, @inputs);
+        assert_struct(!write_goal.valid && write_goal.prop == 0u32);
+    }
+}

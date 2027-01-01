@@ -19,6 +19,9 @@ use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/proofs/obligations.omg as lp_obl;
 use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
 use {lowered_program_names}/values/bindings.omg as lp_bind;
+use {stage06_storage_bindings}/locations.omg as sb_loc;
+use {stage06_storage_establishment}/establishment.omg as est_layout;
+use {stage06_storage_structure}/shapes.omg as str_shapes;
 use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use knowledge_index_symbolic.omg as kis;
@@ -111,6 +114,7 @@ const ACCESS_WRITE: u8 = 3u8;
 const PATH_SEG_FIELD: u8 = 1u8;
 const PATH_SEG_INDEX: u8 = 2u8;
 const PATH_SEG_DEREF: u8 = 3u8;
+const PATH_SEG_CASE: u8 = 4u8;
 
 const LOC_STATE_UNINIT: u8 = 0u8;
 const LOC_STATE_INIT: u8 = 1u8;
@@ -630,7 +634,7 @@ machine paths_overlap_equal_depth(
                     let seg_matches: bool8 = match {
                         ln.seg_kind == PATH_SEG_INDEX || rn.seg_kind == PATH_SEG_INDEX -> true,
                         ln.seg_kind != rn.seg_kind -> false,
-                        ln.seg_kind == PATH_SEG_FIELD -> ln.field_id == rn.field_id,
+                        ln.seg_kind == PATH_SEG_FIELD || ln.seg_kind == PATH_SEG_CASE -> ln.field_id == rn.field_id,
                         _ -> true
                     };
                     match !seg_matches {
@@ -8152,12 +8156,87 @@ machine validate_wave_place_segments(
     }
 }
 
+// ============================================================================
+// Structure-Backed Place Path Precision (`stage06_storage_structure::shapes`)
+// ============================================================================
+
+public machine place_ids_overlap_with_structure(
+    places: @|lp_bind|::PlaceTable,
+    left_exact: u32,
+    right_exact: u32
+) -> bool8
+    reaches none
+{
+    let rel: u8 = |sb_loc|::relation(places, left_exact, right_exact);
+    rel != |sb_loc|::DISJOINT
+}
+
+public machine canonical_place_pair_overlaps_with_structure(
+    places: @|lp_bind|::PlaceTable,
+    cells: @[|est_layout|::Cell],
+    left_root: u64,
+    left_path: @[|sa|::PathSegmentRow],
+    right_root: u64,
+    right_path: @[|sa|::PathSegmentRow]
+) -> bool8
+    reaches none
+{
+    let left_exact: u32 = |str_shapes|::canonical_stored_at(places, cells, left_root, left_path);
+    let right_exact: u32 = |str_shapes|::canonical_stored_at(places, cells, right_root, right_path);
+    transition left_exact == 0u32 || right_exact == 0u32 {
+        true -> true,
+        false -> place_ids_overlap_with_structure(places, left_exact, right_exact)
+    }
+}
+
+public machine resolve_loan_path_shape_with_structure(
+    places: @[|str_shapes|::StructuralPlaceDecl],
+    params: @[|str_shapes|::StructuralParamDecl],
+    has_result: bool8,
+    result_place: u64,
+    result_type: u64,
+    types: @[|str_shapes|::StructuralTypeDecl],
+    fields: @[|str_shapes|::StructuralFieldDecl],
+    cases: @[|str_shapes|::StructuralCaseDecl],
+    root_place: u64,
+    segments: @[|str_shapes|::PathSegment],
+    seg_off: u64,
+    seg_len: u64
+) -> |str_shapes|::ShapeValue
+    reaches none
+{
+    |str_shapes|::resolve_shape(places, params, has_result, result_place, result_type, types, fields, cases, root_place, segments, seg_off, seg_len)
+}
+
+machine place_first_field_segment(
+    places: @|lp_bind|::PlaceTable,
+    exact: u32
+) -> u64
+    reaches none
+{
+    let loc: |sb_loc|::Location = |sb_loc|::describe(places, exact);
+    let outcome: u64 = match loc.exact == 0u32 || loc.depth == 0u64 {
+        true -> 18446744073709551615u64,
+        false -> {
+            let top: u32 = |sb_loc|::climb(places, exact, loc.depth - 1u64);
+            let node: |lp_bind|::PlaceLookup = |lp_bind|::place_table_get(places, top);
+            match node.found && node.node.segment.kind == |lp_bind|::SEG_FIELD {
+                true -> node.node.segment.value,
+                false -> 18446744073709551615u64
+            }
+        }
+    };
+    outcome
+}
+
 machine check_entry_point_obligation_loans(
     wave_tables: @|sym_tables|::WaveCheckTables,
     wave_span: |sym_tables|::MachineWaveSpan,
     lowered_machine: |lp_ir|::LoweredMachine,
     blocks: @[|lp_ir|::LoweredBlock],
     insts: @[|lp_ir|::LoweredInst],
+    inst_base: u64,
+    inst_span: u64,
     graph: @|kis|::SymbolicGraphDom
 ) -> PhaseCheckResult
     reaches none
@@ -8169,15 +8248,28 @@ machine check_entry_point_obligation_loans(
     let b_count: u64 = lowered_machine.block_count as u64;
     let outcome: PhaseCheckResult = match obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start && b_start <= blocks.length && b_count <= blocks.length - b_start {
         false -> phase_ok(),
-        true -> walk_entry_loans(obl_rows, obl_start, obl_len, blocks, insts, b_start, b_count, graph, 0u64)
+        true -> {
+            let r_loans: PhaseCheckResult = walk_entry_loans(wave_tables, obl_rows, obl_start, obl_len, blocks, insts, b_start, b_count, graph, 0u64);
+            match !r_loans.ok {
+                true -> r_loans,
+                false -> {
+                    let r_pairs: PhaseCheckResult = walk_loan_pair_conflicts(wave_tables, obl_rows, obl_start, obl_len, graph, 0u64);
+                    match !r_pairs.ok {
+                        true -> r_pairs,
+                        false -> walk_restoration_windows(wave_tables, obl_rows, obl_start, obl_len, insts, inst_base, inst_span, graph, 0u64)
+                    }
+                }
+            }
+        }
     };
     outcome
 
     machine block_mutates_place(
+        places: @|lp_bind|::PlaceTable,
         insts: @[|lp_ir|::LoweredInst],
         i_start: u64,
         i_count: u64,
-        target_local: u64,
+        target_place: u64,
         pos: u64
     ) -> u32
         requires i_start <= insts.length && i_count <= insts.length - i_start && pos <= i_count
@@ -8188,11 +8280,25 @@ machine check_entry_point_obligation_loans(
             true -> 0u32,
             false -> {
                 let inst: |lp_ir|::LoweredInst = insts[i_start + pos];
-                let hit: bool8 = (inst.op == |lp_ir|::OP_STORE_LOCAL || inst.op == |lp_ir|::OP_FIELD_WRITE || inst.op == |lp_ir|::OP_INDEX_WRITE)
-                    && (inst.arg_a as u64) == target_local;
+                let exact: u32 = u64_to_u32_clamped(target_place);
+                let loc: |sb_loc|::Location = |sb_loc|::describe(places, exact);
+                let target_root: u64 = match loc.exact != 0u32 {
+                    true -> loc.root,
+                    false -> target_place
+                };
+                let target_field: u64 = match loc.exact != 0u32 && loc.depth > 0u64 {
+                    true -> place_first_field_segment(places, exact),
+                    false -> 18446744073709551615u64
+                };
+                let hit: bool8 = match {
+                    (inst.op == |lp_ir|::OP_STORE_LOCAL || inst.op == |lp_ir|::OP_INDEX_WRITE) && (inst.arg_a as u64) == target_root -> true,
+                    inst.op == |lp_ir|::OP_FIELD_WRITE && (inst.arg_a as u64) == target_root ->
+                        target_field == 18446744073709551615u64 || inst.imm_u64 == target_field,
+                    _ -> false
+                };
                 match hit {
                     true -> ((i_start + pos +| 1u64) & 4294967295u64) as u32,
-                    false -> block_mutates_place(insts, i_start, i_count, target_local, pos + 1u64)
+                    false -> block_mutates_place(places, insts, i_start, i_count, target_place, pos + 1u64)
                 }
             }
         };
@@ -8200,6 +8306,7 @@ machine check_entry_point_obligation_loans(
     }
 
     machine walk_entry_loans(
+        wave_tables: @|sym_tables|::WaveCheckTables,
         obl_rows: @[|lp_obl|::ObligationRow],
         obl_start: u64,
         obl_len: u64,
@@ -8232,7 +8339,7 @@ machine check_entry_point_obligation_loans(
                                 let is_: u64 = blk.inst_start as u64;
                                 let ic_: u64 = blk.inst_count as u64;
                                 let hit_inst: u32 = match is_ <= insts.length && ic_ <= insts.length - is_ {
-                                    true -> block_mutates_place(insts, is_, ic_, row.primary_id, 0u64),
+                                    true -> block_mutates_place(@wave_tables.places, insts, is_, ic_, row.primary_id, 0u64),
                                     false -> 0u32
                                 };
                                 match hit_inst != 0u32 {
@@ -8245,7 +8352,156 @@ machine check_entry_point_obligation_loans(
                 };
                 match !step.ok {
                     true -> step,
-                    false -> walk_entry_loans(obl_rows, obl_start, obl_len, blocks, insts, b_start, b_count, graph, cursor + 1u64)
+                    false -> walk_entry_loans(wave_tables, obl_rows, obl_start, obl_len, blocks, insts, b_start, b_count, graph, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    // Pairwise active `OBL_LOAN` conflict check using `PlaceTable` field-path
+    // precision: disjoint sibling fields (`a.x` vs `a.y`) pass, while overlapping
+    // parent/child (`a` vs `a.x`) or identical paths with an exclusive loan fail closed.
+    machine walk_loan_pair_inner(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        obl_rows: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        obl_len: u64,
+        left_row: |lp_obl|::ObligationRow,
+        left_block: u32,
+        other_cursor: u64,
+        graph: @|kis|::SymbolicGraphDom
+    ) -> PhaseCheckResult
+        requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start && other_cursor <= obl_len
+        terminates by obl_len - other_cursor
+        reaches none
+    {
+        let outcome: PhaseCheckResult = match other_cursor == obl_len {
+            true -> phase_ok(),
+            false -> {
+                let right_row: |lp_obl|::ObligationRow = obl_rows[obl_start + other_cursor];
+                let step: PhaseCheckResult = match right_row.kind == |lp_obl|::OBL_LOAN && right_row.primary_id > 0u64 {
+                    false -> phase_ok(),
+                    true -> {
+                        let right_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, right_row.created_at);
+                        let same_block: bool8 = left_block == right_loc.block_slot;
+                        let either_excl: bool8 = left_row.aux_tag != ACCESS_SHARED || right_row.aux_tag != ACCESS_SHARED;
+                        let left_exact: u32 = u64_to_u32_clamped(left_row.primary_id);
+                        let right_exact: u32 = u64_to_u32_clamped(right_row.primary_id);
+                        let left_in_table: bool8 = |lp_bind|::place_table_get(@wave_tables.places, left_exact).found;
+                        let right_in_table: bool8 = |lp_bind|::place_table_get(@wave_tables.places, right_exact).found;
+                        let conflict: bool8 = same_block && either_excl && left_in_table && right_in_table && place_ids_overlap_with_structure(
+                            @wave_tables.places,
+                            left_exact,
+                            right_exact
+                        );
+                        match conflict {
+                            true ->
+                                phase_fail(LOAN_PHASE_ERR_CONFLICT, right_loc.block_slot, right_loc.position, ((other_cursor +| 1u64) & 4294967295u64) as u32),
+                            false -> phase_ok()
+                        }
+                    }
+                };
+                match !step.ok {
+                    true -> step,
+                    false -> walk_loan_pair_inner(wave_tables, obl_rows, obl_start, obl_len, left_row, left_block, other_cursor + 1u64, graph)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine walk_loan_pair_conflicts(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        obl_rows: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        obl_len: u64,
+        graph: @|kis|::SymbolicGraphDom,
+        cursor: u64
+    ) -> PhaseCheckResult
+        requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start && cursor <= obl_len
+        terminates by obl_len - cursor
+        reaches none
+    {
+        let outcome: PhaseCheckResult = match cursor == obl_len {
+            true -> phase_ok(),
+            false -> {
+                let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
+                let step: PhaseCheckResult = match row.kind == |lp_obl|::OBL_LOAN && row.primary_id > 0u64 {
+                    false -> phase_ok(),
+                    true -> {
+                        let left_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.created_at);
+                        walk_loan_pair_inner(wave_tables, obl_rows, obl_start, obl_len, row, left_loc.block_slot, cursor + 1u64, graph)
+                    }
+                };
+                match !step.ok {
+                    true -> step,
+                    false -> walk_loan_pair_conflicts(wave_tables, obl_rows, obl_start, obl_len, graph, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    // Restoration window closure check on projected field paths:
+    // Fails closed (`LOAN_PHASE_ERR_WINDOW_OPEN`) if any `OBL_RESTORATION_WINDOW`
+    // has an unclosed `secondary_id == 0`, an invalid `PlaceTable` place, an
+    // out-of-range closing op, or a closing write that targets a disjoint sibling
+    // field rather than the opened projected field path.
+    machine walk_restoration_windows(
+        wave_tables: @|sym_tables|::WaveCheckTables,
+        obl_rows: @[|lp_obl|::ObligationRow],
+        obl_start: u64,
+        obl_len: u64,
+        insts: @[|lp_ir|::LoweredInst],
+        inst_base: u64,
+        inst_span: u64,
+        graph: @|kis|::SymbolicGraphDom,
+        cursor: u64
+    ) -> PhaseCheckResult
+        requires obl_start <= obl_rows.length && obl_len <= obl_rows.length - obl_start && cursor <= obl_len
+        terminates by obl_len - cursor
+        reaches none
+    {
+        let outcome: PhaseCheckResult = match cursor == obl_len {
+            true -> phase_ok(),
+            false -> {
+                let row: |lp_obl|::ObligationRow = obl_rows[obl_start + cursor];
+                let step: PhaseCheckResult = match row.kind == |lp_obl|::OBL_RESTORATION_WINDOW {
+                    false -> phase_ok(),
+                    true -> {
+                        let open_loc: |kis|::LocatedPoint = |kis|::graph_locate_point(graph, row.created_at);
+                        let exact: u32 = u64_to_u32_clamped(row.primary_id);
+                        let place_loc: |sb_loc|::Location = |sb_loc|::describe(@wave_tables.places, exact);
+                        let place_ok: bool8 = row.primary_id > 0u64 && (|lp_bind|::place_table_len(@wave_tables.places) == 0u64 || place_loc.exact != 0u32);
+                        let close_op: u64 = row.secondary_id;
+                        let in_span: bool8 = close_op > 0u64 && close_op > inst_base && (close_op - inst_base) <= inst_span && close_op <= insts.length;
+                        let ordered: bool8 = row.created_at.kind == |lp_obl|::PT_BLOCK_ENTRY || (row.created_at.kind == |lp_obl|::PT_AFTER_OPERATION
+                            && close_op > row.created_at.primary_id);
+                        let restores_field: bool8 = match !in_span {
+                            false -> {
+                                let close_inst: |lp_ir|::LoweredInst = insts[close_op - 1u64];
+                                let target_field: u64 = match place_loc.exact != 0u32 && place_loc.depth > 0u64 {
+                                    true -> place_first_field_segment(@wave_tables.places, exact),
+                                    false -> 18446744073709551615u64
+                                };
+                                match {
+                                    close_inst.op == |lp_ir|::OP_STORE_LOCAL -> true,
+                                    close_inst.op == |lp_ir|::OP_FIELD_WRITE -> target_field == 18446744073709551615u64 || close_inst.imm_u64 == target_field,
+                                    _ -> false
+                                }
+                            },
+                            true -> false
+                        };
+                        match place_ok && in_span && ordered && restores_field {
+                            true -> phase_ok(),
+                            false -> phase_fail(LOAN_PHASE_ERR_WINDOW_OPEN, open_loc.block_slot, open_loc.position, ((cursor +| 1u64) & 4294967295u64) as u32)
+                        }
+                    }
+                };
+                match !step.ok {
+                    true -> step,
+                    false -> walk_restoration_windows(wave_tables, obl_rows, obl_start, obl_len, insts, inst_base, inst_span, graph, cursor + 1u64)
                 }
             }
         };
@@ -8637,6 +8893,8 @@ public machine run_loan_phase_symbolic_with_cache(
                                     lowered_machine,
                                     blocks,
                                     insts,
+                                    inst_base,
+                                    inst_span,
                                     graph
                                 );
                                 match !r_entry.ok {
