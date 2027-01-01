@@ -144,6 +144,9 @@ data ActiveLoanEntry [copy] {
     access: u8;
     carrier_val: u32;
     parent_loan_id: u32;
+    has_window: u8;
+    win_lo: i128;
+    win_hi: i128;
 }
 
 data LoanLinkRow [copy] {
@@ -429,6 +432,35 @@ machine fields_contain_reference_one(
     outcome
 }
 
+machine cases_contain_reference_one(
+    program: @|lp_ir|::LoweredProgram,
+    first: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    terminates by count -| offset
+    reaches none
+{
+    let outcome: bool8 = match offset >= count {
+        true -> false,
+        false -> {
+            let slot: u64 = first +| offset;
+            let cases: @[|lp_ir|::SourceCase] = |lp_ir|::cases_slice(program);
+            match slot < (program.case_count as u64) && slot < cases.length {
+                false -> false,
+                true -> {
+                    let row: |lp_ir|::SourceCase = cases[slot];
+                    match fields_contain_reference_one(program, row.first as u64, row.count as u64, 0u64) {
+                        true -> true,
+                        false -> cases_contain_reference_one(program, first, count, offset + 1u64)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
 machine type_contains_reference_depth(
     program: @|lp_ir|::LoweredProgram,
     type_id: u32,
@@ -448,6 +480,7 @@ machine type_contains_reference_depth(
                 false ->
                     match |lp_ir|::record_at(program, (owner - 1u32) as u64) {
                         |lp_ir|::SourceRecord::Fields { first, count } -> fields_contain_reference_one(program, first as u64, count as u64, 0u64),
+                        |lp_ir|::SourceRecord::Cases { first, count } -> cases_contain_reference_one(program, first as u64, count as u64, 0u64),
                         _ -> false
                     }
             }
@@ -4787,13 +4820,51 @@ machine build_provenance_and_loans(
                                                     false -> {}
                                                 };
                                                 let vlinks_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links);
-                                                copy_links_for_owner(
+                                                let copied_store: bool8 = copy_links_for_owner(
                                                     vlinks_ro,
                                                     u64_to_u32_clamped(rhs_idx +| 1u64),
                                                     @mutable buffers.local_loan_links,
                                                     u64_to_u32_clamped(lslot +| 1u64),
                                                     0u64
-                                                )
+                                                );
+                                                let loc_ref_acc: u8 = type_ref_access(program, loc.type_id);
+                                                let rhs_abs: u64 = inst_base +| rhs_idx;
+                                                match copied_store && emit_loans && loc_is_ref && (loc_ref_acc == ACCESS_MUTABLE || loc_ref_acc == ACCESS_WRITE)
+                                                        && rhs_abs < insts.length && insts[rhs_abs].op == |lp_ir|::OP_LOAD_LOCAL {
+                                                    false -> copied_store,
+                                                    true -> {
+                                                        let src_lslot: u64 = map_local_to_slot(insts[rhs_abs].arg_a, l_start, l_count);
+                                                        match src_lslot < l_count && src_lslot != lslot {
+                                                            false -> true,
+                                                            true -> {
+                                                                let next_lid: u64 = |dynamic_buffer|::len::<ActiveLoanEntry>(@buffers.loans) +| 1u64;
+                                                                match next_lid <= 4294967294u64 && |dynamic_buffer|::push_in_place::<ActiveLoanEntry>(
+                                                                        @mutable buffers.loans,
+                                                                        ActiveLoanEntry {
+                                                                            loan_id: next_lid as u32,
+                                                                            create_block: block_slot,
+                                                                            create_pos: (pos & 4294967295u64) as u32,
+                                                                            create_inst: inst_id,
+                                                                            root_local: u64_to_u32_clamped(src_lslot +| 1u64),
+                                                                            path_id: 0u32,
+                                                                            access: loc_ref_acc,
+                                                                            carrier_val: inst_id,
+                                                                            parent_loan_id: 0u32,
+                                                                            ..
+                                                                        }
+                                                                    ) {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        push_loan_link_unique(
+                                                                            @mutable buffers.local_loan_links,
+                                                                            u64_to_u32_clamped(lslot +| 1u64),
+                                                                            next_lid as u32
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -4930,7 +5001,7 @@ machine build_provenance_and_loans(
                                     }
                                 }
                             },
-                            op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                            op == |lp_ir|::OP_INDEX_READ -> {
                                 let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
                                 match src_idx >= inst_span {
                                     true -> true,
@@ -4987,6 +5058,121 @@ machine build_provenance_and_loans(
                                             0u64,
                                             snap
                                         )
+                                    }
+                                }
+                            },
+                            op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                                let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                match src_idx >= inst_span {
+                                    true -> true,
+                                    false -> {
+                                        let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
+                                        let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
+                                        let acc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
+                                        let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
+                                        let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
+                                        let src_rl: u32 = match src_idx < rl_ro.length {
+                                            true -> rl_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_pid: u32 = match src_idx < pid_ro.length {
+                                            true -> pid_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_acc: u8 = match src_idx < acc_ro.length {
+                                            true -> acc_ro[src_idx],
+                                            false -> ACCESS_NONE
+                                        };
+                                        let win_acc: u8 = match res_access != ACCESS_NONE {
+                                            true -> res_access,
+                                            false ->
+                                                match src_acc != ACCESS_NONE {
+                                                    true -> src_acc,
+                                                    false -> ACCESS_SHARED
+                                                }
+                                        };
+                                        let lo_idx: u64 = map_inst_to_idx(inst.arg_b, inst_base, inst_span);
+                                        let hi_val_id: u32 = (inst.imm_u64 & 4294967295u64) as u32;
+                                        let hi_idx: u64 = map_inst_to_idx(hi_val_id, inst_base, inst_span);
+                                        let has_lo: bool8 = inst.arg_b == |lp_ir|::VALUE_NONE || (lo_idx < cv_ro.length && lo_idx < cval_ro.length
+                                            && cv_ro[lo_idx] != 0u8);
+                                        let win_lo: i128 = match {
+                                            inst.arg_b == |lp_ir|::VALUE_NONE -> 0i128,
+                                            lo_idx < cv_ro.length && lo_idx < cval_ro.length && cv_ro[lo_idx] != 0u8 -> cval_ro[lo_idx].min_val,
+                                            _ -> 0i128
+                                        };
+                                        let has_hi: bool8 = hi_val_id != |lp_ir|::VALUE_NONE && hi_idx < cv_ro.length && hi_idx < cval_ro.length
+                                            && cv_ro[hi_idx] != 0u8;
+                                        let win_hi: i128 = match has_hi {
+                                            true -> cval_ro[hi_idx].max_val,
+                                            false -> 0i128
+                                        };
+                                        let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
+                                        let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
+                                        let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
+                                        let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
+                                        let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
+                                        let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
+                                        match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length && idx < ok_mut.length
+                                                && idx < ol_mut.length {
+                                            true -> {
+                                                rl_mut[idx] = src_rl;
+                                                pid_mut[idx] = src_pid;
+                                                acc_mut[idx] = win_acc;
+                                                vr_mut[idx] = 1u8;
+                                                match src_rl != 0u32 {
+                                                    true -> {
+                                                        ok_mut[idx] = ORIGIN_LOCAL;
+                                                        ol_mut[idx] = src_rl;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        };
+                                        let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
+                                        let copied_win: bool8 = copy_links_within_same_buffer(
+                                            @mutable buffers.val_loan_links,
+                                            u64_to_u32_clamped(src_idx +| 1u64),
+                                            u64_to_u32_clamped(idx +| 1u64),
+                                            0u64,
+                                            snap
+                                        );
+                                        match copied_win && emit_loans && src_rl != 0u32 {
+                                            false -> copied_win,
+                                            true -> {
+                                                let parent_lid: u32 = first_loan_for_owner(
+                                                    |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links),
+                                                    u64_to_u32_clamped(src_idx +| 1u64),
+                                                    0u64
+                                                );
+                                                let next_lid: u64 = |dynamic_buffer|::len::<ActiveLoanEntry>(@buffers.loans) +| 1u64;
+                                                match next_lid <= 4294967294u64 && |dynamic_buffer|::push_in_place::<ActiveLoanEntry>(
+                                                        @mutable buffers.loans,
+                                                        ActiveLoanEntry {
+                                                            loan_id: next_lid as u32,
+                                                            create_block: block_slot,
+                                                            create_pos: (pos & 4294967295u64) as u32,
+                                                            create_inst: inst_id,
+                                                            root_local: src_rl,
+                                                            path_id: src_pid,
+                                                            access: win_acc,
+                                                            carrier_val: inst_id,
+                                                            parent_loan_id: parent_lid,
+                                                            has_window: match has_lo && has_hi {
+                                                                true -> 1u8,
+                                                                false -> 0u8
+                                                            },
+                                                            win_lo: win_lo,
+                                                            win_hi: win_hi
+                                                        }
+                                                    ) {
+                                                    false -> false,
+                                                    true ->
+                                                        push_loan_link_unique(@mutable buffers.val_loan_links, u64_to_u32_clamped(idx +| 1u64), next_lid as u32)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             },
@@ -5100,7 +5286,8 @@ machine build_provenance_and_loans(
                                                     path_id: src_pid,
                                                     access: loan_acc,
                                                     carrier_val: inst_id,
-                                                    parent_loan_id: parent_lid
+                                                    parent_loan_id: parent_lid,
+                                                    ..
                                                 }
                                             ) {
                                             false -> false,
@@ -5116,6 +5303,73 @@ machine build_provenance_and_loans(
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            },
+                            op == |lp_ir|::OP_CAST -> {
+                                let src_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                                match src_idx >= inst_span {
+                                    true -> true,
+                                    false -> {
+                                        let rl_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_root_local);
+                                        let pid_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_path_id);
+                                        let acc_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_access);
+                                        let vr_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_via_ref);
+                                        let ok_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_origin_kind);
+                                        let ol_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_origin_local);
+                                        let src_rl: u32 = match src_idx < rl_ro.length {
+                                            true -> rl_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_pid: u32 = match src_idx < pid_ro.length {
+                                            true -> pid_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let src_acc: u8 = match src_idx < acc_ro.length {
+                                            true -> acc_ro[src_idx],
+                                            false -> ACCESS_NONE
+                                        };
+                                        let src_vr: u8 = match src_idx < vr_ro.length {
+                                            true -> vr_ro[src_idx],
+                                            false -> 0u8
+                                        };
+                                        let src_ok: u8 = match src_idx < ok_ro.length {
+                                            true -> ok_ro[src_idx],
+                                            false -> ORIGIN_NONE
+                                        };
+                                        let src_ol: u32 = match src_idx < ol_ro.length {
+                                            true -> ol_ro[src_idx],
+                                            false -> 0u32
+                                        };
+                                        let rl_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_root_local);
+                                        let pid_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_path_id);
+                                        let acc_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_access);
+                                        let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
+                                        let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
+                                        let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
+                                        match idx < rl_mut.length && idx < pid_mut.length && idx < acc_mut.length && idx < vr_mut.length && idx < ok_mut.length
+                                                && idx < ol_mut.length {
+                                            true -> {
+                                                rl_mut[idx] = src_rl;
+                                                pid_mut[idx] = src_pid;
+                                                acc_mut[idx] = match res_access != ACCESS_NONE {
+                                                    true -> res_access,
+                                                    false -> src_acc
+                                                };
+                                                vr_mut[idx] = src_vr;
+                                                ok_mut[idx] = src_ok;
+                                                ol_mut[idx] = src_ol;
+                                            },
+                                            false -> {}
+                                        };
+                                        let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
+                                        copy_links_within_same_buffer(
+                                            @mutable buffers.val_loan_links,
+                                            u64_to_u32_clamped(src_idx +| 1u64),
+                                            u64_to_u32_clamped(idx +| 1u64),
+                                            0u64,
+                                            snap
+                                        )
                                     }
                                 }
                             },
@@ -5265,7 +5519,38 @@ machine build_provenance_and_loans(
                                             true -> lookup_cached_callee_result_loan_mask(program, result_loan_masks, result_loan_known, inst.arg_a),
                                             false -> callee_result_loan_param_mask(program, inst.arg_a, 4u32)
                                         };
-                                        link_aggregate_args(program, inst.arg_b as u64, inst.imm_u64, 0u64, idx, inst_base, inst_span, call_param_mask, buffers)
+                                        let agg_ok: bool8 = link_aggregate_args(
+                                            program,
+                                            inst.arg_b as u64,
+                                            inst.imm_u64,
+                                            0u64,
+                                            idx,
+                                            inst_base,
+                                            inst_span,
+                                            call_param_mask,
+                                            buffers
+                                        );
+                                        match agg_ok && emit_loans {
+                                            false -> agg_ok,
+                                            true ->
+                                                emit_call_reborrow_loans(
+                                                    program,
+                                                    insts,
+                                                    block_slot,
+                                                    (pos & 4294967295u64) as u32,
+                                                    inst_id,
+                                                    inst.arg_b as u64,
+                                                    inst.imm_u64,
+                                                    0u64,
+                                                    idx,
+                                                    l_start,
+                                                    l_count,
+                                                    inst_base,
+                                                    inst_span,
+                                                    call_param_mask,
+                                                    buffers
+                                                )
+                                        }
                                     },
                                     false -> true
                                 }
@@ -5308,6 +5593,106 @@ machine build_provenance_and_loans(
             }
         };
         ok
+    }
+
+    machine emit_call_reborrow_loans(
+        program: @|lp_ir|::LoweredProgram,
+        insts: @[|lp_ir|::LoweredInst],
+        block_slot: u32,
+        create_pos: u32,
+        create_inst: u32,
+        arg_start: u64,
+        arg_count: u64,
+        offset: u64,
+        dst_idx: u64,
+        l_start: u64,
+        l_count: u64,
+        inst_base: u64,
+        inst_span: u64,
+        param_mask: u64,
+        buffers: @mutable MachineLoanBuffers
+    ) -> bool8
+        terminates by arg_count -| offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match offset >= arg_count {
+            true -> true,
+            false -> {
+                let param_selected: bool8 = offset >= 64u64 || ((param_mask >> offset) & 1u64) != 0u64;
+                let step_ok: bool8 = match !param_selected {
+                    true -> true,
+                    false -> {
+                        let slot: u64 = arg_start +| offset;
+                        match slot < (program.arg_count as u64) && slot < program.args.length {
+                            false -> true,
+                            true -> {
+                                let av: u32 = |lp_ir|::args_at(program, slot);
+                                let a_idx: u64 = map_inst_to_idx(av, inst_base, inst_span);
+                                let a_abs: u64 = inst_base +| a_idx;
+                                match a_idx < inst_span && a_abs < insts.length && insts[a_abs].op == |lp_ir|::OP_LOAD_LOCAL {
+                                    false -> true,
+                                    true -> {
+                                        let arg_acc: u8 = type_ref_access(program, insts[a_abs].type_id);
+                                        let src_lslot: u64 = map_local_to_slot(insts[a_abs].arg_a, l_start, l_count);
+                                        match (arg_acc == ACCESS_MUTABLE || arg_acc == ACCESS_WRITE) && src_lslot < l_count {
+                                            false -> true,
+                                            true -> {
+                                                let next_lid: u64 = |dynamic_buffer|::len::<ActiveLoanEntry>(@buffers.loans) +| 1u64;
+                                                match next_lid <= 4294967294u64 && |dynamic_buffer|::push_in_place::<ActiveLoanEntry>(
+                                                        @mutable buffers.loans,
+                                                        ActiveLoanEntry {
+                                                            loan_id: next_lid as u32,
+                                                            create_block: block_slot,
+                                                            create_pos: create_pos,
+                                                            create_inst: create_inst,
+                                                            root_local: u64_to_u32_clamped(src_lslot +| 1u64),
+                                                            path_id: 0u32,
+                                                            access: arg_acc,
+                                                            carrier_val: create_inst,
+                                                            parent_loan_id: 0u32,
+                                                            ..
+                                                        }
+                                                    ) {
+                                                    false -> false,
+                                                    true ->
+                                                        push_loan_link_unique(
+                                                            @mutable buffers.val_loan_links,
+                                                            u64_to_u32_clamped(dst_idx +| 1u64),
+                                                            next_lid as u32
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match !step_ok {
+                    true -> false,
+                    false ->
+                        emit_call_reborrow_loans(
+                            program,
+                            insts,
+                            block_slot,
+                            create_pos,
+                            create_inst,
+                            arg_start,
+                            arg_count,
+                            offset + 1u64,
+                            dst_idx,
+                            l_start,
+                            l_count,
+                            inst_base,
+                            inst_span,
+                            param_mask,
+                            buffers
+                        )
+                }
+            }
+        };
+        outcome
     }
 
     machine walk_blocks(
@@ -5369,7 +5754,85 @@ machine build_provenance_and_loans(
                         }
                     }
                 };
-                match !step_ok {
+                let blk_out: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
+                let jump_ok: bool8 = match is_reach && step_ok && blk_out.terminator_kind == |lp_ir|::TERM_JUMP && blk_out.term_val_a != |lp_ir|::VALUE_NONE
+                        && blk_out.term_target_true != |lp_ir|::BLOCK_NONE {
+                    false -> step_ok,
+                    true -> {
+                        let tslot: u64 = (blk_out.term_target_true - 1u32) as u64;
+                        let src_idx: u64 = map_inst_to_idx(blk_out.term_val_a, inst_base, inst_span);
+                        match tslot < blocks.length && src_idx < inst_span {
+                            false -> true,
+                            true -> {
+                                let tblk: |lp_ir|::LoweredBlock = blocks[tslot];
+                                let ti_start: u64 = tblk.inst_start as u64;
+                                match tblk.inst_count > 0u32 && ti_start < insts.length && insts[ti_start].op == |lp_ir|::OP_BLOCK_PARAM && ti_start >= inst_base {
+                                    false -> true,
+                                    true -> {
+                                        let bp_idx: u64 = ti_start - inst_base;
+                                        match bp_idx < inst_span {
+                                            false -> true,
+                                            true -> {
+                                                let ok_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_origin_kind);
+                                                let ol_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_origin_local);
+                                                let vr_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_via_ref);
+                                                let src_ok: u8 = match src_idx < ok_ro.length {
+                                                    true -> ok_ro[src_idx],
+                                                    false -> ORIGIN_NONE
+                                                };
+                                                let src_ol: u32 = match src_idx < ol_ro.length {
+                                                    true -> ol_ro[src_idx],
+                                                    false -> 0u32
+                                                };
+                                                let src_vr: u8 = match src_idx < vr_ro.length {
+                                                    true -> vr_ro[src_idx],
+                                                    false -> 0u8
+                                                };
+                                                let ok_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_origin_kind);
+                                                let ol_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.val_origin_local);
+                                                let vr_mut: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.val_via_ref);
+                                                match bp_idx < ok_mut.length && bp_idx < ol_mut.length && bp_idx < vr_mut.length {
+                                                    true -> {
+                                                        match src_vr != 0u8 {
+                                                            true -> {
+                                                                vr_mut[bp_idx] = 1u8;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        match src_ok == ORIGIN_LOCAL {
+                                                            true -> {
+                                                                let cur_is_nonparam: bool8 = ok_mut[bp_idx] == ORIGIN_LOCAL && ol_mut[bp_idx] > 0u32
+                                                                    && ((ol_mut[bp_idx] - 1u32) as u64) < l_count && !locals[l_start + ((ol_mut[bp_idx] - 1u32) as u64)].is_param;
+                                                                match !cur_is_nonparam {
+                                                                    true -> {
+                                                                        ok_mut[bp_idx] = ORIGIN_LOCAL;
+                                                                        ol_mut[bp_idx] = src_ol;
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
+                                                let snap: u64 = |dynamic_buffer|::len::<LoanLinkRow>(@buffers.val_loan_links);
+                                                copy_links_within_same_buffer(
+                                                    @mutable buffers.val_loan_links,
+                                                    u64_to_u32_clamped(src_idx +| 1u64),
+                                                    u64_to_u32_clamped(bp_idx +| 1u64),
+                                                    0u64,
+                                                    snap
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                match !jump_ok {
                     true -> false,
                     false ->
                         walk_blocks(
@@ -5483,6 +5946,38 @@ machine verify_mutability_write_and_escape(
         terminal_result
     }
 
+    machine check_store_local_escape(
+        locals: @[|lp_ir|::LoweredLocal],
+        l_start: u64,
+        l_count: u64,
+        dst_rl: u32,
+        rhs_val: u32,
+        inst_base: u64,
+        inst_span: u64,
+        buffers: @MachineLoanBuffers,
+        block_id: u32,
+        inst_id: u32
+    ) -> PhaseCheckResult
+        requires l_start <= locals.length && l_count <= locals.length - l_start
+        reaches none
+    {
+        let dst_is_param: bool8 = dst_rl > 0u32 && ((dst_rl - 1u32) as u64) < l_count && locals[l_start + ((dst_rl - 1u32) as u64)].is_param;
+        let rhs_idx: u64 = map_inst_to_idx(rhs_val, inst_base, inst_span);
+        let ok_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_origin_kind);
+        let ol_ro: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.val_origin_local);
+        let outcome: PhaseCheckResult = match dst_is_param && rhs_idx < inst_span && rhs_idx < ok_ro.length && rhs_idx < ol_ro.length && ok_ro[rhs_idx] == ORIGIN_LOCAL {
+            false -> phase_ok(),
+            true -> {
+                let orig_l: u32 = ol_ro[rhs_idx];
+                match orig_l > 0u32 && ((orig_l - 1u32) as u64) < l_count && !locals[l_start + ((orig_l - 1u32) as u64)].is_param {
+                    true -> phase_fail(LOAN_PHASE_ERR_CALLER_STORAGE_ESCAPE, block_id, inst_id, 0u32),
+                    false -> phase_ok()
+                }
+            }
+        };
+        outcome
+    }
+
     machine check_inst(
         program: @|lp_ir|::LoweredProgram,
         locals: @[|lp_ir|::LoweredLocal],
@@ -5545,6 +6040,21 @@ machine verify_mutability_write_and_escape(
                     a_vr && a_acc == ACCESS_SHARED -> phase_fail(LOAN_PHASE_ERR_IMMUTABLE_STORE, block_id, inst_id, 0u32),
                     !a_vr && a_rl > 0u32 && ((a_rl - 1u32) as u64) < l_count && !locals[l_start + ((a_rl - 1u32) as u64)].is_mutable ->
                         phase_fail(LOAN_PHASE_ERR_IMMUTABLE_STORE, block_id, inst_id, 0u32),
+                    op == |lp_ir|::OP_FIELD_WRITE ->
+                        check_store_local_escape(locals, l_start, l_count, a_rl, inst.arg_b, inst_base, inst_span, buffers, block_id, inst_id),
+                    op == |lp_ir|::OP_INDEX_WRITE ->
+                        check_store_local_escape(
+                            locals,
+                            l_start,
+                            l_count,
+                            a_rl,
+                            (inst.imm_u64 & 4294967295u64) as u32,
+                            inst_base,
+                            inst_span,
+                            buffers,
+                            block_id,
+                            inst_id
+                        ),
                     _ -> phase_ok()
                 },
 
@@ -5559,6 +6069,19 @@ machine verify_mutability_write_and_escape(
                         match {
                             is_deref_store && loc_acc == ACCESS_SHARED -> phase_fail(LOAN_PHASE_ERR_IMMUTABLE_STORE, block_id, inst_id, 0u32),
                             !is_deref_store && loc.is_param && !loc.is_mutable -> phase_fail(LOAN_PHASE_ERR_IMMUTABLE_STORE, block_id, inst_id, 0u32),
+                            is_deref_store ->
+                                check_store_local_escape(
+                                    locals,
+                                    l_start,
+                                    l_count,
+                                    u64_to_u32_clamped(lslot +| 1u64),
+                                    inst.arg_b,
+                                    inst_base,
+                                    inst_span,
+                                    buffers,
+                                    block_id,
+                                    inst_id
+                                ),
                             _ -> phase_ok()
                         }
                     }
@@ -5948,6 +6471,14 @@ machine verify_live_range_loans(
         blocks.length - b_start && b_count <= last_use.length && b_count <= live_in.length && b_count <= live_out.length
         reaches none
     {
+        let _fz_done: bool8 = zero_fwd(b_count, live_out, 0u64);
+        match (loan.create_block as u64) < b_count {
+            true -> {
+                live_out[loan.create_block as u64] = 2u8;
+            },
+            false -> {}
+        };
+        let _fwd_done: bool8 = fwd_rounds(blocks, b_start, b_count, live_out, 0u64);
         let _ib_done: bool8 = init_blocks(
             program,
             buffers,
@@ -5966,6 +6497,133 @@ machine verify_live_range_loans(
             0u64
         );
         let _fr_done: bool8 = fixpoint_rounds(blocks, b_start, b_count, loan.create_block as u64, last_use, live_in, live_out, 0u64);
+        let _cl_done: bool8 = strip_fwd_bit(b_count, live_out, 0u64);
+
+        machine zero_fwd(
+            b_count: u64,
+            live_out: @mutable [u8],
+            cursor: u64
+        ) -> bool8
+            requires b_count <= live_out.length && cursor <= b_count
+            terminates by b_count - cursor
+            reaches none
+        {
+            let done: bool8 = match cursor == b_count {
+                true -> true,
+                false -> {
+                    live_out[cursor] = 0u8;
+                    zero_fwd(b_count, live_out, cursor + 1u64)
+                }
+            };
+            done
+        }
+
+        machine mark_fwd_target(
+            target_block_id: u32,
+            b_start: u64,
+            b_count: u64,
+            live_out: @mutable [u8]
+        ) -> bool8
+            requires b_count <= live_out.length
+            reaches none
+        {
+            let changed: bool8 = match target_block_id > 0u32 && ((target_block_id - 1u32) as u64) >= b_start {
+                false -> false,
+                true -> {
+                    let slot: u64 = ((target_block_id - 1u32) as u64) - b_start;
+                    match slot < b_count && (live_out[slot] & 2u8) == 0u8 {
+                        true -> {
+                            live_out[slot] = live_out[slot] | 2u8;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            };
+            changed
+        }
+
+        machine fwd_step(
+            blocks: @[|lp_ir|::LoweredBlock],
+            b_start: u64,
+            b_count: u64,
+            live_out: @mutable [u8],
+            cursor: u64,
+            changed: bool8
+        ) -> bool8
+            requires b_start <=
+            blocks.length && b_count <=
+            blocks.length - b_start && b_count <= live_out.length && cursor <= b_count
+            terminates by b_count - cursor
+            reaches none
+        {
+            let outcome: bool8 = match cursor == b_count {
+                true -> changed,
+                false -> {
+                    let next_changed: bool8 = match (live_out[cursor] & 2u8) == 0u8 {
+                        true -> changed,
+                        false -> {
+                            let blk: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
+                            match {
+                                blk.terminator_kind == |lp_ir|::TERM_JUMP -> mark_fwd_target(blk.term_target_true, b_start, b_count, live_out)
+                                        || changed,
+                                blk.terminator_kind == |lp_ir|::TERM_BRANCH -> {
+                                    let c1: bool8 = mark_fwd_target(blk.term_target_true, b_start, b_count, live_out);
+                                    let c2: bool8 = mark_fwd_target(blk.term_target_false, b_start, b_count, live_out);
+                                    c1 || c2 || changed
+                                },
+                                _ -> changed
+                            }
+                        }
+                    };
+                    fwd_step(blocks, b_start, b_count, live_out, cursor + 1u64, next_changed)
+                }
+            };
+            outcome
+        }
+
+        machine fwd_rounds(
+            blocks: @[|lp_ir|::LoweredBlock],
+            b_start: u64,
+            b_count: u64,
+            live_out: @mutable [u8],
+            round: u64
+        ) -> bool8
+            requires b_start <=
+            blocks.length && b_count <=
+            blocks.length - b_start && b_count <= live_out.length && round <= b_count
+            terminates by b_count - round
+            reaches none
+        {
+            let done: bool8 = match round == b_count {
+                true -> true,
+                false ->
+                    match fwd_step(blocks, b_start, b_count, live_out, 0u64, false) {
+                        false -> true,
+                        true -> fwd_rounds(blocks, b_start, b_count, live_out, round + 1u64)
+                    }
+            };
+            done
+        }
+
+        machine strip_fwd_bit(
+            b_count: u64,
+            live_out: @mutable [u8],
+            cursor: u64
+        ) -> bool8
+            requires b_count <= live_out.length && cursor <= b_count
+            terminates by b_count - cursor
+            reaches none
+        {
+            let done: bool8 = match cursor == b_count {
+                true -> true,
+                false -> {
+                    live_out[cursor] = live_out[cursor] & 1u8;
+                    strip_fwd_bit(b_count, live_out, cursor + 1u64)
+                }
+            };
+            done
+        }
 
         machine init_blocks(
             program: @|lp_ir|::LoweredProgram,
@@ -5993,9 +6651,10 @@ machine verify_live_range_loans(
             let done: bool8 = match cursor == b_count {
                 true -> true,
                 false -> {
-                    live_out[cursor] = 0u8;
+                    let is_fwd: bool8 = (live_out[cursor] & 2u8) != 0u8;
+                    live_out[cursor] = live_out[cursor] & 2u8;
                     let reach: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.reachable);
-                    let is_reach: bool8 = cursor < reach.length && reach[cursor] != 0u8;
+                    let is_reach: bool8 = is_fwd && cursor < reach.length && reach[cursor] != 0u8;
                     let lu: u32 = match !is_reach {
                         true -> 0u32,
                         false -> {
@@ -6114,29 +6773,40 @@ machine verify_live_range_loans(
             let outcome: bool8 = match cursor == b_count {
                 true -> changed,
                 false -> {
-                    let blk: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
-                    let out_live: bool8 = match {
-                        blk.terminator_kind == |lp_ir|::TERM_JUMP -> succ_is_live(blk.term_target_true, b_start, b_count, live_in),
-                        blk.terminator_kind == |lp_ir|::TERM_BRANCH ->
-                            succ_is_live(blk.term_target_true, b_start, b_count, live_in) || succ_is_live(blk.term_target_false, b_start, b_count, live_in),
-                        _ -> false
+                    let next_changed: bool8 = match (live_out[cursor] & 2u8) == 0u8 {
+                        true -> changed,
+                        false -> {
+                            let blk: |lp_ir|::LoweredBlock = blocks[b_start + cursor];
+                            let out_live: bool8 = match {
+                                blk.terminator_kind == |lp_ir|::TERM_JUMP -> succ_is_live(blk.term_target_true, b_start, b_count, live_in),
+                                blk.terminator_kind == |lp_ir|::TERM_BRANCH ->
+                                    succ_is_live(blk.term_target_true, b_start, b_count, live_in) || succ_is_live(
+                                        blk.term_target_false,
+                                        b_start,
+                                        b_count,
+                                        live_in
+                                    ),
+                                _ -> false
+                            };
+                            let c1: bool8 = match out_live && (live_out[cursor] & 1u8) == 0u8 {
+                                true -> {
+                                    live_out[cursor] = live_out[cursor] | 1u8;
+                                    true
+                                },
+                                false -> false
+                            };
+                            let in_live: bool8 = cursor != create_block && (last_use[cursor] != 0u32 || (live_out[cursor] & 1u8) != 0u8);
+                            let c2: bool8 = match in_live && live_in[cursor] == 0u8 {
+                                true -> {
+                                    live_in[cursor] = 1u8;
+                                    true
+                                },
+                                false -> false
+                            };
+                            changed || c1 || c2
+                        }
                     };
-                    let c1: bool8 = match out_live && live_out[cursor] == 0u8 {
-                        true -> {
-                            live_out[cursor] = 1u8;
-                            true
-                        },
-                        false -> false
-                    };
-                    let in_live: bool8 = cursor != create_block && (last_use[cursor] != 0u32 || live_out[cursor] != 0u8);
-                    let c2: bool8 = match in_live && live_in[cursor] == 0u8 {
-                        true -> {
-                            live_in[cursor] = 1u8;
-                            true
-                        },
-                        false -> false
-                    };
-                    fixpoint_step(blocks, b_start, b_count, create_block, last_use, live_in, live_out, cursor + 1u64, changed || c1 || c2)
+                    fixpoint_step(blocks, b_start, b_count, create_block, last_use, live_in, live_out, cursor + 1u64, next_changed)
                 }
             };
             outcome
@@ -6172,6 +6842,73 @@ machine verify_live_range_loans(
         }
     }
 
+    machine val_all_loans_disjoint_from_window(
+        buffers: @MachineLoanBuffers,
+        val_id: u32,
+        loan: ActiveLoanEntry,
+        inst_base: u64,
+        inst_span: u64
+    ) -> bool8
+        reaches none
+    {
+        let outcome: bool8 = match loan.has_window == 0u8 || val_id == |lp_ir|::VALUE_NONE {
+            true -> false,
+            false -> {
+                let v_idx: u64 = map_inst_to_idx(val_id, inst_base, inst_span);
+                match v_idx >= inst_span {
+                    true -> false,
+                    false -> {
+                        let links: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links);
+                        let loans: @[ActiveLoanEntry] = |dynamic_buffer|::as_slice::<ActiveLoanEntry>(@buffers.loans);
+                        scan_links(links, loans, u64_to_u32_clamped(v_idx +| 1u64), loan, 0u64, false)
+                    }
+                }
+            }
+        };
+        outcome
+
+        machine scan_links(
+            links: @[LoanLinkRow],
+            loans: @[ActiveLoanEntry],
+            owner_id: u32,
+            loan: ActiveLoanEntry,
+            cursor: u64,
+            found_any: bool8
+        ) -> bool8
+            requires cursor <= links.length
+            terminates by links.length - cursor
+            reaches none
+        {
+            let res: bool8 = match cursor == links.length {
+                true -> found_any,
+                false -> {
+                    let row: LoanLinkRow = links[cursor];
+                    match row.owner_id != owner_id {
+                        true -> scan_links(links, loans, owner_id, loan, cursor + 1u64, found_any),
+                        false -> {
+                            let lslot: u64 = match row.loan_id > 0u32 {
+                                true -> (row.loan_id - 1u32) as u64,
+                                false -> loans.length
+                            };
+                            let disjoint_this: bool8 = match lslot < loans.length {
+                                false -> false,
+                                true -> {
+                                    let other: ActiveLoanEntry = loans[lslot];
+                                    other.has_window != 0u8 && other.root_local == loan.root_local && (other.win_lo >= loan.win_hi || loan.win_lo >= other.win_hi)
+                                }
+                            };
+                            match !disjoint_this {
+                                true -> false,
+                                false -> scan_links(links, loans, owner_id, loan, cursor + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            };
+            res
+        }
+    }
+
     machine check_call_args_against_loan(
         program: @|lp_ir|::LoweredProgram,
         buffers: @MachineLoanBuffers,
@@ -6193,7 +6930,13 @@ machine verify_live_range_loans(
             true -> phase_ok(),
             false -> {
                 let arg_val: u32 = |lp_ir|::args_at(program, arg_start +| cursor);
-                let is_self_use: bool8 = val_uses_loan(buffers, arg_val, loan.loan_id, inst_base, inst_span);
+                let is_self_use: bool8 = val_uses_loan(buffers, arg_val, loan.loan_id, inst_base, inst_span) || val_all_loans_disjoint_from_window(
+                    buffers,
+                    arg_val,
+                    loan,
+                    inst_base,
+                    inst_span
+                );
                 let conflict: bool8 = match is_self_use {
                     true -> false,
                     false -> {
@@ -6347,7 +7090,13 @@ machine verify_live_range_loans(
             },
             op == |lp_ir|::OP_INDEX_WRITE || op == |lp_ir|::OP_BYTE_WORD_WRITE -> {
                 let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
-                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span);
+                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span) || val_all_loans_disjoint_from_window(
+                    buffers,
+                    inst.arg_a,
+                    loan,
+                    inst_base,
+                    inst_span
+                );
                 let a_rl: u32 = match a_idx < rl_ro.length {
                     true -> rl_ro[a_idx],
                     false -> 0u32
@@ -6356,13 +7105,59 @@ machine verify_live_range_loans(
                     true -> pid_ro[a_idx],
                     false -> 0u32
                 };
-                match !self_use && a_rl == loan.root_local && paths_overlap(paths, loan.path_id, a_pid) {
+                let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
+                let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
+                let w_idx: u64 = map_inst_to_idx(inst.arg_b, inst_base, inst_span);
+                let outside_window: bool8 = op == |lp_ir|::OP_INDEX_WRITE && loan.has_window != 0u8 && w_idx < cv_ro.length && w_idx < cval_ro.length
+                    && cv_ro[w_idx] != 0u8 && (cval_ro[w_idx].max_val < loan.win_lo || cval_ro[w_idx].min_val >= loan.win_hi);
+                match !self_use && !outside_window && a_rl == loan.root_local && paths_overlap(paths, loan.path_id, a_pid) {
+                    true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
+                    false -> phase_ok()
+                }
+            },
+            op == |lp_ir|::OP_COLLECTION_WINDOW -> {
+                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span);
+                let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
+                let a_rl: u32 = match a_idx < rl_ro.length {
+                    true -> rl_ro[a_idx],
+                    false -> 0u32
+                };
+                let a_pid: u32 = match a_idx < pid_ro.length {
+                    true -> pid_ro[a_idx],
+                    false -> 0u32
+                };
+                let new_acc: u8 = type_ref_access(program, inst.type_id);
+                let new_is_excl: bool8 = new_acc == ACCESS_MUTABLE || new_acc == ACCESS_WRITE;
+                let cv_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_const_valid);
+                let cval_ro: @[|sem_facts|::ValueBoundRow] = |dynamic_buffer|::as_slice::<|sem_facts|::ValueBoundRow>(@buffers.val_const_val);
+                let lo_idx: u64 = map_inst_to_idx(inst.arg_b, inst_base, inst_span);
+                let hi_val_id: u32 = (inst.imm_u64 & 4294967295u64) as u32;
+                let hi_idx: u64 = map_inst_to_idx(hi_val_id, inst_base, inst_span);
+                let new_has_lo: bool8 = inst.arg_b == |lp_ir|::VALUE_NONE || (lo_idx < cv_ro.length && lo_idx < cval_ro.length && cv_ro[lo_idx] != 0u8);
+                let new_lo: i128 = match {
+                    inst.arg_b == |lp_ir|::VALUE_NONE -> 0i128,
+                    lo_idx < cv_ro.length && lo_idx < cval_ro.length && cv_ro[lo_idx] != 0u8 -> cval_ro[lo_idx].min_val,
+                    _ -> 0i128
+                };
+                let new_has_hi: bool8 = hi_val_id != |lp_ir|::VALUE_NONE && hi_idx < cv_ro.length && hi_idx < cval_ro.length && cv_ro[hi_idx] != 0u8;
+                let new_hi: i128 = match new_has_hi {
+                    true -> cval_ro[hi_idx].max_val,
+                    false -> 0i128
+                };
+                let provably_disjoint: bool8 = loan.has_window != 0u8 && new_has_lo && new_has_hi && (new_lo >= loan.win_hi || loan.win_lo >= new_hi);
+                match !self_use && !provably_disjoint && a_rl == loan.root_local && (loan_is_excl || new_is_excl) && paths_overlap(paths, loan.path_id, a_pid) {
                     true -> phase_fail(LOAN_PHASE_ERR_CONFLICT, block_id, inst_id, 0u32),
                     false -> phase_ok()
                 }
             },
             op == |lp_ir|::OP_BORROW || op == |lp_ir|::OP_UPGRADE_MUTABILITY -> {
-                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span);
+                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span) || val_all_loans_disjoint_from_window(
+                    buffers,
+                    inst.arg_a,
+                    loan,
+                    inst_base,
+                    inst_span
+                );
                 let a_idx: u64 = map_inst_to_idx(inst.arg_a, inst_base, inst_span);
                 let a_rl: u32 = match a_idx < rl_ro.length {
                     true -> rl_ro[a_idx],
@@ -6383,7 +7178,13 @@ machine verify_live_range_loans(
                 }
             },
             (op == |lp_ir|::OP_FIELD_READ || op == |lp_ir|::OP_INDEX_READ || op == |lp_ir|::OP_DEREF) && loan_is_excl -> {
-                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span);
+                let self_use: bool8 = val_uses_loan(buffers, inst.arg_a, loan.loan_id, inst_base, inst_span) || val_all_loans_disjoint_from_window(
+                    buffers,
+                    inst.arg_a,
+                    loan,
+                    inst_base,
+                    inst_span
+                );
                 let self_idx: u64 = map_inst_to_idx(inst_id, inst_base, inst_span);
                 let rd_ro: @[u8] = |dynamic_buffer|::as_slice::<u8>(@buffers.val_is_read);
                 let is_read_val: bool8 = self_idx < rd_ro.length && rd_ro[self_idx] != 0u8;
