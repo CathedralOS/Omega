@@ -1,0 +1,2149 @@
+// External Chi type, nominal, and symbol lowering into `LoweredProgram`
+// (`program.types.pool`, `program.types.publication`, `program.records`,
+// `program.fields`, `program.cases`, and `program.types.boundary_applications`).
+//
+// Zero fixed-capacity arrays and zero `MAX_*` constants: all translation tables
+// grow dynamically via `DynamicBuffer<T>`. Every unknown tag fails closed.
+
+use {compiler_chi}/admission/admission.omg as chi_admission;
+use {compiler_chi}/admission/environment.omg as chi_env;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/lowered_types.omg;
+use {lowered_program_names}/publication_facts.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data NominalLoweringMeta [copy] {
+    data_symbol: u32;
+    lowered_type_id: u32;
+    kind: u8;
+    multiplicity: u8;
+    first_member: u32;
+    member_count: u32;
+}
+
+public data NominalMemberMeta [copy] {
+    member_symbol: u32;
+    payload_field_symbol: u32;
+    name_offset: u32;
+    name_len: u32;
+    member_type_id: u32;
+    chi_type: |chi_ir|::ChiType;
+    has_payload: bool8;
+}
+
+public data ImportedMachineMeta [copy] {
+    trait_symbol: u32;
+    member_symbol: u32;
+    boundary_app_id: u32;
+    signature_type_id: u32;
+    return_type_id: u32;
+    return_chi_type: |chi_ir|::ChiType;
+    param_start: u32;
+    param_count: u32;
+}
+
+public data ImportedParamMeta [copy] {
+    lowered_type_id: u32;
+    chi_type: |chi_ir|::ChiType;
+    borrow_mode: u8;
+}
+
+public data ExternalTypeContext [linear] {
+    next_symbol: u32;
+    chi_type_to_lowered: |dynamic_buffer|::DynamicBuffer<u32>;
+    local_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
+    imported_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
+    nominal_members: |dynamic_buffer|::DynamicBuffer<NominalMemberMeta>;
+    member_name_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    machine_symbols: |dynamic_buffer|::DynamicBuffer<u32>;
+    imported_machine_meta: |dynamic_buffer|::DynamicBuffer<ImportedMachineMeta>;
+    imported_param_meta: |dynamic_buffer|::DynamicBuffer<ImportedParamMeta>;
+}
+
+public data ExternalTypeContextOutcome {
+    case Ok(context: ExternalTypeContext);
+    case Failed;
+}
+
+public data MemberLookupResult [copy] {
+    found: bool8;
+    member_index: u32;
+    meta: NominalMemberMeta;
+}
+
+data ContextPartA [linear] {
+    chi_type_to_lowered: |dynamic_buffer|::DynamicBuffer<u32>;
+    local_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
+    imported_nominal_meta: |dynamic_buffer|::DynamicBuffer<NominalLoweringMeta>;
+    nominal_members: |dynamic_buffer|::DynamicBuffer<NominalMemberMeta>;
+}
+
+data ContextPartAOutcome {
+    case Ok(part: ContextPartA);
+    case Failed;
+}
+
+data ContextPartB [linear] {
+    member_name_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    machine_symbols: |dynamic_buffer|::DynamicBuffer<u32>;
+    imported_machine_meta: |dynamic_buffer|::DynamicBuffer<ImportedMachineMeta>;
+    imported_param_meta: |dynamic_buffer|::DynamicBuffer<ImportedParamMeta>;
+}
+
+data ContextPartBOutcome {
+    case Ok(part: ContextPartB);
+    case Failed;
+}
+
+machine allocate_part_a(
+) -> ContextPartAOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ContextPartAOutcome = match |dynamic_buffer|::allocate::<u32>(32u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ContextPartAOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as chi_type_to_lowered } ->
+            match |dynamic_buffer|::allocate::<NominalLoweringMeta>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move chi_type_to_lowered);
+                    ContextPartAOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as local_nominal_meta } ->
+                    match |dynamic_buffer|::allocate::<NominalLoweringMeta>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<NominalLoweringMeta>(move local_nominal_meta);
+                            |dynamic_buffer|::release::<u32>(move chi_type_to_lowered);
+                            ContextPartAOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_nominal_meta } ->
+                            match |dynamic_buffer|::allocate::<NominalMemberMeta>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<NominalLoweringMeta>(move imported_nominal_meta);
+                                    |dynamic_buffer|::release::<NominalLoweringMeta>(move local_nominal_meta);
+                                    |dynamic_buffer|::release::<u32>(move chi_type_to_lowered);
+                                    ContextPartAOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as nominal_members } ->
+                                    ContextPartAOutcome::Ok {
+                                        part: ContextPartA {
+                                            chi_type_to_lowered: move chi_type_to_lowered,
+                                            local_nominal_meta: move local_nominal_meta,
+                                            imported_nominal_meta: move imported_nominal_meta,
+                                            nominal_members: move nominal_members
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine release_part_a(
+    part: ContextPartA
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        chi_type_to_lowered,
+        local_nominal_meta,
+        imported_nominal_meta,
+        nominal_members
+    } = move part;
+    |dynamic_buffer|::release::<NominalMemberMeta>(move nominal_members);
+    |dynamic_buffer|::release::<NominalLoweringMeta>(move imported_nominal_meta);
+    |dynamic_buffer|::release::<NominalLoweringMeta>(move local_nominal_meta);
+    |dynamic_buffer|::release::<u32>(move chi_type_to_lowered);
+}
+
+machine allocate_part_b(
+) -> ContextPartBOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ContextPartBOutcome = match |dynamic_buffer|::allocate::<u8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ContextPartBOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as member_name_bytes } ->
+            match |dynamic_buffer|::allocate::<u32>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move member_name_bytes);
+                    ContextPartBOutcome::Failed
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as machine_symbols } ->
+                    match |dynamic_buffer|::allocate::<ImportedMachineMeta>(16u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move machine_symbols);
+                            |dynamic_buffer|::release::<u8>(move member_name_bytes);
+                            ContextPartBOutcome::Failed
+                        },
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_machine_meta } ->
+                            match |dynamic_buffer|::allocate::<ImportedParamMeta>(32u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<ImportedMachineMeta>(move imported_machine_meta);
+                                    |dynamic_buffer|::release::<u32>(move machine_symbols);
+                                    |dynamic_buffer|::release::<u8>(move member_name_bytes);
+                                    ContextPartBOutcome::Failed
+                                },
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_param_meta } ->
+                                    ContextPartBOutcome::Ok {
+                                        part: ContextPartB {
+                                            member_name_bytes: move member_name_bytes,
+                                            machine_symbols: move machine_symbols,
+                                            imported_machine_meta: move imported_machine_meta,
+                                            imported_param_meta: move imported_param_meta
+                                        }
+                                    }
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+public machine type_context_create(
+) -> ExternalTypeContextOutcome
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: ExternalTypeContextOutcome = match allocate_part_a() {
+        ContextPartAOutcome::Failed -> ExternalTypeContextOutcome::Failed,
+        ContextPartAOutcome::Ok { part as part_a } ->
+            match allocate_part_b() {
+                ContextPartBOutcome::Failed -> {
+                    release_part_a(move part_a);
+                    ExternalTypeContextOutcome::Failed
+                },
+                ContextPartBOutcome::Ok { part as part_b } -> {
+                    let {
+                        chi_type_to_lowered,
+                        local_nominal_meta,
+                        imported_nominal_meta,
+                        nominal_members
+                    } = move part_a;
+                    let {
+                        member_name_bytes,
+                        machine_symbols,
+                        imported_machine_meta,
+                        imported_param_meta
+                    } = move part_b;
+                    ExternalTypeContextOutcome::Ok {
+                        context: ExternalTypeContext {
+                            next_symbol: 2u32,
+                            chi_type_to_lowered: move chi_type_to_lowered,
+                            local_nominal_meta: move local_nominal_meta,
+                            imported_nominal_meta: move imported_nominal_meta,
+                            nominal_members: move nominal_members,
+                            member_name_bytes: move member_name_bytes,
+                            machine_symbols: move machine_symbols,
+                            imported_machine_meta: move imported_machine_meta,
+                            imported_param_meta: move imported_param_meta
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+public machine type_context_release(
+    context: ExternalTypeContext
+)
+    reaches |virtual_memory|::OsPageMemory
+{
+    let {
+        next_symbol as _,
+        chi_type_to_lowered,
+        local_nominal_meta,
+        imported_nominal_meta,
+        nominal_members,
+        member_name_bytes,
+        machine_symbols,
+        imported_machine_meta,
+        imported_param_meta
+    } = move context;
+    |dynamic_buffer|::release::<ImportedParamMeta>(move imported_param_meta);
+    |dynamic_buffer|::release::<ImportedMachineMeta>(move imported_machine_meta);
+    |dynamic_buffer|::release::<u32>(move machine_symbols);
+    |dynamic_buffer|::release::<u8>(move member_name_bytes);
+    |dynamic_buffer|::release::<NominalMemberMeta>(move nominal_members);
+    |dynamic_buffer|::release::<NominalLoweringMeta>(move imported_nominal_meta);
+    |dynamic_buffer|::release::<NominalLoweringMeta>(move local_nominal_meta);
+    |dynamic_buffer|::release::<u32>(move chi_type_to_lowered);
+}
+
+// ---------------------------------------------------------------------------
+// TypePool and Publication seeding & interning helpers
+// ---------------------------------------------------------------------------
+
+machine write_u8_slot(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
+    slot: u64,
+    value: u8
+) -> bool8
+    reaches none
+{
+    let slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(buffer);
+    let outcome: bool8 = match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine write_u32_slot(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+    slot: u64,
+    value: u32
+) -> bool8
+    reaches none
+{
+    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(buffer);
+    let outcome: bool8 = match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+machine write_geometry_slot(
+    buffer: @mutable |dynamic_buffer|::DynamicBuffer<|lowered_types|::PrimitiveGeometry>,
+    slot: u64,
+    value: |lowered_types|::PrimitiveGeometry
+) -> bool8
+    reaches none
+{
+    let slice: @mutable [|lowered_types|::PrimitiveGeometry] = |dynamic_buffer|::as_mut_slice::<|lowered_types|::PrimitiveGeometry>(buffer);
+    let outcome: bool8 = match slot < slice.length {
+        true -> {
+            slice[slot] = value;
+            true
+        },
+        false -> false
+    };
+    outcome
+}
+
+public machine intern_pool_type(
+    pool: @mutable |lowered_types|::TypePool,
+    kind: u8,
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let current_count: u64 = pool.count as u64;
+    let existing: u32 = locate_existing(pool, kind, first, second, third, 0u64, current_count);
+    let outcome: u32 = match existing != 0u32 {
+        true -> existing,
+        false ->
+            match current_count >= 4294967294u64 || !|lowered_types|::ensure_type_pool_capacity(pool, current_count + 1u64) {
+                true -> 0u32,
+                false -> {
+                    let geometry: |lowered_types|::PrimitiveGeometry = match {
+                        kind == |lowered_types|::TY_KIND_INT && (second == 8u32 || second == 16u32 || second == 32u32 || second == 64u32 || second == 128u32) ->
+                            |lowered_types|::PrimitiveGeometry::Known {
+                                size: (second as u64) >> 3u64,
+                                align: (second as u64) >> 3u64
+                            },
+                        kind == |lowered_types|::TY_KIND_FLOAT && (first == 16u32 || first == 32u32 || first == 64u32) ->
+                            |lowered_types|::PrimitiveGeometry::Known { size: (first as u64) >> 3u64, align: (first as u64) >> 3u64 },
+                        kind == |lowered_types|::TY_KIND_BOOL -> |lowered_types|::PrimitiveGeometry::Known { size: 1u64, align: 1u64 },
+                        _ -> |lowered_types|::PrimitiveGeometry::Unknown
+                    };
+                    let bounds_ok: bool8 = current_count < pool.kind.length && current_count < pool.data_a.length && current_count < pool.data_b.length
+                        && current_count < pool.data_c.length && current_count < pool.standalone.length && current_count < pool.fields.length;
+                    match !bounds_ok {
+                        true -> 0u32,
+                        false -> {
+                            let wrote_all: bool8 = write_u8_slot(@mutable pool.kind, current_count, kind) && write_u32_slot(
+                                @mutable pool.data_a,
+                                current_count,
+                                first
+                            ) && write_u32_slot(@mutable pool.data_b, current_count, second) && write_u32_slot(@mutable pool.data_c, current_count, third)
+                                && write_geometry_slot(@mutable pool.standalone, current_count, geometry) && write_geometry_slot(
+                                @mutable pool.fields,
+                                current_count,
+                                geometry
+                            );
+                            match !wrote_all {
+                                true -> 0u32,
+                                false -> {
+                                    pool.count = (current_count + 1u64) as u32;
+                                    pool.count
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+
+    machine locate_existing(
+        type_pool: @|lowered_types|::TypePool,
+        target_kind: u8,
+        target_a: u32,
+        target_b: u32,
+        target_c: u32,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        let found: u32 = match {
+            cursor >= limit || cursor >= type_pool.kind.length || cursor >= 4294967294u64 -> 0u32,
+            |lowered_types|::pool_kind_at(type_pool, cursor) == target_kind && |lowered_types|::pool_data_a_at(type_pool, cursor) == target_a && |lowered_types|::pool_data_b_at(type_pool, cursor) == target_b && |lowered_types|::pool_data_c_at(type_pool, cursor) == target_c ->
+                (cursor + 1u64) as u32,
+            _ -> locate_existing(type_pool, target_kind, target_a, target_b, target_c, cursor + 1u64, limit)
+        };
+        found
+    }
+}
+
+public machine intern_fixed_array_type(
+    pool: @mutable |lowered_types|::TypePool,
+    element_type_id: u32,
+    length: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let existing_len_id: u32 = find_literal_length(pool, length, 0u64, pool.length_count as u64);
+    let length_id: u32 = match existing_len_id != 0u32 {
+        true -> existing_len_id,
+        false -> {
+            let slot: u64 = pool.length_count as u64;
+            match slot >= 4294967294u64 || !|lowered_types|::ensure_type_lengths_capacity(pool, slot + 1u64) {
+                true -> 0u32,
+                false -> {
+                    let lengths_mut: @mutable [|lowered_types|::FixedArrayLength] = |lowered_types|::pool_lengths_mut_slice(pool);
+                    match slot < lengths_mut.length {
+                        true -> {
+                            lengths_mut[slot] = |lowered_types|::FixedArrayLength::Literal { value: length };
+                            pool.length_count = (slot + 1u64) as u32;
+                            pool.length_count
+                        },
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    };
+    transition length_id == 0u32 {
+        true -> 0u32,
+        false -> intern_pool_type(pool, |lowered_types|::TY_KIND_ARRAY, element_type_id, length_id, 0u32)
+    }
+
+    machine find_literal_length(
+        type_pool: @|lowered_types|::TypePool,
+        target_length: u64,
+        cursor: u64,
+        limit: u64
+    ) -> u32
+        requires cursor <= limit
+        terminates by limit - cursor
+        reaches none
+    {
+        let lengths: @[|lowered_types|::FixedArrayLength] = |lowered_types|::pool_lengths_slice(type_pool);
+        let outcome: u32 = match cursor >= limit || cursor >= lengths.length || cursor >= 4294967294u64 {
+            true -> 0u32,
+            false -> {
+                let entry: |lowered_types|::FixedArrayLength = lengths[cursor];
+                match entry {
+                    |lowered_types|::FixedArrayLength::Literal { value } ->
+                        match value == target_length {
+                            true -> (cursor + 1u64) as u32,
+                            false -> find_literal_length(type_pool, target_length, cursor + 1u64, limit)
+                        },
+                    _ -> find_literal_length(type_pool, target_length, cursor + 1u64, limit)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine intern_shared_ref_type(
+    pool: @mutable |lowered_types|::TypePool,
+    referent_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_pool_type(pool, |lowered_types|::TY_KIND_REFERENCE, referent_type_id, |lowered_types|::REF_ACCESS_SHARED, 0u32)
+}
+
+public machine intern_mutable_ref_type(
+    pool: @mutable |lowered_types|::TypePool,
+    referent_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    intern_pool_type(pool, |lowered_types|::TY_KIND_REFERENCE, referent_type_id, |lowered_types|::REF_ACCESS_MUTABLE, 0u32)
+}
+
+public machine intern_slice_ref_type(
+    pool: @mutable |lowered_types|::TypePool,
+    element_type_id: u32,
+    is_mutable: bool8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slice_inner: u32 = intern_pool_type(pool, |lowered_types|::TY_KIND_SLICE, element_type_id, 0u32, 0u32);
+    let outcome: u32 = match slice_inner == 0u32 {
+        true -> 0u32,
+        false ->
+            match is_mutable {
+                true -> intern_mutable_ref_type(pool, slice_inner),
+                false -> intern_shared_ref_type(pool, slice_inner)
+            }
+    };
+    outcome
+}
+
+public machine allocate_symbol(
+    program: @mutable |lowered_program|::LoweredProgram,
+    context: @mutable ExternalTypeContext,
+    kind: u8,
+    name_bytes: @[u8],
+    parent_symbol: u32,
+    flags: u8,
+    multiplicity: u8,
+    sym_type_id: u32
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let symbol_id: u32 = context.next_symbol;
+    let slot: u64 = (symbol_id as u64) -| 1u64;
+    let needed: u64 = symbol_id as u64;
+    let capacity_ok: bool8 = symbol_id > 0u32 && needed < |lowered_types|::LOWERED_SYMBOL_HANDLE_LIMIT && |publication|::ensure_publication_symbol_capacity(
+        @mutable program.types.publication,
+        needed
+    ) && |lowered_types|::ensure_sym_types_capacity(@mutable program.types, needed);
+    let outcome: u32 = match !capacity_ok {
+        true -> 0u32,
+        false -> {
+            let effective_name: @[u8] = match name_bytes.length == 0u64 {
+                true -> "chi_sym",
+                false -> name_bytes
+            };
+            let name_id: u32 = |publication|::intern_name(@mutable program.types.publication.names, effective_name);
+            match name_id == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let bounds_ok: bool8 = slot < program.types.publication.symbol_name.length && slot < program.types.publication.symbol_kind.length
+                        && slot < program.types.publication.symbol_parent.length && slot < program.types.publication.multiplicity.length && slot < program.types.publication.symbol_flags.length;
+                    match !bounds_ok {
+                        true -> 0u32,
+                        false -> {
+                            let wrote_sym: bool8 = write_u32_slot(@mutable program.types.publication.symbol_name, slot, name_id) && write_u8_slot(
+                                @mutable program.types.publication.symbol_kind,
+                                slot,
+                                kind
+                            ) && write_u32_slot(@mutable program.types.publication.symbol_parent, slot, parent_symbol) && write_u8_slot(
+                                @mutable program.types.publication.multiplicity,
+                                slot,
+                                multiplicity
+                            ) && write_u8_slot(@mutable program.types.publication.symbol_flags, slot, flags);
+                            let sym_ty_ok: bool8 = wrote_sym && |lowered_types|::set_sym_type_at(@mutable program.types, slot, sym_type_id);
+                            match !sym_ty_ok {
+                                true -> 0u32,
+                                false -> {
+                                    program.types.symbol_count = needed;
+                                    program.types.publication.symbol_count = symbol_id;
+                                    context.next_symbol = symbol_id +| 1u32;
+                                    symbol_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// Seeds `LoweredProgram`, canonical builtin types 1..=17, and root module symbol 1.
+public machine seed_program_for_external_chi(
+    program: @mutable |lowered_program|::LoweredProgram,
+    context: @mutable ExternalTypeContext
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    |lowered_program|::init_lowered_program(program);
+    program.types.pool.count = 0u32;
+    program.types.pool.args_count = 0u32;
+    program.types.pool.length_count = 0u32;
+
+    let seeded_builtins: bool8 = intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_UNIT, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_UNIT
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_BOOL, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_BOOL && intern_pool_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_NEVER,
+        0u32,
+        0u32,
+        0u32
+    ) == |lowered_types|::TYPE_NEVER && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_STR, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_STR
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 8u32, 0u32) == |lowered_types|::TYPE_U8 && intern_pool_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_INT,
+        0u32,
+        16u32,
+        0u32
+    ) == |lowered_types|::TYPE_U16 && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 32u32, 0u32) == |lowered_types|::TYPE_U32
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 64u32, 0u32) == |lowered_types|::TYPE_U64 && intern_pool_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_INT,
+        1u32,
+        8u32,
+        0u32
+    ) == |lowered_types|::TYPE_I8 && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 16u32, 0u32) == |lowered_types|::TYPE_I16
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 1u32, 32u32, 0u32) == |lowered_types|::TYPE_I32 && intern_pool_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_INT,
+        1u32,
+        64u32,
+        0u32
+    ) == |lowered_types|::TYPE_I64 && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_INT, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_ADDRESS
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_FLOAT, 32u32, 0u32, 0u32) == |lowered_types|::TYPE_F32 && intern_pool_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_FLOAT,
+        64u32,
+        0u32,
+        0u32
+    ) == |lowered_types|::TYPE_F64 && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_UNTYPED_INT
+        && intern_pool_type(@mutable program.types.pool, |lowered_types|::TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32) == |lowered_types|::TYPE_UNTYPED_FLOAT;
+
+    let outcome: bool8 = match !seeded_builtins {
+        true -> false,
+        false -> {
+            let root_cap_ok: bool8 = |publication|::ensure_publication_symbol_capacity(@mutable program.types.publication, 1u64) && |lowered_types|::ensure_sym_types_capacity(
+                @mutable program.types,
+                1u64
+            );
+            match !root_cap_ok {
+                true -> false,
+                false -> {
+                    let mod_name: u32 = |publication|::intern_name(@mutable program.types.publication.names, "chi_module");
+                    let mod_file: u32 = |publication|::intern_name(@mutable program.types.publication.names, "chi_module.omg");
+                    match mod_name == 0u32 || mod_file == 0u32 {
+                        true -> false,
+                        false -> {
+                            let root_ok: bool8 = program.types.publication.symbol_name.length >= 1u64 && program.types.publication.symbol_kind.length >= 1u64
+                                && program.types.publication.symbol_parent.length >= 1u64 && program.types.publication.module_filename.length >= 1u64;
+                            match !root_ok {
+                                true -> false,
+                                false -> {
+                                    let wrote_root: bool8 = write_u32_slot(@mutable program.types.publication.symbol_name, 0u64, mod_name) && write_u8_slot(
+                                        @mutable program.types.publication.symbol_kind,
+                                        0u64,
+                                        |publication|::KIND_MODULE
+                                    ) && write_u32_slot(@mutable program.types.publication.symbol_parent, 0u64, 0u32) && write_u32_slot(
+                                        @mutable program.types.publication.module_filename,
+                                        0u64,
+                                        mod_file
+                                    );
+                                    match !wrote_root {
+                                        true -> false,
+                                        false -> {
+                                            program.types.symbol_count = 1u64;
+                                            program.types.publication.symbol_count = 1u32;
+                                            // Deterministic non-zero product package identity key for external Chi.
+                                            program.types.publication.product_package.digest = [
+                                                0x43u8, 0x48u8, 0x49u8, 0x5fu8, 0x45u8, 0x58u8, 0x54u8, 0x31u8, 0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8,
+                                                0x77u8, 0x88u8, 0x99u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0xeeu8, 0xffu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8,
+                                                0x06u8, 0x07u8, 0x08u8, 0x09u8
+                                            ];
+                                            context.next_symbol = 2u32;
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Scalar, nominal, and ChiType lowering
+// ---------------------------------------------------------------------------
+
+public machine lower_scalar_tag_to_type_id(
+    pool: @mutable |lowered_types|::TypePool,
+    scalar_tag: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    transition scalar_tag {
+        1u8 -> |lowered_types|::TYPE_BOOL,
+        2u8 -> |lowered_types|::TYPE_U8,
+        3u8 -> |lowered_types|::TYPE_U16,
+        4u8 -> |lowered_types|::TYPE_U32,
+        5u8 -> |lowered_types|::TYPE_U64,
+        6u8 -> intern_pool_type(pool, |lowered_types|::TY_KIND_INT, 0u32, 128u32, 0u32),
+        7u8 -> |lowered_types|::TYPE_I8,
+        8u8 -> |lowered_types|::TYPE_I16,
+        9u8 -> |lowered_types|::TYPE_I32,
+        10u8 -> |lowered_types|::TYPE_I64,
+        11u8 -> intern_pool_type(pool, |lowered_types|::TY_KIND_INT, 1u32, 128u32, 0u32),
+        12u8 -> |lowered_types|::TYPE_F32,
+        13u8 -> |lowered_types|::TYPE_F64,
+        14u8 -> |lowered_types|::TYPE_U64,
+        15u8 -> |lowered_types|::TYPE_I64,
+        16u8 -> intern_pool_type(pool, |lowered_types|::TY_KIND_FLOAT, 16u32, 0u32, 0u32),
+        _ -> 0u32
+    }
+}
+
+public machine chi_multiplicity_to_semantics(
+    multiplicity: u8
+) -> u8
+    reaches none
+{
+    transition multiplicity {
+        0u8 -> |semantics|::MULTIPLICITY_UNRESTRICTED,
+        1u8 -> |semantics|::MULTIPLICITY_LINEAR,
+        _ -> |semantics|::MULTIPLICITY_LINEAR
+    }
+}
+
+public machine chi_type_for_id(
+    module: @|chi_ir|::ChiModule,
+    type_id: u32
+) -> |chi_ir|::ChiType
+    reaches none
+{
+    let types: @[|chi_ir|::ChiType] = |chi_ir|::types_view(module);
+    transition type_id > 0u32 && (type_id as u64) <= types.length {
+        true -> types[(type_id - 1u32) as u64],
+        false -> |chi_ir|::ChiType {
+                tag: 0u8,
+                scalar: 0u8,
+                secrecy: 0u8,
+                policy: 0u8,
+                lanes: 0u16,
+                target_id: 0u32,
+                array_length: 0u64
+            }
+    }
+}
+
+public machine lowered_type_for_chi_id(
+    context: @ExternalTypeContext,
+    chi_type_id: u32
+) -> u32
+    reaches none
+{
+    let mapped: @[u32] = |dynamic_buffer|::as_slice::<u32>(@context.chi_type_to_lowered);
+    transition chi_type_id > 0u32 && (chi_type_id as u64) <= mapped.length {
+        true -> mapped[(chi_type_id - 1u32) as u64],
+        false -> 0u32
+    }
+}
+
+public machine lower_chi_type_row(
+    program: @mutable |lowered_program|::LoweredProgram,
+    context: @ExternalTypeContext,
+    chi_type: |chi_ir|::ChiType
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match chi_type.tag {
+        1u8 -> |lowered_types|::TYPE_UNIT,
+        2u8 -> lower_scalar_tag_to_type_id(@mutable program.types.pool, chi_type.scalar),
+        3u8 -> {
+            let elem_ty: u32 = lowered_type_for_chi_id(context, chi_type.target_id);
+            match elem_ty == 0u32 {
+                true -> 0u32,
+                false -> intern_fixed_array_type(@mutable program.types.pool, elem_ty, chi_type.array_length)
+            }
+        },
+        4u8 -> {
+            let elem_ty: u32 = lowered_type_for_chi_id(context, chi_type.target_id);
+            match elem_ty == 0u32 {
+                true -> 0u32,
+                false -> intern_slice_ref_type(@mutable program.types.pool, elem_ty, false)
+            }
+        },
+        5u8 -> {
+            let elem_ty: u32 = lowered_type_for_chi_id(context, chi_type.target_id);
+            match elem_ty == 0u32 {
+                true -> 0u32,
+                false -> intern_slice_ref_type(@mutable program.types.pool, elem_ty, true)
+            }
+        },
+        6u8 -> {
+            let target_ty: u32 = lowered_type_for_chi_id(context, chi_type.target_id);
+            match target_ty == 0u32 {
+                true -> 0u32,
+                false -> intern_shared_ref_type(@mutable program.types.pool, target_ty)
+            }
+        },
+        7u8 -> {
+            let target_ty: u32 = lowered_type_for_chi_id(context, chi_type.target_id);
+            match target_ty == 0u32 {
+                true -> 0u32,
+                false -> intern_mutable_ref_type(@mutable program.types.pool, target_ty)
+            }
+        },
+        8u8 -> {
+            let metas: @[NominalLoweringMeta] = |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.local_nominal_meta);
+            match (chi_type.target_id as u64) < metas.length {
+                true -> metas[chi_type.target_id as u64].lowered_type_id,
+                false -> 0u32
+            }
+        },
+        9u8 -> {
+            let metas: @[NominalLoweringMeta] = |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.imported_nominal_meta);
+            match (chi_type.target_id as u64) < metas.length {
+                true -> metas[chi_type.target_id as u64].lowered_type_id,
+                false -> 0u32
+            }
+        },
+        10u8 -> {
+            let elem_ty: u32 = lower_scalar_tag_to_type_id(@mutable program.types.pool, chi_type.scalar);
+            match elem_ty == 0u32 || chi_type.lanes == 0u16 {
+                true -> 0u32,
+                false -> intern_fixed_array_type(@mutable program.types.pool, elem_ty, chi_type.lanes as u64)
+            }
+        },
+        _ -> 0u32
+    };
+    outcome
+}
+
+// Resolves a host `ChiType` inside `ReceivingEnvironment` using an explicit
+// wrapper stack (100% tail-recursive, zero non-tail call recursion).
+machine lower_env_type_id(
+    program: @mutable |lowered_program|::LoweredProgram,
+    environment: @|chi_env|::ReceivingEnvironment,
+    env_type_id: u32,
+    depth_budget: u64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let env_types: @[|chi_ir|::ChiType] = |chi_env|::env_types_view(environment);
+    let outcome: u32 = match |dynamic_buffer|::allocate::<|chi_ir|::ChiType>(8u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 0u32,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
+            mutable wrappers: |dynamic_buffer|::DynamicBuffer<|chi_ir|::ChiType> = move created;
+            let leaf_ty: u32 = peel_wrappers(program, env_types, env_type_id, depth_budget, @mutable wrappers);
+            let final_ty: u32 = match leaf_ty == 0u32 {
+                true -> 0u32,
+                false -> apply_wrappers(program, |dynamic_buffer|::as_slice::<|chi_ir|::ChiType>(@wrappers), wrappers.length, leaf_ty)
+            };
+            |dynamic_buffer|::release::<|chi_ir|::ChiType>(move wrappers);
+            final_ty
+        }
+    };
+    outcome
+
+    machine peel_wrappers(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        types_view: @[|chi_ir|::ChiType],
+        current_id: u32,
+        rem_depth: u64,
+        stack: @mutable |dynamic_buffer|::DynamicBuffer<|chi_ir|::ChiType>
+    ) -> u32
+        terminates by rem_depth
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match rem_depth == 0u64 || current_id == 0u32 || (current_id as u64) > types_view.length {
+            true -> 0u32,
+            false -> {
+                let row: |chi_ir|::ChiType = types_view[(current_id - 1u32) as u64];
+                match row.tag {
+                    1u8 -> |lowered_types|::TYPE_UNIT,
+                    2u8 -> lower_scalar_tag_to_type_id(@mutable prog.types.pool, row.scalar),
+                    10u8 -> {
+                        let elem: u32 = lower_scalar_tag_to_type_id(@mutable prog.types.pool, row.scalar);
+                        match elem == 0u32 || row.lanes == 0u16 {
+                            true -> 0u32,
+                            false -> intern_fixed_array_type(@mutable prog.types.pool, elem, row.lanes as u64)
+                        }
+                    },
+                    3u8 ->
+                        match !|dynamic_buffer|::push_in_place::<|chi_ir|::ChiType>(stack, row) {
+                            true -> 0u32,
+                            false -> peel_wrappers(prog, types_view, row.target_id, rem_depth - 1u64, stack)
+                        },
+                    4u8 ->
+                        match !|dynamic_buffer|::push_in_place::<|chi_ir|::ChiType>(stack, row) {
+                            true -> 0u32,
+                            false -> peel_wrappers(prog, types_view, row.target_id, rem_depth - 1u64, stack)
+                        },
+                    5u8 ->
+                        match !|dynamic_buffer|::push_in_place::<|chi_ir|::ChiType>(stack, row) {
+                            true -> 0u32,
+                            false -> peel_wrappers(prog, types_view, row.target_id, rem_depth - 1u64, stack)
+                        },
+                    6u8 ->
+                        match !|dynamic_buffer|::push_in_place::<|chi_ir|::ChiType>(stack, row) {
+                            true -> 0u32,
+                            false -> peel_wrappers(prog, types_view, row.target_id, rem_depth - 1u64, stack)
+                        },
+                    7u8 ->
+                        match !|dynamic_buffer|::push_in_place::<|chi_ir|::ChiType>(stack, row) {
+                            true -> 0u32,
+                            false -> peel_wrappers(prog, types_view, row.target_id, rem_depth - 1u64, stack)
+                        },
+                    _ -> 0u32
+                }
+            }
+        };
+        outcome
+    }
+
+    machine apply_wrappers(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        stack: @[|chi_ir|::ChiType],
+        remaining: u64,
+        inner_ty: u32
+    ) -> u32
+        requires remaining <= stack.length
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match remaining == 0u64 || inner_ty == 0u32 {
+            true -> inner_ty,
+            false -> {
+                let row: |chi_ir|::ChiType = stack[remaining - 1u64];
+                let wrapped: u32 = match row.tag {
+                    3u8 -> intern_fixed_array_type(@mutable prog.types.pool, inner_ty, row.array_length),
+                    4u8 -> intern_slice_ref_type(@mutable prog.types.pool, inner_ty, false),
+                    5u8 -> intern_slice_ref_type(@mutable prog.types.pool, inner_ty, true),
+                    6u8 -> intern_shared_ref_type(@mutable prog.types.pool, inner_ty),
+                    7u8 -> intern_mutable_ref_type(@mutable prog.types.pool, inner_ty),
+                    _ -> 0u32
+                };
+                apply_wrappers(prog, stack, remaining - 1u64, wrapped)
+            }
+        };
+        outcome
+    }
+}
+
+machine find_host_nominal_index(
+    environment: @|chi_env|::ReceivingEnvironment,
+    host_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= environment.host_nominals.length
+    terminates by environment.host_nominals.length - cursor
+    reaches none
+{
+    let host_noms: @[|chi_env|::HostNominalDecl] = |chi_env|::env_nominals_view(environment);
+    let outcome: u64 = match cursor >= host_noms.length {
+        true -> host_noms.length,
+        false ->
+            match host_noms[cursor].host_id == host_id {
+                true -> cursor,
+                false -> find_host_nominal_index(environment, host_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine find_host_machine_index(
+    environment: @|chi_env|::ReceivingEnvironment,
+    host_id: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= environment.host_machines.length
+    terminates by environment.host_machines.length - cursor
+    reaches none
+{
+    let host_machs: @[|chi_env|::HostMachineDecl] = |chi_env|::env_machines_view(environment);
+    let outcome: u64 = match cursor >= host_machs.length {
+        true -> host_machs.length,
+        false ->
+            match host_machs[cursor].host_id == host_id {
+                true -> cursor,
+                false -> find_host_machine_index(environment, host_id, cursor + 1u64)
+            }
+    };
+    outcome
+}
+
+machine append_member_name(
+    context: @mutable ExternalTypeContext,
+    name_bytes: @[u8]
+) -> u64
+    reaches |virtual_memory|::OsPageMemory
+{
+    let start: u64 = |dynamic_buffer|::len::<u8>(@context.member_name_bytes);
+    let outcome: u64 = match start > 4294967295u64 || name_bytes.length > 4294967295u64 {
+        true -> 18446744073709551615u64,
+        false ->
+            match |dynamic_buffer|::extend_bytes_in_place(@mutable context.member_name_bytes, name_bytes) {
+                true -> start,
+                false -> 18446744073709551615u64
+            }
+    };
+    outcome
+}
+
+// Registers all local nominals, imported host nominals, Chi types, local/nested
+// machine symbols, and imported host machine boundary applications.
+public machine register_all_declarations_and_types(
+    program: @mutable |lowered_program|::LoweredProgram,
+    context: @mutable ExternalTypeContext,
+    admitted: @|chi_admission|::AdmittedChi,
+    environment: @|chi_env|::ReceivingEnvironment
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let module: @|chi_ir|::ChiModule = |chi_admission|::admitted_module_view(admitted);
+    let resolved_noms: @[u32] = |chi_admission|::admitted_resolved_nominals_view(admitted);
+    let resolved_machs: @[u32] = |chi_admission|::admitted_resolved_machines_view(admitted);
+    let local_noms: @[|chi_ir|::ChiLocalNominal] = |chi_ir|::local_nominals_view(module);
+    let imported_noms: @[|chi_ir|::ChiImportedNominal] = |chi_ir|::imported_nominals_view(module);
+    let chi_types: @[|chi_ir|::ChiType] = |chi_ir|::types_view(module);
+    let machines: @[|chi_ir|::ChiMachine] = |chi_ir|::machines_view(module);
+    let imported_machs: @[|chi_ir|::ChiImportedMachine] = |chi_ir|::imported_machines_view(module);
+
+    // Phase 1: pre-allocate data symbols & `TY_KIND_DATA` IDs for all local and imported nominals.
+    let step1_ok: bool8 = predeclare_local_nominals(program, context, module, local_noms, 0u64) && predeclare_imported_nominals(
+        program,
+        context,
+        module,
+        imported_noms,
+        resolved_noms,
+        environment,
+        0u64
+    );
+    // Phase 2: lower all `ChiType` rows in postorder (Chi guarantees children precede parents).
+    let step2_ok: bool8 = step1_ok && lower_all_chi_types(program, context, chi_types, 0u64);
+    // Phase 3: populate `SourceField` / `SourceCase` and `SourceRecord` for all local and imported nominals.
+    let step3_ok: bool8 = step2_ok && populate_local_nominal_members(program, context, module, local_noms, 0u64) && populate_imported_nominal_members(
+        program,
+        context,
+        resolved_noms,
+        environment,
+        0u64
+    );
+    // Phase 4: pre-allocate symbols for all local/nested machines and imported host machines.
+    let step4_ok: bool8 = step3_ok && predeclare_machines(program, context, module, machines, 0u64) && predeclare_imported_machines(
+        program,
+        context,
+        module,
+        imported_machs,
+        resolved_machs,
+        environment,
+        0u64
+    );
+    step4_ok
+
+    machine predeclare_local_nominals(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        decls: @[|chi_ir|::ChiLocalNominal],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= decls.length
+        terminates by decls.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == decls.length {
+            true -> true,
+            false -> {
+                let decl: |chi_ir|::ChiLocalNominal = decls[cursor];
+                let decl_name: @[u8] = |chi_ir|::string_bytes_for_id(chi_mod, decl.name);
+                let sem_mult: u8 = chi_multiplicity_to_semantics(decl.multiplicity);
+                let data_sym: u32 = allocate_symbol(
+                    prog,
+                    ctx,
+                    |publication|::KIND_DATA,
+                    decl_name,
+                    |publication|::ROOT_SYMBOL,
+                    |publication|::PUB_FLAG_IS_PUBLIC,
+                    sem_mult,
+                    0u32
+                );
+                let data_ty: u32 = match data_sym == 0u32 {
+                    true -> 0u32,
+                    false -> intern_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_DATA, data_sym, 0u32, 0u32)
+                };
+                let ok_here: bool8 = data_sym != 0u32 && data_ty != 0u32 && |lowered_types|::set_sym_type_at(
+                    @mutable prog.types,
+                    (data_sym - 1u32) as u64,
+                    data_ty
+                ) && |dynamic_buffer|::push_in_place::<NominalLoweringMeta>(
+                    @mutable ctx.local_nominal_meta,
+                    NominalLoweringMeta {
+                        data_symbol: data_sym,
+                        lowered_type_id: data_ty,
+                        kind: decl.kind,
+                        multiplicity: decl.multiplicity,
+                        first_member: 0u32,
+                        member_count: 0u32
+                    }
+                );
+                match ok_here {
+                    false -> false,
+                    true -> {
+                        match decl.multiplicity == |chi_vocab|::MULTIPLICITY_LINEAR {
+                            true -> |lowered_program|::set_affine_record(prog, (data_sym - 1u32) as u64, true),
+                            false -> {}
+                        };
+                        predeclare_local_nominals(prog, ctx, chi_mod, decls, cursor + 1u64)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine predeclare_imported_nominals(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        imports: @[|chi_ir|::ChiImportedNominal],
+        host_ids: @[u32],
+        env_ref: @|chi_env|::ReceivingEnvironment,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= imports.length
+        terminates by imports.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == imports.length {
+            true -> true,
+            false ->
+                match cursor >= host_ids.length {
+                    true -> false,
+                    false -> {
+                        let host_noms: @[|chi_env|::HostNominalDecl] = |chi_env|::env_nominals_view(env_ref);
+                        let host_idx: u64 = find_host_nominal_index(env_ref, host_ids[cursor], 0u64);
+                        match host_idx >= host_noms.length {
+                            true -> false,
+                            false -> {
+                                let host_decl: |chi_env|::HostNominalDecl = host_noms[host_idx];
+                                let decl_name: @[u8] = |chi_ir|::string_bytes_for_id(chi_mod, imports[cursor].declaration_name);
+                                let sem_mult: u8 = chi_multiplicity_to_semantics(host_decl.multiplicity);
+                                let data_sym: u32 = allocate_symbol(
+                                    prog,
+                                    ctx,
+                                    |publication|::KIND_DATA,
+                                    decl_name,
+                                    |publication|::ROOT_SYMBOL,
+                                    |publication|::PUB_FLAG_IS_PUBLIC,
+                                    sem_mult,
+                                    0u32
+                                );
+                                let data_ty: u32 = match data_sym == 0u32 {
+                                    true -> 0u32,
+                                    false -> intern_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_DATA, data_sym, 0u32, 0u32)
+                                };
+                                let ok_here: bool8 = data_sym != 0u32 && data_ty != 0u32 && |lowered_types|::set_sym_type_at(
+                                    @mutable prog.types,
+                                    (data_sym - 1u32) as u64,
+                                    data_ty
+                                ) && |dynamic_buffer|::push_in_place::<NominalLoweringMeta>(
+                                    @mutable ctx.imported_nominal_meta,
+                                    NominalLoweringMeta {
+                                        data_symbol: data_sym,
+                                        lowered_type_id: data_ty,
+                                        kind: host_decl.kind,
+                                        multiplicity: host_decl.multiplicity,
+                                        first_member: 0u32,
+                                        member_count: 0u32
+                                    }
+                                );
+                                match ok_here {
+                                    false -> false,
+                                    true -> {
+                                        match host_decl.multiplicity == |chi_vocab|::MULTIPLICITY_LINEAR {
+                                            true -> |lowered_program|::set_affine_record(prog, (data_sym - 1u32) as u64, true),
+                                            false -> {}
+                                        };
+                                        predeclare_imported_nominals(prog, ctx, chi_mod, imports, host_ids, env_ref, cursor + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+
+    machine lower_all_chi_types(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        types: @[|chi_ir|::ChiType],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= types.length
+        terminates by types.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == types.length {
+            true -> true,
+            false -> {
+                let lowered_id: u32 = lower_chi_type_row(prog, @$ctx, types[cursor]);
+                match lowered_id == 0u32 || !|dynamic_buffer|::push_in_place::<u32>(@mutable ctx.chi_type_to_lowered, lowered_id) {
+                    true -> false,
+                    false -> lower_all_chi_types(prog, ctx, types, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine populate_local_nominal_members(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        decls: @[|chi_ir|::ChiLocalNominal],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= decls.length
+        terminates by decls.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == decls.length {
+            true -> true,
+            false -> {
+                let decl: |chi_ir|::ChiLocalNominal = decls[cursor];
+                let metas: @[NominalLoweringMeta] = |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@ctx.local_nominal_meta);
+                match cursor >= metas.length {
+                    true -> false,
+                    false -> {
+                        let meta: NominalLoweringMeta = metas[cursor];
+                        let member_start: u64 = |dynamic_buffer|::len::<NominalMemberMeta>(@ctx.nominal_members);
+                        let ok_members: bool8 = match decl.kind {
+                            1u8 -> populate_local_record_fields(prog, ctx, chi_mod, meta.data_symbol, decl.members.start as u64, decl.members.count as u64),
+                            2u8 -> populate_local_sum_cases(prog, ctx, chi_mod, meta.data_symbol, decl.members.start as u64, decl.members.count as u64),
+                            _ -> false
+                        };
+                        match !ok_members || member_start > 4294967295u64 {
+                            true -> false,
+                            false -> {
+                                let metas_mut: @mutable [NominalLoweringMeta] = |dynamic_buffer|::as_mut_slice::<NominalLoweringMeta>(@mutable ctx.local_nominal_meta);
+                                match cursor < metas_mut.length {
+                                    false -> false,
+                                    true -> {
+                                        metas_mut[cursor].first_member = member_start as u32;
+                                        metas_mut[cursor].member_count = decl.members.count;
+                                        populate_local_nominal_members(prog, ctx, chi_mod, decls, cursor + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine populate_local_record_fields(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        data_symbol: u32,
+        start: u64,
+        count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let first_field: u64 = prog.field_count;
+        let fields_view: @[|chi_ir|::ChiRecordField] = |chi_ir|::record_fields_view(chi_mod);
+        let ok: bool8 = first_field <= 4294967295u64 && count <= 4294967295u64 && start <= fields_view.length && count <= fields_view.length - start
+            && append_fields_loop(prog, ctx, chi_mod, data_symbol, fields_view, start, count, 0u64);
+        let outcome: bool8 = match ok {
+            false -> false,
+            true -> {
+                |lowered_program|::set_record_at(
+                    prog,
+                    (data_symbol -| 1u32) as u64,
+                    |lowered_program|::SourceRecord::Fields { first: first_field as u32, count: count as u32 }
+                );
+                true
+            }
+        };
+        outcome
+
+        machine append_fields_loop(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            ctx_mut: @mutable ExternalTypeContext,
+            mod_ref: @|chi_ir|::ChiModule,
+            owner_sym: u32,
+            all_fields: @[|chi_ir|::ChiRecordField],
+            base: u64,
+            total: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total && base <= all_fields.length && total <= all_fields.length - base
+            terminates by total - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: bool8 = match offset == total {
+                true -> true,
+                false -> {
+                    let field_row: |chi_ir|::ChiRecordField = all_fields[base + offset];
+                    let field_name: @[u8] = |chi_ir|::string_bytes_for_id(mod_ref, field_row.name);
+                    let field_ty: u32 = lowered_type_for_chi_id(@$ctx_mut, field_row.field_type);
+                    let field_chi_ty: |chi_ir|::ChiType = chi_type_for_id(mod_ref, field_row.field_type);
+                    let field_sym: u32 = match field_ty == 0u32 {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_FIELD,
+                                field_name,
+                                owner_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                field_ty
+                            )
+                    };
+                    let name_off: u64 = match field_sym == 0u32 {
+                        true -> 18446744073709551615u64,
+                        false -> append_member_name(ctx_mut, field_name)
+                    };
+                    let pushed: bool8 = match field_sym != 0u32 && name_off <= 4294967295u64 && field_name.length <= 4294967295u64 && |lowered_program|::append_field(
+                            prog_mut,
+                            |lowered_program|::SourceField { symbol: field_sym, type_id: field_ty, .. }
+                        ) {
+                        false -> false,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<NominalMemberMeta>(
+                                @mutable ctx_mut.nominal_members,
+                                NominalMemberMeta {
+                                    member_symbol: field_sym,
+                                    payload_field_symbol: 0u32,
+                                    name_offset: name_off as u32,
+                                    name_len: field_name.length as u32,
+                                    member_type_id: field_ty,
+                                    chi_type: field_chi_ty,
+                                    has_payload: true
+                                }
+                            )
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> append_fields_loop(prog_mut, ctx_mut, mod_ref, owner_sym, all_fields, base, total, offset + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine populate_local_sum_cases(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        data_symbol: u32,
+        start: u64,
+        count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let first_case: u64 = prog.case_count;
+        let cases_view: @[|chi_ir|::ChiSumCase] = |chi_ir|::sum_cases_view(chi_mod);
+        let ok: bool8 = first_case <= 4294967295u64 && count <= 4294967295u64 && start <= cases_view.length && count <= cases_view.length - start
+            && append_cases_loop(prog, ctx, chi_mod, data_symbol, cases_view, start, count, 0u64);
+        let outcome: bool8 = match ok {
+            false -> false,
+            true -> {
+                |lowered_program|::set_record_at(
+                    prog,
+                    (data_symbol -| 1u32) as u64,
+                    |lowered_program|::SourceRecord::Cases { first: first_case as u32, count: count as u32 }
+                );
+                true
+            }
+        };
+        outcome
+
+        machine append_cases_loop(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            ctx_mut: @mutable ExternalTypeContext,
+            mod_ref: @|chi_ir|::ChiModule,
+            owner_sym: u32,
+            all_cases: @[|chi_ir|::ChiSumCase],
+            base: u64,
+            total: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total && base <= all_cases.length && total <= all_cases.length - base
+            terminates by total - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: bool8 = match offset == total {
+                true -> true,
+                false -> {
+                    let case_row: |chi_ir|::ChiSumCase = all_cases[base + offset];
+                    let case_name: @[u8] = |chi_ir|::string_bytes_for_id(mod_ref, case_row.name);
+                    let has_payload: bool8 = case_row.payload_type != |chi_vocab|::CHI_NONE_ID;
+                    let payload_ty: u32 = match has_payload {
+                        true -> lowered_type_for_chi_id(@$ctx_mut, case_row.payload_type),
+                        false -> |lowered_types|::TYPE_UNIT
+                    };
+                    let payload_chi_ty: |chi_ir|::ChiType = match has_payload {
+                        true -> chi_type_for_id(mod_ref, case_row.payload_type),
+                        false ->
+                            |chi_ir|::ChiType {
+                                tag: |chi_vocab|::TYPE_UNIT,
+                                scalar: 0u8,
+                                secrecy: 0u8,
+                                policy: 0u8,
+                                lanes: 0u16,
+                                target_id: 0u32,
+                                array_length: 0u64
+                            }
+                    };
+                    let owner_ty: u32 = |lowered_types|::sym_type_at(@prog_mut.types, (owner_sym -| 1u32) as u64);
+                    let variant_sym: u32 = match has_payload && payload_ty == 0u32 {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_VARIANT,
+                                case_name,
+                                owner_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                owner_ty
+                            )
+                    };
+                    let case_field_start: u64 = prog_mut.field_count;
+                    let payload_field_sym: u32 = match variant_sym == 0u32 || !has_payload {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_FIELD,
+                                "payload",
+                                variant_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                payload_ty
+                            )
+                    };
+                    let field_pushed: bool8 = match !has_payload {
+                        true -> true,
+                        false ->
+                            payload_field_sym != 0u32 && case_field_start <= 4294967295u64 && |lowered_program|::append_field(
+                                prog_mut,
+                                |lowered_program|::SourceField { symbol: payload_field_sym, type_id: payload_ty, .. }
+                            )
+                    };
+                    let name_off: u64 = match variant_sym == 0u32 || !field_pushed {
+                        true -> 18446744073709551615u64,
+                        false -> append_member_name(ctx_mut, case_name)
+                    };
+                    let arity: u32 = match has_payload {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    let case_pushed: bool8 = match variant_sym != 0u32 && field_pushed && case_field_start <= 4294967295u64 && name_off <= 4294967295u64
+                            && case_name.length <= 4294967295u64 {
+                        false -> false,
+                        true ->
+                            |lowered_program|::append_case(
+                                prog_mut,
+                                |lowered_program|::SourceCase {
+                                    symbol: variant_sym,
+                                    first: case_field_start as u32,
+                                    count: arity,
+                                    ..
+                                }
+                            ) && |dynamic_buffer|::push_in_place::<NominalMemberMeta>(
+                                @mutable ctx_mut.nominal_members,
+                                NominalMemberMeta {
+                                    member_symbol: variant_sym,
+                                    payload_field_symbol: payload_field_sym,
+                                    name_offset: name_off as u32,
+                                    name_len: case_name.length as u32,
+                                    member_type_id: payload_ty,
+                                    chi_type: payload_chi_ty,
+                                    has_payload: has_payload
+                                }
+                            )
+                    };
+                    match case_pushed {
+                        false -> false,
+                        true -> {
+                            let variant_ok: bool8 = |lowered_types|::set_variant_owner(@mutable prog_mut.types, (variant_sym - 1u32) as u64, owner_sym)
+                                && |lowered_types|::set_variant_arity(@mutable prog_mut.types, (variant_sym - 1u32) as u64, arity);
+                            match variant_ok {
+                                false -> false,
+                                true -> append_cases_loop(prog_mut, ctx_mut, mod_ref, owner_sym, all_cases, base, total, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine populate_imported_nominal_members(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        host_ids: @[u32],
+        env_ref: @|chi_env|::ReceivingEnvironment,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= host_ids.length
+        terminates by host_ids.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == host_ids.length {
+            true -> true,
+            false -> {
+                let host_noms: @[|chi_env|::HostNominalDecl] = |chi_env|::env_nominals_view(env_ref);
+                let host_idx: u64 = find_host_nominal_index(env_ref, host_ids[cursor], 0u64);
+                let metas: @[NominalLoweringMeta] = |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@ctx.imported_nominal_meta);
+                match host_idx >= host_noms.length || cursor >= metas.length {
+                    true -> false,
+                    false -> {
+                        let host_decl: |chi_env|::HostNominalDecl = host_noms[host_idx];
+                        let meta: NominalLoweringMeta = metas[cursor];
+                        let member_start: u64 = |dynamic_buffer|::len::<NominalMemberMeta>(@ctx.nominal_members);
+                        let ok_members: bool8 = match host_decl.kind {
+                            1u8 ->
+                                populate_host_record_fields(
+                                    prog,
+                                    ctx,
+                                    env_ref,
+                                    meta.data_symbol,
+                                    host_decl.members.start as u64,
+                                    host_decl.members.count as u64
+                                ),
+                            2u8 -> populate_host_sum_cases(prog, ctx, env_ref, meta.data_symbol, host_decl.members.start as u64, host_decl.members.count as u64),
+                            _ -> false
+                        };
+                        match !ok_members || member_start > 4294967295u64 {
+                            true -> false,
+                            false -> {
+                                let metas_mut: @mutable [NominalLoweringMeta] = |dynamic_buffer|::as_mut_slice::<NominalLoweringMeta>(@mutable ctx.imported_nominal_meta);
+                                match cursor < metas_mut.length {
+                                    false -> false,
+                                    true -> {
+                                        metas_mut[cursor].first_member = member_start as u32;
+                                        metas_mut[cursor].member_count = host_decl.members.count;
+                                        populate_imported_nominal_members(prog, ctx, host_ids, env_ref, cursor + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine populate_host_record_fields(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        env_ref: @|chi_env|::ReceivingEnvironment,
+        data_symbol: u32,
+        start: u64,
+        count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let first_field: u64 = prog.field_count;
+        let host_fields: @[|chi_env|::HostRecordField] = |chi_env|::env_fields_view(env_ref);
+        let ok: bool8 = first_field <= 4294967295u64 && count <= 4294967295u64 && start <= host_fields.length && count <= host_fields.length - start
+            && append_host_fields_loop(prog, ctx, env_ref, data_symbol, host_fields, start, count, 0u64);
+        let outcome: bool8 = match ok {
+            false -> false,
+            true -> {
+                |lowered_program|::set_record_at(
+                    prog,
+                    (data_symbol -| 1u32) as u64,
+                    |lowered_program|::SourceRecord::Fields { first: first_field as u32, count: count as u32 }
+                );
+                true
+            }
+        };
+        outcome
+
+        machine append_host_fields_loop(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            ctx_mut: @mutable ExternalTypeContext,
+            env_r: @|chi_env|::ReceivingEnvironment,
+            owner_sym: u32,
+            all_fields: @[|chi_env|::HostRecordField],
+            base: u64,
+            total: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total && base <= all_fields.length && total <= all_fields.length - base
+            terminates by total - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: bool8 = match offset == total {
+                true -> true,
+                false -> {
+                    let field_row: |chi_env|::HostRecordField = all_fields[base + offset];
+                    let field_name: @[u8] = |chi_env|::env_string_bytes(env_r, field_row.name);
+                    let field_ty: u32 = lower_env_type_id(prog_mut, env_r, field_row.field_type, 32u64);
+                    let env_types: @[|chi_ir|::ChiType] = |chi_env|::env_types_view(env_r);
+                    let field_chi_ty: |chi_ir|::ChiType = match field_row.field_type > 0u32 && (field_row.field_type as u64) <= env_types.length {
+                        true -> env_types[(field_row.field_type - 1u32) as u64],
+                        false -> |chi_ir|::ChiType {
+                                tag: 0u8,
+                                scalar: 0u8,
+                                secrecy: 0u8,
+                                policy: 0u8,
+                                lanes: 0u16,
+                                target_id: 0u32,
+                                array_length: 0u64
+                            }
+                    };
+                    let field_sym: u32 = match field_ty == 0u32 {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_FIELD,
+                                field_name,
+                                owner_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                field_ty
+                            )
+                    };
+                    let name_off: u64 = match field_sym == 0u32 {
+                        true -> 18446744073709551615u64,
+                        false -> append_member_name(ctx_mut, field_name)
+                    };
+                    let pushed: bool8 = match field_sym != 0u32 && name_off <= 4294967295u64 && field_name.length <= 4294967295u64 && |lowered_program|::append_field(
+                            prog_mut,
+                            |lowered_program|::SourceField { symbol: field_sym, type_id: field_ty, .. }
+                        ) {
+                        false -> false,
+                        true ->
+                            |dynamic_buffer|::push_in_place::<NominalMemberMeta>(
+                                @mutable ctx_mut.nominal_members,
+                                NominalMemberMeta {
+                                    member_symbol: field_sym,
+                                    payload_field_symbol: 0u32,
+                                    name_offset: name_off as u32,
+                                    name_len: field_name.length as u32,
+                                    member_type_id: field_ty,
+                                    chi_type: field_chi_ty,
+                                    has_payload: true
+                                }
+                            )
+                    };
+                    match pushed {
+                        false -> false,
+                        true -> append_host_fields_loop(prog_mut, ctx_mut, env_r, owner_sym, all_fields, base, total, offset + 1u64)
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine populate_host_sum_cases(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        env_ref: @|chi_env|::ReceivingEnvironment,
+        data_symbol: u32,
+        start: u64,
+        count: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let first_case: u64 = prog.case_count;
+        let host_cases: @[|chi_env|::HostSumCase] = |chi_env|::env_cases_view(env_ref);
+        let ok: bool8 = first_case <= 4294967295u64 && count <= 4294967295u64 && start <= host_cases.length && count <= host_cases.length - start
+            && append_host_cases_loop(prog, ctx, env_ref, data_symbol, host_cases, start, count, 0u64);
+        let outcome: bool8 = match ok {
+            false -> false,
+            true -> {
+                |lowered_program|::set_record_at(
+                    prog,
+                    (data_symbol -| 1u32) as u64,
+                    |lowered_program|::SourceRecord::Cases { first: first_case as u32, count: count as u32 }
+                );
+                true
+            }
+        };
+        outcome
+
+        machine append_host_cases_loop(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            ctx_mut: @mutable ExternalTypeContext,
+            env_r: @|chi_env|::ReceivingEnvironment,
+            owner_sym: u32,
+            all_cases: @[|chi_env|::HostSumCase],
+            base: u64,
+            total: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total && base <= all_cases.length && total <= all_cases.length - base
+            terminates by total - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: bool8 = match offset == total {
+                true -> true,
+                false -> {
+                    let case_row: |chi_env|::HostSumCase = all_cases[base + offset];
+                    let case_name: @[u8] = |chi_env|::env_string_bytes(env_r, case_row.name);
+                    let has_payload: bool8 = case_row.payload_type != |chi_vocab|::CHI_NONE_ID;
+                    let payload_ty: u32 = match has_payload {
+                        true -> lower_env_type_id(prog_mut, env_r, case_row.payload_type, 32u64),
+                        false -> |lowered_types|::TYPE_UNIT
+                    };
+                    let env_types: @[|chi_ir|::ChiType] = |chi_env|::env_types_view(env_r);
+                    let payload_chi_ty: |chi_ir|::ChiType = match has_payload && case_row.payload_type > 0u32 && (case_row.payload_type as u64) <= env_types.length {
+                        true -> env_types[(case_row.payload_type - 1u32) as u64],
+                        false ->
+                            |chi_ir|::ChiType {
+                                tag: |chi_vocab|::TYPE_UNIT,
+                                scalar: 0u8,
+                                secrecy: 0u8,
+                                policy: 0u8,
+                                lanes: 0u16,
+                                target_id: 0u32,
+                                array_length: 0u64
+                            }
+                    };
+                    let owner_ty: u32 = |lowered_types|::sym_type_at(@prog_mut.types, (owner_sym -| 1u32) as u64);
+                    let variant_sym: u32 = match has_payload && payload_ty == 0u32 {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_VARIANT,
+                                case_name,
+                                owner_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                owner_ty
+                            )
+                    };
+                    let case_field_start: u64 = prog_mut.field_count;
+                    let payload_field_sym: u32 = match variant_sym == 0u32 || !has_payload {
+                        true -> 0u32,
+                        false ->
+                            allocate_symbol(
+                                prog_mut,
+                                ctx_mut,
+                                |publication|::KIND_FIELD,
+                                "payload",
+                                variant_sym,
+                                |publication|::PUB_FLAG_IS_PUBLIC,
+                                0u8,
+                                payload_ty
+                            )
+                    };
+                    let field_pushed: bool8 = match !has_payload {
+                        true -> true,
+                        false ->
+                            payload_field_sym != 0u32 && case_field_start <= 4294967295u64 && |lowered_program|::append_field(
+                                prog_mut,
+                                |lowered_program|::SourceField { symbol: payload_field_sym, type_id: payload_ty, .. }
+                            )
+                    };
+                    let name_off: u64 = match variant_sym == 0u32 || !field_pushed {
+                        true -> 18446744073709551615u64,
+                        false -> append_member_name(ctx_mut, case_name)
+                    };
+                    let arity: u32 = match has_payload {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    let case_pushed: bool8 = match variant_sym != 0u32 && field_pushed && case_field_start <= 4294967295u64 && name_off <= 4294967295u64
+                            && case_name.length <= 4294967295u64 {
+                        false -> false,
+                        true ->
+                            |lowered_program|::append_case(
+                                prog_mut,
+                                |lowered_program|::SourceCase {
+                                    symbol: variant_sym,
+                                    first: case_field_start as u32,
+                                    count: arity,
+                                    ..
+                                }
+                            ) && |dynamic_buffer|::push_in_place::<NominalMemberMeta>(
+                                @mutable ctx_mut.nominal_members,
+                                NominalMemberMeta {
+                                    member_symbol: variant_sym,
+                                    payload_field_symbol: payload_field_sym,
+                                    name_offset: name_off as u32,
+                                    name_len: case_name.length as u32,
+                                    member_type_id: payload_ty,
+                                    chi_type: payload_chi_ty,
+                                    has_payload: has_payload
+                                }
+                            )
+                    };
+                    match case_pushed {
+                        false -> false,
+                        true -> {
+                            let variant_ok: bool8 = |lowered_types|::set_variant_owner(@mutable prog_mut.types, (variant_sym - 1u32) as u64, owner_sym)
+                                && |lowered_types|::set_variant_arity(@mutable prog_mut.types, (variant_sym - 1u32) as u64, arity);
+                            match variant_ok {
+                                false -> false,
+                                true -> append_host_cases_loop(prog_mut, ctx_mut, env_r, owner_sym, all_cases, base, total, offset + 1u64)
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+
+    machine predeclare_machines(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        decls: @[|chi_ir|::ChiMachine],
+        cursor: u64
+    ) -> bool8
+        requires cursor <= decls.length
+        terminates by decls.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == decls.length {
+            true -> true,
+            false -> {
+                let decl: |chi_ir|::ChiMachine = decls[cursor];
+                let name_bytes: @[u8] = |chi_ir|::string_bytes_for_id(chi_mod, decl.name);
+                let flags: u8 = match decl.is_public {
+                    true -> |publication|::PUB_FLAG_HAS_BODY | |publication|::PUB_FLAG_IS_PUBLIC,
+                    false -> |publication|::PUB_FLAG_HAS_BODY
+                };
+                let ret_ty: u32 = lowered_type_for_chi_id(@$ctx, decl.return_type);
+                let sym_id: u32 = match ret_ty == 0u32 {
+                    true -> 0u32,
+                    false -> allocate_symbol(prog, ctx, |publication|::KIND_MACHINE, name_bytes, |publication|::ROOT_SYMBOL, flags, 0u8, ret_ty)
+                };
+                match sym_id == 0u32 || !|dynamic_buffer|::push_in_place::<u32>(@mutable ctx.machine_symbols, sym_id) {
+                    true -> false,
+                    false -> predeclare_machines(prog, ctx, chi_mod, decls, cursor + 1u64)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine predeclare_imported_machines(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        ctx: @mutable ExternalTypeContext,
+        chi_mod: @|chi_ir|::ChiModule,
+        imports: @[|chi_ir|::ChiImportedMachine],
+        host_ids: @[u32],
+        env_ref: @|chi_env|::ReceivingEnvironment,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= imports.length
+        terminates by imports.length - cursor
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match cursor == imports.length {
+            true -> true,
+            false ->
+                match cursor >= host_ids.length {
+                    true -> false,
+                    false -> {
+                        let host_machs: @[|chi_env|::HostMachineDecl] = |chi_env|::env_machines_view(env_ref);
+                        let host_idx: u64 = find_host_machine_index(env_ref, host_ids[cursor], 0u64);
+                        match host_idx >= host_machs.length {
+                            true -> false,
+                            false -> {
+                                let host_decl: |chi_env|::HostMachineDecl = host_machs[host_idx];
+                                let pkg_name: @[u8] = |chi_ir|::string_bytes_for_id(chi_mod, imports[cursor].package_name);
+                                let decl_name: @[u8] = |chi_ir|::string_bytes_for_id(chi_mod, imports[cursor].declaration_name);
+                                let trait_sym: u32 = allocate_symbol(
+                                    prog,
+                                    ctx,
+                                    |publication|::KIND_TRAIT,
+                                    pkg_name,
+                                    |publication|::ROOT_SYMBOL,
+                                    |publication|::PUB_FLAG_IS_PUBLIC | |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT,
+                                    0u8,
+                                    0u32
+                                );
+                                let ret_ty: u32 = lowered_type_for_chi_id(@$ctx, imports[cursor].return_type);
+                                let ret_chi_ty: |chi_ir|::ChiType = chi_type_for_id(chi_mod, imports[cursor].return_type);
+                                let param_meta_start: u64 = |dynamic_buffer|::len::<ImportedParamMeta>(@ctx.imported_param_meta);
+                                let pool_args_start: u32 = prog.types.pool.args_count;
+                                let mod_params: @[|chi_ir|::ChiParam] = |chi_ir|::params_view(chi_mod);
+                                let p_start: u64 = imports[cursor].parameters.start as u64;
+                                let p_count: u64 = imports[cursor].parameters.count as u64;
+                                let params_ok: bool8 = trait_sym != 0u32 && ret_ty != 0u32 && param_meta_start <= 4294967295u64 && p_start <= mod_params.length
+                                    && p_count <= mod_params.length - p_start && push_imported_params(prog, ctx, chi_mod, mod_params, p_start, p_count, 0u64);
+                                let sig_ty: u32 = match params_ok {
+                                    false -> 0u32,
+                                    true ->
+                                        intern_pool_type(@mutable prog.types.pool, |lowered_types|::TY_KIND_MACHINE, pool_args_start, p_count as u32, ret_ty)
+                                };
+                                let member_sym: u32 = match sig_ty == 0u32 {
+                                    true -> 0u32,
+                                    false ->
+                                        allocate_symbol(
+                                            prog,
+                                            ctx,
+                                            |publication|::KIND_MACHINE,
+                                            decl_name,
+                                            trait_sym,
+                                            |publication|::PUB_FLAG_IS_PUBLIC,
+                                            0u8,
+                                            sig_ty
+                                        )
+                                };
+                                let app_idx: u64 = prog.types.boundary_count;
+                                let app_ok: bool8 = member_sym != 0u32 && app_idx < 4294967294u64 && |lowered_types|::push_boundary_application(
+                                    @mutable prog.types,
+                                    |lowered_types|::BoundaryApplication { symbol: member_sym, receiver: 0u32, signature: sig_ty, .. }
+                                );
+                                match !app_ok {
+                                    true -> false,
+                                    false -> {
+                                        let pushed_meta: bool8 = |dynamic_buffer|::push_in_place::<ImportedMachineMeta>(
+                                            @mutable ctx.imported_machine_meta,
+                                            ImportedMachineMeta {
+                                                trait_symbol: trait_sym,
+                                                member_symbol: member_sym,
+                                                boundary_app_id: (app_idx + 1u64) as u32,
+                                                signature_type_id: sig_ty,
+                                                return_type_id: ret_ty,
+                                                return_chi_type: ret_chi_ty,
+                                                param_start: param_meta_start as u32,
+                                                param_count: p_count as u32
+                                            }
+                                        );
+                                        match pushed_meta {
+                                            false -> false,
+                                            true -> {
+                                                let _host_admitted: bool8 = host_decl.build_admitted;
+                                                predeclare_imported_machines(prog, ctx, chi_mod, imports, host_ids, env_ref, cursor + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        };
+        outcome
+
+        machine push_imported_params(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            ctx_mut: @mutable ExternalTypeContext,
+            mod_ref: @|chi_ir|::ChiModule,
+            all_params: @[|chi_ir|::ChiParam],
+            base: u64,
+            total: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= total && base <= all_params.length && total <= all_params.length - base
+            terminates by total - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let outcome: bool8 = match offset == total {
+                true -> true,
+                false -> {
+                    let param_row: |chi_ir|::ChiParam = all_params[base + offset];
+                    let lowered_ty: u32 = lowered_type_for_chi_id(@$ctx_mut, param_row.param_type);
+                    let chi_ty: |chi_ir|::ChiType = chi_type_for_id(mod_ref, param_row.param_type);
+                    let arg_slot: u64 = prog_mut.types.pool.args_count as u64;
+                    let arg_ok: bool8 = lowered_ty != 0u32 && arg_slot < 4294967294u64 && |lowered_types|::ensure_type_args_capacity(
+                        @mutable prog_mut.types.pool,
+                        arg_slot + 1u64
+                    );
+                    match !arg_ok {
+                        true -> false,
+                        false -> {
+                            let args_mut: @mutable [u32] = |lowered_types|::pool_args_mut_slice(@mutable prog_mut.types.pool);
+                            match arg_slot < args_mut.length {
+                                false -> false,
+                                true -> {
+                                    args_mut[arg_slot] = lowered_ty;
+                                    prog_mut.types.pool.args_count = (arg_slot + 1u64) as u32;
+                                    match |dynamic_buffer|::push_in_place::<ImportedParamMeta>(
+                                            @mutable ctx_mut.imported_param_meta,
+                                            ImportedParamMeta {
+                                                lowered_type_id: lowered_ty,
+                                                chi_type: chi_ty,
+                                                borrow_mode: param_row.borrow_mode
+                                            }
+                                        ) {
+                                        false -> false,
+                                        true -> push_imported_params(prog_mut, ctx_mut, mod_ref, all_params, base, total, offset + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            outcome
+        }
+    }
+}
+
+// Looks up a nominal record field or sum case by name bytes.
+public machine lookup_nominal_member_by_name(
+    context: @ExternalTypeContext,
+    nominal_chi_type: |chi_ir|::ChiType,
+    member_name: @[u8]
+) -> MemberLookupResult
+    reaches none
+{
+    let empty: MemberLookupResult = MemberLookupResult {
+        found: false,
+        member_index: 0u32,
+        meta: NominalMemberMeta {
+            member_symbol: 0u32,
+            payload_field_symbol: 0u32,
+            name_offset: 0u32,
+            name_len: 0u32,
+            member_type_id: 0u32,
+            chi_type: |chi_ir|::ChiType {
+                tag: 0u8,
+                scalar: 0u8,
+                secrecy: 0u8,
+                policy: 0u8,
+                lanes: 0u16,
+                target_id: 0u32,
+                array_length: 0u64
+            },
+            has_payload: false
+        }
+    };
+    let meta_found: bool8 = match nominal_chi_type.tag {
+        8u8 -> (nominal_chi_type.target_id as u64) < context.local_nominal_meta.length,
+        9u8 -> (nominal_chi_type.target_id as u64) < context.imported_nominal_meta.length,
+        _ -> false
+    };
+    let outcome: MemberLookupResult = match !meta_found {
+        true -> empty,
+        false -> {
+            let nom_meta: NominalLoweringMeta = match nominal_chi_type.tag == 8u8 {
+                true -> |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.local_nominal_meta)[nominal_chi_type.target_id as u64],
+                false -> |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.imported_nominal_meta)[nominal_chi_type.target_id as u64]
+            };
+            let members: @[NominalMemberMeta] = |dynamic_buffer|::as_slice::<NominalMemberMeta>(@context.nominal_members);
+            let raw_names: @[u8] = |dynamic_buffer|::as_slice::<u8>(@context.member_name_bytes);
+            let start: u64 = nom_meta.first_member as u64;
+            let count: u64 = nom_meta.member_count as u64;
+            match start <= members.length && count <= members.length - start {
+                false -> empty,
+                true -> scan_members(members, raw_names, member_name, start, count, 0u64, empty)
+            }
+        }
+    };
+    outcome
+
+    machine scan_members(
+        all_members: @[NominalMemberMeta],
+        name_pool: @[u8],
+        needle: @[u8],
+        base: u64,
+        total: u64,
+        offset: u64,
+        fallback: MemberLookupResult
+    ) -> MemberLookupResult
+        requires offset <= total && base <= all_members.length && total <= all_members.length - base
+        terminates by total - offset
+        reaches none
+    {
+        let result: MemberLookupResult = match offset == total {
+            true -> fallback,
+            false -> {
+                let candidate: NominalMemberMeta = all_members[base + offset];
+                let n_start: u64 = candidate.name_offset as u64;
+                let n_len: u64 = candidate.name_len as u64;
+                let matches: bool8 = n_start <= name_pool.length && n_len <= name_pool.length - n_start && |chi_ir|::bytes_equal(
+                    @name_pool[n_start..n_start + n_len],
+                    needle
+                );
+                match matches && offset <= 4294967295u64 {
+                    true -> MemberLookupResult { found: true, member_index: offset as u32, meta: candidate },
+                    false -> scan_members(all_members, name_pool, needle, base, total, offset + 1u64, fallback)
+                }
+            }
+        };
+        result
+    }
+}
+
+public machine lookup_nominal_meta(
+    context: @ExternalTypeContext,
+    nominal_chi_type: |chi_ir|::ChiType
+) -> NominalLoweringMeta
+    reaches none
+{
+    let empty: NominalLoweringMeta = NominalLoweringMeta {
+        data_symbol: 0u32,
+        lowered_type_id: 0u32,
+        kind: 0u8,
+        multiplicity: 0u8,
+        first_member: 0u32,
+        member_count: 0u32
+    };
+    let outcome: NominalLoweringMeta = match nominal_chi_type.tag {
+        8u8 ->
+            match (nominal_chi_type.target_id as u64) < context.local_nominal_meta.length {
+                true -> |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.local_nominal_meta)[nominal_chi_type.target_id as u64],
+                false -> empty
+            },
+        9u8 ->
+            match (nominal_chi_type.target_id as u64) < context.imported_nominal_meta.length {
+                true -> |dynamic_buffer|::as_slice::<NominalLoweringMeta>(@context.imported_nominal_meta)[nominal_chi_type.target_id as u64],
+                false -> empty
+            },
+        _ -> empty
+    };
+    outcome
+}
+
+public machine peel_chi_ref_type(
+    module: @|chi_ir|::ChiModule,
+    chi_type: |chi_ir|::ChiType
+) -> |chi_ir|::ChiType
+    reaches none
+{
+    transition chi_type.tag == |chi_vocab|::TYPE_SHARED_REF || chi_type.tag == |chi_vocab|::TYPE_MUTABLE_REF {
+        true -> chi_type_for_id(module, chi_type.target_id),
+        false -> chi_type
+    }
+}
+
+public machine machine_symbol_at(
+    context: @ExternalTypeContext,
+    machine_index: u32
+) -> u32
+    reaches none
+{
+    let symbols: @[u32] = |dynamic_buffer|::as_slice::<u32>(@context.machine_symbols);
+    transition (machine_index as u64) < symbols.length {
+        true -> symbols[machine_index as u64],
+        false -> 0u32
+    }
+}
