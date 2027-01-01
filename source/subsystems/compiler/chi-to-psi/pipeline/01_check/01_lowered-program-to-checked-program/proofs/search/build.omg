@@ -17,7 +17,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../known" }), @memory[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../floats" }), @memory[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "hardware" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../ordering" }), @memory[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../equality" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../arithmetic" }));
     _ = builder.tests.group::<|interval_test|::IntervalTests::run>();

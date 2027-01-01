@@ -481,6 +481,7 @@ machine test_multi_wave_admitted_full_pipeline()
                                 test_machine_decl(103u32, 1u32, 5u32, 1u32)
                             ));
                             program.machine_count = 4u32;
+                            assert_coord(|lp_ir|::rebuild_machine_spec_index(@mutable program));
 
                             // Instructions across all 4 machines (6 insts total):
                             // M0 (insts 0..3): OP_ADD, OP_INDEX_READ, OP_FIELD_READ(place 1)
@@ -1609,6 +1610,7 @@ machine test_negative_unstated_crash_and_unsafe_atom_excess()
                                 test_block(1u32, 1u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
                             ));
                             program.machine_count = 2u32;
+                            assert_coord(|lp_ir|::rebuild_machine_spec_index(@mutable program));
                             program.block_count = 2u32;
                             program.inst_count = 2u32;
                             let m0_reach: [u64; 1] = [900u64];
@@ -1869,6 +1871,7 @@ machine test_negative_unproved_join_and_unranked_call_cycle()
                                 test_block(1u32, 1u32, |lp_ir|::TERM_RETURN, 0u32, 0u32, 0u32)
                             ));
                             program.machine_count = 2u32;
+                            assert_coord(|lp_ir|::rebuild_machine_spec_index(@mutable program));
                             program.block_count = 2u32;
                             program.inst_count = 2u32;
                             program.wave_start = 0u32;
@@ -7173,20 +7176,9 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
                 );
                 let r_syms: [u64; 1] = [77u64];
                 let r_ok: bool8 = |lp_ir|::write_service_row(@mutable program.reach, 0u64, @r_syms[..]);
-                let c_ok_start: u64 = program.service_closure_symbols.length;
-                let p1: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable program.service_closure_symbols, 77u64) && |dynamic_buffer|::push_in_place::<|lp_ir|::ServiceClosure>(
-                    @mutable program.service_closures,
-                    |lp_ir|::ServiceClosure { owner: 500u64, start: c_ok_start, count: 1u64 }
-                );
-                let c_bad_start: u64 = program.service_closure_symbols.length;
-                let p2: bool8 = |dynamic_buffer|::push_in_place::<u64>(@mutable program.service_closure_symbols, 77u64) && |dynamic_buffer|::push_in_place::<u64>(
-                    @mutable program.service_closure_symbols,
-                    88u64
-                ) && |dynamic_buffer|::push_in_place::<|lp_ir|::ServiceClosure>(
-                    @mutable program.service_closures,
-                    |lp_ir|::ServiceClosure { owner: 501u64, start: c_bad_start, count: 2u64 }
-                );
-                program.service_closure_count = 2u64;
+                let extra_services: [u64; 2] = [77u64, 88u64];
+                let p1: bool8 = |lp_ir|::append_service_closure(@mutable program, 500u64, @r_syms[..]);
+                let p2: bool8 = |lp_ir|::append_service_closure(@mutable program, 501u64, @extra_services[..]);
 
                 let sc_pos: bool8 = |mach|::permits_service_closure(@program, 0u64, 500u64);
                 let sc_neg: bool8 = !|mach|::permits_service_closure(@program, 0u64, 501u64);
@@ -7259,26 +7251,26 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
                                     }
                                 );
                                 let uncond: bool8 = mode == 0u8;
-                                let ok_r: bool8 = |dynamic_buffer|::push_in_place::<|lp_ir|::LoweredCrashRoute>(
-                                    @mutable program.crash_routes,
+                                let condition: |lp_ir|::CrashCondition = match uncond {
+                                    true -> |lp_ir|::CrashCondition::Unknown,
+                                    false -> |lp_ir|::CrashCondition::Compare {
+                                            parameter: i_param,
+                                            operator: |lp_ir|::CRASH_COMPARE_EQ,
+                                            literal: 0i128
+                                        }
+                                };
+                                let route_added: bool8 = |lp_ir|::append_crash_route(
+                                    @mutable program,
                                     |lp_ir|::LoweredCrashRoute {
                                         machine_id: 1u32,
                                         cause: |lp_ir|::CRASH_TRAP,
                                         unconditional: uncond,
                                         guaranteed: false
-                                    }
-                                ) && |dynamic_buffer|::push_in_place::<|lp_ir|::CrashCondition>(
-                                    @mutable program.crash_conditions,
-                                    match uncond {
-                                        true -> |lp_ir|::CrashCondition::Unknown,
-                                        false -> |lp_ir|::CrashCondition::Compare {
-                                                parameter: i_param,
-                                                operator: |lp_ir|::CRASH_COMPARE_EQ,
-                                                literal: 0i128
-                                            }
-                                    }
+                                    },
+                                    600u32
                                 );
-                                program.crash_route_count = 1u64;
+                                assert_coord(route_added);
+                                let ok_r: bool8 = |lp_ir|::set_crash_conditions_at(@mutable program, 0u64, condition);
                                 program.machine_count = 1u32;
                                 program.block_count = 1u32;
                                 program.inst_count = 1u32;
@@ -7326,7 +7318,8 @@ public machine test_p1_s06a_machine_discharge_parity_twins()
                                     @mutable program.symbolic_catalog.machine_spans,
                                     |sym_tables|::MachineContractSpan { machine_id: 1u32, .. }
                                 );
-                                let ok_sp: bool8 = ok_cs && |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
+                                assert_coord(ok_cs);
+                                let ok_sp: bool8 = |dynamic_buffer|::push_in_place::<|sym_tables|::MachineWaveSpan>(
                                     @mutable program.wave_tables.machine_spans,
                                     |sym_tables|::MachineWaveSpan {
                                         machine_id: 1u32,
