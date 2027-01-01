@@ -1,5 +1,7 @@
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+// widths_test.omg imports widths.omg and exercises its public arena entry.
+use widths_test.omg;
 
 // Build plan for Stage 06 parameter-width endpoints, offset isolation,
 // arithmetic range propagation, linear arithmetic proving, arithmetic
@@ -14,4 +16,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ordering" }));
+    _ = builder.tests.group::<|widths_test|::WidthTests::run>();
 }
