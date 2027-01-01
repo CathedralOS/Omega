@@ -10,6 +10,8 @@ use reach.omg;
 use {lowered_program_names}/values/values.omg as origins;
 use transport.omg;
 use translation.omg;
+use order_graph.omg as orders;
+use affine.omg;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/proofs/symbolic_arena.omg as arena;
@@ -3513,4 +3515,57 @@ public machine test_three_term_unsigned_sum_projects_nowrap_order_twins()
 
     |splitting|::release_search_scratch(move scratch);
     |arena|::symbolic_arena_release(move storage);
+}
+
+// In reverse premise order each pass reaches just one new term. The last
+// premise changes only the return edge, turning the chain into a strict cycle.
+public machine reverse_order_chain_cycle_twins()
+    satisfies ArenaTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    mutable forms: |affine|::NormalForms = |affine|::create_normal_forms();
+    mutable graph: |orders|::OrderGraph = |orders|::create_order_graph();
+    let last: u64 = 512u64;
+    add_chain(@mutable graph, @mutable forms, last);
+    let source: u32 = |orders|::lookup_atom_vertex(@graph, @forms, last + 1u64);
+    let target: u32 = |orders|::lookup_atom_vertex(@graph, @forms, 1u64);
+    let path: |orders|::Result = |orders|::distance(@mutable graph, source, target);
+    expect(path.known && path.distance == 1i64 && !path.contradiction);
+    expect(|orders|::inconsistent_orders(@mutable graph) == 0u32);
+    expect(|orders|::connect(@mutable graph, @forms, term(0u64), term(last), false, false, 513u32));
+    // The final pass improves the strict premise again after the return edge.
+    expect(|orders|::inconsistent_orders(@mutable graph) == 512u32);
+    |orders|::release_order_graph(move graph);
+    |affine|::release_normal_forms(move forms);
+
+    machine term(
+        index: u64
+    ) -> |affine|::Form {
+        |affine|::Form { valid: true, start: index, length: 1u64, .. }
+    }
+
+    machine add_chain(
+        graph: @mutable |orders|::OrderGraph,
+        forms: @mutable |affine|::NormalForms,
+        remaining: u64
+    )
+        requires remaining <= 512u64
+        terminates by remaining
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+    {
+        let index: u64 = 512u64 - remaining;
+        expect(|db|::push_in_place::<|affine|::Coefficient>(@mutable forms.coefficients, |affine|::Coefficient { atom: index + 1u64, amount: 1i64 }));
+        match index > 0u64 {
+            true -> {
+                expect(|orders|::connect(graph, forms, term(index), term(index - 1u64), remaining == 0u64, false, index as u32));
+            },
+            false -> {}
+        };
+        transition remaining > 0u64 {
+            true -> add_chain(graph, forms, remaining - 1u64),
+            false -> {}
+        }
+    }
 }
