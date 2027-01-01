@@ -245,6 +245,7 @@ fn emit_register_operation(
     kind: SelectedInstructionKind,
     key: register_model::RegisterConstraintKey,
     inputs: &[PackedInput],
+    secret: bool,
 ) -> Result<PackedResult, SelectedInstructionError> {
     let vector_type = vec_u128_scalar_type();
     let mut operands = [VirtualRegisterId(0); 4];
@@ -301,6 +302,13 @@ fn emit_register_operation(
     };
     let output = push_typed_scratch(builder, key, inputs.len(), output_type)?;
     operands[inputs.len()] = output;
+    // The result classification bounds every data lane. Never mark the
+    // pointer used to fetch a lane, even for a destructive destination.
+    if secret {
+        for &register in &operands[..=inputs.len()] {
+            builder.payloads.mark_secret_register(register);
+        }
+    }
     builder.emit(kind, key, &operands[..=inputs.len()], provenance(row))?;
     Ok(if scalar {
         PackedResult::Scalar(output)
@@ -791,7 +799,8 @@ pub(crate) fn emit(
                         )
                     },
                 ));
-    let output = emit_register_operation(builder, row, kind, key, &inputs)?;
+    let secret = source.secret_packed_type(result.structural_type);
+    let output = emit_register_operation(builder, row, kind, key, &inputs, secret)?;
     if returns_in_gprs {
         let vector_result = match output {
             PackedResult::Vector(register) => register,
@@ -811,6 +820,9 @@ pub(crate) fn emit(
         let gpr_ty = gpr_u64_scalar_type();
         let to_gpr_lo = packed_to_gpr64.ok_or_else(invalid)?;
         let low_reg = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
+        if secret {
+            builder.payloads.mark_secret_register(low_reg);
+        }
         builder.emit(
             SelectedInstructionKind::PackedToGpr64,
             to_gpr_lo,
@@ -821,6 +833,9 @@ pub(crate) fn emit(
             16 => {
                 let to_gpr_hi = packed_high_to_gpr64.ok_or_else(invalid)?;
                 let high_reg = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
+                if secret {
+                    builder.payloads.mark_secret_register(high_reg);
+                }
                 builder.emit(
                     SelectedInstructionKind::PackedHighToGpr64,
                     to_gpr_hi,
@@ -941,9 +956,15 @@ mod tests {
                     },
                 ];
                 let key = builder.constraints.packed_add_i16x8_reg.unwrap();
-                let output =
-                    emit_register_operation(builder, row, Kind::PackedAddI16x8Reg, key, &inputs)
-                        .unwrap();
+                let output = emit_register_operation(
+                    builder,
+                    row,
+                    Kind::PackedAddI16x8Reg,
+                    key,
+                    &inputs,
+                    true,
+                )
+                .unwrap();
                 store_packed_result(builder, row, pointer, place, 16, output).unwrap();
                 let [left, right, add, store] = builder.instructions.as_slice() else {
                     panic!("expected two loads, a register add and a store")
@@ -951,6 +972,15 @@ mod tests {
                 assert_eq!(left.kind, Kind::PackedLoad128 { byte_offset: 0 });
                 assert_eq!(right.kind, left.kind);
                 assert_eq!(add.kind, Kind::PackedAddI16x8Reg);
+                for operand in &add.operands {
+                    assert!(
+                        builder
+                            .payloads
+                            .is_secret_register(operand.virtual_register)
+                    );
+                }
+                assert!(!builder.payloads.is_secret_register(pointer));
+                assert!(!builder.payloads.is_secret_register(other));
                 assert_eq!(store.kind, Kind::PackedStore128 { byte_offset: 0 });
                 assert_eq!(
                     left.operands[1].virtual_register,
@@ -1015,6 +1045,7 @@ mod tests {
                         Kind::PackedWidenU8x8ToI16x8Reg,
                         widen,
                         &[input],
+                        false,
                     )
                     .unwrap() else {
                         panic!("expected a vector")
@@ -1029,6 +1060,7 @@ mod tests {
                         Kind::PackedNarrowI16x8ToU8x8SaturatingReg,
                         narrow,
                         &[PackedInput::Vector(wide)],
+                        false,
                     )
                     .unwrap();
                     store_packed_result(builder, row, pointer, place, bytes, output).unwrap();

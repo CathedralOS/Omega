@@ -67,6 +67,42 @@ public const TY_KIND_CONST_IMPLEMENTATION: u8 = 21u8;
 public const TY_KIND_INPUT_INDEX: u8 = 22u8;
 // An atomic cell wrapping its resident value type in `data_a`.
 public const TY_KIND_ATOMIC: u8 = 23u8;
+// Frozen from the typed pool. Only a concrete Secret modality can be
+// consumed as classified packed storage.
+public const TY_KIND_CLASSIFIED_SCALAR: u8 = 24u8;
+public const SECRECY_MODALITY_SECRET: u32 = 0u32;
+public const PUBLIC_LANES: u8 = 1u8;
+public const SECRET_LANES: u8 = 2u8;
+
+public machine secret_integer_lane(
+    pool: @TypePool,
+    lane: u32
+) -> bool8 {
+    type_kind(pool, lane) == TY_KIND_CLASSIFIED_SCALAR && type_data_b(pool, lane) == SECRECY_MODALITY_SECRET && type_data_c(pool, lane) == 0u32
+        && type_kind(pool, type_data_a(pool, lane)) == TY_KIND_INT
+}
+
+public machine packed_lanes(
+    pool: @TypePool,
+    type_id: u32,
+    input: bool8
+) -> u8 {
+    let access: u32 = type_data_b(pool, type_id);
+    let array: u32 = match input && type_kind(pool, type_id) == TY_KIND_REFERENCE && (access == REF_ACCESS_SHARED || access == REF_ACCESS_MUTABLE) {
+        true -> type_data_a(pool, type_id),
+        false -> type_id
+    };
+    let element: u32 = type_data_a(pool, array);
+    let kind: u8 = type_kind(pool, element);
+    let lanes: u8 = match {
+        type_kind(pool, array) != TY_KIND_ARRAY -> 0u8,
+        kind == TY_KIND_INT || kind == TY_KIND_FLOAT -> PUBLIC_LANES,
+        secret_integer_lane(pool, element) -> SECRET_LANES,
+        _ -> 0u8
+    };
+    lanes
+}
+
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = |semantics|::REF_SHARED as u32;
 public const REF_ACCESS_MUTABLE: u32 = |semantics|::REF_MUTABLE as u32;

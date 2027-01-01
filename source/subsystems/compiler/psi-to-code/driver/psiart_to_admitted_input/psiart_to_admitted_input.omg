@@ -1004,6 +1004,7 @@ machine lower_one_scalar_op(
                         true -> {
                             admitted_operations[destination_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: admit_packed_kind,
+                                packed_result_secret: operation.packed_result_secret,
                                 auxiliary_kind: selector,
                                 psi_operation: operation.id,
                                 result_value_id: operation.left,

@@ -32,6 +32,53 @@ public const ACCESS_HEADER_BYTES: u64 = 16u64;
 public const EXPORTS_HEADER_BYTES: u64 = 8u64;
 public const TAIL_HEADER_BYTES: u64 = 32u64;
 
+// Scalar qualification tables begin with domains, returns, sets and fields.
+// The canonical publisher emits secret primitives in structural ID order.
+machine write_scalar_catalogs(
+    input: @|canon|::CanonicalPublishInput,
+    output: @mutable [u8],
+    offset: u64,
+    headers: @[u8]
+) -> |codec_bytes|::WriteResult {
+    let first: u64 = 16u64;
+    let failed: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { .. };
+    let result: |codec_bytes|::WriteResult = match headers.length == SCALAR_HEADER_BYTES && input.structural_type_count <= input.structural_types.length {
+        false -> failed,
+        true -> {
+            let prefix: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, offset, @headers[..20u64]);
+            mutable writer: |fields|::WireWriter = |fields|::WireWriter { offset: prefix.next_pos, .. };
+            let count: u64 = write_rows(@input.structural_types[..input.structural_type_count], output, @mutable writer, 0u64, 0u64);
+            match prefix.ok && count <= 4294967295u64 && |codec_bytes|::write_u32(output, offset +| first, count as u32).ok {
+                true -> |codec_bytes|::write_bytes(output, writer.offset, @headers[20u64..]),
+                false -> failed
+            }
+        }
+    };
+    result
+
+    machine write_rows(
+        rows: @[|canon|::PublishedStructuralTypeSpec],
+        output: @mutable [u8],
+        writer: @mutable |fields|::WireWriter,
+        index: u64,
+        count: u64
+    ) -> u64
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let secret: bool8 = index < rows.length && rows[index].secret_primitive;
+        let valid: bool8 = index < rows.length && secret && rows[index].shape_tag == 6u8 && rows[index].primitive_scalar.tag == |places|::SCALAR_INTEGER
+            && |fields|::write_id(writer, output, rows[index].id) == 0u8 && |places|::encode_scalar_type_wire(writer, output, rows[index].primitive_scalar) == 0u8
+            && |fields|::write_u64(writer, output, 0u64) == 0u8 && |fields|::write_u8(writer, output, 1u8) == 0u8;
+        transition {
+            index == rows.length -> count,
+            !secret -> write_rows(rows, output, writer, index + 1u64, count),
+            valid -> write_rows(rows, output, writer, index + 1u64, count +| 1u64),
+            _ -> 4294967296u64
+        }
+    }
+}
+
 // Each extension supplies its fields in table order. Proof bytes never
 // enter the declaration writer. Each machine's digest spans feed three
 // independent packed pages before the next machine reuses the arena.
@@ -64,7 +111,7 @@ public machine encode_semantic_module(
             match !|prefix|::write_entry(@mutable scratch.encode_arena[..], @mutable entry, input.entry) {
                 true -> failed,
                 false -> {
-                    let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable scratch.encode_arena[..], entry.offset, scalar_catalogs);
+                    let lists: |codec_bytes|::WriteResult = write_scalar_catalogs(input, @mutable scratch.encode_arena[..], entry.offset, scalar_catalogs);
                     let apps: |codec_bytes|::WriteResult = match lists.ok {
                         true -> write_folded_and_scalar_applications(input, @mutable scratch.encode_arena[..], lists.next_pos, folded_and_apps),
                         false -> failed

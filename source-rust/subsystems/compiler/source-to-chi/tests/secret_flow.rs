@@ -210,6 +210,54 @@ fn assert_rejected(source: &str, context: &str) {
 }
 
 #[test]
+fn checked_packed_integer_preserves_secret_lanes() {
+    let source = r#"
+        asm machine add_rows(
+            destination: @write [|secret|::Secret<u32>; 4],
+            left: @[|secret|::Secret<u32>; 4],
+            right: @[|secret|::Secret<u32>; 4]
+        ) {
+            vpaddd $destination, left, right;
+            ret;
+        }
+        machine main() {
+            let plain: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+            let row: [|secret|::Secret<u32>; 4] = plain as [|secret|::Secret<u32>; 4];
+            let result: [|secret|::Secret<u32>; 4];
+            add_rows(@write result, @row, @row);
+        }
+    "#;
+    for instruction in ["vpaddd", "vpxor_u32x4", "vpor_u32x4"] {
+        assert_checks_clean(&source.replace("vpaddd", instruction));
+    }
+    for instruction in ["vpslld", "vpsrld", "vpshufd"] {
+        assert_checks_clean(&source.replace(
+            "vpaddd $destination, left, right",
+            &format!("{instruction} $destination, left, 7"),
+        ));
+    }
+    let public = source
+        .replace("@write [|secret|::Secret<u32>", "@write [u32")
+        .replace("let result: [|secret|::Secret<u32>", "let result: [u32");
+    assert_rejected(&public, "packed secret release");
+
+    let variable_shift = source
+        .replace("vpaddd", "vsshlw")
+        .replace("u32", "i16")
+        .replace("; 4]", "; 8]")
+        .replace("4i16]", "4i16, 5i16, 6i16, 7i16, 8i16]");
+    let lowered = lower_with_secret(&variable_shift).expect("packed lane shifts must lower");
+    let errors = check_module_with_selections(lowered, PsiOptimizationSelections::default())
+        .expect_err("secret lane shift counts must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|message| message.contains("unadmitted secret packed operation")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn stable_classification_across_storage_joins_loops_and_calls() {
     let source = r#"
         data KeyState [copy] {

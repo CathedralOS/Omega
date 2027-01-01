@@ -2776,6 +2776,63 @@ public machine verify_secret_flow_sites(
     }
 }
 
+machine packed_flow(
+    program: @|lp_ir|::LoweredProgram,
+    row: |lp_ir|::LoweredInst,
+    position: u64
+) -> bool8 {
+    let tag: u8 = |lp_ir|::packed_op_wire_tag(row.arg_a);
+    let count: u64 = |lp_ir|::packed_op_arg_count(row.arg_a);
+    let start: u64 = row.arg_b as u64;
+    let result: u8 = |lowered_types|::packed_lanes(@program.types.pool, row.type_id, false);
+    let arity: bool8 = ((tag == 143u8 || tag == 153u8) && count == 1u64) || ((tag == 142u8 || tag == 148u8) && count == 2u64) || ((tag == 149u8 || tag == 156u8)
+        && count == 3u64);
+    let kind: u8 = match tag {
+        143u8 -> |secret_flow|::PACKED_INTEGER_UNARY,
+        142u8 -> |secret_flow|::PACKED_INTEGER_BINARY,
+        _ -> 0u8
+    };
+    let args: @[u32] = |dynamic_buffer|::as_slice::<u32>(@program.args);
+    let valid: bool8 = arity && result != 0u8 && (result == |lowered_types|::PUBLIC_LANES || |secret_flow|::packed_integer_allowed(
+        kind,
+        |lp_ir|::packed_op_selector(row.arg_a)
+    )) && start <= args.length && count <= args.length - start && start <= (program.arg_count as u64) && count <= (program.arg_count as u64) - start;
+    transition valid {
+        true -> check_inputs(program, args, start, count, position, result),
+        false -> false
+    }
+
+    machine check_inputs(
+        program: @|lp_ir|::LoweredProgram,
+        args: @[u32],
+        index: u64,
+        remaining: u64,
+        position: u64,
+        result: u8
+    ) -> bool8
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining > 0u64 && index < args.length {
+            false -> false,
+            true -> {
+                let source: u64 = args[index] as u64;
+                match source > 0u64 && source <= position {
+                    false -> false,
+                    true -> {
+                        let lanes: u8 = |lowered_types|::packed_lanes(@program.types.pool, |lp_ir|::insts_at(program, source - 1u64).type_id, true);
+                        lanes == |lowered_types|::PUBLIC_LANES || (lanes == |lowered_types|::SECRET_LANES && result == |lowered_types|::SECRET_LANES)
+                    }
+                }
+            }
+        };
+        transition {
+            remaining == 0u64 -> true,
+            valid -> check_inputs(program, args, index +| 1u64, remaining - 1u64, position, result),
+            _ -> false
+        }
+    }
+}
+
 public machine verify_machine_secret_flow(
     program: @|lp_ir|::LoweredProgram,
     lowered_machine: |lp_ir|::LoweredMachine
@@ -2783,21 +2840,54 @@ public machine verify_machine_secret_flow(
     reaches |virtual_memory|::OsPageMemory
 {
     let blocks: @[|lp_ir|::LoweredBlock] = |dynamic_buffer|::as_slice::<|lp_ir|::LoweredBlock>(@program.blocks);
-    let b_start: u64 = lowered_machine.block_start as u64;
-    let b_count: u64 = lowered_machine.block_count as u64;
-    let outcome: EffectsGateOutcome = match b_count == 0u64 || b_start > blocks.length || b_count > blocks.length - b_start {
-        true -> gate_ok(),
-        false -> {
-            let empty_sites: [|secret_flow|::FlowSite; 0] = [];
-            let empty_ops: [|secret_flow|::Operand; 0] = [];
-            let empty_args: [|secret_flow|::StorageArgument; 0] = [];
-            let empty_types: [|secret_flow|::StorageType; 0] = [];
-            let empty_fields: [|secret_flow|::StorageField; 0] = [];
-            let empty_segs: [|secret_flow|::Segment; 0] = [];
-            verify_secret_flow_sites(@empty_sites[..], @empty_ops[..], @empty_args[..], @empty_types[..], @empty_fields[..], @empty_segs[..], 0u32, 0u32)
+    let start: u64 = lowered_machine.block_start as u64;
+    let count: u64 = lowered_machine.block_count as u64;
+    transition start <= blocks.length && count <= blocks.length - start {
+        true -> check_blocks(program, blocks, start, count),
+        false -> gate_fail(0u32, 0u32, |secret_flow|::INCOMPLETE as u32)
+    }
+
+    machine check_blocks(
+        program: @|lp_ir|::LoweredProgram,
+        blocks: @[|lp_ir|::LoweredBlock],
+        index: u64,
+        remaining: u64
+    ) -> EffectsGateOutcome
+        terminates by remaining
+    {
+        let result: EffectsGateOutcome = match {
+            remaining == 0u64 -> gate_ok(),
+            index >= blocks.length -> gate_fail(0u32, 0u32, |secret_flow|::INCOMPLETE as u32),
+            _ -> check_rows(program, |prep|::u64_to_u32_clamped(index +| 1u64), blocks[index].inst_start as u64, blocks[index].inst_count as u64)
+        };
+        transition result.ok && remaining > 0u64 {
+            true -> check_blocks(program, blocks, index +| 1u64, remaining - 1u64),
+            false -> result
         }
-    };
-    outcome
+    }
+
+    machine check_rows(
+        program: @|lp_ir|::LoweredProgram,
+        block: u32,
+        index: u64,
+        remaining: u64
+    ) -> EffectsGateOutcome
+        terminates by remaining
+    {
+        let site: u32 = |prep|::u64_to_u32_clamped(index +| 1u64);
+        let valid: bool8 = match index < program.insts.length && index < (program.inst_count as u64) {
+            false -> false,
+            true -> {
+                let row: |lp_ir|::LoweredInst = |lp_ir|::insts_at(program, index);
+                row.op != |lp_ir|::OP_PACKED_OPERATION || packed_flow(program, row, index)
+            }
+        };
+        transition {
+            remaining == 0u64 -> gate_ok(),
+            valid -> check_rows(program, block, index +| 1u64, remaining - 1u64),
+            _ -> gate_fail(block, site, |secret_flow|::STORAGE_FLOW as u32)
+        }
+    }
 }
 
 // ============================================================================

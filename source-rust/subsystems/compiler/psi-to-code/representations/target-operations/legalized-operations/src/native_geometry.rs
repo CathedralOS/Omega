@@ -793,7 +793,7 @@ impl std::ops::Deref for NativeBlock<'_> {
 
 pub struct NativeBody<'a> {
     header: &'a crate::LegalizedScalarFunction,
-    secret_values: &'a [semantic_vocabulary::ValueId],
+    secret_values: &'a operation_operands::values::SecretValues,
     pub blocks: Box<[NativeBlock<'a>]>,
 }
 impl std::ops::Deref for NativeBody<'_> {
@@ -919,7 +919,15 @@ impl<'a> NativeFunction<'a> {
     }
 
     pub fn secret_values(&self) -> &'a [semantic_vocabulary::ValueId] {
-        self.source.secret_values
+        &self.source.secret_values.scalars
+    }
+
+    pub fn secret_packed_type(&self, ty: StructuralTypeId) -> bool {
+        self.source
+            .secret_values
+            .packed_types
+            .binary_search(&ty)
+            .is_ok()
     }
 }
 

@@ -468,7 +468,8 @@ fn encode_function(bytes: &mut CanonicalBytes, function: &abstract_operations::A
     bytes.slice(entry_claims, encode_entry_claim);
     bytes.slice(block_entry_claims, encode_entry_claim);
     encode_ids(bytes, published_service_ceiling);
-    encode_ids(bytes, secret_values);
+    encode_ids(bytes, &secret_values.scalars);
+    encode_ids(bytes, &secret_values.packed_types);
     bytes.slice(blocks, |bytes, block| {
         let abstract_operations::AbstractBlock {
             block,

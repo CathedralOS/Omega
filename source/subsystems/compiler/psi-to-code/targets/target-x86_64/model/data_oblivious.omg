@@ -9,6 +9,7 @@ public machine check_x86_64_doit_instruction(
     let secret_use: bool8 = operands.left || operands.right || operands.third;
     let secret_operand: bool8 = secret_use || operands.result;
     transition form {
+        |timing|::TimingForm::PackedInteger -> |timing|::admit(secret_flags),
         |timing|::TimingForm::Move -> |timing|::admit(secret_flags),
         |timing|::TimingForm::Compare -> |timing|::admit(secret_use),
         |timing|::TimingForm::MaterializeBoolean -> |timing|::admit(secret_flags),

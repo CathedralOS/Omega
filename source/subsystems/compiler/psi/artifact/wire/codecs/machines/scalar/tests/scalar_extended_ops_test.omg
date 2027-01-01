@@ -567,6 +567,7 @@ public machine test_packed_simd_operations_twins()
         true
     ));
     |support|::require_true(cursor_pos.offset == 52u64 && shuf_op.constant == 2u64 && shuf_op.constant_high == 0x0706_0504_0302_0100u64 && locals.slots[3u64].live);
+    |support|::require_true(shuf_op.right == 1u64 && shuf_op.argument_count == 1u64 && decode_store.arguments[0u64] == 2u64);
     let rt_packed: |body|::RuntimeIndex = |body|::get_runtime_index(@decode_store.runtime_indices, @decode_store.runtime_rows[..], shuf_op.runtime_index_slot);
     |support|::require_true(rt_packed.value == 9u64 && rt_packed.obligation == 88u64);
 
@@ -632,8 +633,9 @@ public machine test_packed_simd_operations_twins()
         true
     ));
     |support|::require_true(cursor_pos.offset == 40u64 && ftern_op.constant == 8u64);
+    |support|::require_true(ftern_op.right == 1u64 && ftern_op.argument_count == 2u64 && decode_store.arguments[0u64] == 2u64 && decode_store.arguments[1u64] == 3u64);
 
-    // Negative twins: retired float selectors (148:3, 149:1), out-of-range (142:209, 156:10),
+    // Negative twins: retired float selectors (148:3, 149:1), out-of-range (156:16),
     // invalid shuffle nibble (0x10), out-of-range shift (16), non-SharedBorrow operand, affine destination.
     init_pending_place(@mutable locals, 8u64, 5u64, 30u64, |tags|::MULTIPLICITY_UNRESTRICTED, false, 0u64);
     let prod8: |results|::DecodeOperationResult = |support|::decoded_result(8u64, 30u64, |tags|::MULTIPLICITY_UNRESTRICTED);
@@ -641,7 +643,7 @@ public machine test_packed_simd_operations_twins()
     mutable bad_ftern: |body|::ScalarOperation = |support|::kind_operation(5u64, |packed|::OP_PACKED_FLOAT_TERNARY);
     |support|::require_operands_from_start(false, @ftern_wire[..], @mutable decode_store, @mutable bad_ftern, empty_site, @mutable locals, @prod8, true);
 
-    ftern_wire[0u64] = 10u8; // out-of-range in PackedIntegerTernary
+    ftern_wire[0u64] = 16u8; // Integer ternary selectors 0 through 15 are assigned.
     mutable bad_itern: |body|::ScalarOperation = |support|::kind_operation(5u64, |packed|::OP_PACKED_INTEGER_TERNARY);
     |support|::require_operands_from_start(false, @ftern_wire[..], @mutable decode_store, @mutable bad_itern, empty_site, @mutable locals, @prod8, true);
 
@@ -669,6 +671,13 @@ public machine test_packed_simd_operations_twins()
     let prod10: |results|::DecodeOperationResult = |support|::decoded_result(10u64, 30u64, |tags|::MULTIPLICITY_AFFINE);
     mutable bad_affine: |body|::ScalarOperation = |support|::kind_operation(7u64, |packed|::OP_PACKED_INTEGER_UNARY);
     |support|::require_operands_from_start(false, @unary_wire[..], @mutable decode_store, @mutable bad_affine, empty_site, @mutable locals, @prod10, true);
+
+    // Selector 10 is assigned to Sha256Rounds2. Wire validity alone grants no timing contract.
+    init_pending_place(@mutable locals, 11u64, 8u64, 30u64, |tags|::MULTIPLICITY_UNRESTRICTED, false, 0u64);
+    let prod11: |results|::DecodeOperationResult = |support|::decoded_result(11u64, 30u64, |tags|::MULTIPLICITY_UNRESTRICTED);
+    ftern_wire[0u64] = 10u8;
+    mutable assigned: |body|::ScalarOperation = |support|::kind_operation(8u64, |packed|::OP_PACKED_INTEGER_TERNARY);
+    |support|::require_operands_from_start(true, @ftern_wire[..], @mutable decode_store, @mutable assigned, empty_site, @mutable locals, @prod11, true);
 }
 
 public machine test_borrow_at_decompose_and_structural_storage_ops_twins()

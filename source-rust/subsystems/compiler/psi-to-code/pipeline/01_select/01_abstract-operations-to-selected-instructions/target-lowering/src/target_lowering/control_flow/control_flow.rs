@@ -905,7 +905,7 @@ pub(crate) struct LoweredPendingFunction {
     pub(crate) entry: semantic_vocabulary::BlockId,
     pub(crate) provenance: TerminalPsiProvenance,
     pub(crate) blocks: Vec<PendingControlBlock>,
-    pub(crate) secret_values: std::sync::Arc<[ValueId]>,
+    pub(crate) secret_values: abstract_operations::SecretValues,
 }
 
 impl LoweredPendingFunction {

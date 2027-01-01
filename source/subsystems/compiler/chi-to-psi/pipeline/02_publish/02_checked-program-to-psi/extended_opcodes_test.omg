@@ -10910,6 +10910,19 @@ public machine test_stage07_packed_operation_emit_positive_twins()
     check(st.error_code == 0u32 && workspace.input.struct_op_count == 4u64 && workspace.input.struct_ops[3].count_a == 3u32);
     check(validate_ext_ok(@workspace.input, workspace.input.struct_ops[3]));
 
+    // Equal-width public and secret arrays must not share a primitive row.
+    seed_pool_type(@mutable types, 21u32, |typed_table|::TY_KIND_CLASSIFIED_SCALAR, |typed_table|::TYPE_U32, |typed_table|::SECRECY_MODALITY_SECRET);
+    seed_pool_type(@mutable types, 22u32, |typed_table|::TY_KIND_ARRAY, 21u32, 1u32);
+    let secret: |storage|::Declaration = |storage|::declare(@resolved, @types, @program, 22u32, false, @mutable arenas.storage_types, @mutable workspace.input);
+    let secret_array: u64 = match secret {
+        |storage|::Declaration::Ready { id } -> id,
+        |storage|::Declaration::Unsupported -> 0u64,
+        |storage|::Declaration::Full -> 0u64
+    };
+    check(secret_array != arr_storage_id && secret_array != 0u64 && secret_array <= workspace.input.structural_types.length);
+    let element: u64 = workspace.input.structural_types[secret_array - 1u64].target_type;
+    check(element > 0u64 && element <= workspace.input.structural_types.length && workspace.input.structural_types[element - 1u64].secret_primitive);
+
     |arenas_mod|::release(move arenas);
     |publisher|::release_arena(move _test_arena);
     |lowered_program|::lowered_program_release(move program);

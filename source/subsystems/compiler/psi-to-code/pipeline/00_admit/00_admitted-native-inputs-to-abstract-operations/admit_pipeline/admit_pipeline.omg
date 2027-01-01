@@ -2,6 +2,7 @@ use {backend_calling_conventions}/plans/borrowed_storage.omg as storage;
 use {backend_calling_conventions}/plans/native_telescope.omg as telescope;
 use {backend_calling_conventions}/boundary_values.omg as graph;
 use {backend_target}/target_profile.omg as profiles;
+use {backend_target}/data_oblivious.omg as timing;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Canonical Stage 00 (`00_admit`) lowering pipeline composing the ported Stage 00
 // admission subpackages (`execution-scope`, `program-entry`, `calling-policy-plans`,
@@ -555,6 +556,7 @@ machine write_operation(
     window_root_kind: u8,
     row: @mutable |abstract_ir|::AbstractOperationEntry
 ) {
+    row.packed_result_secret = source_operation.packed_result_secret;
     row.wide = |abstract_ir|::WideIntegerSpan { .. };
     row.literal.start = source_operation.literal.start;
     row.literal.length = source_operation.literal.length;
@@ -623,6 +625,7 @@ machine write_plain_operation(
     arithmetic: bool8,
     row: @mutable |abstract_ir|::AbstractOperationEntry
 ) {
+    row.packed_result_secret = source_operation.packed_result_secret;
     row.wide = |abstract_ir|::WideIntegerSpan { .. };
     row.literal.start = source_operation.literal.start;
     row.literal.length = source_operation.literal.length;
@@ -754,8 +757,12 @@ machine lower_operation_entry(
                         false -> |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP
                     },
                 |abstract_ir|::is_packed_simd_op(operation_kind) ->
-                    match (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || input.target_arch == |abstract_ir|::TARGET_ARCH_WASM)
-                            && source_operation.psi_operation != 0u64 && source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8
+                    match (input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM
+                            && !source_operation.packed_result_secret)) && (!source_operation.packed_result_secret || |timing|::packed_integer_allowed(
+                            operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_UNARY,
+                            operation_kind == |abstract_ir|::ADMIT_OP_PACKED_INTEGER_BINARY,
+                            source_operation.auxiliary_kind
+                        )) && source_operation.psi_operation != 0u64 && source_operation.obligation == 0u64 && source_operation.overflow_policy == 0u8
                             && !source_operation.has_immediate && !source_operation.immediate_negative && source_operation.call_target_id == 0u64
                             && source_operation.literal.length == 0u64 && |abstract_ir|::valid_packed_simd_op(
                             operation_kind,
@@ -2007,7 +2014,7 @@ machine block_has_secret_classify_loop(
 {
     transition {
         cursor >= end -> false,
-        operations[cursor].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY -> true,
+        operations[cursor].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_CLASSIFY || operations[cursor].packed_result_secret -> true,
         _ -> block_has_secret_classify_loop(operations, cursor + 1u64, end)
     }
 }
@@ -2037,7 +2044,13 @@ machine verify_block_secret_ops_loop(
                     true
                 },
                 kind == |abstract_ir|::ADMIT_OP_DIV || kind == |abstract_ir|::ADMIT_OP_REM -> !any_operand_secret,
-                kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_STORE_FIELD -> !left_secret,
+                kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD ->
+                    !left_secret && (!op.packed_result_secret || (op.register_class == |abstract_ir|::REG_CLASS_VEC128 && secret_bit_set(
+                        bits,
+                        op.result_value_id
+                    ))),
+                kind == |abstract_ir|::ADMIT_OP_STORE_FIELD -> !left_secret,
+                op.packed_result_secret -> |abstract_ir|::is_packed_simd_op(kind) && secret_bit_set(bits, op.result_value_id),
                 |abstract_ir|::is_core_resident_memory_op(kind) || |abstract_ir|::is_atomic_op(kind) -> !any_operand_secret,
                 any_operand_secret && op.result_value_id != 0u64 -> secret_bit_set(bits, op.result_value_id),
                 _ -> true

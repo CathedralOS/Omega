@@ -780,6 +780,7 @@ public machine alloc_record_result(
 // pools on `ScalarBlocks` (`0` = absent). Per-machine derived intervals live
 // directly in `ScalarBlocks.intervals`.
 public data ScalarOperation [copy] {
+    packed_result_secret: bool8;
     call_kind: u8;
     projected: bool8;
     streaming: bool8;

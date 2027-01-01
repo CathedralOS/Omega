@@ -260,6 +260,77 @@ machine storage_operation(
         || |scalar|::is_borrow_at_operation(kind) || |call_operands|::returns_record(call_kind) || constructs_local(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
 }
 
+// bind_program_graph validates ordered concrete integer rows. Their encoding
+// is an ID, four carrier bytes, a set ID and a secrecy byte.
+machine lane_label(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    element: u64,
+    first: u64,
+    end: u64
+) -> u8
+    requires first <= end
+    terminates by end - first
+{
+    let middle: u64 = first + (end - first) / 2u64;
+    let offset: u64 = rows.primitive_rows_start +| (middle *| 21u64);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    let key: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+    transition {
+        element == 0u64 -> 0u8,
+        first == end -> 1u8,
+        key.status != |err|::CODEC_OK -> 0u8,
+        key.value == element -> 2u8,
+        key.value < element && middle < end -> lane_label(bytes, rows, element, middle + 1u64, end),
+        middle >= first && middle < end -> lane_label(bytes, rows, element, first, middle),
+        _ -> 0u8
+    }
+}
+
+machine check_packed_labels(
+    bytes: @[u8],
+    rows: @|prelude|::QualificationRows,
+    locals: @|local_records|::Locals,
+    operation: @mutable |scalar|::ScalarOperation,
+    arguments: @[u64]
+) -> bool8 {
+    let dest: u64 = operation.left;
+    let result: u8 = match dest > 0u64 && dest <= locals.slots.length {
+        true -> lane_label(bytes, rows, locals.slots[dest - 1u64].element_storage, 0u64, rows.primitive_count),
+        false -> 0u8
+    };
+    operation.packed_result_secret = result == 2u8;
+    let first: u64 = operation.argument_start;
+    let count: u64 = operation.argument_count;
+    transition result != 0u8 && operation.runtime_index_slot == 0u16 && first <= arguments.length && count <= arguments.length - first {
+        true -> check_source(bytes, rows, locals, operation.right, result, @arguments[first..first + count], 0u64),
+        false -> false
+    }
+
+    machine check_source(
+        bytes: @[u8],
+        rows: @|prelude|::QualificationRows,
+        locals: @|local_records|::Locals,
+        place: u64,
+        result: u8,
+        extra: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= extra.length
+        terminates by extra.length - index
+    {
+        let label: u8 = match place > 0u64 && place <= locals.slots.length {
+            true -> lane_label(bytes, rows, locals.slots[place - 1u64].element_storage, 0u64, rows.primitive_count),
+            false -> 0u8
+        };
+        transition {
+            label == 0u8 || label > result -> false,
+            index == extra.length -> true,
+            _ -> check_source(bytes, rows, locals, extra[index], result, extra, index + 1u64)
+        }
+    }
+}
+
 public machine read_operations(
     qualifications: @|prelude|::QualificationRows,
     locals: @mutable |local_records|::Locals,
@@ -451,6 +522,12 @@ machine read_operations_loop(
                         !kind.ok || (operation.kind != |scalar|::CALL_MACHINE && !polymorphic_register && !polymorphic_atomic && unit != unit_operation(operation.kind, operation.call_kind)) || (!polymorphic_atomic && storage != storage_operation(operation.kind, operation.call_kind)) || (!unit && !storage && result.id == 0) ->
                             false,
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
+                            false,
+                        // Secret primitive declarations have a native transfer contract only
+                        // for whole packed arrays. Do not expose them through other storage operations.
+                        qualifications.primitive_count != 0u64 && !|scalar|::is_packed_operation(operation.kind) && operation.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && operation.kind != |structural|::OP_RELEASE_REFERENCE && |scalar|::leaf_operands(operation.kind) in |scalar|::ScalarLeafOperands::Unsupported ->
+                            false,
+                        qualifications.primitive_count != 0u64 && |scalar|::is_packed_operation(operation.kind) && !check_packed_labels(bytes, qualifications, @($locals), @mutable operation, @arguments[..]) ->
                             false,
                         storage && !|local_records|::valid_additional_input_qualifications(bytes, produced) -> false,
                         storage && !|field_layout|::view_result_matches(bytes, qualifications, locals, @mutable body.layout, produced) -> false,
@@ -1229,7 +1306,7 @@ machine read_non_leaf_operands(
         operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
             |projections|::read_membership(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         |scalar|::is_packed_operation(operation.kind) ->
-            |extended_ops|::read_packed_operation(bytes, cursor_position, runtime_indices, rt_rows, operation, locals, produced),
+            |extended_ops|::read_packed_operation(bytes, arguments, cursor_position, runtime_indices, rt_rows, operation, locals, produced),
         operation.kind == |structural|::OP_MOVE_STRUCTURAL_FIELD ->
             |extended_ops|::read_move_structural_field(bytes, cursor_position, runtime_indices, rt_rows, operation, locals, produced),
         operation.kind == |structural|::OP_STRUCTURAL_CASE_LEAF_COPY ->

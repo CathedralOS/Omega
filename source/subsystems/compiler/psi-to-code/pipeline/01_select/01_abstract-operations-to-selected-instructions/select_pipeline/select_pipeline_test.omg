@@ -2669,6 +2669,12 @@ public machine test_selects_packed_simd_cpu_supports_and_atomics_with_negative_t
     |test_support|::require_true(!bufs.si_instructions[7u64].writes_flags && !bufs.si_instructions[8u64].writes_flags && !bufs.si_instructions[9u64].writes_flags
         && bufs.si_instructions[10u64].writes_flags && !bufs.si_instructions[11u64].writes_flags);
 
+    // A packed result can be the first secret in the function.
+    bufs.ab_operations[4u64].packed_result_secret = true;
+    |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_OK);
+    |test_support|::require_true(bufs.si_functions[0u64].has_secret_registers && bufs.si_instructions[4u64].defines_secret && bufs.si_instructions[5u64].defines_secret);
+    bufs.ab_operations[4u64].packed_result_secret = false;
+
     // 3. Negative twin: Alpha rejects packed SIMD / CpuSupports / atomics.
     bufs.abstract_program.target_arch = |abstract_program|::TARGET_ARCH_ALPHA;
     |test_support|::require_true(select_program(bufs, optimizations) == |selected_program|::SELECT_REFUSAL_UNSUPPORTED_OP);

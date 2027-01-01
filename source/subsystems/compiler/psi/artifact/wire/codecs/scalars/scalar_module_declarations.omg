@@ -20,6 +20,7 @@ use {wire}/cursor.omg;
 use codecs/values/semantic_prefix.omg as prefix;
 use codecs/machines/scalar_machine_body.omg as body;
 use {psi_declaration_encoding}/wire.omg as record;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 
@@ -705,7 +706,7 @@ machine supported_prelude(
         && count.folded_constant_dependency_count == 0 && count.scalar_application_count == 0 && count.scalar_range_condition_count == 0 && count.scalar_predicate_condition_count == 0
         && count.scalar_completion_condition_count == 0 && ((policies && count.scalar_domain_count != 0 && count.scalar_qualification_set_count != 0)
         || (count.scalar_domain_count == 0 && count.scalar_qualification_set_count == 0 && count.scalar_coercion_count == 0 && count.scalar_field_qualification_count == 0
-        && count.scalar_primitive_qualification_count == 0 && count.scalar_return_count == 0))
+        && (count.scalar_primitive_qualification_count == 0 || policies) && count.scalar_return_count == 0))
 }
 
 // Boundary declarations are sorted by ID. Optional envelopes are indexed
@@ -921,6 +922,40 @@ public machine bind_program_graph(
     outcome
 }
 
+// The native packed reader admits only concrete secret integer primitives.
+// Reject domain sets, non-integer carriers and unresolved storage identities.
+machine packed_qualifications(
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    offset: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    mutable reader: |record|::WireReader = |record|::WireReader { offset: offset };
+    let valid: bool8 = match remaining > 0u64 {
+        false -> false,
+        true -> {
+            let key: |record|::ReadU64Result = |record|::read_id(@mutable reader, bytes);
+            let carrier: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+            let domains: |record|::ReadU64Result = |record|::read_u64(@mutable reader, bytes);
+            let secret: |record|::ReadU8Result = |record|::read_u8(@mutable reader, bytes);
+            let slot: u64 = |structural|::structural_type_position(types, key.value);
+            key.status == |error|::CODEC_OK && carrier.status == |error|::CODEC_OK && domains.status == |error|::CODEC_OK && secret.status == |error|::CODEC_OK
+                && domains.value == 0u64 && secret.value == 1u8 && carrier.value.tag == |places|::SCALAR_INTEGER && (carrier.value.sub_tag == |places|::INT_WIRE_SIGNED
+                || carrier.value.sub_tag == |places|::INT_WIRE_UNSIGNED) && slot < types.length && |body|::same_type(
+                |body|::admitted_type(carrier.value),
+                |body|::admitted_type(|records|::scalar_type(bytes, @types[slot], types[slot].header.declaration_identity == 0))
+            )
+        }
+    };
+    transition {
+        remaining == 0u64 -> true,
+        valid -> packed_qualifications(bytes, types, reader.offset, remaining - 1u64),
+        _ -> false
+    }
+}
+
 public machine bind_program_graph_with_scratch(
     bytes: @[u8],
     first_table: u64,
@@ -957,7 +992,9 @@ public machine bind_program_graph_with_scratch(
     let outcome: bool8 = match {
         bodies.length != 0 && bodies.length != counts.boundary_machine_count -> false,
         !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph_rows.length -> false,
-        counts.scalar_primitive_qualification_count != 0 || counts.scalar_field_qualification_count != tables.qualifications.field_count || counts.scalar_domain_count != tables.qualifications.domain_count || counts.scalar_qualification_set_count != tables.qualifications.set_count ->
+        counts.scalar_primitive_qualification_count != tables.qualifications.primitive_count || (counts.scalar_primitive_qualification_count != 0 && (root == 0 || !local_records || counts.structural_type_count > structural_types.length || !packed_qualifications(bytes, @structural_types[..counts.structural_type_count], tables.qualifications.primitive_rows_start, counts.scalar_primitive_qualification_count))) ->
+            false,
+        counts.scalar_field_qualification_count != tables.qualifications.field_count || counts.scalar_domain_count != tables.qualifications.domain_count || counts.scalar_qualification_set_count != tables.qualifications.set_count ->
             false,
         first_table > position.offset || position.offset >= tables.proof_scope_end || tables.proof_scope_end > bytes.length -> false,
         counts.boundary_machine_count > boundary_machines.length || counts.boundary_envelope_count > boundary_envelopes.length -> false,

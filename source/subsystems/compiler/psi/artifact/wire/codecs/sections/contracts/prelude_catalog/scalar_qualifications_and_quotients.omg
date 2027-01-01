@@ -603,6 +603,7 @@ public machine read_storage_sections(
         false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
     };
     rows.primitive_rows_start = reader.offset;
+    rows.primitive_count = primitive_count.value;
     let primitives_status: u8 = match primitive_count.status == |codec|::CODEC_OK {
         true -> read_qualified_rows(rows, false, reader, bytes, primitive_count.value, false, 0u64),
         false -> primitive_count.status

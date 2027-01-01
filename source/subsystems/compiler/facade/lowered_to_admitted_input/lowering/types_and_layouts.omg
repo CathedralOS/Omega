@@ -674,7 +674,11 @@ public machine compute_type_layout(
                                 match depth == max_depth {
                                     true -> failed,
                                     false -> {
-                                        let element_type: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+                                        let lane: u32 = |lowered_types|::type_data_a(@lowered.types.pool, type_id);
+                                        let element_type: u32 = match |lowered_types|::secret_integer_lane(@lowered.types.pool, lane) {
+                                            true -> |lowered_types|::type_data_a(@lowered.types.pool, lane),
+                                            false -> lane
+                                        };
                                         match |lowered_types|::array_length(@lowered.types.pool, type_id) {
                                             |lowered_types|::FixedArrayLength::Literal { value as count } -> {
                                                 stack[depth] = LayoutFrame {

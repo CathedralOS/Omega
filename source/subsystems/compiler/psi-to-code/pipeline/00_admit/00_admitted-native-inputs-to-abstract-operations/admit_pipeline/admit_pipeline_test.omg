@@ -1885,6 +1885,10 @@ public machine test_admits_packed_simd_cpu_supports_and_atomics_with_negative_tw
     |test_support|::require_ok(bufs.ab_operations[12u64].operation_kind == |abstract_ir|::ADMIT_OP_ATOMIC_CAS && bufs.ab_operations[12u64].third_value_id == 8u64
         && bufs.ab_operations[12u64].obligation == 0u64);
 
+    bufs.ad_ops[3u64].packed_result_secret = true;
+    |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_OK && bufs.ab_operations[3u64].packed_result_secret);
+    bufs.ad_ops[3u64].packed_result_secret = false;
+
     // 1b. Restricted Atomic CAS requires Published entry + matching checked obligation evidence (fails closed on Declared).
     bufs.ad_ops[12u64].obligation = 44u64;
     |test_support|::require_ok(admit_program(bufs) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);

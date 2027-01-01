@@ -395,11 +395,70 @@ fn validate_machine(
         let result = operation.result.structural().ok_or_else(|| {
             violate_op(operation.id, "packed operation lacks its structural result")
         })?;
-        if contains_secret(module, types, cache, result.structural_type) {
-            return Err(violate_op(
-                operation.id,
-                "packed result requires an admitted secrecy contract",
-            ));
+        let secret_result = contains_secret(module, types, cache, result.structural_type);
+        if secret_result {
+            use semantic_vocabulary::{
+                PackedIntegerBinaryOperation as Binary, PackedIntegerUnaryOperation as Unary,
+            };
+            // The destination must protect every lane, including preserved bits.
+            let Some(StructuralTypeShape::FixedArray { element, .. }) =
+                types.find(result.structural_type).map(|decl| &decl.shape)
+            else {
+                return Err(violate_op(
+                    operation.id,
+                    "secret packed result must be a fixed array",
+                ));
+            };
+            let admitted = matches!(
+                &operation.kind,
+                OperationKind::PackedIntegerUnary {
+                    operation: Unary::ShiftRightArithmeticI16x8 { .. }
+                        | Unary::ShiftRightArithmeticI32x4 { .. }
+                        | Unary::ShiftLeftU32x4 { .. }
+                        | Unary::ShiftRightLogicalU32x4 { .. }
+                        | Unary::ShiftLeftI16x8 { .. }
+                        | Unary::ShiftRightLogicalI16x8 { .. }
+                        | Unary::ShiftLeftU64x2 { .. }
+                        | Unary::ShiftRightLogicalU64x2 { .. }
+                        | Unary::ShiftLeftBytesU8x16 { .. }
+                        | Unary::ShiftRightBytesU8x16 { .. }
+                        | Unary::ShuffleU32x4 { .. }
+                        | Unary::ShiftLeftI32x4 { .. }
+                        | Unary::ShiftRightLogicalI32x4 { .. },
+                    ..
+                } | OperationKind::PackedIntegerBinary {
+                    operation: Binary::WrappingAddI16x8
+                        | Binary::WrappingSubI16x8
+                        | Binary::WrappingAddU8x16
+                        | Binary::WrappingSubU8x16
+                        | Binary::WrappingAddU32x4
+                        | Binary::WrappingSubU32x4
+                        | Binary::WrappingAddI32x4
+                        | Binary::WrappingSubI32x4
+                        | Binary::WrappingAddU64x2
+                        | Binary::WrappingSubU64x2
+                        | Binary::BitAndI16x8
+                        | Binary::BitAndNotI16x8
+                        | Binary::BitXorU64x2
+                        | Binary::BitOrU8x16
+                        | Binary::BitAndU8x16
+                        | Binary::BitAndU32x4
+                        | Binary::BitAndNotU32x4
+                        | Binary::BitXorU32x4
+                        | Binary::BitOrU32x4
+                        | Binary::BitAndI32x4
+                        | Binary::BitAndNotI32x4
+                        | Binary::BitXorI32x4
+                        | Binary::BitOrI32x4,
+                    ..
+                }
+            );
+            if !admitted || !primitive_secrecy(module, *element).is_secret() {
+                return Err(violate_op(
+                    operation.id,
+                    "unadmitted secret packed operation",
+                ));
+            }
         }
         for argument in inputs {
             check_public_indices(operation.id, &argument.path)?;
@@ -409,13 +468,14 @@ fn validate_machine(
             // For a range without its own declaration, require the entire
             // underlying storage to be public.
             let projected = resolved_structural_type(types, root, &argument.path).unwrap_or(root);
-            if contains_secret(module, types, cache, projected)
-                || path_leaf_secrecy(module, types, root, &argument.path)
-                    .is_some_and(|secrecy| secrecy.is_secret())
+            if !secret_result
+                && (contains_secret(module, types, cache, projected)
+                    || path_leaf_secrecy(module, types, root, &argument.path)
+                        .is_some_and(|secrecy| secrecy.is_secret()))
             {
                 return Err(violate_op(
                     operation.id,
-                    "packed operand requires an admitted secrecy contract",
+                    "secret packed operand requires secret result lanes",
                 ));
             }
         }
@@ -1150,7 +1210,7 @@ fn validate_machine(
                 | OperationKind::StructuralCaseLeafCopy { .. }
                 | OperationKind::AtomicFence { .. } => {}
 
-                // Native addresses, activation claims, atomics, hardware, packed SIMD: forbid secret inputs/storage.
+                // Native addresses, activation claims, atomics, hardware: forbid secret inputs/storage.
                 OperationKind::BorrowAt {
                     address,
                     element_count,
