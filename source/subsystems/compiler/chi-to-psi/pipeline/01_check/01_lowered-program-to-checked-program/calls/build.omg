@@ -1,0 +1,16 @@
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use calls_parity_test.omg as twins;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_calls" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/lowered-program" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../proofs/prove" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../verdict/verdict_checks" }), @services[..]);
+    _ = builder.tests.group::<|twins|::CallsParityTests::run>();
+}

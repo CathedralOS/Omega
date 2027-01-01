@@ -1,0 +1,632 @@
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+use {lowered_program_names}/publication_facts.omg as names;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/proofs/obligations.omg;
+use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_prove}/trail_batch.omg as evidence;
+use {stage06_verdict_checks}/verdict.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use nominal_calls.omg as nominal;
+use static_contracts.omg as contracts;
+use external_providers.omg as providers;
+use callable_arrivals.omg as arrivals;
+use refinement.omg;
+
+public trait CallsParityTests {
+    machine run()
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap;
+}
+
+machine expect(
+    condition: bool8
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine nominal_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let actual: |nominal|::Application = |nominal|::Application {
+        storage: 3,
+        constructor: 3,
+        declaration: 4,
+        application: 5,
+        presentation: 1
+    };
+    let direct: |nominal|::Position = |nominal|::Position { caller: 1, site: 9, .. };
+    let tail: |nominal|::Position = |nominal|::Position { caller: 1, site: 2, tail: true, result_position: true, .. };
+    let argument: |nominal|::ScalarArgument = |nominal|::ScalarArgument { parameter: 0, scalar_type: 2, expression: 7 };
+    let arguments: [|nominal|::ScalarArgument; 1] = [argument];
+    let wrong: [|nominal|::ScalarArgument; 1] = [|nominal|::ScalarArgument { parameter: 0, scalar_type: 2, expression: 8 }];
+    let positions: [|nominal|::EmittedPosition; 2] = [
+        |nominal|::EmittedPosition {
+            key: direct,
+            callee: 2,
+            actual: actual,
+            formal: actual,
+            parameter_count: 1,
+            const_count: 1,
+            ..
+        },
+        |nominal|::EmittedPosition {
+            key: tail,
+            callee: 2,
+            actual: actual,
+            formal: actual,
+            parameter_count: 1,
+            const_count: 1,
+            ..
+        }
+    ];
+    mutable rows: [|nominal|::Correspondence; 2] = [
+        |nominal|::Correspondence {
+            key: direct,
+            callee: 2,
+            actual: actual,
+            expected: actual,
+            binding_count: 1,
+            ..
+        },
+        |nominal|::Correspondence {
+            key: tail,
+            callee: 2,
+            actual: actual,
+            expected: actual,
+            binding_count: 1,
+            ..
+        }
+    ];
+    let proofs: [|obligations|::ObligationRow; 1] = [|obligations|::ObligationRow { kind: |obligations|::OBL_RECORD_INDEX_COMPATIBILITY,.. }];
+    expect(|nominal|::validate_correspondence(1, @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..0]));
+    expect(!|nominal|::validate_correspondence(1, @positions[..], @rows[..1], @arguments[..], @arguments[..], @proofs[..]));
+    expect(!|nominal|::validate_correspondence(1, @positions[..1], @rows[..], @arguments[..], @arguments[..], @proofs[..]));
+    expect(!|nominal|::validate_correspondence(1, @positions[..], @rows[..], @arguments[..], @wrong[..], @proofs[..]));
+    rows[1].same_family_transport = true;
+    expect(!|nominal|::validate_correspondence(1, @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..0]));
+    expect(|nominal|::validate_correspondence(1, @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..]));
+    rows[1].key = direct;
+    expect(!|nominal|::validate_correspondence(1, @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..]));
+}
+
+machine static_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    mutable formals: [|contracts|::Formal; 2] = [
+        |contracts|::Formal {
+            type_id: 2,
+            erased: true,
+            borrowed: true,
+            proof_scalar_count: 2,
+            ..
+        },
+        |contracts|::Formal { type_id: 3, callable: true, .. }
+    ];
+    let invoked: [u32; 2] = [0, 0];
+    expect(|contracts|::schema_context(@formals[..], @invoked[..1]));
+    expect(!|contracts|::schema_context(@formals[..], @invoked[..]));
+    formals[0].writable = true;
+    expect(!|contracts|::schema_context(@formals[..], @invoked[..1]));
+    formals[0].writable = false;
+    formals[1].callable = false;
+    let captures: [u32; 1] = [3];
+    mutable identities: [u32; 1] = [0];
+    expect(|contracts|::captured_inputs(@formals[..], 1, @captures[..], 1, 9, @mutable identities[..]) && identities[0] == 10);
+    expect(!|contracts|::captured_inputs(@formals[..], 1, @captures[..], 1, 4294967295u32, @mutable identities[..]));
+    expect(!|contracts|::captured_inputs(@formals[..], 1, @captures[..], 0, 9, @mutable identities[..]));
+    expect(!|contracts|::schema_context(@formals[..], @invoked[..1]));
+    let supplier: |tables|::ForwardedSupplierRow = |tables|::ForwardedSupplierRow { trait_id: 3, param_position: 1, supplier_symbol_id: 5 };
+    let suppliers: [|tables|::ForwardedSupplierRow; 2] = [supplier, supplier];
+    expect(|contracts|::forwarded_at_site(@suppliers[..1], 3, 1) == 5);
+    expect(|contracts|::forwarded_at_site(@suppliers[..], 3, 1) == 0);
+    expect(|contracts|::forwarded_at_site(@suppliers[..1], 4, 1) == 0);
+    let selection: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection { requirement_member: 5, receiver: 6, provider_machine: 1 };
+    let bodies: [|lowered|::LoweredMachine; 1] = [|lowered|::LoweredMachine { sym_id: 7, block_count: 1,.. }];
+    expect(|contracts|::provider_body(selection, 5, 6, @bodies[..]));
+    expect(!|contracts|::provider_body(selection, 5, 8, @bodies[..]));
+}
+
+machine operational_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let services: [u32; 3] = [2, 4, 7];
+    let entries: [u32; 2] = [1, 5];
+    let required: |refinement|::Envelope = |refinement|::Envelope { reach_count: 2, entries_count: 1, .. };
+    mutable supplied: |refinement|::Envelope = |refinement|::Envelope { reach_start: 1, reach_count: 1, entries_count: 1, .. };
+    expect(|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+    supplied.reach_start = 2;
+    expect(!|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+    supplied.reach_start = 1;
+    supplied.entries_start = 1;
+    expect(!|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+    supplied.entries_start = 0;
+    supplied.suspends = true;
+    expect(!|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+    supplied.suspends = false;
+    supplied.blocks = true;
+    expect(!|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+    supplied.blocks = false;
+    supplied.may_diverge = true;
+    expect(!|refinement|::operational_refines(required, supplied, @services[..], @entries[..]));
+}
+
+machine provider_twins(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    required: |contracts|::Header,
+    supplied: |contracts|::Header
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let boundary: |providers|::Boundary = |providers|::Boundary {
+        boundary_id: 1,
+        source_machine: 1,
+        identity: 4,
+        completion: 1,
+        callable: true,
+        header: required,
+        ..
+    };
+    let native: |providers|::Boundary = |providers|::Boundary {
+        boundary_id: 2,
+        source_machine: 2,
+        identity: 5,
+        completion: 1,
+        machine_requirement: true,
+        header: supplied,
+        ..
+    };
+    let boundaries: [|providers|::Boundary; 3] = [boundary, native, native];
+    mutable candidate: |providers|::Candidate = |providers|::Candidate {
+        requirement: 1,
+        requirement_identity: 4,
+        realization: 2,
+        native_boundary: 2,
+        completion: 1,
+        required: required,
+        supplied: supplied
+    };
+    expect(|providers|::matches_boundary(candidate, @boundaries[..2]));
+    expect(!|providers|::matches_boundary(candidate, @boundaries[..]));
+    expect(!|providers|::matches_boundary(candidate, @boundaries[..1]));
+    candidate.native_boundary = 0;
+    expect(|providers|::matches_boundary(candidate, @boundaries[..1]));
+    expect(!|providers|::matches_boundary(candidate, @boundaries[..2]));
+    let candidates: [|providers|::Candidate; 2] = [candidate, candidate];
+    mutable published: [|providers|::Candidate; 2] = [|providers|::Candidate { .. }, |providers|::Candidate { .. }];
+    let services: [u32; 1] = [1];
+    let duplicate: |providers|::Publication = |providers|::publish(
+        pool,
+        catalog,
+        @boundaries[..1],
+        @candidates[..],
+        @services[..],
+        @services[..],
+        2,
+        @mutable published[..],
+        0
+    );
+    expect(!duplicate.accepted && duplicate.count == 0 && published[0].realization == 0);
+    let single: |providers|::Publication = |providers|::publish(
+        pool,
+        catalog,
+        @boundaries[..1],
+        @candidates[..1],
+        @services[..],
+        @services[..],
+        2,
+        @mutable published[..],
+        0
+    );
+    expect(single.accepted && single.count == 1 && published[0].realization == 2);
+    expect(|providers|::admit_native(pool, catalog, @published[..], single, 0, 2, required, @services[..], @services[..], 2));
+    expect(!|providers|::admit_native(pool, catalog, @published[..], single, 0, 3, required, @services[..], @services[..], 2));
+    expect(!|providers|::admit_native(pool, catalog, @published[..], single, 1, 2, required, @services[..], @services[..], 2));
+    let repeated: |providers|::Publication = |providers|::publish(
+        pool,
+        catalog,
+        @boundaries[..1],
+        @candidates[..1],
+        @services[..],
+        @services[..],
+        2,
+        @mutable published[..],
+        1
+    );
+    expect(!repeated.accepted && repeated.count == 1);
+    candidate.supplied.open_crashes = true;
+    expect(!|providers|::matches_boundary(candidate, @boundaries[..1]));
+}
+
+machine refinement_and_external_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |tables|::symbolic_catalog_create() {
+        |tables|::SymbolicCatalogCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |tables|::SymbolicCatalogCreateOutcome::Ok { catalog as initial_catalog } -> {
+            mutable catalog: |tables|::SymbolicCatalog = move initial_catalog;
+            match |prover|::prover_pool_create() {
+                |prover|::ProverScratchPoolCreateOutcome::Failed -> {
+                    |tables|::symbolic_catalog_release(move catalog);
+                    crash Trap;
+                },
+                |prover|::ProverScratchPoolCreateOutcome::Ok { pool as initial_pool } -> {
+                    mutable pool: |prover|::ProverScratchPool = move initial_pool;
+                    let premise: u32 = |symbolic|::symbolic_arena_intern_atom(@mutable catalog.contract_props, 5);
+                    let guarantee: u32 = |symbolic|::symbolic_arena_intern_atom(@mutable catalog.contract_props, 6);
+                    expect(premise != 0 && guarantee != 0 && premise != guarantee);
+                    expect(|tables|::symbolic_catalog_push_machine_requires(
+                        @mutable catalog,
+                        |tables|::ContractClauseRow { machine_id: 1, prop_id: premise, .. }
+                    ) == 1);
+                    expect(|tables|::symbolic_catalog_push_machine_requires(
+                        @mutable catalog,
+                        |tables|::ContractClauseRow { machine_id: 2, prop_id: premise, .. }
+                    ) == 2);
+                    expect(|tables|::symbolic_catalog_push_machine_requires(
+                        @mutable catalog,
+                        |tables|::ContractClauseRow { machine_id: 2, prop_id: guarantee, .. }
+                    ) == 3);
+                    expect(|tables|::symbolic_catalog_push_machine_ensures(
+                        @mutable catalog,
+                        |tables|::ContractClauseRow { machine_id: 1, prop_id: guarantee, .. }
+                    ) == 1);
+                    expect(|tables|::symbolic_catalog_push_machine_ensures(
+                        @mutable catalog,
+                        |tables|::ContractClauseRow { machine_id: 2, prop_id: guarantee, .. }
+                    ) == 2);
+                    let required: |contracts|::Header = |contracts|::Header {
+                        signature: 3,
+                        result_shape: 4,
+                        contract: |tables|::MachineContractSpan { machine_id: 1, requires_len: 1, ensures_len: 1, .. },
+                        ..
+                    };
+                    mutable supplied: |contracts|::Header = |contracts|::Header {
+                        signature: 3,
+                        result_shape: 4,
+                        contract: |tables|::MachineContractSpan {
+                            machine_id: 2,
+                            requires_start: 1,
+                            requires_len: 1,
+                            ensures_start: 1,
+                            ensures_len: 1,
+                            ..
+                        },
+                        ..
+                    };
+                    let services: [u32; 1] = [1];
+                    expect(|dynamic_buffer|::push_in_place::<|tables|::MachineContractSpan>(@mutable catalog.machine_spans, required.contract));
+                    expect(|dynamic_buffer|::push_in_place::<|tables|::MachineContractSpan>(@mutable catalog.machine_spans, supplied.contract));
+                    let entry: [u32; 1] = [premise];
+                    let exit: [u32; 1] = [guarantee];
+                    let domains: [|tables|::BoundaryDomainReqRow; 0] = [];
+                    expect(|tables|::symbolic_catalog_push_boundary_contract(@mutable catalog, 1, @entry[..], @exit[..], @domains[..], 0, 0) == 1);
+                    expect(|contracts|::boundary_contract(@catalog, 1, required));
+                    expect(!|contracts|::boundary_contract(@catalog, 2, required));
+                    evidence_twins(@mutable pool, @catalog.contract_props, premise, guarantee);
+                    expect(|contracts|::admit(@mutable pool, @catalog, required, supplied, @services[..], @services[..], 2));
+                    provider_twins(@mutable pool, @catalog, required, supplied);
+                    mutable routes: [|lowered|::LoweredCrashRoute; 2] = [
+                        |lowered|::LoweredCrashRoute {
+                            machine_id: 1,
+                            cause: |lowered|::CRASH_TRAP,
+                            unconditional: true,
+                            ..
+                        },
+                        |lowered|::LoweredCrashRoute { machine_id: 2, cause: |lowered|::CRASH_TRAP, .. }
+                    ];
+                    expect(|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    routes[0].unconditional = false;
+                    expect(!|contracts|::check_deferred_callback_crashes(required, supplied, @routes[..]));
+                    supplied.contract.requires_start = 2;
+                    expect(!refines(@mutable pool, @catalog, required, supplied));
+                    expect(!|contracts|::admit(@mutable pool, @catalog, required, supplied, @services[..], @services[..], 2));
+                    supplied.contract.requires_start = 1;
+                    supplied.contract.ensures_len = 0;
+                    expect(!refines(@mutable pool, @catalog, required, supplied));
+                    expect(!|contracts|::admit(@mutable pool, @catalog, required, supplied, @services[..], @services[..], 2));
+                    |prover|::prover_pool_release(move pool);
+                    |tables|::symbolic_catalog_release(move catalog);
+                }
+            };
+        }
+    };
+}
+
+machine arrival_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    let input: |symbols|::ParameterOccurrence = |symbols|::ParameterOccurrence { symbol: |symbols|::SymbolHandle { raw: 7 }, ordinal: 0 };
+    let inputs: [|symbols|::ParameterOccurrence; 1] = [input];
+    let members: [|symbols|::SymbolHandle; 1] = [|symbols|::SymbolHandle { raw: 2 }];
+    let requirements: [u64; 1] = [1];
+    mutable premises: [|arrivals|::NominalPremise; 1] = [|arrivals|::NominalPremise { occurrence: input, path: |symbols|::SymbolPath { root: input.symbol, members: |symbols|::SymbolSpan { start: 0, len: 1 } } }];
+    expect(|arrivals|::check_premises(@inputs[..], @members[..], @premises[..]));
+    expect(!|arrivals|::check_premises(@inputs[..], @members[..0], @premises[..]));
+    premises[0].path.root.raw = 8;
+    expect(!|arrivals|::check_premises(@inputs[..], @members[..], @premises[..]));
+    let rows: [|obligations|::ObligationRow; 1] = [|obligations|::ObligationRow { kind: |obligations|::OBL_NORMAL_GUARANTEE, aux_id: 4,.. }];
+    let judgments: [|arrivals|::Judgment; 1] = [|arrivals|::Judgment::Unproved { incomplete: true }];
+    mutable failures: [|verdict|::UnprovedObligation; 1] = [|verdict|::UnprovedObligation { .. }];
+    let checked: |arrivals|::ArrivalResult = |arrivals|::check(
+        2,
+        @requirements[..],
+        @rows[..],
+        @judgments[..],
+        @judgments[..0],
+        @judgments[..0],
+        0,
+        @mutable failures[..]
+    );
+    expect(checked in |arrivals|::ArrivalResult::Checked && failures[0].source_obligation == 1 && failures[0].published_target == 4 && failures[0].is_incomplete);
+    let missing: |arrivals|::ArrivalResult = |arrivals|::check(
+        2,
+        @requirements[..],
+        @rows[..],
+        @judgments[..0],
+        @judgments[..0],
+        @judgments[..0],
+        0,
+        @mutable failures[..]
+    );
+    expect(|arrivals|::combine(checked, missing) in |arrivals|::ArrivalResult::Unavailable);
+    let conflict: |arrivals|::ArrivalResult = |arrivals|::check(
+        2,
+        @requirements[..],
+        @rows[..],
+        @judgments[..],
+        @judgments[..0],
+        @judgments[..0],
+        1,
+        @mutable failures[..]
+    );
+    let abstract_result: |arrivals|::ArrivalResult = |arrivals|::check(
+        1,
+        @requirements[..],
+        @rows[..],
+        @judgments[..],
+        @judgments[..0],
+        @judgments[..0],
+        1,
+        @mutable failures[..]
+    );
+    expect(abstract_result in |arrivals|::ArrivalResult::Checked);
+    expect(conflict in |arrivals|::ArrivalResult::Unavailable);
+    let window: |arrivals|::ArrivalResult = |arrivals|::check(
+        2,
+        @requirements[..],
+        @rows[..],
+        @judgments[..],
+        @judgments[..0],
+        @judgments[..],
+        0,
+        @mutable failures[..]
+    );
+    expect(window in |arrivals|::ArrivalResult::Unavailable);
+}
+
+machine emitted_site_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered|::lowered_program_create() {
+        |lowered|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered|::LoweredProgramCreateOutcome::Ok { program as initial } -> {
+            mutable program: |lowered|::LoweredProgram = move initial;
+            |lowered|::init_lowered_program(@mutable program);
+            expect(|types|::ensure_type_pool_capacity(@mutable program.types.pool, 3));
+            program.types.pool.count = 3;
+            let kinds: @mutable [u8] = |types|::pool_kind_mut_slice(@mutable program.types.pool);
+            match kinds.length >= 3 {
+                true -> {
+                    kinds[2] = |types|::TY_KIND_DATA;
+                },
+                false -> expect(false)
+            };
+            let declarations: @mutable [u32] = |types|::pool_data_a_mut_slice(@mutable program.types.pool);
+            match declarations.length >= 3 {
+                true -> {
+                    declarations[2] = 4;
+                },
+                false -> expect(false)
+            };
+            expect(|lowered|::append_machine(
+                @mutable program,
+                |lowered|::LoweredMachine {
+                    sym_id: 1,
+                    spec_id: 51,
+                    return_type: 3,
+                    block_count: 1,
+                    entry_block: 1,
+                    ..
+                }
+            ) == 1);
+            expect(|lowered|::append_machine(@mutable program, |lowered|::LoweredMachine { sym_id: 2, spec_id: 52, return_type: 3, param_count: 1,.. }) == 2);
+            expect(|lowered|::append_local(@mutable program, 3, 2, true, false) == 1);
+            expect(|lowered|::append_block(@mutable program) == 1);
+            expect(|lowered|::append_inst(@mutable program, 1, |lowered|::OP_CONST_UINT, 2, 0, 0, 7) == 1);
+            expect(|lowered|::append_arg(@mutable program, 1));
+            expect(|lowered|::append_inst(@mutable program, 1, |lowered|::OP_CALL, 3, 52, 0, 1) == 2);
+            mutable block: |lowered|::LoweredBlock = |lowered|::blocks_at(@program, 0);
+            block.terminator_kind = |lowered|::TERM_TAIL_CALL;
+            block.term_val_a = 52;
+            block.term_target_true = 1;
+            expect(|lowered|::set_blocks_at(@mutable program, 0, block));
+            let type_name: u32 = |names|::intern_name(@mutable program.types.publication.names, "Buffer<7>");
+            let application: |nominal|::Application = |nominal|::Application {
+                storage: 3,
+                constructor: 3,
+                declaration: 4,
+                application: type_name,
+                presentation: 1
+            };
+            let direct: |nominal|::Position = |nominal|::Position { caller: 1, site: 2, result_position: true, .. };
+            let tail: |nominal|::Position = |nominal|::Position { caller: 1, site: 1, tail: true, result_position: true, .. };
+            let arguments: [|nominal|::ScalarArgument; 1] = [|nominal|::ScalarArgument { parameter: 0, scalar_type: 2, expression: 1 }];
+            let positions: [|nominal|::EmittedPosition; 2] = [
+                |nominal|::EmittedPosition {
+                    key: direct,
+                    callee: 2,
+                    actual: application,
+                    formal: application,
+                    parameter_count: 1,
+                    const_count: 1,
+                    ..
+                },
+                |nominal|::EmittedPosition {
+                    key: tail,
+                    callee: 2,
+                    actual: application,
+                    formal: application,
+                    parameter_count: 1,
+                    const_count: 1,
+                    ..
+                }
+            ];
+            let rows: [|nominal|::Correspondence; 2] = [
+                |nominal|::Correspondence {
+                    key: direct,
+                    callee: 2,
+                    actual: application,
+                    expected: application,
+                    binding_count: 1,
+                    ..
+                },
+                |nominal|::Correspondence {
+                    key: tail,
+                    callee: 2,
+                    actual: application,
+                    expected: application,
+                    binding_count: 1,
+                    ..
+                }
+            ];
+            let roster: [|nominal|::NominalType; 1] = [|nominal|::NominalType { owner: 2, storage: 3, const_count: 1 }];
+            let proofs: [|obligations|::ObligationRow; 1] = [|obligations|::ObligationRow { .. }];
+            expect(|nominal|::validate(@program, 1, @roster[..], @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..0]));
+            expect(!|nominal|::validate(@program, 1, @roster[..], @positions[..1], @rows[..1], @arguments[..], @arguments[..], @proofs[..0]));
+            block.term_val_a = 99;
+            expect(|lowered|::set_blocks_at(@mutable program, 0, block));
+            expect(!|nominal|::validate(@program, 1, @roster[..], @positions[..], @rows[..], @arguments[..], @arguments[..], @proofs[..0]));
+            |lowered|::lowered_program_release(move program);
+        }
+    };
+}
+
+machine evidence_twins(
+    pool: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    premise: u32,
+    other: u32
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |evidence|::trail_batch_create() {
+        |evidence|::TrailBatchCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |evidence|::TrailBatchCreateOutcome::Ok { batch as initial } -> {
+            mutable batch: |evidence|::TrailBatch = move initial;
+            let premises: [|evidence|::AssumedRowBinding; 1] = [|evidence|::AssumedRowBinding { row_id: 9, prop_id: premise, is_axiom: false }];
+            let obligations: [u32; 2] = [7, 7];
+            let goals: [u32; 2] = [premise, premise];
+            let forged: [u32; 1] = [other];
+            expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @forged[..], @premises[..]));
+            expect(batch.items.length == 0);
+            expect(|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @goals[..1], @premises[..]));
+            expect(batch.items.length == 1);
+            expect(|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @goals[..1], @premises[..]));
+            expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @forged[..], @premises[..]));
+            expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @goals[..1], @premises[..0]));
+            let tokens: @mutable [|evidence|::TrailStepToken] = |dynamic_buffer|::as_mut_slice::<|evidence|::TrailStepToken>(@mutable batch.tokens);
+            match tokens.length == 1 {
+                true -> {
+                    tokens[0].primary_source = 99;
+                },
+                false -> expect(false)
+            };
+            expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..1], @goals[..1], @premises[..]));
+            |evidence|::trail_batch_clear(@mutable batch);
+            expect(!|refinement|::finalize_callable_refinements(arena, @mutable batch, pool, 2, @obligations[..], @goals[..], @premises[..]));
+            |evidence|::trail_batch_release(move batch);
+        }
+    };
+}
+
+machine provider_order_twins()
+    satisfies CallsParityTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |names|::name_pool_create() {
+        |names|::NamePoolCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |names|::NamePoolCreateOutcome::Ok { pool as initial } -> {
+            mutable pool: |names|::NamePool = move initial;
+            let later: u32 = |names|::intern_name(@mutable pool, "zeta");
+            let earlier: u32 = |names|::intern_name(@mutable pool, "alpha");
+            let selection: |lowered|::BoundaryProviderSelection = |lowered|::BoundaryProviderSelection { requirement_member: 3, provider_machine: 2, .. };
+            let candidate: |contracts|::Provider = |contracts|::Provider {
+                boundary: 3,
+                selection: selection,
+                provider_identity: later,
+                declaration_identity: later,
+                candidate_identity: later,
+                application: earlier,
+                ..
+            };
+            mutable candidates: [|contracts|::Provider; 2] = [candidate, candidate];
+            mutable order: [u64; 2] = [0, 0];
+            expect(!|contracts|::order_provider_candidates(@pool, @candidates[..], @mutable order[..]));
+            candidates[1].candidate_identity = earlier;
+            expect(|contracts|::order_provider_candidates(@pool, @candidates[..], @mutable order[..]));
+            expect(order[0] == 1 && order[1] == 0);
+            candidates[1].declaration_identity = 0;
+            expect(!|contracts|::order_provider_candidates(@pool, @candidates[..], @mutable order[..]));
+            |names|::name_pool_release(move pool);
+        }
+    };
+}
+
+// Exercise the proof itself independently of the catalog span check.
+machine refines(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    required: |contracts|::Header,
+    supplied: |contracts|::Header
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_requires);
+    let outputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_ensures);
+    |refinement|::prove_callable_refinement(pool, @catalog.contract_props, inputs, outputs, required.contract, supplied.contract, 2)
+}

@@ -1,0 +1,254 @@
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {stage06_proof_prove}/prover.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use static_contracts.omg as contracts;
+
+public data Boundary [copy] {
+    boundary_id: u32;
+    source_machine: u32;
+    identity: u32;
+    completion: u32;
+    callable: bool8;
+    machine_requirement: bool8;
+    header: |contracts|::Header;
+}
+
+public data Candidate [copy] {
+    requirement: u32;
+    requirement_identity: u32;
+    realization: u32;
+    native_boundary: u32;
+    completion: u32;
+    required: |contracts|::Header;
+    supplied: |contracts|::Header;
+}
+
+machine same_header(
+    left: |contracts|::Header,
+    right: |contracts|::Header
+) -> bool8 {
+    left.signature != 0 && left.signature == right.signature && left.result_shape != 0 && left.result_shape == right.result_shape && !left.open_crashes
+        && !right.open_crashes && left.crash_routes == right.crash_routes && left.contract.machine_id == right.contract.machine_id && left.contract.requires_start == right.contract.requires_start
+        && left.contract.requires_len == right.contract.requires_len && left.contract.ensures_start == right.contract.ensures_start && left.contract.ensures_len == right.contract.ensures_len
+        && left.contract.membership_len == right.contract.membership_len && left.contract.membership_start == right.contract.membership_start
+        && left.contract.has_body_law_contract == right.contract.has_body_law_contract && left.envelope.open_reach == right.envelope.open_reach
+        && left.envelope.reach_start == right.envelope.reach_start && left.envelope.reach_count == right.envelope.reach_count && left.envelope.entries_start == right.envelope.entries_start
+        && left.envelope.entries_count == right.envelope.entries_count && left.envelope.suspends == right.envelope.suspends && left.envelope.blocks == right.envelope.blocks
+        && left.envelope.may_diverge == right.envelope.may_diverge
+}
+
+public machine matches_boundary(
+    candidate: Candidate,
+    boundaries: @[Boundary]
+) -> bool8 {
+    candidate.requirement != 0 && candidate.requirement_identity != 0 && candidate.realization != 0 && candidate.required.contract.machine_id != 0
+        && candidate.supplied.contract.machine_id == candidate.realization && !candidate.required.open_crashes && !candidate.supplied.open_crashes
+        && associate(candidate, boundaries, boundaries.length, false, false)
+
+    machine associate(
+        candidate: Candidate,
+        boundaries: @[Boundary],
+        remaining: u64,
+        required_found: bool8,
+        native_found: bool8
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> required_found && native_found == (candidate.native_boundary != 0),
+            remaining > boundaries.length -> false,
+            _ -> {
+                let boundary: Boundary = boundaries[remaining - 1];
+                match {
+                    boundary.boundary_id == candidate.requirement ->
+                        match !required_found && boundary.callable && boundary.identity == candidate.requirement_identity && boundary.source_machine == candidate.required.contract.machine_id
+                                && boundary.source_machine != candidate.realization && boundary.completion == candidate.completion && same_header(
+                                boundary.header,
+                                candidate.required
+                            ) {
+                            false -> false,
+                            true -> associate(candidate, boundaries, remaining - 1, true, native_found)
+                        },
+                    boundary.source_machine == candidate.realization || (candidate.native_boundary != 0 && boundary.boundary_id == candidate.native_boundary) ->
+                        match !native_found && candidate.native_boundary != 0 && boundary.boundary_id == candidate.native_boundary && boundary.source_machine == candidate.realization
+                                && boundary.machine_requirement && boundary.completion == candidate.completion && same_header(
+                                boundary.header,
+                                candidate.supplied
+                            ) {
+                            false -> false,
+                            true -> associate(candidate, boundaries, remaining - 1, required_found, true)
+                        },
+                    _ -> associate(candidate, boundaries, remaining - 1, required_found, native_found)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Publish by returning the live prefix length. The caller cannot observe a
+// partially checked catalog through the published count on failure.
+public data Publication [copy] {
+    accepted: bool8;
+    count: u64;
+}
+
+public machine publish(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    boundaries: @[Boundary],
+    candidates: @[Candidate],
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64,
+    published: @mutable [Candidate],
+    previous_count: u64
+) -> Publication
+    reaches |virtual_memory|::OsPageMemory
+{
+    let accepted: bool8 = previous_count == 0 && candidates.length <= published.length && check_candidates(
+        pool,
+        catalog,
+        boundaries,
+        candidates,
+        services,
+        entries,
+        value_count,
+        candidates.length
+    );
+    let outcome: Publication = match accepted {
+        false -> Publication { accepted: false, count: previous_count },
+        true -> {
+            order(candidates, published, 0);
+            Publication { accepted: true, count: candidates.length }
+        }
+    };
+    outcome
+}
+
+machine before(
+    left: Candidate,
+    right: Candidate
+) -> bool8 {
+    transition {
+        left.requirement_identity != right.requirement_identity -> left.requirement_identity < right.requirement_identity,
+        left.realization != right.realization -> left.realization < right.realization,
+        _ -> left.supplied.signature < right.supplied.signature
+    }
+}
+
+machine distinct(
+    rows: @[Candidate],
+    candidate: Candidate,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > rows.length -> false,
+        _ ->
+            match (before(candidate, rows[remaining - 1]) || before(rows[remaining - 1], candidate)) {
+                false -> false,
+                true -> distinct(rows, candidate, remaining - 1)
+            }
+    };
+    outcome
+}
+
+machine check_candidates(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    boundaries: @[Boundary],
+    candidates: @[Candidate],
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64,
+    remaining: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > candidates.length -> false,
+        _ -> {
+            let candidate: Candidate = candidates[remaining - 1];
+            match matches_boundary(candidate, boundaries) && |contracts|::boundary_contract(catalog, candidate.requirement, candidate.required)
+                    && (candidate.native_boundary == 0 || |contracts|::boundary_contract(catalog, candidate.native_boundary, candidate.supplied))
+                    && distinct(candidates, candidate, remaining - 1) && |contracts|::admit(
+                    pool,
+                    catalog,
+                    candidate.required,
+                    candidate.supplied,
+                    services,
+                    entries,
+                    value_count
+                ) {
+                false -> false,
+                true -> check_candidates(pool, catalog, boundaries, candidates, services, entries, value_count, remaining - 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine order(
+    rows: @[Candidate],
+    published: @mutable [Candidate],
+    cursor: u64
+)
+    requires cursor <= rows.length && rows.length <= published.length
+    terminates by rows.length - cursor
+{
+    match cursor == rows.length {
+        true -> {},
+        false -> {
+            insert(published, rows[cursor], cursor);
+            order(rows, published, cursor + 1);
+        }
+    };
+
+    machine insert(
+        published: @mutable [Candidate],
+        candidate: Candidate,
+        slot: u64
+    )
+        requires slot < published.length
+        terminates by slot
+    {
+        match slot > 0 && before(candidate, published[slot - 1]) {
+            true -> {
+                published[slot] = published[slot - 1];
+                insert(published, candidate, slot - 1);
+            },
+            false -> {
+                published[slot] = candidate;
+            }
+        };
+    }
+}
+
+// A static native selection uses the supplied header of the exact checked
+// conformance. Never take an unchecked replacement header from the call site.
+public machine admit_native(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    published: @[Candidate],
+    publication: Publication,
+    index: u64,
+    source_machine: u32,
+    required: |contracts|::Header,
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match {
+        !publication.accepted || publication.count > published.length || index >= publication.count || index >= published.length -> false,
+        source_machine == 0 || published[index].realization != source_machine -> false,
+        _ -> |contracts|::admit(pool, catalog, required, published[index].supplied, services, entries, value_count)
+    };
+    outcome
+}

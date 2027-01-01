@@ -1,0 +1,191 @@
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+// The discharge coordinator owns the witness lifetime. Validate input
+// correspondence before discharge, then fold concrete verdicts in roster order.
+use {lowered_program_names}/proofs/obligations.omg;
+use {stage06_verdict_checks}/verdict.omg;
+
+public data NominalPremise [copy] {
+    occurrence: |symbols|::ParameterOccurrence;
+    path: |symbols|::SymbolPath;
+}
+
+public machine check_premises(
+    required_inputs: @[|symbols|::ParameterOccurrence],
+    members: @[|symbols|::SymbolHandle],
+    premises: @[NominalPremise]
+) -> bool8 {
+    check_rows(required_inputs, members, premises, premises.length)
+
+    machine check_rows(
+        inputs: @[|symbols|::ParameterOccurrence],
+        members: @[|symbols|::SymbolHandle],
+        rows: @[NominalPremise],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            remaining > rows.length -> false,
+            _ -> {
+                let row: NominalPremise = rows[remaining - 1];
+                let ordinal: u64 = row.occurrence.ordinal;
+                match |symbols|::symbol_handle_is_valid(row.path.root) && row.path.root.raw == row.occurrence.symbol.raw && ordinal < inputs.length
+                        && inputs[ordinal].ordinal == row.occurrence.ordinal && inputs[ordinal].symbol.raw == row.occurrence.symbol.raw && (row.path.members.start as u64) + (row.path.members.len as u64) <= members.length {
+                    false -> false,
+                    true -> check_rows(inputs, members, rows, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data ArrivalResult [copy] {
+    case Checked(unproved_count: u64);
+    case Unavailable(refusal: |verdict|::Refusal);
+}
+
+// Missing premises and infrastructure faults take precedence even if a
+// previous witness already produced unproved obligations.
+public machine combine(
+    previous: ArrivalResult,
+    current: ArrivalResult
+) -> ArrivalResult {
+    let outcome: ArrivalResult = match previous {
+        ArrivalResult::Unavailable { refusal } -> ArrivalResult::Unavailable { refusal: refusal },
+        ArrivalResult::Checked { unproved_count as previous_count } ->
+            match current {
+                ArrivalResult::Unavailable { refusal } -> ArrivalResult::Unavailable { refusal: refusal },
+                ArrivalResult::Checked { unproved_count as current_count } ->
+                    match current_count <= 18446744073709551615u64 - previous_count {
+                        true -> ArrivalResult::Checked { unproved_count: previous_count + current_count },
+                        false -> unavailable(1, |verdict|::REASON_FOREIGN_IDENTITY)
+                    }
+            }
+    };
+    outcome
+}
+
+machine unavailable(
+    machine_id: u64,
+    reason: u8
+) -> ArrivalResult {
+    ArrivalResult::Unavailable {
+        refusal: |verdict|::Refusal {
+            reason: reason,
+            site_kind: |verdict|::SITE_MACHINE,
+            machine: machine_id,
+            ..
+        }
+    }
+}
+
+public data Judgment [copy] {
+    case Proved;
+    case Unproved(incomplete: bool8);
+    case Refused(refusal: |verdict|::Refusal);
+}
+
+public machine check(
+    machine_id: u64,
+    requirements: @[u64],
+    rows: @[|obligations|::ObligationRow],
+    judgments: @[Judgment],
+    uses: @[Judgment],
+    windows: @[Judgment],
+    conflicts: u64,
+    failures: @mutable [|verdict|::UnprovedObligation]
+) -> ArrivalResult {
+    let outcome: ArrivalResult = match {
+        machine_id == 0 -> unavailable(1, |verdict|::REASON_FOREIGN_IDENTITY),
+        abstract_requirement(requirements, machine_id, requirements.length) -> ArrivalResult::Checked { unproved_count: 0 },
+        rows.length != judgments.length -> unavailable(machine_id, |verdict|::REASON_FOREIGN_IDENTITY),
+        _ -> {
+            let obligations_result: ArrivalResult = collect(machine_id, rows, judgments, failures, 0, 0);
+            let storage_result: ArrivalResult = combine(check_storage(machine_id, uses, 0), check_storage(machine_id, windows, 0));
+            let result: ArrivalResult = combine(obligations_result, storage_result);
+            match conflicts == 0 {
+                true -> result,
+                false -> combine(result, unavailable(machine_id, |verdict|::REASON_CONFLICT))
+            }
+        }
+    };
+    outcome
+}
+
+machine check_storage(
+    machine_id: u64,
+    judgments: @[Judgment],
+    index: u64
+) -> ArrivalResult
+    requires index <= judgments.length
+    terminates by judgments.length - index
+{
+    let outcome: ArrivalResult = match index == judgments.length {
+        true -> ArrivalResult::Checked { unproved_count: 0 },
+        false ->
+            match judgments[index] {
+                Judgment::Proved -> check_storage(machine_id, judgments, index + 1),
+                Judgment::Unproved { incomplete } -> unavailable(machine_id, |verdict|::REASON_UNESTABLISHED),
+                Judgment::Refused { refusal } -> ArrivalResult::Unavailable { refusal: refusal }
+            }
+    };
+    outcome
+}
+
+machine collect(
+    machine_id: u64,
+    rows: @[|obligations|::ObligationRow],
+    judgments: @[Judgment],
+    failures: @mutable [|verdict|::UnprovedObligation],
+    index: u64,
+    count: u64
+) -> ArrivalResult
+    requires index <= judgments.length
+    terminates by judgments.length - index
+{
+    let outcome: ArrivalResult = match {
+        index == judgments.length -> ArrivalResult::Checked { unproved_count: count },
+        index >= rows.length || rows[index].kind >= |obligations|::OBL_KIND_COUNT -> unavailable(machine_id, |verdict|::REASON_FOREIGN_IDENTITY),
+        _ ->
+            match judgments[index] {
+                Judgment::Proved -> collect(machine_id, rows, judgments, failures, index + 1, count),
+                Judgment::Refused { refusal } -> ArrivalResult::Unavailable { refusal: refusal },
+                Judgment::Unproved { incomplete } ->
+                    match count >= failures.length {
+                        true -> unavailable(machine_id, |verdict|::REASON_UNSUPPORTED),
+                        false -> {
+                            let kind: u8 = match rows[index].kind {
+                                |obligations|::OBL_NORMAL_GUARANTEE -> |verdict|::OBL_NORMAL_GUARANTEE,
+                                |obligations|::OBL_PUBLISHED_GUARANTEE -> |verdict|::OBL_PUBLISHED_GUARANTEE,
+                                _ -> |verdict|::OBL_OTHER
+                            };
+                            failures[count] = |verdict|::UnprovedObligation {
+                                machine: machine_id,
+                                kind: kind,
+                                source_obligation: index + 1,
+                                published_target: rows[index].aux_id,
+                                is_incomplete: incomplete
+                            };
+                            collect(machine_id, rows, judgments, failures, index + 1, count + 1)
+                        }
+                    }
+            }
+    };
+    outcome
+}
+
+machine abstract_requirement(
+    requirements: @[u64],
+    identity: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || remaining > requirements.length -> false,
+        requirements[remaining - 1] == identity -> true,
+        _ -> abstract_requirement(requirements, identity, remaining - 1)
+    }
+}

@@ -1,0 +1,585 @@
+use {lowered_program_names}/publication_facts.omg as names;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/lowered_types.omg as types;
+// Positions come from the emitted operations and tail edges, independently of
+// the correspondence rows. A result sorts after every parameter at its site.
+use {lowered_program_names}/proofs/obligations.omg;
+
+public data Position [copy] {
+    caller: u32;
+    tail: bool8;
+    site: u32;
+    result_position: bool8;
+    ordinal: u32;
+}
+
+public data Application [copy] {
+    storage: u32;
+    constructor: u32;
+    declaration: u32;
+    application: u32;
+    // Interned access mode or result multiplicity and qualification list.
+    presentation: u32;
+}
+
+public data EmittedPosition [copy] {
+    key: Position;
+    callee: u32;
+    actual: Application;
+    formal: Application;
+    argument_start: u32;
+    parameter_count: u32;
+    const_count: u32;
+}
+
+public data Correspondence [copy] {
+    key: Position;
+    callee: u32;
+    actual: Application;
+    expected: Application;
+    same_family_transport: bool8;
+    binding_start: u32;
+    binding_count: u32;
+}
+
+public data ScalarArgument [copy] {
+    parameter: u32;
+    scalar_type: u32;
+    expression: u32;
+}
+
+machine precedes(
+    left: Position,
+    right: Position
+) -> bool8 {
+    transition {
+        left.caller != right.caller -> left.caller < right.caller,
+        left.tail != right.tail -> !left.tail,
+        left.site != right.site -> left.site < right.site,
+        left.result_position != right.result_position -> !left.result_position,
+        _ -> left.ordinal < right.ordinal
+    }
+}
+
+machine matches_application(
+    emitted: Application,
+    recorded: Application
+) -> bool8 {
+    emitted.storage != 0 && emitted.storage == recorded.storage && emitted.constructor != 0 && emitted.constructor == recorded.constructor && emitted.declaration != 0
+        && emitted.declaration == recorded.declaration && emitted.application != 0 && emitted.application == recorded.application && emitted.presentation != 0
+        && emitted.presentation == recorded.presentation
+}
+
+machine has_compatibility(
+    rows: @[|obligations|::ObligationRow],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || remaining > rows.length -> false,
+        rows[remaining - 1].kind == |obligations|::OBL_RECORD_INDEX_COMPATIBILITY -> true,
+        _ -> has_compatibility(rows, remaining - 1)
+    }
+}
+
+machine check_bindings(
+    position: EmittedPosition,
+    row: Correspondence,
+    arguments: @[ScalarArgument],
+    bindings: @[ScalarArgument],
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let slot: u64 = (row.binding_start as u64) + ((remaining - 1) as u64);
+            match slot >= bindings.length {
+                true -> false,
+                false -> {
+                    let binding: ScalarArgument = bindings[slot];
+                    let index: u64 = (position.argument_start as u64) + (binding.parameter as u64);
+                    match binding.parameter < position.parameter_count && position.parameter_count - binding.parameter <= position.const_count
+                            && (remaining == 1 || (slot > 0 && bindings[slot - 1].parameter < binding.parameter)) && index < arguments.length
+                            && arguments[index].parameter == binding.parameter && binding.scalar_type != 0 && binding.scalar_type == arguments[index].scalar_type
+                            && binding.expression != 0 && binding.expression == arguments[index].expression {
+                        false -> false,
+                        true -> check_bindings(position, row, arguments, bindings, remaining - 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+// One caller's complete ordered inventory of const-dependent positions.
+public machine validate_correspondence(
+    caller: u32,
+    positions: @[EmittedPosition],
+    rows: @[Correspondence],
+    arguments: @[ScalarArgument],
+    bindings: @[ScalarArgument],
+    obligations: @[|obligations|::ObligationRow]
+) -> bool8 {
+    caller != 0 && positions.length == rows.length && validate_rows(caller, positions, rows, arguments, bindings, obligations, rows.length)
+
+    machine validate_rows(
+        caller: u32,
+        positions: @[EmittedPosition],
+        rows: @[Correspondence],
+        arguments: @[ScalarArgument],
+        bindings: @[ScalarArgument],
+        obligations: @[|obligations|::ObligationRow],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            remaining > positions.length || remaining > rows.length -> false,
+            _ -> {
+                let position: EmittedPosition = positions[remaining - 1];
+                let row: Correspondence = rows[remaining - 1];
+                match row.key.caller == caller && row.key.site != 0 && (!row.key.result_position || row.key.ordinal == 0) && !precedes(position.key, row.key)
+                        && !precedes(row.key, position.key) && (remaining == 1 || precedes(rows[remaining - 2].key, row.key)) && row.callee != 0
+                        && row.callee == position.callee && position.const_count > 0 && position.const_count <= position.parameter_count && matches_application(
+                        position.actual,
+                        row.actual
+                    ) && matches_application(position.formal, row.expected) && row.actual.declaration == row.expected.declaration && row.actual.presentation == row.expected.presentation
+                        && match row.same_family_transport {
+                    true -> has_compatibility(obligations, obligations.length),
+                    false -> row.actual.application == row.expected.application
+                }
+                && row.binding_count > 0 && check_bindings(position, row, arguments, bindings, row.binding_count) {
+                    false -> false,
+                    true -> validate_rows(caller, positions, rows, arguments, bindings, obligations, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Nominal storage is indexed by the machine roster, never by a symbol shared
+// by multiple specializations. Local IDs are one-based, pool offsets zero-based.
+public data NominalType [copy] {
+    owner: u32;
+    storage: u32;
+    const_count: u32;
+}
+
+machine has_parameter(
+    program: @|lowered|::LoweredProgram,
+    start: u32,
+    remaining: u32,
+    storage: u32
+) -> bool8
+    terminates by remaining
+{
+    let candidate: u64 = (start as u64) + (remaining as u64);
+    let outcome: bool8 = match {
+        remaining == 0 || candidate > program.local_count as u64 || candidate > program.locals.length || candidate == 0 -> false,
+        |lowered|::locals_at(program, candidate - 1).is_param && |lowered|::locals_at(program, candidate - 1).type_id == storage -> true,
+        _ -> has_parameter(program, start, remaining - 1, storage)
+    };
+    outcome
+}
+
+machine roster(
+    program: @|lowered|::LoweredProgram,
+    types: @[NominalType],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > types.length -> false,
+        _ -> {
+            let row: NominalType = types[remaining - 1];
+            let owner: u64 = row.owner as u64;
+            match {
+                owner == 0 || owner > program.machines.length || row.owner > program.machine_count || row.storage == 0 || row.storage > program.types.pool.count || row.const_count == 0 ->
+                    false,
+                remaining > 1 && types[remaining - 2].owner > row.owner -> false,
+                remaining > 1 && types[remaining - 2].owner == row.owner && (types[remaining - 2].storage >= row.storage || types[remaining - 2].const_count != row.const_count) ->
+                    false,
+                _ -> {
+                    let body: |lowered|::LoweredMachine = |lowered|::machines_at(program, owner - 1);
+                    match row.const_count <= body.param_count && (body.return_type == row.storage || has_parameter(
+                            program,
+                            body.param_start,
+                            body.param_count,
+                            row.storage
+                        )) {
+                        false -> false,
+                        true -> roster(program, types, remaining - 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine dependent(
+    types: @[NominalType],
+    owner: u32,
+    storage: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || remaining > types.length -> 0,
+        types[remaining - 1].owner == owner && types[remaining - 1].storage == storage -> types[remaining - 1].const_count,
+        _ -> dependent(types, owner, storage, remaining - 1)
+    }
+}
+
+machine constructor(
+    facts: @|types|::LoweredTypes,
+    application: Application,
+    storage: u32,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let kind: u8 = |types|::type_kind(@facts.pool, storage);
+    let child: u32 = |types|::type_data_a(@facts.pool, storage);
+    let outcome: bool8 = match {
+        remaining == 0 || storage == 0 || storage > facts.pool.count -> false,
+        !valid_name(@facts.publication.names, application.application) -> false,
+        kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_REFERENCE ->
+            constructor(facts, application, child, remaining - 1),
+        kind == |types|::TY_KIND_DATA -> storage == application.constructor && child == application.declaration,
+        kind == |types|::TY_KIND_GENERIC_INSTANCE ->
+            storage == application.constructor && child == application.declaration && |types|::valid_data_application(facts, storage),
+        _ -> false
+    };
+    outcome
+}
+
+data Site [copy] {
+    caller: u32;
+    callee: u32;
+    tail: bool8;
+    identity: u64;
+    argument_start: u64;
+    argument_count: u64;
+    result_type: u32;
+}
+
+machine argument_type(
+    program: @|lowered|::LoweredProgram,
+    site: Site,
+    ordinal: u32
+) -> u32 {
+    let index: u64 = site.argument_start +| (ordinal as u64);
+    let outcome: u32 = match index >= program.args.length || index >= program.arg_count as u64 {
+        true -> 0,
+        false -> {
+            let value: u64 = |lowered|::args_at(program, index) as u64;
+            match value == 0 || value > program.insts.length || value > program.inst_count as u64 {
+                true -> 0,
+                false -> |lowered|::insts_at(program, value - 1).type_id
+            }
+        }
+    };
+    outcome
+}
+
+// Locate a position by its ordered key. The observed count at the end of the
+// wave also rejects correspondences attached to non-call instructions.
+machine position_matches(
+    program: @|lowered|::LoweredProgram,
+    positions: @[EmittedPosition],
+    site: Site,
+    ordinal: u32,
+    result_position: bool8,
+    formal: u32,
+    actual: u32,
+    const_count: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 || remaining > positions.length -> false,
+        _ -> {
+            let position: EmittedPosition = positions[remaining - 1];
+            let key: Position = position.key;
+            match key.caller == site.caller && key.tail == site.tail && (key.site as u64) == site.identity && key.result_position == result_position
+                    && key.ordinal == ordinal {
+                false -> position_matches(program, positions, site, ordinal, result_position, formal, actual, const_count, remaining - 1),
+                true ->
+                    position.callee == site.callee && (position.argument_start as u64) == site.argument_start && position.formal.storage == formal
+                        && position.actual.storage == actual && position.const_count == const_count && (position.parameter_count as u64) == site.argument_count
+                        && constructor(@program.types, position.formal, formal, program.types.pool.count) && constructor(
+                        @program.types,
+                        position.actual,
+                        actual,
+                        program.types.pool.count
+                    ) && |types|::runtime_types_compatible(@program.types, formal, actual)
+            }
+        }
+    };
+    outcome
+}
+
+const INVALID_COUNT: u64 = 18446744073709551615u64;
+
+machine site_count(
+    program: @|lowered|::LoweredProgram,
+    types: @[NominalType],
+    positions: @[EmittedPosition],
+    site: Site
+) -> u64 {
+    let owner: u64 = site.callee as u64;
+    let outcome: u64 = match {
+        owner == 0 || owner > program.machines.length || site.callee > program.machine_count -> INVALID_COUNT,
+        site.argument_start +| site.argument_count > program.args.length || site.argument_start +| site.argument_count > program.arg_count as u64 ->
+            INVALID_COUNT,
+        _ -> {
+            let body: |lowered|::LoweredMachine = |lowered|::machines_at(program, owner - 1);
+            let count: u32 = dependent(types, site.callee, body.return_type, types.length);
+            match {
+                site.argument_count != body.param_count as u64 -> INVALID_COUNT,
+                count != 0 && !position_matches(program, positions, site, 0, true, body.return_type, site.result_type, count, positions.length) -> INVALID_COUNT,
+                _ ->
+                    parameters(program, types, positions, site, body.param_start, body.param_count, 0) +| match count == 0 {
+                        true -> 0u64,
+                        false -> 1u64
+                    }
+            }
+        }
+    };
+    outcome
+
+    machine parameters(
+        program: @|lowered|::LoweredProgram,
+        types: @[NominalType],
+        positions: @[EmittedPosition],
+        site: Site,
+        start: u32,
+        remaining: u32,
+        observed: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let local: u64 = (start as u64) + (remaining as u64);
+        let outcome: u64 = match {
+            remaining == 0 -> observed,
+            local == 0 || local > program.locals.length || local > program.local_count as u64 -> INVALID_COUNT,
+            _ -> {
+                let formal: |lowered|::LoweredLocal = |lowered|::locals_at(program, local - 1);
+                let count: u32 = dependent(types, site.callee, formal.type_id, types.length);
+                match {
+                    !formal.is_param -> INVALID_COUNT,
+                    count == 0 -> parameters(program, types, positions, site, start, remaining - 1, observed),
+                    !position_matches(program, positions, site, remaining - 1, false, formal.type_id, argument_type(program, site, remaining - 1), count, positions.length) ->
+                        INVALID_COUNT,
+                    _ -> parameters(program, types, positions, site, start, remaining - 1, observed +| 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine operations(
+    program: @|lowered|::LoweredProgram,
+    types: @[NominalType],
+    positions: @[EmittedPosition],
+    caller: u32,
+    start: u32,
+    remaining: u32,
+    observed: u64
+) -> u64
+    terminates by remaining
+{
+    let identity: u64 = (start as u64) + (remaining as u64);
+    let outcome: u64 = match {
+        remaining == 0 -> observed,
+        identity == 0 || identity > program.insts.length || identity > program.inst_count as u64 -> INVALID_COUNT,
+        _ -> {
+            let instruction: |lowered|::LoweredInst = |lowered|::insts_at(program, identity - 1);
+            let count: u64 = match {
+                instruction.op < |lowered|::OP_CONST_UINT || instruction.op > |lowered|::OP_ATOMIC_FENCE -> INVALID_COUNT,
+                instruction.op != |lowered|::OP_CALL -> 0,
+                _ ->
+                    site_count(
+                        program,
+                        types,
+                        positions,
+                        Site {
+                            caller: caller,
+                            callee: |lowered|::find_machine_by_spec(program, instruction.arg_a),
+                            tail: false,
+                            identity: identity,
+                            argument_start: instruction.arg_b as u64,
+                            argument_count: instruction.imm_u64,
+                            result_type: instruction.type_id
+                        }
+                    )
+            };
+            operations(program, types, positions, caller, start, remaining - 1, observed +| count)
+        }
+    };
+    outcome
+}
+
+machine count_blocks(
+    program: @|lowered|::LoweredProgram,
+    types: @[NominalType],
+    positions: @[EmittedPosition],
+    caller: u32,
+    body: |lowered|::LoweredMachine,
+    remaining: u32,
+    observed: u64
+) -> u64
+    terminates by remaining
+{
+    let identity: u64 = (body.block_start as u64) + (remaining as u64);
+    let outcome: u64 = match {
+        remaining == 0 -> observed,
+        identity == 0 || identity > program.blocks.length || identity > program.block_count as u64 -> INVALID_COUNT,
+        _ -> {
+            let block: |lowered|::LoweredBlock = |lowered|::blocks_at(program, identity - 1);
+            let count: u64 = match {
+                block.terminator_kind == |lowered|::TERM_NONE || block.terminator_kind > |lowered|::TERM_CRASH -> INVALID_COUNT,
+                block.terminator_kind != |lowered|::TERM_TAIL_CALL -> 0,
+                _ ->
+                    site_count(
+                        program,
+                        types,
+                        positions,
+                        Site {
+                            caller: caller,
+                            callee: |lowered|::find_machine_by_spec(program, block.term_val_a),
+                            tail: true,
+                            identity: identity,
+                            argument_start: block.term_val_b as u64,
+                            argument_count: block.term_target_true as u64,
+                            result_type: body.return_type
+                        }
+                    )
+            };
+            let next: u64 = operations(program, types, positions, caller, block.inst_start, block.inst_count, observed +| count);
+            count_blocks(program, types, positions, caller, body, remaining - 1, next)
+        }
+    };
+    outcome
+}
+
+public machine validate(
+    program: @|lowered|::LoweredProgram,
+    caller: u32,
+    types: @[NominalType],
+    positions: @[EmittedPosition],
+    rows: @[Correspondence],
+    arguments: @[ScalarArgument],
+    bindings: @[ScalarArgument],
+    obligations: @[|obligations|::ObligationRow]
+) -> bool8 {
+    let identity: u64 = caller as u64;
+    let outcome: bool8 = match {
+        identity == 0 || caller > program.machine_count || identity > program.machines.length -> false,
+        !validate_correspondence(caller, positions, rows, arguments, bindings, obligations) -> false,
+        types.length == 0 -> rows.length == 0,
+        !roster(program, types, types.length) || !check_actuals(program, positions, arguments, positions.length) -> false,
+        _ -> {
+            let body: |lowered|::LoweredMachine = |lowered|::machines_at(program, identity - 1);
+            let observed: u64 = count_blocks(program, types, positions, caller, body, body.block_count, 0);
+            observed != INVALID_COUNT && observed == rows.length
+        }
+    };
+    outcome
+}
+
+// A scalar actual is the one-based value handle in this caller's wave.
+// The declared parameter type and the instruction producing the operand must
+// agree independently of the recorded const binding.
+machine check_actuals(
+    program: @|lowered|::LoweredProgram,
+    positions: @[EmittedPosition],
+    arguments: @[ScalarArgument],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > positions.length -> false,
+        _ -> {
+            let position: EmittedPosition = positions[remaining - 1];
+            let owner: u64 = position.callee as u64;
+            match owner > 0 && owner <= program.machines.length && position.callee <= program.machine_count && check_tail(
+                    program,
+                    position,
+                    arguments,
+                    |lowered|::machines_at(program, owner - 1).param_start,
+                    position.const_count
+                ) {
+                false -> false,
+                true -> check_actuals(program, positions, arguments, remaining - 1)
+            }
+        }
+    };
+    outcome
+
+    machine check_tail(
+        program: @|lowered|::LoweredProgram,
+        position: EmittedPosition,
+        arguments: @[ScalarArgument],
+        start: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            remaining > position.parameter_count -> false,
+            _ -> {
+                let ordinal: u32 = position.parameter_count - remaining;
+                let slot: u64 = (position.argument_start as u64) + (ordinal as u64);
+                let local: u64 = (start as u64) + (ordinal as u64);
+                match slot >= arguments.length || slot >= program.args.length || slot >= program.arg_count as u64 || local >= program.locals.length
+                        || local >= program.local_count as u64 {
+                    true -> false,
+                    false -> {
+                        let value: u64 = |lowered|::args_at(program, slot) as u64;
+                        let argument: ScalarArgument = arguments[slot];
+                        match value > 0 && value <= program.insts.length && value <= program.inst_count as u64 && argument.expression as u64 == value
+                                && argument.parameter == ordinal && argument.scalar_type != 0 && argument.scalar_type == |lowered|::locals_at(program, local).type_id
+                                && argument.scalar_type == |lowered|::insts_at(program, value - 1).type_id {
+                            false -> false,
+                            true -> check_tail(program, position, arguments, start, remaining - 1)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Application handles are scoped to the lowered publication pool.
+public machine valid_name(
+    pool: @|names|::NamePool,
+    identity: u32
+) -> bool8 {
+    let index: u64 = identity as u64;
+    let outcome: bool8 = match {
+        index == 0 || identity > pool.count || index > pool.starts.length || index > pool.lengths.length -> false,
+        _ -> {
+            let first: u64 = |names|::name_start_at(pool, index - 1) as u64;
+            let length: u64 = |names|::name_length_at(pool, index - 1) as u64;
+            length > 0 && first +| length <= pool.byte_len as u64 && first +| length <= pool.bytes.length
+        }
+    };
+    outcome
+}
