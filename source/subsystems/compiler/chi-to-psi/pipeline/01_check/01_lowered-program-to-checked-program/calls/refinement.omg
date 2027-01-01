@@ -1,0 +1,457 @@
+// The two headers use the same positional scalar namespace. Each implication
+// starts a fresh prover context. Supplied guarantees become premises only after
+// all supplied preconditions have been discharged.
+use {lowered_program_names}/proofs/symbolic_arena.omg as symbolic;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {stage06_proof_prove}/prover.omg;
+use {stage06_proof_prove}/trail_batch.omg as evidence;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+public data Envelope [copy] {
+    open_reach: bool8;
+    reach_start: u32;
+    reach_count: u32;
+    entries_start: u32;
+    entries_count: u32;
+    suspends: bool8;
+    blocks: bool8;
+    may_diverge: bool8;
+}
+
+machine ordered_subset(
+    members: @[u32],
+    supplied_start: u64,
+    supplied_end: u64,
+    required_start: u64,
+    required_end: u64,
+    open_limit: bool8
+) -> bool8
+    requires supplied_start <= supplied_end
+    terminates by supplied_end - supplied_start
+{
+    let outcome: bool8 = match {
+        supplied_start > supplied_end || supplied_end > members.length || required_start > required_end || required_end > members.length -> false,
+        supplied_start == supplied_end -> true,
+        members[supplied_start] == 0 -> false,
+        supplied_start + 1 < supplied_end && members[supplied_start] >= members[supplied_start + 1] -> false,
+        !open_limit && !includes_identity(members, required_start, required_end, members[supplied_start]) -> false,
+        _ -> ordered_subset(members, supplied_start + 1, supplied_end, required_start, required_end, open_limit)
+    };
+    outcome
+
+    machine includes_identity(
+        members: @[u32],
+        start: u64,
+        end: u64,
+        identity: u32
+    ) -> bool8
+        requires start <= end
+        terminates by end - start
+    {
+        transition {
+            start >= end || end > members.length -> false,
+            members[start] == identity -> true,
+            _ -> includes_identity(members, start + 1, end, identity)
+        }
+    }
+}
+
+public machine operational_refines(
+    required: Envelope,
+    supplied: Envelope,
+    services: @[u32],
+    entries: @[u32]
+) -> bool8 {
+    let required_reach_end: u64 = (required.reach_start as u64) + (required.reach_count as u64);
+    let supplied_reach_end: u64 = (supplied.reach_start as u64) + (supplied.reach_count as u64);
+    let required_entries_end: u64 = (required.entries_start as u64) + (required.entries_count as u64);
+    let supplied_entries_end: u64 = (supplied.entries_start as u64) + (supplied.entries_count as u64);
+    (!supplied.suspends || required.suspends) && (!supplied.blocks || required.blocks) && (!supplied.may_diverge || required.may_diverge) && (!supplied.open_reach
+        || required.open_reach) && (!required.open_reach || required.reach_count == 0) && (!supplied.open_reach || supplied.reach_count == 0)
+        && ordered_subset(services, required.reach_start as u64, required_reach_end, 0, 0, true) && ordered_subset(
+        services,
+        supplied.reach_start as u64,
+        supplied_reach_end,
+        required.reach_start as u64,
+        required_reach_end,
+        required.open_reach
+    ) && ordered_subset(entries, required.entries_start as u64, required_entries_end, 0, 0, true) && ordered_subset(
+        entries,
+        supplied.entries_start as u64,
+        supplied_entries_end,
+        required.entries_start as u64,
+        required_entries_end,
+        false
+    )
+}
+
+machine clauses(
+    pool: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    rows: @[|tables|::ContractClauseRow],
+    owner: u32,
+    start: u32,
+    remaining: u32,
+    value_count: u64,
+    assume: bool8,
+    offset: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
+        true -> true,
+        false -> {
+            let index: u64 = (start as u64) + (offset as u64);
+            match index >= rows.length || offset == 4294967295u32 {
+                true -> false,
+                false -> {
+                    let row: |tables|::ContractClauseRow = rows[index];
+                    let valid: bool8 = row.machine_id == owner && row.clause_index == offset && row.flags == 0 && in_scope(arena, row.prop_id, value_count)
+                        && |symbolic|::symbolic_arena_get_prop(arena, row.prop_id).found;
+                    let accepted: bool8 = match {
+                        !valid -> false,
+                        assume -> |prover|::prover_assume_row(pool, arena, row.prop_id, row.prop_id, false),
+                        _ -> {
+                            let proof: |prover|::ProverOutcome = |prover|::prover_discharge_goal(pool, arena, offset, row.prop_id, true);
+                            proof.status == |prover|::PROVE_STATUS_PROVED_TRAIL || proof.status == |prover|::PROVE_STATUS_PROVED_EXACT || proof.status == |prover|::PROVE_STATUS_PROVED_ESCALATED
+                        }
+                    };
+                    match accepted {
+                        false -> false,
+                        true -> clauses(pool, arena, rows, owner, start, remaining - 1, value_count, assume, offset + 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine verified(
+    pool: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    count: u32
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let stream: |evidence|::StreamVerifyResult = |evidence|::trail_batch_verify_stream(arena, @mutable pool.batch);
+    stream.all_verified && !stream.tamper_detected && stream.rejected_items == 0 && stream.verified_items == count as u64
+}
+
+public machine prove_callable_refinement(
+    pool: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    inputs: @[|tables|::ContractClauseRow],
+    outputs: @[|tables|::ContractClauseRow],
+    required: |tables|::MachineContractSpan,
+    supplied: |tables|::MachineContractSpan,
+    value_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let propositions: u64 = |symbolic|::symbolic_arena_prop_len(arena);
+    let terms: u64 = |symbolic|::symbolic_arena_scalar_len(arena);
+    required.machine_id != 0 && supplied.machine_id != 0 && !required.has_body_law_contract && !supplied.has_body_law_contract && required.membership_len == 0
+        && supplied.membership_len == 0 && |prover|::prover_begin_machine(pool, value_count, propositions, terms) && clauses(
+        pool,
+        arena,
+        inputs,
+        required.machine_id,
+        required.requires_start,
+        required.requires_len,
+        value_count,
+        true,
+        0
+    ) && clauses(pool, arena, inputs, supplied.machine_id, supplied.requires_start, supplied.requires_len, value_count, false, 0) && verified(
+        pool,
+        arena,
+        supplied.requires_len
+    ) && |prover|::prover_begin_machine(pool, value_count, propositions, terms) && clauses(
+        pool,
+        arena,
+        inputs,
+        required.machine_id,
+        required.requires_start,
+        required.requires_len,
+        value_count,
+        true,
+        0
+    ) && clauses(pool, arena, outputs, supplied.machine_id, supplied.ensures_start, supplied.ensures_len, value_count, true, 0) && clauses(
+        pool,
+        arena,
+        outputs,
+        required.machine_id,
+        required.ensures_start,
+        required.ensures_len,
+        value_count,
+        false,
+        0
+    ) && verified(pool, arena, required.ensures_len)
+}
+
+// Recheck imported evidence against the exact ordered goals and premises.
+// Obligation IDs are global across the catalog, including retained descriptors.
+public machine finalize_callable_refinements(
+    arena: @|symbolic|::SymbolicPropArena,
+    batch: @mutable |evidence|::TrailBatch,
+    scratch: @mutable |prover|::ProverScratchPool,
+    value_count: u64,
+    obligations: @[u32],
+    goals: @[u32],
+    premises: @[|evidence|::AssumedRowBinding]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let prepared: bool8 = goals.length == obligations.length && |prover|::prover_begin_machine(
+        scratch,
+        value_count,
+        |symbolic|::symbolic_arena_prop_len(arena),
+        |symbolic|::symbolic_arena_scalar_len(arena)
+    ) && load_context(scratch, arena, premises, value_count, 0);
+    let outcome: bool8 = match {
+        !prepared -> false,
+        batch.items.length != 0 || batch.assumed.length != 0 || batch.tokens.length != 0 || batch.derived_props.length != 0 ->
+            verify_import(arena, batch, scratch, value_count, obligations, goals, premises),
+        !derive(scratch, arena, obligations, goals, value_count, 0) -> false,
+        _ -> {
+            let items: @[|evidence|::TrailBatchItem] = |dynamic_buffer|::as_slice::<|evidence|::TrailBatchItem>(@scratch.batch.items);
+            let complete: bool8 = items.length == goals.length && check_items(arena, items, obligations, goals, items.length);
+            let checked: |evidence|::StreamVerifyResult = |evidence|::trail_batch_verify_stream(arena, @mutable scratch.batch);
+            match complete && checked.all_verified && checked.verified_items == goals.length && !checked.tamper_detected && checked.rejected_items == 0 {
+                false -> false,
+                true -> {
+                    let empty: |evidence|::TrailBatch = move $batch;
+                    $batch = move scratch.batch;
+                    scratch.batch = move empty;
+                    true
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine derive(
+    scratch: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    obligations: @[u32],
+    goals: @[u32],
+    value_count: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= goals.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by goals.length - cursor
+{
+    let outcome: bool8 = match {
+        cursor == goals.length -> true,
+        cursor >= obligations.length || obligations[cursor] == 0 || !in_scope(arena, goals[cursor], value_count) -> false,
+        _ -> {
+            let proof: |prover|::ProverOutcome = |prover|::prover_discharge_goal(scratch, arena, obligations[cursor], goals[cursor], true);
+            match (proof.status == |prover|::PROVE_STATUS_PROVED_TRAIL || proof.status == |prover|::PROVE_STATUS_PROVED_EXACT || proof.status == |prover|::PROVE_STATUS_PROVED_ESCALATED) {
+                false -> false,
+                true -> derive(scratch, arena, obligations, goals, value_count, cursor + 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine verify_import(
+    arena: @|symbolic|::SymbolicPropArena,
+    batch: @mutable |evidence|::TrailBatch,
+    scratch: @mutable |prover|::ProverScratchPool,
+    value_count: u64,
+    obligations: @[u32],
+    goals: @[u32],
+    premises: @[|evidence|::AssumedRowBinding]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let items: @[|evidence|::TrailBatchItem] = |dynamic_buffer|::as_slice::<|evidence|::TrailBatchItem>(@batch.items);
+    let assumptions: @[|evidence|::AssumedRowBinding] = |dynamic_buffer|::as_slice::<|evidence|::AssumedRowBinding>(@batch.assumed);
+    let tokens: @[|evidence|::TrailStepToken] = |dynamic_buffer|::as_slice::<|evidence|::TrailStepToken>(@batch.tokens);
+    let aligned: bool8 = tokens.length == items.length && goals.length == obligations.length && items.length == goals.length && premises.length == assumptions.length
+        && check_items(arena, items, obligations, goals, items.length) && check_premises(arena, assumptions, premises, premises.length) && batch.derived_props.length == 0
+        && replay(scratch, arena, items, tokens, value_count, 0);
+    let outcome: bool8 = match aligned {
+        false -> false,
+        true -> {
+            let verdict: |evidence|::StreamVerifyResult = |evidence|::trail_batch_verify_stream(arena, batch);
+            verdict.all_verified && verdict.verified_items == goals.length && verdict.rejected_items == 0 && !verdict.tamper_detected
+        }
+    };
+    outcome
+}
+
+machine check_premises(
+    arena: @|symbolic|::SymbolicPropArena,
+    actual: @[|evidence|::AssumedRowBinding],
+    expected: @[|evidence|::AssumedRowBinding],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > actual.length || remaining > expected.length -> false,
+        _ ->
+            match actual[remaining - 1].row_id != 0 && actual[remaining - 1].row_id == expected[remaining - 1].row_id && actual[remaining - 1].prop_id == expected[remaining - 1].prop_id
+                    && actual[remaining - 1].is_axiom == expected[remaining - 1].is_axiom && |symbolic|::symbolic_arena_get_prop(
+                    arena,
+                    actual[remaining - 1].prop_id
+                ).found {
+                false -> false,
+                true -> check_premises(arena, actual, expected, remaining - 1)
+            }
+    };
+    outcome
+}
+
+machine check_items(
+    arena: @|symbolic|::SymbolicPropArena,
+    items: @[|evidence|::TrailBatchItem],
+    obligations: @[u32],
+    goals: @[u32],
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 -> true,
+        remaining > items.length || remaining > obligations.length || remaining > goals.length -> false,
+        _ ->
+            match obligations[remaining - 1] != 0 && unique(obligations, remaining - 1, obligations[remaining - 1]) && items[remaining - 1].goal_index == obligations[remaining - 1]
+                    && items[remaining - 1].goal_prop_id == goals[remaining - 1] && |symbolic|::symbolic_arena_get_prop(arena, goals[remaining - 1]).found {
+                false -> false,
+                true -> check_items(arena, items, obligations, goals, remaining - 1)
+            }
+    };
+    outcome
+
+    machine unique(
+        identities: @[u32],
+        remaining: u64,
+        identity: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > identities.length || identities[remaining - 1] == identity -> false,
+            _ -> unique(identities, remaining - 1, identity)
+        }
+    }
+}
+
+// Open clauses need complete input spans in the positional namespace.
+machine in_scope(
+    arena: @|symbolic|::SymbolicPropArena,
+    proposition: u32,
+    value_count: u64
+) -> bool8 {
+    let lookup: |symbolic|::PropNodeLookup = |symbolic|::symbolic_arena_get_prop(arena, proposition);
+    let inputs: |symbolic|::PropInputMetaLookup = |symbolic|::symbolic_arena_get_prop_inputs(arena, proposition);
+    let values: @[u32] = |dynamic_buffer|::as_slice::<u32>(@arena.props.input_values);
+    let outcome: bool8 = match {
+        !lookup.found -> false,
+        inputs.found && inputs.meta.complete ->
+            inputs.meta.case_subject_len == 0 && scoped_values(values, inputs.meta.value_start, inputs.meta.value_len, value_count),
+        _ ->
+            lookup.node.kind == |symbolic|::PROP_NODE_TRUTH || lookup.node.kind == |symbolic|::PROP_NODE_FALSEHOOD || lookup.node.kind == |symbolic|::PROP_NODE_ATOM
+    };
+    outcome
+
+    machine scoped_values(
+        values: @[u32],
+        start: u32,
+        remaining: u32,
+        limit: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let end: u64 = (start as u64) + (remaining as u64);
+        transition {
+            end > values.length -> false,
+            remaining == 0 -> true,
+            end == 0 || values[end - 1] == 0 || values[end - 1] as u64 > limit -> false,
+            _ -> scoped_values(values, start, remaining - 1, limit)
+        }
+    }
+}
+
+machine load_context(
+    scratch: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    premises: @[|evidence|::AssumedRowBinding],
+    value_count: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= premises.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by premises.length - cursor
+{
+    let outcome: bool8 = match cursor == premises.length {
+        true -> true,
+        false -> {
+            let premise: |evidence|::AssumedRowBinding = premises[cursor];
+            match in_scope(arena, premise.prop_id, value_count) && |prover|::prover_assume_row(
+                    scratch,
+                    arena,
+                    premise.row_id,
+                    premise.prop_id,
+                    premise.is_axiom
+                ) {
+                false -> false,
+                true -> load_context(scratch, arena, premises, value_count, cursor + 1)
+            }
+        }
+    };
+    outcome
+}
+
+// Imported single-step traces must reconstruct the same rule and citations.
+// Checking only a token's proposition kind would accept forged order bounds.
+machine replay(
+    scratch: @mutable |prover|::ProverScratchPool,
+    arena: @|symbolic|::SymbolicPropArena,
+    items: @[|evidence|::TrailBatchItem],
+    tokens: @[|evidence|::TrailStepToken],
+    value_count: u64,
+    cursor: u64
+) -> bool8
+    requires cursor <= items.length
+    reaches |virtual_memory|::OsPageMemory
+    terminates by items.length - cursor
+{
+    let outcome: bool8 = match {
+        cursor == items.length -> true,
+        cursor >= tokens.length -> false,
+        _ -> {
+            let item: |evidence|::TrailBatchItem = items[cursor];
+            let token: |evidence|::TrailStepToken = tokens[cursor];
+            match item.token_start as u64 != cursor || item.token_end as u64 != cursor + 1 || token.step_index != 0 || !in_scope(
+                    arena,
+                    item.goal_prop_id,
+                    value_count
+                ) {
+                true -> false,
+                false -> {
+                    let proof: |prover|::ProverOutcome = |prover|::prover_discharge_goal(scratch, arena, item.goal_index, item.goal_prop_id, false);
+                    let tier_matches: bool8 = match
+                    proof.status {
+                        |prover|::PROVE_STATUS_PROVED_TRAIL -> item.tier == |prover|::PROVE_TIER_TRAIL, |prover|::PROVE_STATUS_PROVED_EXACT -> item.tier == |prover|::PROVE_TIER_EXACT, |prover|::PROVE_STATUS_PROVED_ESCALATED -> item.tier == |prover|::PROVE_TIER_ESCALATED, _ -> false
+                    }
+                    ;
+                    match tier_matches && token.rule == proof.rule && token.primary_source == proof.primary_source && token.secondary_source == proof.secondary_source {
+                        false -> false,
+                        true -> replay(scratch, arena, items, tokens, value_count, cursor + 1)
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

@@ -1,0 +1,669 @@
+use nominal_calls.omg as nominal;
+use {lowered_program_names}/publication_facts.omg as names;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {lowered_program_names}/proofs/symbolic_tables.omg as tables;
+use {stage06_proof_prove}/prover.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use refinement.omg;
+
+public data Formal [copy] {
+    type_id: u32;
+    erased: bool8;
+    borrowed: bool8;
+    writable: bool8;
+    callable: bool8;
+    structural: bool8;
+    proof_scalar_count: u32;
+}
+
+public machine schema_context(
+    formals: @[Formal],
+    invoked_parameters: @[u32]
+) -> bool8 {
+    check_formals(formals, invoked_parameters, 0, 0, 0)
+
+    machine check_formals(
+        formals: @[Formal],
+        invoked: @[u32],
+        source: u64,
+        runtime: u64,
+        next: u64
+    ) -> bool8
+        requires source <= formals.length
+        terminates by formals.length - source
+    {
+        let outcome: bool8 = match source == formals.length {
+            true -> next == invoked.length,
+            false -> {
+                let formal: Formal = formals[source];
+                let requested: bool8 = next < invoked.length && invoked[next] as u64 == runtime;
+                match {
+                    formal.type_id == 0 || (formal.writable && !formal.borrowed) -> false,
+                    formal.proof_scalar_count != 0 && (!formal.erased || !formal.borrowed) -> false,
+                    formal.erased && formal.writable -> false,
+                    formal.erased -> check_formals(formals, invoked, source + 1, runtime, next),
+                    requested && !formal.callable && !formal.structural && !formal.borrowed -> false,
+                    requested && next < invoked.length -> check_formals(formals, invoked, source + 1, runtime +| 1, next + 1),
+                    _ -> check_formals(formals, invoked, source + 1, runtime +| 1, next)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// Return zero if a forwarding chain is missing or ambiguous. Substitution
+// is simultaneous: never apply a second renaming to the selected supplier.
+public machine forwarded_at_site(
+    rows: @[|tables|::ForwardedSupplierRow],
+    trait_id: u32,
+    position: u32
+) -> u32 {
+    lookup(rows, trait_id, position, 0, rows.length)
+
+    machine lookup(
+        rows: @[|tables|::ForwardedSupplierRow],
+        trait_id: u32,
+        position: u32,
+        selected: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let outcome: u32 = match {
+            trait_id == 0 || remaining > rows.length -> 0,
+            remaining == 0 -> selected,
+            _ -> {
+                let row: |tables|::ForwardedSupplierRow = rows[remaining - 1];
+                match {
+                    row.trait_id != trait_id || row.param_position != position -> lookup(rows, trait_id, position, selected, remaining - 1),
+                    selected != 0 || row.supplier_symbol_id == 0 -> 0,
+                    _ -> lookup(rows, trait_id, position, row.supplier_symbol_id, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public data Header [copy] {
+    signature: u32;
+    // Interned result qualifications, reference origins and membership shape.
+    result_shape: u32;
+    crash_routes: u32;
+    open_crashes: bool8;
+    envelope: |refinement|::Envelope;
+    contract: |tables|::MachineContractSpan;
+}
+
+public machine admit(
+    pool: @mutable |prover|::ProverScratchPool,
+    catalog: @|tables|::SymbolicCatalog,
+    required: Header,
+    supplied: Header,
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let inputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_requires);
+    let outputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_ensures);
+    catalog_header(catalog, required.contract) && catalog_header(catalog, supplied.contract) && required.signature != 0 && required.signature == supplied.signature
+        && required.result_shape != 0 && required.result_shape == supplied.result_shape && (required.open_crashes || (!supplied.open_crashes && (supplied.crash_routes == 0
+        || supplied.crash_routes == required.crash_routes))) && |refinement|::operational_refines(required.envelope, supplied.envelope, services, entries)
+        && |refinement|::prove_callable_refinement(pool, @catalog.contract_props, inputs, outputs, required.contract, supplied.contract, value_count)
+}
+
+// Match each selection against the applied receiver as well as the member.
+// The same requirement can be selected for several distinct applications.
+public machine provider_body(
+    selection: |lowered|::BoundaryProviderSelection,
+    member: u32,
+    receiver: u32,
+    machines: @[|lowered|::LoweredMachine]
+) -> bool8 {
+    member != 0 && selection.requirement_member == member && selection.receiver == receiver && selection.provider_machine != 0 && (selection.provider_machine as u64) <= machines.length
+        && machines[(selection.provider_machine as u64) - 1].block_count != 0
+}
+
+// A shorter span could silently drop a supplied precondition or a required
+// guarantee. Authenticate both against the frozen catalog before proving.
+machine catalog_header(
+    catalog: @|tables|::SymbolicCatalog,
+    contract: |tables|::MachineContractSpan
+) -> bool8 {
+    let declared: |tables|::MachineContractSpanLookup = |tables|::machine_contract_span_lookup(catalog, contract.machine_id);
+    declared.found && declared.span.requires_start == contract.requires_start && declared.span.requires_len == contract.requires_len && declared.span.ensures_start == contract.ensures_start
+        && declared.span.ensures_len == contract.ensures_len && declared.span.membership_start == contract.membership_start && declared.span.membership_len == contract.membership_len
+        && declared.span.rank_start == contract.rank_start && declared.span.rank_len == contract.rank_len && declared.span.has_body_law_contract == contract.has_body_law_contract
+        && (contract.requires_start as u64) + (contract.requires_len as u64) <= catalog.machine_requires.length && (contract.ensures_start as u64) + (contract.ensures_len as u64) <= catalog.machine_ensures.length
+}
+
+// A header selected for publication must still denote the boundary's clauses
+// in the shared symbolic arena. Domain checks use the declaring domain table.
+public machine boundary_contract(
+    catalog: @|tables|::SymbolicCatalog,
+    boundary_id: u32,
+    header: Header
+) -> bool8 {
+    let boundaries: @[|tables|::BoundaryContractRow] = |dynamic_buffer|::as_slice::<|tables|::BoundaryContractRow>(@catalog.boundary_contracts);
+    boundary_id != 0 && !header.open_crashes && catalog_header(catalog, header.contract) && find_boundary(
+        catalog,
+        boundaries,
+        boundary_id,
+        header,
+        false,
+        boundaries.length
+    )
+
+    machine find_boundary(
+        catalog: @|tables|::SymbolicCatalog,
+        boundaries: @[|tables|::BoundaryContractRow],
+        identity: u32,
+        header: Header,
+        found: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> found,
+            remaining > boundaries.length -> false,
+            boundaries[remaining - 1].boundary_id != identity -> find_boundary(catalog, boundaries, identity, header, found, remaining - 1),
+            found -> false,
+            _ -> {
+                let boundary: |tables|::BoundaryContractRow = boundaries[remaining - 1];
+                let propositions: @[u32] = |dynamic_buffer|::as_slice::<u32>(@catalog.boundary_clauses);
+                let inputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_requires);
+                let outputs: @[|tables|::ContractClauseRow] = |dynamic_buffer|::as_slice::<|tables|::ContractClauseRow>(@catalog.machine_ensures);
+                match boundary.flags == 0 && boundary.requires_len == header.contract.requires_len && boundary.ensures_len == header.contract.ensures_len
+                        && (boundary.param_start as u64) + (boundary.param_len as u64) <= catalog.boundary_param_syms.length && (boundary.crash_ceiling_kind as u32) == header.crash_routes
+                        && domain_requirements(catalog, boundary, boundary.domain_req_len) && same_clauses(
+                        propositions,
+                        boundary.requires_start,
+                        inputs,
+                        header.contract.requires_start,
+                        boundary.requires_len
+                    ) && same_clauses(propositions, boundary.ensures_start, outputs, header.contract.ensures_start, boundary.ensures_len) {
+                    false -> false,
+                    true -> find_boundary(catalog, boundaries, identity, header, true, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine same_clauses(
+        propositions: @[u32],
+        first: u32,
+        clauses: @[|tables|::ContractClauseRow],
+        start: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let left: u64 = (first as u64) + (remaining as u64);
+        let right: u64 = (start as u64) + (remaining as u64);
+        transition {
+            left > propositions.length || right > clauses.length -> false,
+            remaining == 0 -> true,
+            left == 0 || right == 0 || propositions[left - 1] == 0 || propositions[left - 1] != clauses[right - 1].prop_id -> false,
+            _ -> same_clauses(propositions, first, clauses, start, remaining - 1)
+        }
+    }
+}
+
+machine domain_requirements(
+    catalog: @|tables|::SymbolicCatalog,
+    boundary: |tables|::BoundaryContractRow,
+    remaining: u32
+) -> bool8
+    terminates by remaining
+{
+    let rows: @[|tables|::BoundaryDomainReqRow] = |dynamic_buffer|::as_slice::<|tables|::BoundaryDomainReqRow>(@catalog.boundary_domain_reqs);
+    let domains: @[|tables|::DomainPredicateRow] = |dynamic_buffer|::as_slice::<|tables|::DomainPredicateRow>(@catalog.domain_predicates);
+    let end: u64 = (boundary.domain_req_start as u64) + (remaining as u64);
+    let outcome: bool8 = match {
+        end > rows.length -> false,
+        remaining == 0 -> true,
+        end == 0 -> false,
+        _ -> {
+            let row: |tables|::BoundaryDomainReqRow = rows[end - 1];
+            match row.boundary_id == boundary.boundary_id && row.param_position < boundary.param_len && row.domain_id != 0 && row.prop_id != 0
+                    && row.prop_id as u64 <= catalog.contract_props.props.prop_nodes.length && declared(domains, row.domain_id, domains.length) {
+                false -> false,
+                true -> domain_requirements(catalog, boundary, remaining - 1)
+            }
+        }
+    };
+    outcome
+
+    machine declared(
+        domains: @[|tables|::DomainPredicateRow],
+        identity: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > domains.length -> false,
+            domains[remaining - 1].domain_id == identity -> true,
+            _ -> declared(domains, identity, remaining - 1)
+        }
+    }
+}
+
+// Keep the names borrowed from the lowered publication pool. Numeric intern
+// order is local to a compilation and cannot define portable candidate order.
+public data Provider [copy] {
+    selection: |lowered|::BoundaryProviderSelection;
+    boundary: u32;
+    provider_identity: u32;
+    declaration_identity: u32;
+    candidate_identity: u32;
+    application: u32;
+    required: Header;
+    supplied: Header;
+}
+
+machine earlier_name(
+    pool: @|names|::NamePool,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let first: u64 = (left as u64) -| 1u64;
+    let second: u64 = (right as u64) -| 1u64;
+    compare_bytes(
+        pool,
+        |names|::name_start_at(pool, first) as u64,
+        |names|::name_length_at(pool, first),
+        |names|::name_start_at(pool, second) as u64,
+        |names|::name_length_at(pool, second)
+    )
+
+    machine compare_bytes(
+        pool: @|names|::NamePool,
+        left: u64,
+        left_length: u16,
+        right: u64,
+        right_length: u16
+    ) -> bool8
+        terminates by left_length
+    {
+        let outcome: bool8 = match {
+            right_length == 0 -> false,
+            left_length == 0 -> true,
+            |names|::name_byte_at(pool, left) != |names|::name_byte_at(pool, right) -> |names|::name_byte_at(pool, left) < |names|::name_byte_at(pool, right),
+            _ -> compare_bytes(pool, left +| 1, left_length - 1, right +| 1, right_length - 1)
+        };
+        outcome
+    }
+}
+
+machine earlier(
+    pool: @|names|::NamePool,
+    left: Provider,
+    right: Provider
+) -> bool8 {
+    transition {
+        left.boundary != right.boundary -> left.boundary < right.boundary,
+        left.provider_identity != right.provider_identity -> earlier_name(pool, left.provider_identity, right.provider_identity),
+        left.declaration_identity != right.declaration_identity -> earlier_name(pool, left.declaration_identity, right.declaration_identity),
+        left.candidate_identity != right.candidate_identity -> earlier_name(pool, left.candidate_identity, right.candidate_identity),
+        _ -> left.selection.provider_machine < right.selection.provider_machine
+    }
+}
+
+// Sort an index permutation, leaving the frozen candidates and their proof
+// coordinates intact. Only a successful return makes the permutation live.
+public machine order_provider_candidates(
+    pool: @|names|::NamePool,
+    candidates: @[Provider],
+    order: @mutable [u64]
+) -> bool8 {
+    order.length == candidates.length && place(pool, candidates, order, 0)
+
+    machine place(
+        pool: @|names|::NamePool,
+        rows: @[Provider],
+        order: @mutable [u64],
+        index: u64
+    ) -> bool8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
+            true -> true,
+            false -> {
+                let row: Provider = rows[index];
+                match row.boundary != 0 && row.selection.provider_machine != 0 && |nominal|::valid_name(pool, row.provider_identity) && |nominal|::valid_name(
+                        pool,
+                        row.declaration_identity
+                    ) && |nominal|::valid_name(pool, row.candidate_identity) && |nominal|::valid_name(pool, row.application) && insert_index(
+                        pool,
+                        rows,
+                        order,
+                        index,
+                        index
+                    ) {
+                    false -> false,
+                    true -> place(pool, rows, order, index + 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine insert_index(
+        pool: @|names|::NamePool,
+        rows: @[Provider],
+        order: @mutable [u64],
+        index: u64,
+        slot: u64
+    ) -> bool8
+        terminates by slot
+    {
+        let outcome: bool8 = match {
+            slot >= order.length || index >= rows.length -> false,
+            slot == 0 -> {
+                order[slot] = index;
+                true
+            },
+            order[slot - 1] >= rows.length -> false,
+            _ -> {
+                let previous: u64 = order[slot - 1];
+                match previous >= rows.length {
+                    true -> false,
+                    false ->
+                        match {
+                            earlier(pool, rows[previous], rows[index]) -> {
+                                order[slot] = index;
+                                true
+                            },
+                            earlier(pool, rows[index], rows[previous]) -> {
+                                order[slot] = previous;
+                                insert_index(pool, rows, order, index, slot - 1)
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+public machine publish(
+    program: @|lowered|::LoweredProgram,
+    scratch: @mutable |prover|::ProverScratchPool,
+    candidates: @[Provider],
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64,
+    previous_count: u64,
+    order: @mutable [u64]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    previous_count == 0 && check_providers(program, scratch, candidates, services, entries, value_count, candidates.length) && order_provider_candidates(
+        @program.types.publication.names,
+        candidates,
+        order
+    )
+
+    machine check_providers(
+        program: @|lowered|::LoweredProgram,
+        scratch: @mutable |prover|::ProverScratchPool,
+        candidates: @[Provider],
+        services: @[u32],
+        entries: @[u32],
+        value_count: u64,
+        remaining: u64
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            remaining > candidates.length -> false,
+            _ -> {
+                let row: Provider = candidates[remaining - 1];
+                let candidate: u32 = row.selection.provider_machine;
+                let machines: @[|lowered|::LoweredMachine] = |lowered|::machines_slice(program);
+                match candidate != 0 && candidate <= program.machine_count && candidate == row.supplied.contract.machine_id && (candidate as u64) <= program.machine_meta.length
+                        && |lowered|::machine_requirement_at(program, (candidate as u64) - 1) == row.selection.requirement_member && |lowered|::requirement_id(
+                        program,
+                        row.selection.requirement_member
+                    ) == row.boundary as u64 && selected(program, row.selection, program.boundary_provider_selection_count) && machine_envelope(
+                        program,
+                        candidate,
+                        row.supplied.envelope,
+                        services,
+                        entries
+                    ) && provider_body(row.selection, row.selection.requirement_member, row.selection.receiver, machines) && boundary_contract(
+                        @program.symbolic_catalog,
+                        row.boundary,
+                        row.required
+                    ) && admit(scratch, @program.symbolic_catalog, row.required, row.supplied, services, entries, value_count) {
+                    false -> false,
+                    true -> check_providers(program, scratch, candidates, services, entries, value_count, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+}
+
+machine selected(
+    program: @|lowered|::LoweredProgram,
+    selection: |lowered|::BoundaryProviderSelection,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let outcome: bool8 = match {
+        remaining == 0 || remaining > program.boundary_provider_selections.length -> false,
+        _ -> {
+            let actual: |lowered|::BoundaryProviderSelection = |lowered|::boundary_provider_selections_at(program, remaining - 1);
+            match actual.requirement_member == selection.requirement_member && actual.receiver == selection.receiver {
+                true -> actual.provider_machine == selection.provider_machine,
+                false -> selected(program, selection, remaining - 1)
+            }
+        }
+    };
+    outcome
+}
+
+machine machine_envelope(
+    program: @|lowered|::LoweredProgram,
+    identity: u32,
+    envelope: |refinement|::Envelope,
+    services: @[u32],
+    entries: @[u32]
+) -> bool8 {
+    let slot: u64 = (identity as u64) -| 1u64;
+    identity != 0 && slot < program.machine_meta.length && !envelope.open_reach && envelope.may_diverge == |lowered|::progress_at(program, slot).may_diverge
+        && same_symbols(@program.reach, slot, services, envelope.reach_start, envelope.reach_count) && same_symbols(
+        @program.entries,
+        slot,
+        entries,
+        envelope.entries_start,
+        envelope.entries_count
+    )
+
+    machine same_symbols(
+        rows: @|lowered|::ServiceRows,
+        slot: u64,
+        symbols: @[u32],
+        start: u32,
+        count: u32
+    ) -> bool8 {
+        let actual: @[u64] = |lowered|::service_row_symbols(rows, slot);
+        !rows.overflowed && |lowered|::service_row_count(rows, slot) == count as u64 && actual.length == count as u64 && compare(actual, symbols, start, count)
+    }
+
+    machine compare(
+        actual: @[u64],
+        symbols: @[u32],
+        start: u32,
+        remaining: u32
+    ) -> bool8
+        terminates by remaining
+    {
+        let end: u64 = (start as u64) + (remaining as u64);
+        let count: u64 = remaining as u64;
+        transition {
+            end > symbols.length || count > actual.length -> false,
+            remaining == 0 -> true,
+            end == 0 || count == 0 || symbols[end - 1] as u64 != actual[count - 1] -> false,
+            _ -> compare(actual, symbols, start, remaining - 1)
+        }
+    }
+}
+
+// Erased captures extend the checking namespace past every formal and
+// result. They never extend the executable argument list.
+public machine captured_inputs(
+    formals: @[Formal],
+    ordinary_count: u64,
+    captured_types: @[u32],
+    value_parameters: u64,
+    last_identity: u32,
+    identities: @mutable [u32]
+) -> bool8 {
+    ordinary_count <= formals.length && formals.length - ordinary_count == captured_types.length && value_parameters == captured_types.length
+        && captured_types.length <= identities.length && captured_types.length <= (4294967295u32 - last_identity) as u64 && append_inputs(
+        formals,
+        ordinary_count,
+        captured_types,
+        last_identity,
+        identities,
+        0
+    )
+
+    machine append_inputs(
+        formals: @[Formal],
+        first: u64,
+        captured: @[u32],
+        previous: u32,
+        identities: @mutable [u32],
+        offset: u64
+    ) -> bool8
+        requires offset <= captured.length
+        terminates by captured.length - offset
+    {
+        let index: u64 = first +| offset;
+        let outcome: bool8 = match {
+            offset == captured.length -> true,
+            previous == 4294967295u32 || offset >= identities.length || index >= formals.length -> false,
+            _ -> {
+                let formal: Formal = formals[index];
+                match formal.borrowed || formal.structural || formal.writable || formal.proof_scalar_count != 0 || formal.type_id == 0 || formal.type_id != captured[offset] {
+                    true -> false,
+                    false -> {
+                        identities[offset] = previous + 1;
+                        append_inputs(formals, first, captured, previous + 1, identities, offset + 1)
+                    }
+                }
+            }
+        };
+        outcome
+    }
+}
+
+// A forwarded parameter is a requirement in the caller's environment.
+// A method requirement needs no new reach parameter. A published native
+// candidate is selected through external_providers.admit_native.
+public data Implementation [copy] {
+    case Body;
+    case Parameter(trait_id: u32, position: u32);
+    case Requirement;
+}
+
+public machine admit_selection(
+    program: @|lowered|::LoweredProgram,
+    scratch: @mutable |prover|::ProverScratchPool,
+    application: u32,
+    implementation: Implementation,
+    required: Header,
+    supplied: Header,
+    suppliers: @[|tables|::ForwardedSupplierRow],
+    services: @[u32],
+    entries: @[u32],
+    value_count: u64
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let identity: u32 = supplied.contract.machine_id;
+    let index: u64 = identity as u64;
+    let formed: bool8 = match {
+        identity == 0 || identity > program.machine_count || index > program.machines.length -> false,
+        !|nominal|::valid_name(@program.types.publication.names, application) -> false,
+        _ -> {
+            let body: |lowered|::LoweredMachine = |lowered|::machines_at(program, index - 1);
+            let requirement: bool8 = body.block_count == 0 && body.sym_id != 0 && |lowered|::requirement_id(program, body.sym_id) != 0;
+            match implementation {
+                Implementation::Body ->
+                    body.block_count != 0 && !supplied.open_crashes && machine_envelope(program, identity, supplied.envelope, services, entries),
+                Implementation::Parameter { trait_id, position } -> requirement && forwarded_at_site(suppliers, trait_id, position) == body.sym_id,
+                Implementation::Requirement -> requirement
+            }
+        }
+    };
+    formed && admit(scratch, @program.symbolic_catalog, required, supplied, services, entries, value_count)
+}
+
+// Every selected route of an open callback dependency needs unconditional
+// coverage at the receiving declaration. A forwarded open dependency cannot
+// establish any finite ceiling.
+public machine check_deferred_callback_crashes(
+    required: Header,
+    supplied: Header,
+    routes: @[|lowered|::LoweredCrashRoute]
+) -> bool8 {
+    required.contract.machine_id != 0 && supplied.contract.machine_id != 0 && (required.open_crashes || (!supplied.open_crashes && covered_routes(
+        routes,
+        required.contract.machine_id,
+        supplied.contract.machine_id,
+        routes.length
+    )))
+
+    machine covered_routes(
+        routes: @[|lowered|::LoweredCrashRoute],
+        owner: u32,
+        selected: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
+            remaining == 0 -> true,
+            remaining > routes.length -> false,
+            _ -> {
+                let route: |lowered|::LoweredCrashRoute = routes[remaining - 1];
+                match (route.machine_id != selected || (route.cause != 0 && covers(routes, owner, route.cause, routes.length))) {
+                    false -> false,
+                    true -> covered_routes(routes, owner, selected, remaining - 1)
+                }
+            }
+        };
+        outcome
+    }
+
+    machine covers(
+        routes: @[|lowered|::LoweredCrashRoute],
+        owner: u32,
+        cause: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > routes.length -> false,
+            routes[remaining - 1].machine_id == owner && routes[remaining - 1].cause == cause && routes[remaining - 1].unconditional -> true,
+            _ -> covers(routes, owner, cause, remaining - 1)
+        }
+    }
+}
