@@ -238,7 +238,7 @@ pub(super) fn pointwise(
 
 pub(super) fn prove_law(
     arena: &mut TermArena,
-    checked_signature: &Signature,
+    checked_prefix: &CheckedSignaturePrefix,
     declarations: &[Declaration],
     entries: &[SignatureEntry],
     laws: &[Law],
@@ -247,6 +247,7 @@ pub(super) fn prove_law(
     policy: crate::ProofWorkPolicy,
     law: &Law,
 ) -> Result<LawJudgment, Failure> {
+    let checked_signature = checked_prefix.signature();
     let (operations, distributions) = licenses(arena, declarations, granted, law);
     let licenses = Licenses {
         operations: &operations,
@@ -468,8 +469,13 @@ pub(super) fn prove_law(
     let mut proof_evidence =
         MathematicalProofEvidence::with_signature(prefix, Vec::new(), proof, statement);
     proof_evidence.level_arity = level_arity;
-    let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
+    let receipt = MathematicalJudgmentReceipt::verify_under_prefix(
+        checked_prefix,
+        arena,
+        &proof_evidence,
+        &mut check,
+    )
+    .map_err(kernel)?;
     if let Some(declared) = &law.declared {
         // Something other than the machine decides what it must prove: the
         // requirement it satisfies, or the declaration that selects it. The

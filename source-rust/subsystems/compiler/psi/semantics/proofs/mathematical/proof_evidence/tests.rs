@@ -730,3 +730,141 @@ fn abstraction_rejects_inductive_declarations_and_preserves_recursor_iota_in_jud
     .expect("abstract_judgment_type must preserve recursor iota reduction");
     assert_eq!(abstracted.signature.len(), 3);
 }
+
+#[test]
+fn checked_signature_prefix_reuses_valid_prefixes_resets_delta_and_fails_closed() {
+    let mut arena = TermArena::new();
+    let two = arena.insert(Term::Two);
+    let zero = arena.insert(Term::TwoZero);
+    let one = arena.insert(Term::TwoOne);
+    let type_zero = type_sort(&mut arena, 0);
+
+    // Build signature: [0: bit_zero = TwoZero, 1..4: inductive Unit { tt }, 4: unit_val = tt]
+    let mut declarations = vec![Declaration::definition(0, two, zero)];
+    let unit_ty = arena.insert(Term::Constant {
+        declaration: 1,
+        levels: Vec::new(),
+    });
+    let unit_block = crate::declare_inductive_family(&mut arena, 1, 0, 0, type_zero, &[unit_ty]);
+    declarations.extend(unit_block);
+    let unit_tt = arena.insert(Term::Constant {
+        declaration: 2,
+        levels: Vec::new(),
+    });
+    declarations.push(Declaration::definition(0, unit_ty, unit_tt));
+    assert_eq!(declarations.len(), 5);
+
+    let prefix = super::CheckedSignaturePrefix::check_and_seal_with_attribution(
+        &mut arena,
+        &declarations,
+        &mut default_budget(),
+    )
+    .expect("valid signature should check and seal");
+    let sealed_len = arena.len();
+
+    // 1. Valid prefix of length 1 (`bit_zero : Two`) verifies and delta resets cleanly.
+    let bit_zero = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    let refl_zero = arena.insert(Term::Refl {
+        ty: two,
+        value: zero,
+    });
+    let eq_bit_zero = arena.insert(Term::Id {
+        ty: two,
+        left: bit_zero,
+        right: zero,
+    });
+    let prefix_evidence = MathematicalProofEvidence::with_signature(
+        declarations[..1].to_vec(),
+        Vec::new(),
+        refl_zero,
+        eq_bit_zero,
+    );
+    prefix
+        .verify_prefix_proof_evidence(&mut arena, &prefix_evidence, &mut default_budget())
+        .expect("valid prefix proof evidence should verify");
+    assert!(arena.len() > sealed_len);
+    prefix.reset_delta(&mut arena);
+    assert_eq!(arena.len(), sealed_len);
+
+    // 2. Valid extended signature beyond sealed prefix verifies delta declarations.
+    let mut extended = declarations.clone();
+    extended.push(Declaration::definition(0, two, one));
+    let extra_one = arena.insert(Term::Constant {
+        declaration: 5,
+        levels: Vec::new(),
+    });
+    let refl_one = arena.insert(Term::Refl {
+        ty: two,
+        value: one,
+    });
+    let eq_extra_one = arena.insert(Term::Id {
+        ty: two,
+        left: extra_one,
+        right: one,
+    });
+    let extended_evidence =
+        MathematicalProofEvidence::with_signature(extended, Vec::new(), refl_one, eq_extra_one);
+    prefix
+        .verify_prefix_proof_evidence(&mut arena, &extended_evidence, &mut default_budget())
+        .expect("extended signature beyond sealed prefix should verify");
+    prefix.reset_delta(&mut arena);
+    assert_eq!(arena.len(), sealed_len);
+
+    // 3. Fail-closed: ill-typed proof under valid prefix must be refused.
+    let eq_false = arena.insert(Term::Id {
+        ty: two,
+        left: zero,
+        right: one,
+    });
+    let bad_proof = MathematicalProofEvidence::with_signature(
+        declarations[..1].to_vec(),
+        Vec::new(),
+        refl_zero,
+        eq_false,
+    );
+    assert!(
+        prefix
+            .verify_prefix_proof_evidence(&mut arena, &bad_proof, &mut default_budget())
+            .is_err(),
+        "false equality must be refused under CheckedSignaturePrefix"
+    );
+
+    // 4. Fail-closed: splitting inside the Unit inductive block (len=2) must NOT reuse a partial block.
+    let truncated_block = MathematicalProofEvidence::with_signature(
+        declarations[..2].to_vec(),
+        Vec::new(),
+        zero,
+        two,
+    );
+    assert!(
+        prefix
+            .verify_prefix_proof_evidence(&mut arena, &truncated_block, &mut default_budget())
+            .is_err(),
+        "truncated inductive block prefix must fail closed"
+    );
+
+    // 5. Fail-closed: mismatched arena falls back to full verification and still rejects bad proof.
+    let mut other_arena = TermArena::new();
+    let other_two = other_arena.insert(Term::Two);
+    let other_zero = other_arena.insert(Term::TwoZero);
+    let other_one = other_arena.insert(Term::TwoOne);
+    let other_refl = other_arena.insert(Term::Refl {
+        ty: other_two,
+        value: other_zero,
+    });
+    let other_false = other_arena.insert(Term::Id {
+        ty: other_two,
+        left: other_zero,
+        right: other_one,
+    });
+    let other_bad = MathematicalProofEvidence::closed(Vec::new(), other_refl, other_false);
+    assert!(
+        prefix
+            .verify_prefix_proof_evidence(&mut other_arena, &other_bad, &mut default_budget())
+            .is_err(),
+        "mismatched arena must fall back and fail closed"
+    );
+}

@@ -93,6 +93,19 @@ impl MathematicalJudgmentReceipt {
         Ok(Self::for_proof_evidence(arena, proof_evidence))
     }
 
+    /// Emit a receipt after verifying `proof_evidence` under a previously sealed
+    /// checked signature prefix (reusing already-checked prefix declarations and
+    /// falling back to full verification on any mismatch).
+    pub fn verify_under_prefix(
+        prefix: &mathematical_kernel::CheckedSignaturePrefix,
+        arena: &mut TermArena,
+        proof_evidence: &MathematicalProofEvidence,
+        budget: &mut Budget,
+    ) -> Result<Self, CoreError> {
+        prefix.verify_prefix_proof_evidence(arena, proof_evidence, budget)?;
+        Ok(Self::for_proof_evidence(arena, proof_evidence))
+    }
+
     fn for_proof_evidence(arena: &TermArena, proof_evidence: &MathematicalProofEvidence) -> Self {
         Self::with_assumption_closure(
             arena,

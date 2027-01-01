@@ -18,7 +18,7 @@ use super::*;
 /// them, and then turns them into the binders of the case's lemma.
 pub(super) fn prove_family(
     arena: &mut TermArena,
-    checked_signature: &Signature,
+    checked_prefix: &CheckedSignaturePrefix,
     declarations: &[Declaration],
     entries: &[SignatureEntry],
     extras: &Extras<'_>,
@@ -27,6 +27,7 @@ pub(super) fn prove_family(
     invariant: TermHandle,
     cases: &[FamilyLawCase],
 ) -> Result<LawJudgment, Failure> {
+    let checked_signature = checked_prefix.signature();
     let refused = |case: Option<usize>, detail: String| Failure {
         case,
         cause: UnprovedCause::KernelRefused,
@@ -295,8 +296,13 @@ pub(super) fn prove_family(
     let mut check = Budget::default();
     let proof_evidence =
         MathematicalProofEvidence::with_signature(local, Vec::new(), induction.theorem, statement);
-    let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
+    let receipt = MathematicalJudgmentReceipt::verify_under_prefix(
+        checked_prefix,
+        arena,
+        &proof_evidence,
+        &mut check,
+    )
+    .map_err(kernel)?;
     judged(
         arena,
         law,
@@ -404,6 +410,7 @@ pub(super) fn judged(
 /// from what that machine requires of its value parameters.
 pub(super) fn prove_integers(
     arena: &mut TermArena,
+    checked_prefix: &CheckedSignaturePrefix,
     declarations: &[Declaration],
     extras: &Extras<'_>,
     law: &Law,
@@ -478,8 +485,13 @@ pub(super) fn prove_integers(
         abstracted.proof_evidence.term,
         statement,
     );
-    let receipt =
-        MathematicalJudgmentReceipt::verify(arena, &proof_evidence, &mut check).map_err(kernel)?;
+    let receipt = MathematicalJudgmentReceipt::verify_under_prefix(
+        checked_prefix,
+        arena,
+        &proof_evidence,
+        &mut check,
+    )
+    .map_err(kernel)?;
     judged(arena, law, &proof_evidence, receipt, &check, None)
 }
 

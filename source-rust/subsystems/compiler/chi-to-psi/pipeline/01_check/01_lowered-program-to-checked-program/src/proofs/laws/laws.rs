@@ -36,10 +36,10 @@ use pointwise::{prove_law, statement};
 use proving::{Frame, Proving, Split};
 
 use proof_admission::{
-    Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, Level,
-    MathematicalCoreDecision, MathematicalJudgmentReceipt, MathematicalProofEvidence, Signature,
-    Sort, Term, TermArena, TermHandle, check_signature_with_attribution, convertible, instantiate,
-    shift,
+    Budget, CheckedSignaturePrefix, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration,
+    Level, MathematicalCoreDecision, MathematicalJudgmentReceipt, MathematicalProofEvidence,
+    Signature, Sort, Term, TermArena, TermHandle, check_signature_with_attribution, convertible,
+    instantiate, shift,
 };
 use terminal_check_tables::UnprovedCause;
 use terminal_check_tables::mathematics::{
@@ -120,7 +120,7 @@ fn judge_laws(
         families: &families,
     };
     let steps = DEFAULT_CONVERSION_STEPS.saturating_mul(declarations.len() as u32 + 1);
-    let checked_signature = match check_signature_with_attribution(
+    let checked_prefix = match CheckedSignaturePrefix::check_and_seal_with_attribution(
         &mut arena,
         &declarations,
         &mut Budget::new(steps),
@@ -190,6 +190,7 @@ fn judge_laws(
             Vec::new(),
         )
     })?;
+    checked_prefix.reset_delta(&mut arena);
     let mut judged = Vec::with_capacity(laws.len());
     let mut unproved = Vec::new();
     for law in &laws {
@@ -206,7 +207,7 @@ fn judge_laws(
                 cases,
             } => prove_family(
                 &mut arena,
-                &checked_signature,
+                &checked_prefix,
                 &declarations,
                 &entries,
                 &extras,
@@ -215,7 +216,9 @@ fn judge_laws(
                 *invariant,
                 cases,
             ),
-            LawProof::Integers => prove_integers(&mut arena, &declarations, &extras, law),
+            LawProof::Integers => {
+                prove_integers(&mut arena, &checked_prefix, &declarations, &extras, law)
+            }
             LawProof::Direct(_)
             | LawProof::UnderPremises { .. }
             | LawProof::AppliedCases { .. }
@@ -225,7 +228,7 @@ fn judge_laws(
             | LawProof::Pointwise { .. }
             | LawProof::QuotientInduction { .. } => prove_law(
                 &mut arena,
-                &checked_signature,
+                &checked_prefix,
                 &declarations,
                 &entries,
                 &laws,
@@ -284,6 +287,10 @@ fn judge_laws(
                 detail,
             }),
         }
+        // Every proved law has already been verified and serialized into bytes,
+        // and any unproved diagnostic has already been formatted; reclaim
+        // transient search terms so arena memory stays O(signature + single law).
+        checked_prefix.reset_delta(&mut arena);
     }
     if unproved.is_empty() {
         Ok(SignatureJudgment {

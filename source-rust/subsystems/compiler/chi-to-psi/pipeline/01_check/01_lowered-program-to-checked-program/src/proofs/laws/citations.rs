@@ -288,7 +288,7 @@ impl<H: Fn(u32) -> Option<TermHandle>> Cited<'_, H> {
                         .collect::<Option<_>>()
                         .ok_or(Uncited::Search(SearchError::NoProof))?;
                     let mut hypothesis =
-                        (self.hypothesis)(field).unwrap_or_else(|| self.arena.insert(Term::Dummy));
+                        (self.hypothesis)(field).ok_or(Uncited::Search(SearchError::NoProof))?;
                     if let Some(argument) = at {
                         hypothesis = self.arena.insert(Term::Apply {
                             function: hypothesis,
