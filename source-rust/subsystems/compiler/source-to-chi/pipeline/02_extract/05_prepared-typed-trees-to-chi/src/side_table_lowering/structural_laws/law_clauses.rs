@@ -3356,7 +3356,9 @@ pub(super) fn append_law(
             data: carrier.data,
             formal: fueled.measure as u32,
             order: fueled.order,
-            goal: signature.arena.insert(Term::Dummy),
+            // Overwritten per clause by `lower_fuel_law_goal`; avoid `Term::Dummy`,
+            // which permanently disables hash-consing on `signature.arena`.
+            goal: signature.arena.insert_two_zero(),
             script,
         }
     } else if use_law_proof {

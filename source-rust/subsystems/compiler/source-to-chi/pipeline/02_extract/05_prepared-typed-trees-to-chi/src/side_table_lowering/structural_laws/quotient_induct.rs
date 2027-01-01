@@ -3963,7 +3963,9 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                                 {
                                     let mut cond_tys = Vec::with_capacity(strict_conditions);
                                     let mut cursor = codomain;
-                                    let dummy = self.signature.arena.insert(Term::Dummy);
+                                    // Drop non-dependent Sigma binders without inserting `Term::Dummy`,
+                                    // which would permanently disable hash-consing on `signature.arena`.
+                                    let unused_binder = self.signature.arena.insert_two_zero();
                                     let mut unpacked = true;
                                     for idx in 0..strict_conditions {
                                         if idx + 1 < strict_conditions {
@@ -3976,7 +3978,7 @@ impl<'a, 'syntax> Lowerer<'a, 'syntax> {
                                                 cursor = mathematical_kernel::substitute(
                                                     &mut self.signature.arena,
                                                     rest,
-                                                    dummy,
+                                                    unused_binder,
                                                 );
                                             } else {
                                                 unpacked = false;

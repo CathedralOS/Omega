@@ -107,17 +107,17 @@ pub use kernel::{
     decide_primitive,
 };
 pub use mathematical_kernel::{
-    Budget, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration, DeclarationKind,
-    EquivalenceProofs, GenericPlainData, GenericPlainField, Level, MathematicalProofEvidence,
-    MathematicalProofEvidenceBatchError, PlainData, PlainField, QuotientFamily, QuotientScheme,
-    Signature, SignatureCheckError, Sort, Term, TermArena, TermHandle, argument_error_pair_pattern,
-    assumption_closure, check_signature, check_signature_with_attribution, check_type, convertible,
-    convertible_retaining, declare_inductive_family, declare_mutual_inductive_family,
-    extend_signature, infer_sort, infer_type, instantiate, instantiate_levels,
-    judgment_assumption_closure, proof_evidence_assumption_closure, quotient_scheme,
-    quotient_scheme_at, shift, substitute, universe_parameter_arity,
-    verify_mathematical_proof_evidence, verify_mathematical_proof_evidence_batch,
-    weak_head_normalize, weak_head_normalize_retaining,
+    Budget, CheckedSignaturePrefix, Context, CoreError, DEFAULT_CONVERSION_STEPS, Declaration,
+    DeclarationKind, EquivalenceProofs, GenericPlainData, GenericPlainField, Level,
+    MathematicalProofEvidence, MathematicalProofEvidenceBatchError, PlainData, PlainField,
+    QuotientFamily, QuotientScheme, Signature, SignatureCheckError, Sort, Term, TermArena,
+    TermHandle, argument_error_pair_pattern, assumption_closure, check_signature,
+    check_signature_with_attribution, check_type, convertible, convertible_retaining,
+    declare_inductive_family, declare_mutual_inductive_family, extend_signature, infer_sort,
+    infer_type, instantiate, instantiate_levels, judgment_assumption_closure,
+    proof_evidence_assumption_closure, quotient_scheme, quotient_scheme_at, shift, substitute,
+    universe_parameter_arity, verify_mathematical_proof_evidence,
+    verify_mathematical_proof_evidence_batch, weak_head_normalize, weak_head_normalize_retaining,
 };
 pub use predicate_denotation::{
     CheckedPredicateDenotations, CheckedValueEquations, OwnedCheckedValueEquations,

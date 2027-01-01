@@ -747,9 +747,92 @@ pub(crate) mod mathematical_proof_evidence_wire {
     }
 
     // Handle slots and bucket links store row index + 1. Zero means absent,
-    // including for arena slots skipped by this proof.
-    fn encoded_row(by_handle: &[u32], handle: TermHandle) -> Option<u32> {
-        by_handle.get(handle.arena_index() as usize)?.checked_sub(1)
+    // Sparse open-addressed map from `TermHandle::arena_index()` to `row_index + 1`
+    // (`0` marks an empty slot). Avoids allocating `O(arena.len())` vectors when
+    // encoding a small proof DAG inside a large search arena.
+    #[derive(Default)]
+    struct HandleRowMap {
+        keys: Vec<u32>,
+        values: Vec<u32>,
+        len: usize,
+    }
+
+    impl HandleRowMap {
+        #[inline]
+        fn hash_key(key: u32) -> usize {
+            let mut mixed = key.wrapping_mul(0x9E37_79B1);
+            mixed ^= mixed >> 16;
+            mixed as usize
+        }
+
+        #[inline]
+        fn get(&self, handle: TermHandle) -> Option<u32> {
+            if self.values.is_empty() {
+                return None;
+            }
+            let key = handle.arena_index();
+            let mask = self.values.len() - 1;
+            let mut slot = Self::hash_key(key) & mask;
+            loop {
+                let value = self.values[slot];
+                if value == 0 {
+                    return None;
+                }
+                if self.keys[slot] == key {
+                    return Some(value - 1);
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        fn grow(&mut self) {
+            let new_cap = (self.values.len() * 2).max(64);
+            let mask = new_cap - 1;
+            let mut next_keys = vec![0u32; new_cap];
+            let mut next_values = vec![0u32; new_cap];
+            for (&key, &value) in self.keys.iter().zip(self.values.iter()) {
+                if value == 0 {
+                    continue;
+                }
+                let mut slot = Self::hash_key(key) & mask;
+                while next_values[slot] != 0 {
+                    slot = (slot + 1) & mask;
+                }
+                next_keys[slot] = key;
+                next_values[slot] = value;
+            }
+            self.keys = next_keys;
+            self.values = next_values;
+        }
+
+        #[inline]
+        fn insert(&mut self, handle: TermHandle, link: u32) {
+            debug_assert!(link != 0, "encoded row link is 1-based");
+            if (self.len + 1) * 2 > self.values.len() {
+                self.grow();
+            }
+            let key = handle.arena_index();
+            let mask = self.values.len() - 1;
+            let mut slot = Self::hash_key(key) & mask;
+            loop {
+                let existing = self.values[slot];
+                if existing == 0 {
+                    self.keys[slot] = key;
+                    self.values[slot] = link;
+                    self.len += 1;
+                    return;
+                }
+                if self.keys[slot] == key {
+                    self.values[slot] = link;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+
+    fn encoded_row(by_handle: &HandleRowMap, handle: TermHandle) -> Option<u32> {
+        by_handle.get(handle)
     }
 
     #[derive(Default)]
@@ -765,7 +848,7 @@ pub(crate) mod mathematical_proof_evidence_wire {
         table_start: usize, // Byte offset in `writer` where the term-row table begins.
         row_scratch: Writer, // Reused per-row buffer for hashing and byte-level deduplication.
         pending: Vec<TermStep>,
-        by_handle: Vec<u32>, // Indexed by `TermHandle::arena_index()`; stores `row_index + 1` (0 = absent).
+        by_handle: HandleRowMap, // Maps `TermHandle::arena_index()` to `row_index + 1`.
         // Slot zero supplies the start offset (0) of the first encoded row.
         rows: Vec<TermRow>,
         buckets: Vec<u32>, // Power-of-two hash table of 1-based row links; grown at 50% load.
@@ -779,13 +862,13 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 row_scratch: writer.nested(),
                 writer,
                 pending: Vec::new(),
-                by_handle: Vec::new(),
+                by_handle: HandleRowMap::default(),
                 rows: vec![TermRow::default()],
                 buckets: Vec::new(),
             }
         }
 
-        fn finish(mut self, count_offset: usize) -> (Writer, Vec<u32>) {
+        fn finish(mut self, count_offset: usize) -> (Writer, HandleRowMap) {
             self.writer
                 .patch_u32(count_offset, (self.rows.len() - 1) as u32);
             (self.writer, self.by_handle)
@@ -868,11 +951,7 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 Some(link) => link,
                 None => self.append_row(hash)?,
             };
-            let slot = handle.arena_index() as usize;
-            if self.by_handle.len() <= slot {
-                self.by_handle.resize(slot + 1, 0);
-            }
-            self.by_handle[slot] = link;
+            self.by_handle.insert(handle, link);
             Ok(())
         }
 
@@ -957,6 +1036,26 @@ pub(crate) mod mathematical_proof_evidence_wire {
         let rows = &terms.writer.as_bytes()[MAGIC.len()..];
         assert_eq!(rows.len(), 32 * 5);
         assert_eq!(&rows[..10], &[1, 0, 0, 0, 0, 1, 128, 0, 0, 0]);
+    }
+
+    #[test]
+    fn mathematical_term_writer_maps_sparse_high_index_handles_without_dense_allocation() {
+        let mut arena = TermArena::new();
+        for index in 0..4_096 {
+            arena.insert(Term::Variable(index));
+        }
+        let target = arena.insert(Term::Variable(4_096));
+        let mut writer = Writer::default();
+        writer.bytes(MAGIC);
+        let mut terms = MathematicalTermWriter::new(&arena, writer);
+        terms.encode_term(target).unwrap();
+        assert_eq!(terms.rows.len() - 1, 1);
+        assert_eq!(encoded_row(&terms.by_handle, target), Some(0));
+        assert!(
+            terms.by_handle.values.len() <= 128,
+            "sparse HandleRowMap must stay proportional to encoded terms, got {} slots",
+            terms.by_handle.values.len()
+        );
     }
 
     #[test]

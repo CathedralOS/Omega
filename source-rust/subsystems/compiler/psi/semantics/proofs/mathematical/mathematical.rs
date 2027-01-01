@@ -60,7 +60,7 @@ pub use indexed_data::{
 pub use inductive::{declare_inductive_family, declare_mutual_inductive_family};
 pub use plain_data::{GenericPlainData, GenericPlainField, PlainData, PlainField};
 pub use proof_evidence::{
-    MathematicalProofEvidence, MathematicalProofEvidenceBatchError,
+    CheckedSignaturePrefix, MathematicalProofEvidence, MathematicalProofEvidenceBatchError,
     proof_evidence_assumption_closure, proof_evidence_assumption_closure_count,
     proof_evidence_type_signature_prefix, verify_mathematical_proof_evidence,
     verify_mathematical_proof_evidence_batch,

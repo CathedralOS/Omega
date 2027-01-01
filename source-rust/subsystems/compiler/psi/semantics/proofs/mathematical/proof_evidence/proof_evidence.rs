@@ -194,6 +194,145 @@ pub fn verify_mathematical_proof_evidence(
         .map(|_| ())
 }
 
+#[inline]
+fn is_atomic_block_boundary(declarations: &[Declaration], index: usize) -> bool {
+    index == 0
+        || index == declarations.len()
+        || matches!(
+            declarations[index].kind,
+            crate::signature::DeclarationKind::Ordinary
+                | crate::signature::DeclarationKind::Inductive {
+                    mutual_index: 0,
+                    ..
+                }
+        )
+}
+
+/// Kernel-checked signature paired with its immutable sealed [`TermArena`]
+/// prefix. Allows callers proving many laws over prefixes of one checked
+/// signature to verify each law's judgment without re-checking already-checked
+/// declarations and to reclaim per-law delta search terms via [`Self::reset_delta`].
+pub struct CheckedSignaturePrefix {
+    _frozen: Option<std::sync::Arc<crate::term::FrozenTermPrefix>>,
+    prefix_id: u64,
+    signature: Signature,
+}
+
+impl CheckedSignaturePrefix {
+    /// Checks `declarations` against `arena` once, then seals `arena`'s current
+    /// terms as an immutable shared prefix and replaces `*arena` with a fresh
+    /// delta arena backed by that prefix. On error, `*arena` is left intact for
+    /// diagnostic formatting.
+    pub fn check_and_seal_with_attribution(
+        arena: &mut TermArena,
+        declarations: &[Declaration],
+        budget: &mut Budget,
+    ) -> Result<Self, crate::signature::SignatureCheckError> {
+        let signature =
+            crate::signature::check_signature_with_attribution(arena, declarations, budget)?;
+        if arena.is_all_valid_and_interned() {
+            let owned = std::mem::take(arena);
+            let frozen = owned.into_frozen_prefix();
+            let prefix_id = frozen.prefix_id();
+            *arena = TermArena::from_frozen_prefix(std::sync::Arc::clone(&frozen));
+            Ok(Self {
+                _frozen: Some(frozen),
+                prefix_id,
+                signature,
+            })
+        } else {
+            Ok(Self {
+                _frozen: None,
+                prefix_id: 0,
+                signature,
+            })
+        }
+    }
+
+    pub fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    /// Reclaims local delta terms added to `arena` since this prefix was sealed,
+    /// keeping all sealed prefix handles intact.
+    pub fn reset_delta(&self, arena: &mut TermArena) {
+        if self.prefix_id != 0 && arena.prefix_id() == self.prefix_id {
+            arena.clear_local_terms_retain_capacity();
+        }
+    }
+
+    /// Verifies `proof_evidence` in `arena`, reusing the longest matching atomic
+    /// block prefix of `self.signature` when `arena` still carries this sealed
+    /// prefix's identity. Any mismatch falls back to full
+    /// [`verify_mathematical_proof_evidence`].
+    pub fn verify_prefix_proof_evidence(
+        &self,
+        arena: &mut TermArena,
+        proof_evidence: &MathematicalProofEvidence,
+        budget: &mut Budget,
+    ) -> Result<(), CoreError> {
+        if self.prefix_id == 0
+            || arena.prefix_id() != self.prefix_id
+            || !arena.is_all_valid_and_interned()
+        {
+            return verify_mathematical_proof_evidence(arena, proof_evidence, budget);
+        }
+        let checked_decls = self.signature.declarations();
+        let mut common_len = proof_evidence
+            .signature
+            .iter()
+            .zip(checked_decls.iter())
+            .take_while(|(left, right)| left == right)
+            .count();
+        while common_len > 0 && !is_atomic_block_boundary(checked_decls, common_len) {
+            common_len -= 1;
+        }
+        if common_len == 0 && !proof_evidence.signature.is_empty() {
+            return verify_mathematical_proof_evidence(arena, proof_evidence, budget);
+        }
+        for declaration in &proof_evidence.signature[common_len..] {
+            arena.try_node(declaration.ty).ok_or(CoreError::DummyTerm)?;
+            if let Some(body) = declaration.body {
+                arena.try_node(body).ok_or(CoreError::DummyTerm)?;
+            }
+        }
+        let mut pooled = VerifyScratch::acquire(arena);
+        let scratch = pooled.get_mut();
+        let base_signature = self.signature.prefix(common_len);
+        if proof_evidence.signature.len() == common_len {
+            verify_proof_evidence_judgment(
+                arena,
+                base_signature,
+                ProofEvidenceScratch::Pooled(scratch),
+                ProofEvidenceJudgment::from_evidence(proof_evidence),
+                budget,
+            )?;
+        } else {
+            let delta_buffer = std::mem::take(&mut scratch.delta_declarations);
+            let delta_signature = base_signature
+                .fork_delta_reusing(delta_buffer, proof_evidence.signature.len() - common_len);
+            let extended_signature = crate::signature::check_signature_extension_with_scratch(
+                arena,
+                delta_signature,
+                &proof_evidence.signature,
+                common_len,
+                budget,
+                scratch,
+            )
+            .map_err(|failure| failure.error)?;
+            let returned_signature = verify_proof_evidence_judgment(
+                arena,
+                extended_signature,
+                ProofEvidenceScratch::Pooled(scratch),
+                ProofEvidenceJudgment::from_evidence(proof_evidence),
+                budget,
+            )?;
+            scratch.delta_declarations = returned_signature.reclaim_delta_declarations();
+        }
+        Ok(())
+    }
+}
+
 pub fn proof_evidence_assumption_closure(
     arena: &TermArena,
     proof_evidence: &MathematicalProofEvidence,
