@@ -2872,7 +2872,8 @@ machine test_byte_predicate_op_emits_byte_seq_predicate_twins()
 }
 
 // Positive + fail-closed negative twins for field-effect-guided preservation of
-// unmutated scalar record fields across `@mutable` `OP_CALL` arguments.
+// unmutated record fields across `@mutable` `OP_CALL` arguments: scalars, slice
+// lengths, and the leaves of an owned nested record.
 machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
     satisfies WaveObligationsTests::run
     reaches |virtual_memory|::OsPageMemory
@@ -2906,6 +2907,24 @@ machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
     let neg_incomp: u64 = run_mut_arg_preserve_case(false, |lowered_program|::FieldEffect::None, 501u64);
     assert_true(neg_incomp == 0u64);
 
+    // 5. A slice field the callee leaves alone keeps its length. Replacing the
+    //    descriptor, or writing through an unknown field, does not.
+    let count_write: |lowered_program|::FieldEffect = |lowered_program|::FieldEffect::Header { root: 1u32, outer: 0u64, field: 1u64, escaped: 0u32 };
+    let slice_write: |lowered_program|::FieldEffect = |lowered_program|::FieldEffect::Header { root: 1u32, outer: 0u64, field: 3u64, escaped: 0u32 };
+    let unknown_write: |lowered_program|::FieldEffect = |lowered_program|::FieldEffect::Header { root: 1u32, outer: 0u64, field: 0u64, escaped: 0u32 };
+    assert_true(run_mut_arg_preserve_case(true, count_write, 503u64) == 1u64);
+    assert_true(run_mut_arg_preserve_case(true, slice_write, 503u64) == 0u64);
+    assert_true(run_mut_arg_preserve_case(true, unknown_write, 503u64) == 0u64);
+    assert_true(run_mut_arg_preserve_case(false, count_write, 503u64) == 0u64);
+
+    // 6. An owned nested record keeps its leaves unless the callee writes one of
+    //    them. A nested reference is never framed.
+    let nested_write: |lowered_program|::FieldEffect = |lowered_program|::FieldEffect::Header { root: 1u32, outer: 4u64, field: 1u64, escaped: 0u32 };
+    assert_true(run_mut_arg_preserve_case(true, count_write, 504u64) == 1u64);
+    assert_true(run_mut_arg_preserve_case(true, nested_write, 504u64) == 0u64);
+    assert_true(run_mut_arg_preserve_case(true, nested_write, 503u64) == 1u64);
+    assert_true(run_mut_arg_preserve_case(true, count_write, 505u64) == 0u64);
+
     machine run_mut_arg_preserve_case(
         fe_complete: bool8,
         fe_effect: |lowered_program|::FieldEffect,
@@ -2923,6 +2942,10 @@ machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
                 mutable program: |lowered_program|::LoweredProgram = move prog_init;
                 let rec_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 500u32, 0u32);
                 let mut_ref_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, rec_ty, |lowered_types|::REF_ACCESS_MUTABLE);
+                let slice_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32);
+                let slice_ref_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, slice_ty, |lowered_types|::REF_ACCESS_SHARED);
+                let nested_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 510u32, 0u32);
+                let nested_ref_ty: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, nested_ty, |lowered_types|::REF_ACCESS_MUTABLE);
                 let f_start: u32 = (program.field_count & 4294967295u64) as u32;
                 assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
                     @mutable program.fields,
@@ -2946,8 +2969,53 @@ machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
                         identity: 0u64
                     }
                 ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 503u32,
+                        type_id: slice_ref_ty,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 504u32,
+                        type_id: nested_ty,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 505u32,
+                        type_id: nested_ref_ty,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
+                assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                    @mutable program.fields,
+                    |lowered_program|::SourceField {
+                        symbol: 511u32,
+                        type_id: |lowered_types|::TYPE_U64,
+                        erased: false,
+                        permits_payload_default: false,
+                        explicit_identity: false,
+                        identity: 0u64
+                    }
+                ));
                 program.field_count = program.fields.length;
-                |lowered_program|::set_record_at(@mutable program, 499u64, |lowered_program|::SourceRecord::Fields { first: f_start, count: 2u32 });
+                |lowered_program|::set_record_at(@mutable program, 499u64, |lowered_program|::SourceRecord::Fields { first: f_start, count: 5u32 });
+                |lowered_program|::set_record_at(@mutable program, 509u64, |lowered_program|::SourceRecord::Fields { first: f_start +| 5u32, count: 1u32 });
 
                 // Locals: 1 = callee param (`@mutable Buf`), 2 = caller local `buf` (`Buf`)
                 assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
@@ -3130,14 +3198,14 @@ machine test_call_mutable_arg_preserves_unmutated_record_fields_twins()
         reaches none
     {
         let slk: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, scalar_id);
-        let outcome: bool8 = match slk.found && slk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD {
+        let outcome: bool8 = match slk.found && (slk.node.kind == |st|::SCALAR_KIND_INTEGER_FIELD || slk.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT) {
             false -> false,
             true -> {
                 let clk: |sa|::ScalarColdLookup = |sa|::symbolic_arena_get_scalar_cold(arena, slk.node.a);
                 let segs: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@arena.scalars.path_segments);
                 let s_start: u64 = clk.row.span_start as u64;
                 let s_len: u64 = clk.row.span_len as u64;
-                clk.found && s_len == 1u64 && s_start < segs.length && segs[s_start].kind == |st|::PATH_SEG_FIELD && segs[s_start].payload == field_sym
+                clk.found && s_len >= 1u64 && s_start < segs.length && segs[s_start].kind == |st|::PATH_SEG_FIELD && segs[s_start].payload == field_sym
             }
         };
         outcome
@@ -3668,6 +3736,225 @@ public machine test_slice_local_join_edge_emits_view_extent_equality_twins()
             };
             outcome
         }
+    }
+}
+
+// A record that one branch passes to a call reaches the join through a merge
+// place. Each incoming edge must equate the merged slice length with the length
+// leaving that edge, as it does for scalar fields. Element contents may have
+// changed in the call, so neither edge may claim they were conserved.
+public machine test_call_mutated_record_join_keeps_slice_length_twins()
+    satisfies WaveObligationsTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as created } -> {
+            mutable program: |lowered_program|::LoweredProgram = move created;
+            |lowered_program|::init_lowered_program(@mutable program);
+            let slice_type: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32);
+            let view_type: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, slice_type, |lowered_types|::REF_ACCESS_MUTABLE);
+            let record_type: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_DATA, 500u32, 0u32);
+            let input_type: u32 = push_test_type(@mutable program, |lowered_types|::TY_KIND_REFERENCE, record_type, |lowered_types|::REF_ACCESS_MUTABLE);
+            let first_field: u32 = (program.field_count & 4294967295u64) as u32;
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                @mutable program.fields,
+                |lowered_program|::SourceField {
+                    symbol: 501u32,
+                    type_id: view_type,
+                    erased: false,
+                    permits_payload_default: false,
+                    explicit_identity: false,
+                    identity: 0u64
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::SourceField>(
+                @mutable program.fields,
+                |lowered_program|::SourceField {
+                    symbol: 502u32,
+                    type_id: |lowered_types|::TYPE_U64,
+                    erased: false,
+                    permits_payload_default: false,
+                    explicit_identity: false,
+                    identity: 0u64
+                }
+            ));
+            program.field_count = program.fields.length;
+            |lowered_program|::set_record_at(@mutable program, 499u64, |lowered_program|::SourceRecord::Fields { first: first_field, count: 2u32 });
+
+            // Caller locals 1 and 2, callee local 3.
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: |lowered_types|::TYPE_BOOL, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: input_type, is_param: true, .. }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredLocal>(
+                @mutable program.locals,
+                |lowered_program|::LoweredLocal { type_id: input_type, is_param: true, .. }
+            ));
+            program.local_count = 3u32;
+
+            // Block 1 branches on `cond`. Block 2 calls `home(input)`. Block 3
+            // is empty. Block 4 joins them. Block 5 is the callee.
+            let condition: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                1u32,
+                |lowered_program|::OP_PARAM,
+                |lowered_types|::TYPE_BOOL,
+                1u32,
+                0u32,
+                0u64
+            );
+            let input_parameter: u32 = |lowered_program|::append_inst(@mutable program, 1u32, |lowered_program|::OP_PARAM, input_type, 2u32, 0u32, 0u64);
+            let argument_start: u32 = (program.args.length & 4294967295u64) as u32;
+            let argument: u32 = |lowered_program|::append_inst(@mutable program, 2u32, |lowered_program|::OP_LOAD_LOCAL, input_type, 2u32, 0u32, 0u64);
+            assert_true(|dynamic_buffer|::push_in_place::<u32>(@mutable program.args, argument));
+            program.arg_count = (program.args.length & 4294967295u64) as u32;
+            let call: u32 = |lowered_program|::append_inst(
+                @mutable program,
+                2u32,
+                |lowered_program|::OP_CALL,
+                |lowered_types|::TYPE_UNIT,
+                2u32,
+                argument_start,
+                1u64
+            );
+            let joined_input: u32 = |lowered_program|::append_inst(@mutable program, 4u32, |lowered_program|::OP_LOAD_LOCAL, input_type, 2u32, 0u32, 0u64);
+            let callee_parameter: u32 = |lowered_program|::append_inst(@mutable program, 5u32, |lowered_program|::OP_PARAM, input_type, 3u32, 0u32, 0u64);
+            assert_true(condition != 0u32 && input_parameter != 0u32 && call != 0u32 && joined_input != 0u32 && callee_parameter != 0u32);
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 0u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_BRANCH,
+                    term_val_a: condition,
+                    term_target_true: 2u32,
+                    term_target_false: 3u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 2u32,
+                    inst_count: 2u32,
+                    terminator_kind: |lowered_program|::TERM_JUMP,
+                    term_target_true: 4u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 4u32,
+                    inst_count: 0u32,
+                    terminator_kind: |lowered_program|::TERM_JUMP,
+                    term_target_true: 4u32,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 4u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            assert_true(|dynamic_buffer|::push_in_place::<|lowered_program|::LoweredBlock>(
+                @mutable program.blocks,
+                |lowered_program|::LoweredBlock {
+                    inst_start: 5u32,
+                    inst_count: 1u32,
+                    terminator_kind: |lowered_program|::TERM_RETURN,
+                    ..
+                }
+            ));
+            program.block_count = 5u32;
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 10u32,
+                    spec_id: 1u32,
+                    param_start: 0u32,
+                    param_count: 2u32,
+                    return_type: |lowered_types|::TYPE_UNIT,
+                    entry_block: 1u32,
+                    block_start: 0u32,
+                    block_count: 4u32,
+                    local_start: 0u32,
+                    local_count: 2u32,
+                    assembly_verbatim: false
+                }
+            ) == 1u32);
+            assert_true(|lowered_program|::append_machine(
+                @mutable program,
+                |lowered_program|::LoweredMachine {
+                    sym_id: 20u32,
+                    spec_id: 2u32,
+                    param_start: 2u32,
+                    param_count: 1u32,
+                    return_type: |lowered_types|::TYPE_UNIT,
+                    entry_block: 5u32,
+                    block_start: 4u32,
+                    block_count: 1u32,
+                    local_start: 2u32,
+                    local_count: 1u32,
+                    assembly_verbatim: false
+                }
+            ) == 2u32);
+
+            let built: |wave_builder|::WaveBuildOutcome = |wave_builder|::build_wave_tables(@mutable program, 0u64, 2u64);
+            assert_true(built.ok && built.machines_built == 2u32);
+            let rows: @[|lp_val|::KnowledgeRow] = |dynamic_buffer|::as_slice::<|lp_val|::KnowledgeRow>(@program.wave_tables.knowledge.rows);
+            assert_true(count_edge_relations(@program.wave_tables.body_props, rows, |sa|::PROP_NODE_EQUAL, 0u64, 0u64) == 2u64);
+            assert_true(count_edge_relations(@program.wave_tables.body_props, rows, |sa|::PROP_NODE_CONTENT, 0u64, 0u64) == 0u64);
+            |lowered_program|::lowered_program_release(move program);
+        }
+    };
+
+    // Counts facts on edges: slice-length equalities, or every conservation.
+    machine count_edge_relations(
+        arena: @|sa|::SymbolicPropArena,
+        rows: @[|lp_val|::KnowledgeRow],
+        relation: u8,
+        cursor: u64,
+        total: u64
+    ) -> u64
+        requires cursor <= rows.length
+        reaches none
+        terminates by rows.length - cursor
+    {
+        let counted: u64 = match cursor == rows.length {
+            true -> total,
+            false -> {
+                let row: |lp_val|::KnowledgeRow = rows[cursor];
+                let fact: |sa|::PropNodeLookup = |sa|::symbolic_arena_get_prop(arena, row.proposition);
+                let matched: bool8 = match {
+                    row.available_from.kind != |lp_obl|::PT_EDGE || !fact.found || fact.node.kind != relation -> false,
+                    relation != |sa|::PROP_NODE_EQUAL -> true,
+                    _ -> {
+                        let left: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, fact.node.a);
+                        let right: |sa|::ScalarNodeLookup = |sa|::symbolic_arena_get_scalar(arena, fact.node.b);
+                        left.found && right.found && left.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT && right.node.kind == |st|::SCALAR_KIND_VIEW_EXTENT
+                    }
+                };
+                let next_total: u64 = match matched {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_edge_relations(arena, rows, relation, cursor + 1u64, next_total)
+            }
+        };
+        counted
     }
 }
 

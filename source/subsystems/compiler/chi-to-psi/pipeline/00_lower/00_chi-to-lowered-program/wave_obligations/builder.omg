@@ -6501,17 +6501,20 @@ machine build_machine_with_scratch(
                             let frow: |lowered_program|::SourceField = |lowered_program|::fields_at(@$program, fslot);
                             match frow.symbol == 0u32 {
                                 true -> true,
-                                false ->
-                                    match !is_mut_f {
-                                        true -> {
-                                            // Preserve unmutated collection field content and extent across join/loop merge edges.
-                                            let inner_fty: u32 = peel_ref_type_once(@program.types.pool, frow.type_id);
-                                            let fk: u8 = |lowered_types|::type_kind(@program.types.pool, inner_fty);
-                                            match fk == |lowered_types|::TY_KIND_SLICE || fk == |lowered_types|::TY_KIND_ARRAY {
-                                                false -> true,
-                                                true -> {
-                                                    let fseg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: frow.symbol as u64 }];
-                                                    let cont_p: u32 = |sa|::symbolic_arena_intern_content_conservation(
+                                false -> {
+                                    let inner_fty: u32 = peel_ref_type_once(@program.types.pool, frow.type_id);
+                                    let fk: u8 = |lowered_types|::type_kind(@program.types.pool, inner_fty);
+                                    let is_collection: bool8 = fk == |lowered_types|::TY_KIND_SLICE || fk == |lowered_types|::TY_KIND_ARRAY;
+                                    match {
+                                        is_collection -> {
+                                            // The merged version is the version leaving this edge, so its
+                                            // length carries over even when the field was replaced before
+                                            // the edge. Element contents carry over only if never written.
+                                            let fseg: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: frow.symbol as u64 }];
+                                            let cont_p: u32 = match is_mut_f {
+                                                true -> |sa|::SYMBOLIC_NONE,
+                                                false ->
+                                                    |sa|::symbolic_arena_intern_content_conservation(
                                                         @mutable program.wave_tables.body_props,
                                                         |st|::PLACE_VERSION_CURRENT,
                                                         merge_p as u64,
@@ -6519,55 +6522,52 @@ machine build_machine_with_scratch(
                                                         |st|::PLACE_VERSION_CURRENT,
                                                         src_p as u64,
                                                         @fseg[..]
-                                                    );
-                                                    let cont_ok: bool8 = match cont_p == |sa|::SYMBOLIC_NONE {
+                                                    )
+                                            };
+                                            let cont_ok: bool8 = match cont_p == |sa|::SYMBOLIC_NONE {
+                                                true -> true,
+                                                false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, cont_p)
+                                            };
+                                            let u64_ity_f: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
+                                            let d_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                @mutable program.wave_tables.body_props,
+                                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                                0u8,
+                                                0u8,
+                                                merge_p as u64,
+                                                u64_ity_f,
+                                                @fseg[..]
+                                            );
+                                            let s_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                                @mutable program.wave_tables.body_props,
+                                                |st|::SCALAR_KIND_VIEW_EXTENT,
+                                                0u8,
+                                                0u8,
+                                                src_p as u64,
+                                                u64_ity_f,
+                                                @fseg[..]
+                                            );
+                                            let eq_ext_f: u32 = match cont_ok && d_ext_f != |sa|::SYMBOLIC_NONE && s_ext_f != |sa|::SYMBOLIC_NONE {
+                                                true ->
+                                                    |sa|::symbolic_arena_intern_scalar_relation(
+                                                        @mutable program.wave_tables.body_props,
+                                                        |sa|::PROP_NODE_EQUAL,
+                                                        d_ext_f,
+                                                        s_ext_f
+                                                    ),
+                                                false -> |sa|::SYMBOLIC_NONE
+                                            };
+                                            match !cont_ok {
+                                                true -> false,
+                                                false ->
+                                                    match eq_ext_f == |sa|::SYMBOLIC_NONE {
                                                         true -> true,
-                                                        false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, cont_p)
-                                                    };
-                                                    let u64_ity_f: u32 = intern_body_int_type_for(
-                                                        @mutable program.wave_tables.body_props,
-                                                        |lowered_types|::TYPE_U64
-                                                    );
-                                                    let d_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-                                                        @mutable program.wave_tables.body_props,
-                                                        |st|::SCALAR_KIND_VIEW_EXTENT,
-                                                        0u8,
-                                                        0u8,
-                                                        merge_p as u64,
-                                                        u64_ity_f,
-                                                        @fseg[..]
-                                                    );
-                                                    let s_ext_f: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
-                                                        @mutable program.wave_tables.body_props,
-                                                        |st|::SCALAR_KIND_VIEW_EXTENT,
-                                                        0u8,
-                                                        0u8,
-                                                        src_p as u64,
-                                                        u64_ity_f,
-                                                        @fseg[..]
-                                                    );
-                                                    let eq_ext_f: u32 = match cont_ok && d_ext_f != |sa|::SYMBOLIC_NONE && s_ext_f != |sa|::SYMBOLIC_NONE {
-                                                        true ->
-                                                            |sa|::symbolic_arena_intern_scalar_relation(
-                                                                @mutable program.wave_tables.body_props,
-                                                                |sa|::PROP_NODE_EQUAL,
-                                                                d_ext_f,
-                                                                s_ext_f
-                                                            ),
-                                                        false -> |sa|::SYMBOLIC_NONE
-                                                    };
-                                                    match !cont_ok {
-                                                        true -> false,
-                                                        false ->
-                                                            match eq_ext_f == |sa|::SYMBOLIC_NONE {
-                                                                true -> true,
-                                                                false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_ext_f)
-                                                            }
+                                                        false -> emit_op_semantics_fact(program, scratch, 0u32, edge_pt, eq_ext_f)
                                                     }
-                                                }
                                             }
                                         },
-                                        false -> {
+                                        !is_mut_f -> true,
+                                        _ -> {
                                             let nested_m_sym: u32 = nominal_data_symbol_for_type(@program.types.pool, frow.type_id);
                                             match nested_m_sym != 0u32 {
                                                 true ->
@@ -6622,6 +6622,7 @@ machine build_machine_with_scratch(
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     };
@@ -13438,15 +13439,18 @@ machine build_machine_with_scratch(
                                 let sf: |lowered_program|::SourceField = |lowered_program|::fields_slice(@$program)[fslot];
                                 let sk: u8 = classify_value_scalar_type(@program.types.pool, sf.type_id);
                                 let effects: @[|lowered_program|::FieldEffect] = |dynamic_buffer|::as_slice::<|lowered_program|::FieldEffect>(@program.field_effects);
-                                match sf.symbol == 0u32 || sk == |lp_val|::SCALAR_TYPE_NONE || sk == |lp_val|::SCALAR_TYPE_IEEE_FLOAT || !callee_preserves_param_field(
-                                        effects,
-                                        fe_first,
-                                        fe_limit,
-                                        param_local,
-                                        f_off +| 1u64
-                                    ) {
-                                    true -> true,
-                                    false -> {
+                                let preserved: bool8 = sf.symbol != 0u32 && callee_preserves_param_field(
+                                    effects,
+                                    fe_first,
+                                    fe_limit,
+                                    param_local,
+                                    f_off +| 1u64
+                                );
+                                match {
+                                    !preserved || sk == |lp_val|::SCALAR_TYPE_IEEE_FLOAT -> true,
+                                    sk == |lp_val|::SCALAR_TYPE_NONE ->
+                                        frame_preserved_aggregate(program, scratch, inst_id, pre_place, post_place, sf, pt_after),
+                                    _ -> {
                                         let segs: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: sf.symbol as u64 }];
                                         let post_t: u32 = intern_path_scalar_term_for(
                                             @program.types.pool,
@@ -13501,6 +13505,85 @@ machine build_machine_with_scratch(
                     }
                 };
                 done
+            }
+
+            // A call that leaves a slice field's descriptor alone leaves its
+            // length alone. The same holds for every leaf of an owned nested
+            // record. A nested reference is not framed: its referent can change
+            // without a write to the field that holds it.
+            machine frame_preserved_aggregate(
+                program: @mutable |lowered_program|::LoweredProgram,
+                scratch: @WaveBuilderScratch,
+                inst_id: u32,
+                pre_place: u32,
+                post_place: u32,
+                record_field: |lowered_program|::SourceField,
+                pt_after: |lp_obl|::ProgramPoint
+            ) -> bool8
+                reaches |virtual_memory|::OsPageMemory
+            {
+                let peeled_type: u32 = peel_ref_type_once(@program.types.pool, record_field.type_id);
+                let is_slice: bool8 = |lowered_types|::type_kind(@program.types.pool, peeled_type) == |lowered_types|::TY_KIND_SLICE;
+                let nested_symbol: u32 = match peeled_type == record_field.type_id {
+                    true -> nominal_data_symbol_for_type(@program.types.pool, record_field.type_id),
+                    false -> 0u32
+                };
+                let outcome: bool8 = match {
+                    is_slice -> {
+                        let length_type: u32 = intern_body_int_type_for(@mutable program.wave_tables.body_props, |lowered_types|::TYPE_U64);
+                        let field_path: [|sa|::PathSegmentRow; 1] = [|sa|::PathSegmentRow { kind: |st|::PATH_SEG_FIELD, payload: record_field.symbol as u64 }];
+                        let post_length: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                            @mutable program.wave_tables.body_props,
+                            |st|::SCALAR_KIND_VIEW_EXTENT,
+                            0u8,
+                            0u8,
+                            post_place as u64,
+                            length_type,
+                            @field_path[..]
+                        );
+                        let pre_length: u32 = |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                            @mutable program.wave_tables.body_props,
+                            |st|::SCALAR_KIND_VIEW_EXTENT,
+                            0u8,
+                            0u8,
+                            pre_place as u64,
+                            length_type,
+                            @field_path[..]
+                        );
+                        let equal_lengths: u32 = match post_length != |sa|::SYMBOLIC_NONE && pre_length != |sa|::SYMBOLIC_NONE {
+                            true ->
+                                |sa|::symbolic_arena_intern_scalar_relation(
+                                    @mutable program.wave_tables.body_props,
+                                    |sa|::PROP_NODE_EQUAL,
+                                    post_length,
+                                    pre_length
+                                ),
+                            false -> |sa|::SYMBOLIC_NONE
+                        };
+                        equal_lengths == |sa|::SYMBOLIC_NONE || emit_op_semantics_fact(program, scratch, inst_id, pt_after, equal_lengths)
+                    },
+                    nested_symbol == 0u32 -> true,
+                    _ ->
+                        match |lowered_program|::record_for(@$program, nested_symbol) {
+                            |lowered_program|::SourceRecord::Fields { first, count } ->
+                                emit_nested_record_frame_copy(
+                                    program,
+                                    scratch,
+                                    inst_id,
+                                    post_place,
+                                    pre_place,
+                                    record_field.symbol,
+                                    first as u64,
+                                    count as u64,
+                                    pt_after,
+                                    0u64
+                                ),
+                            |lowered_program|::SourceRecord::Absent -> true,
+                            |lowered_program|::SourceRecord::Cases { first as _, count as _ } -> true,
+                            |lowered_program|::SourceRecord::Opaque -> true
+                        }
+                };
+                outcome
             }
         }
 
