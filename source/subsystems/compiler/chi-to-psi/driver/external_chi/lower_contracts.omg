@@ -1,0 +1,1853 @@
+// External Chi contract, crash-route, and termination-ranking lowering into
+// `LoweredProgram.symbolic_catalog`, `program.rank_components`,
+// `program.machine_meta.progress`, and `program.crash_routes`.
+//
+// 100% tail-recursive via explicit `DynamicBuffer` work stacks (zero non-tail
+// recursion, zero fixed-capacity arrays, zero `MAX_*` constants). Every unknown
+// tag fails closed.
+
+use driver/external_chi/lower_types.omg as ext_types;
+use {compiler_chi}/ir.omg as chi_ir;
+use {compiler_chi}/vocabulary.omg as chi_vocab;
+use {compiler_foundation}/semantic-records/scalars/scalar_terms.omg as st;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
+use {lowered_program_names}/proofs/symbolic_arena.omg as sa;
+use {lowered_program_names}/proofs/symbolic_tables.omg as sym_tables;
+use {lowered_program_names}/values/values.omg as lp_val;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Matches `wave_obligations/builder.omg::CONTRACT_RESULT_PLACE_ID`.
+const CONTRACT_RESULT_PLACE_ID: u32 = 2147483640u32;
+const CONTRACT_STEP_BUDGET: u64 = 65536u64;
+
+const LOWERED_TERM_FAILED: u8 = 0u8;
+const LOWERED_TERM_SCALAR: u8 = 1u8;
+const LOWERED_TERM_PENDING_INT: u8 = 2u8;
+const LOWERED_TERM_PLACE: u8 = 3u8;
+
+const SCALAR_TAG_NONE: u8 = 0u8;
+const COMPARE_OP_NONE: u8 = 0u8;
+const CRASH_CAUSE_NONE: u32 = 0u32;
+
+data LoweredContractTerm [copy] {
+    kind: u8;
+    scalar_term_id: u32;
+    scalar_tag: u8;
+    int_lo: u64;
+    int_hi: i64;
+    place_root: u64;
+    place_path_start: u32;
+    place_path_len: u32;
+    place_chi_type: |chi_ir|::ChiType;
+    place_version: u8;
+}
+
+data ReconciledTermPair [copy] {
+    ok: bool8;
+    left_term_id: u32;
+    right_term_id: u32;
+    scalar_tag: u8;
+}
+
+data TermWorkFrame [copy] {
+    term_id: u32;
+    version: u8;
+    phase: u8;
+}
+
+data PropWorkFrame [copy] {
+    prop_id: u32;
+    negated: bool8;
+    phase: u8;
+}
+
+machine failed_term(
+) -> LoweredContractTerm
+    reaches none
+{
+    LoweredContractTerm {
+        kind: LOWERED_TERM_FAILED,
+        scalar_term_id: |sa|::SYMBOLIC_NONE,
+        scalar_tag: 0u8,
+        int_lo: 0u64,
+        int_hi: 0i64,
+        place_root: 0u64,
+        place_path_start: 0u32,
+        place_path_len: 0u32,
+        place_chi_type: |chi_ir|::ChiType {
+            tag: 0u8,
+            scalar: 0u8,
+            secrecy: 0u8,
+            policy: 0u8,
+            lanes: 0u16,
+            target_id: 0u32,
+            array_length: 0u64
+        },
+        place_version: |st|::PLACE_VERSION_ENTRY
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ScalarTypeRow / IntTypeRow interning helpers
+// ---------------------------------------------------------------------------
+
+machine int_type_row_for_chi_scalar(
+    scalar_tag: u8
+) -> |sa|::IntTypeRow
+    reaches none
+{
+    transition scalar_tag {
+        2u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 8u16
+            },
+        3u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 16u16
+            },
+        4u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 32u16
+            },
+        5u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            },
+        6u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 128u16
+            },
+        7u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 8u16
+            },
+        8u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 16u16
+            },
+        9u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 32u16
+            },
+        10u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 64u16
+            },
+        11u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 128u16
+            },
+        14u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_UNSIGNED,
+                bits: 64u16
+            },
+        15u8 -> |sa|::IntTypeRow {
+                carrier: |lp_val|::INT_CARRIER_FIXED,
+                sign: |lp_val|::SYMBOLIC_INT_SIGN_SIGNED,
+                bits: 64u16
+            },
+        _ -> |sa|::IntTypeRow { carrier: 0u8, sign: 0u8, bits: 0u16 }
+    }
+}
+
+machine intern_chi_int_type(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scalar_tag: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let row: |sa|::IntTypeRow = int_type_row_for_chi_scalar(scalar_tag);
+    transition row.carrier == 0u8 {
+        true -> |sa|::SYMBOLIC_NONE,
+        false -> |sa|::symbolic_arena_intern_int_type(arena, row)
+    }
+}
+
+machine intern_chi_scalar_type(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scalar_tag: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match scalar_tag {
+        1u8 ->
+            |sa|::symbolic_arena_intern_scalar_type(
+                arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_BOOLEAN,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: 0u8,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            ),
+        12u8 ->
+            |sa|::symbolic_arena_intern_scalar_type(
+                arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: |lp_val|::IEEE_FMT_BINARY32,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            ),
+        13u8 ->
+            |sa|::symbolic_arena_intern_scalar_type(
+                arena,
+                |sa|::ScalarTypeRow {
+                    kind: |lp_val|::SCALAR_TYPE_IEEE_FLOAT,
+                    int_carrier: 0u8,
+                    int_sign: 0u8,
+                    float_format: |lp_val|::IEEE_FMT_BINARY64,
+                    int_bits: 0u16,
+                    callable_contract_id: 0u64
+                }
+            ),
+        _ -> {
+            let int_row: |sa|::IntTypeRow = int_type_row_for_chi_scalar(scalar_tag);
+            match int_row.carrier == 0u8 {
+                true -> |sa|::SYMBOLIC_NONE,
+                false ->
+                    |sa|::symbolic_arena_intern_scalar_type(
+                        arena,
+                        |sa|::ScalarTypeRow {
+                            kind: |lp_val|::SCALAR_TYPE_INTEGER,
+                            int_carrier: int_row.carrier,
+                            int_sign: int_row.sign,
+                            float_format: 0u8,
+                            int_bits: int_row.bits,
+                            callable_contract_id: 0u64
+                        }
+                    )
+            }
+        }
+    };
+    outcome
+}
+
+machine float_format_for_chi_scalar(
+    scalar_tag: u8
+) -> u8
+    reaches none
+{
+    transition scalar_tag {
+        12u8 -> |lp_val|::IEEE_FMT_BINARY32,
+        13u8 -> |lp_val|::IEEE_FMT_BINARY64,
+        _ -> |lp_val|::IEEE_FMT_NONE
+    }
+}
+
+machine intern_int_literal(
+    arena: @mutable |sa|::SymbolicPropArena,
+    scalar_tag: u8,
+    int_lo: u64,
+    int_hi: i64
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let int_type_id: u32 = intern_chi_int_type(arena, scalar_tag);
+    let is_signed: bool8 = |chi_vocab|::scalar_is_signed_integer(scalar_tag);
+    let is_negative: bool8 = int_hi < 0i64;
+    let outcome: u32 = match int_type_id == |sa|::SYMBOLIC_NONE || (is_negative && !is_signed) {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match !is_negative {
+                true ->
+                    match int_hi == 0i64 {
+                        true -> |sa|::symbolic_arena_intern_scalar_int(arena, int_type_id, int_lo, false),
+                        false -> {
+                            let limbs: [u64; 2] = [int_lo, int_hi as u64];
+                            |sa|::symbolic_arena_intern_scalar_wide_int(arena, int_type_id, false, @limbs[..])
+                        }
+                    },
+                false -> {
+                    let inverted_lo: u64 = ~int_lo;
+                    let mag_lo: u64 = inverted_lo +% 1u64;
+                    let carry: u64 = match mag_lo == 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let hi_bits: u64 = match int_hi == -1i64 {
+                        true -> 0u64,
+                        false -> ((0i64 -| int_hi) -| 1i64) as u64
+                    };
+                    let mag_hi: u64 = hi_bits +% carry;
+                    match mag_hi == 0u64 {
+                        true -> |sa|::symbolic_arena_intern_scalar_int(arena, int_type_id, mag_lo, true),
+                        false -> {
+                            let limbs: [u64; 2] = [mag_lo, mag_hi];
+                            |sa|::symbolic_arena_intern_scalar_wide_int(arena, int_type_id, true, @limbs[..])
+                        }
+                    }
+                }
+            }
+    };
+    outcome
+}
+
+machine canonicalize_scalar_tag(
+    scalar_tag: u8
+) -> u8
+    reaches none
+{
+    transition scalar_tag {
+        1u8 -> |chi_vocab|::SCALAR_BOOL8,
+        2u8 -> |chi_vocab|::SCALAR_U8,
+        3u8 -> |chi_vocab|::SCALAR_U16,
+        4u8 -> |chi_vocab|::SCALAR_U32,
+        5u8 -> |chi_vocab|::SCALAR_U64,
+        6u8 -> |chi_vocab|::SCALAR_U128,
+        7u8 -> |chi_vocab|::SCALAR_I8,
+        8u8 -> |chi_vocab|::SCALAR_I16,
+        9u8 -> |chi_vocab|::SCALAR_I32,
+        10u8 -> |chi_vocab|::SCALAR_I64,
+        11u8 -> |chi_vocab|::SCALAR_I128,
+        12u8 -> |chi_vocab|::SCALAR_F32,
+        13u8 -> |chi_vocab|::SCALAR_F64,
+        14u8 -> |chi_vocab|::SCALAR_U64,
+        15u8 -> |chi_vocab|::SCALAR_I64,
+        16u8 -> |chi_vocab|::SCALAR_F16,
+        _ -> SCALAR_TAG_NONE
+    }
+}
+
+machine reconcile_term_pair(
+    arena: @mutable |sa|::SymbolicPropArena,
+    left: LoweredContractTerm,
+    right: LoweredContractTerm
+) -> ReconciledTermPair
+    reaches |virtual_memory|::OsPageMemory
+{
+    let empty: ReconciledTermPair = ReconciledTermPair {
+        ok: false,
+        left_term_id: |sa|::SYMBOLIC_NONE,
+        right_term_id: |sa|::SYMBOLIC_NONE,
+        scalar_tag: 0u8
+    };
+    let left_canon: u8 = canonicalize_scalar_tag(left.scalar_tag);
+    let right_canon: u8 = canonicalize_scalar_tag(right.scalar_tag);
+    let outcome: ReconciledTermPair = match {
+        left.kind == LOWERED_TERM_SCALAR && right.kind == LOWERED_TERM_SCALAR ->
+            ReconciledTermPair {
+                ok: left_canon == right_canon,
+                left_term_id: left.scalar_term_id,
+                right_term_id: right.scalar_term_id,
+                scalar_tag: left_canon
+            },
+        left.kind == LOWERED_TERM_SCALAR && right.kind == LOWERED_TERM_PENDING_INT -> {
+            let right_id: u32 = intern_int_literal(arena, left_canon, right.int_lo, right.int_hi);
+            ReconciledTermPair {
+                ok: right_id != |sa|::SYMBOLIC_NONE,
+                left_term_id: left.scalar_term_id,
+                right_term_id: right_id,
+                scalar_tag: left_canon
+            }
+        },
+        left.kind == LOWERED_TERM_PENDING_INT && right.kind == LOWERED_TERM_SCALAR -> {
+            let left_id: u32 = intern_int_literal(arena, right_canon, left.int_lo, left.int_hi);
+            ReconciledTermPair {
+                ok: left_id != |sa|::SYMBOLIC_NONE,
+                left_term_id: left_id,
+                right_term_id: right.scalar_term_id,
+                scalar_tag: right_canon
+            }
+        },
+        left.kind == LOWERED_TERM_PENDING_INT && right.kind == LOWERED_TERM_PENDING_INT -> {
+            let default_scalar: u8 = match left.int_hi < 0i64 || right.int_hi < 0i64 {
+                true -> |chi_vocab|::SCALAR_I64,
+                false -> |chi_vocab|::SCALAR_U64
+            };
+            let left_id: u32 = intern_int_literal(arena, default_scalar, left.int_lo, left.int_hi);
+            let right_id: u32 = intern_int_literal(arena, default_scalar, right.int_lo, right.int_hi);
+            ReconciledTermPair {
+                ok: left_id != |sa|::SYMBOLIC_NONE && right_id != |sa|::SYMBOLIC_NONE,
+                left_term_id: left_id,
+                right_term_id: right_id,
+                scalar_tag: default_scalar
+            }
+        },
+        _ -> empty
+    };
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// Leaf & combiner helpers for term lowering (non-recursive)
+// ---------------------------------------------------------------------------
+
+machine lower_param_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    module: @|chi_ir|::ChiModule,
+    decl: |chi_ir|::ChiMachine,
+    param_sym_ids: @[u32],
+    param_index: u32,
+    version: u8
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let params: @[|chi_ir|::ChiParam] = |chi_ir|::params_view(module);
+    let slot: u64 = param_index as u64;
+    let abs_index: u64 = (decl.parameters.start as u64) +| slot;
+    let outcome: LoweredContractTerm = match slot >= (decl.parameters.count as u64) || slot >= param_sym_ids.length || abs_index >= params.length {
+        true -> failed_term(),
+        false -> {
+            let param_sym: u32 = param_sym_ids[slot];
+            let param_row: |chi_ir|::ChiParam = params[abs_index];
+            let param_chi_ty: |chi_ir|::ChiType = |ext_types|::chi_type_for_id(module, param_row.param_type);
+            match param_chi_ty.tag == |chi_vocab|::TYPE_SCALAR {
+                true -> {
+                    let st_id: u32 = intern_chi_scalar_type(arena, param_chi_ty.scalar);
+                    let val_id: u32 = match st_id == |sa|::SYMBOLIC_NONE {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false -> |sa|::symbolic_arena_intern_scalar_value(arena, param_sym, st_id)
+                    };
+                    match val_id == |sa|::SYMBOLIC_NONE {
+                        true -> failed_term(),
+                        false ->
+                            LoweredContractTerm {
+                                kind: LOWERED_TERM_SCALAR,
+                                scalar_term_id: val_id,
+                                scalar_tag: param_chi_ty.scalar,
+                                int_lo: 0u64,
+                                int_hi: 0i64,
+                                place_root: 0u64,
+                                place_path_start: 0u32,
+                                place_path_len: 0u32,
+                                place_chi_type: param_chi_ty,
+                                place_version: version
+                            }
+                    }
+                },
+                false -> {
+                    let inner_ty: |chi_ir|::ChiType = |ext_types|::peel_chi_ref_type(module, param_chi_ty);
+                    LoweredContractTerm {
+                        kind: LOWERED_TERM_PLACE,
+                        scalar_term_id: |sa|::SYMBOLIC_NONE,
+                        scalar_tag: 0u8,
+                        int_lo: 0u64,
+                        int_hi: 0i64,
+                        place_root: param_sym as u64,
+                        place_path_start: 0u32,
+                        place_path_len: 0u32,
+                        place_chi_type: inner_ty,
+                        place_version: version
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine lower_result_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    module: @|chi_ir|::ChiModule,
+    decl: |chi_ir|::ChiMachine
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let ret_chi_ty: |chi_ir|::ChiType = |ext_types|::chi_type_for_id(module, decl.return_type);
+    let is_place_result: bool8 = ret_chi_ty.tag >= |chi_vocab|::TYPE_FIXED_ARRAY && ret_chi_ty.tag <= |chi_vocab|::TYPE_PACKED_VECTOR;
+    let outcome: LoweredContractTerm = match {
+        ret_chi_ty.tag == |chi_vocab|::TYPE_SCALAR -> {
+            let st_id: u32 = intern_chi_scalar_type(arena, ret_chi_ty.scalar);
+            let val_id: u32 = match st_id == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false -> |sa|::symbolic_arena_intern_scalar_value(arena, CONTRACT_RESULT_PLACE_ID, st_id)
+            };
+            match val_id == |sa|::SYMBOLIC_NONE {
+                true -> failed_term(),
+                false ->
+                    LoweredContractTerm {
+                        kind: LOWERED_TERM_SCALAR,
+                        scalar_term_id: val_id,
+                        scalar_tag: ret_chi_ty.scalar,
+                        int_lo: 0u64,
+                        int_hi: 0i64,
+                        place_root: 0u64,
+                        place_path_start: 0u32,
+                        place_path_len: 0u32,
+                        place_chi_type: ret_chi_ty,
+                        place_version: |st|::PLACE_VERSION_CURRENT
+                    }
+            }
+        },
+        is_place_result -> {
+            let inner_ty: |chi_ir|::ChiType = |ext_types|::peel_chi_ref_type(module, ret_chi_ty);
+            LoweredContractTerm {
+                kind: LOWERED_TERM_PLACE,
+                scalar_term_id: |sa|::SYMBOLIC_NONE,
+                scalar_tag: 0u8,
+                int_lo: 0u64,
+                int_hi: 0i64,
+                place_root: CONTRACT_RESULT_PLACE_ID as u64,
+                place_path_start: 0u32,
+                place_path_len: 0u32,
+                place_chi_type: inner_ty,
+                place_version: |st|::PLACE_VERSION_CURRENT
+            }
+        },
+        _ -> failed_term()
+    };
+    outcome
+}
+
+machine combine_slice_length(
+    arena: @mutable |sa|::SymbolicPropArena,
+    path_scratch: @|dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+    base: LoweredContractTerm,
+    version: u8
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let is_slice: bool8 = base.place_chi_type.tag == |chi_vocab|::TYPE_SHARED_SLICE || base.place_chi_type.tag == |chi_vocab|::TYPE_MUTABLE_SLICE;
+    let outcome: LoweredContractTerm = match base.kind != LOWERED_TERM_PLACE || !is_slice {
+        true -> failed_term(),
+        false -> {
+            let u64_int_ty: u32 = intern_chi_int_type(arena, |chi_vocab|::SCALAR_U64);
+            let segs_all: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(path_scratch);
+            let start: u64 = base.place_path_start as u64;
+            let len: u64 = base.place_path_len as u64;
+            let extent_id: u32 = match u64_int_ty == |sa|::SYMBOLIC_NONE || start > segs_all.length || len > segs_all.length - start {
+                true -> |sa|::SYMBOLIC_NONE,
+                false ->
+                    |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                        arena,
+                        |st|::SCALAR_KIND_VIEW_EXTENT,
+                        0u8,
+                        0u8,
+                        base.place_root,
+                        u64_int_ty,
+                        @segs_all[start..start + len]
+                    )
+            };
+            match extent_id == |sa|::SYMBOLIC_NONE {
+                true -> failed_term(),
+                false ->
+                    LoweredContractTerm {
+                        kind: LOWERED_TERM_SCALAR,
+                        scalar_term_id: extent_id,
+                        scalar_tag: |chi_vocab|::SCALAR_U64,
+                        int_lo: 0u64,
+                        int_hi: 0i64,
+                        place_root: 0u64,
+                        place_path_start: 0u32,
+                        place_path_len: 0u32,
+                        place_chi_type: base.place_chi_type,
+                        place_version: version
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+machine combine_field_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    path_scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+    module: @|chi_ir|::ChiModule,
+    type_ctx: @|ext_types|::ExternalTypeContext,
+    base: LoweredContractTerm,
+    field_name_id: u32
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LoweredContractTerm = match base.kind != LOWERED_TERM_PLACE {
+        true -> failed_term(),
+        false -> {
+            let field_name: @[u8] = |chi_ir|::string_bytes_for_id(module, field_name_id);
+            let lookup: |ext_types|::MemberLookupResult = |ext_types|::lookup_nominal_member_by_name(type_ctx, base.place_chi_type, field_name);
+            match !lookup.found {
+                true -> failed_term(),
+                false -> {
+                    let new_start: u64 = |dynamic_buffer|::len::<|sa|::PathSegmentRow>(@$path_scratch);
+                    let copied: bool8 = copy_path_prefix(path_scratch, base.place_path_start as u64, base.place_path_len as u64, 0u64) && |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(
+                        path_scratch,
+                        |sa|::PathSegmentRow {
+                            kind: |st|::PATH_SEG_FIELD,
+                            payload: lookup.meta.member_symbol as u64
+                        }
+                    );
+                    let new_len: u64 = (base.place_path_len as u64) +| 1u64;
+                    match !copied || new_start > 4294967295u64 || new_len > 4294967295u64 {
+                        true -> failed_term(),
+                        false -> {
+                            let field_chi_ty: |chi_ir|::ChiType = lookup.meta.chi_type;
+                            match field_chi_ty.tag == |chi_vocab|::TYPE_SCALAR {
+                                true -> {
+                                    let segs: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@$path_scratch);
+                                    let term_id: u32 = match new_start > segs.length || new_len > segs.length - new_start {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false ->
+                                            intern_scalar_field_term(
+                                                arena,
+                                                field_chi_ty.scalar,
+                                                base.place_version,
+                                                base.place_root,
+                                                @segs[new_start..new_start + new_len]
+                                            )
+                                    };
+                                    match term_id == |sa|::SYMBOLIC_NONE {
+                                        true -> failed_term(),
+                                        false ->
+                                            LoweredContractTerm {
+                                                kind: LOWERED_TERM_SCALAR,
+                                                scalar_term_id: term_id,
+                                                scalar_tag: field_chi_ty.scalar,
+                                                int_lo: 0u64,
+                                                int_hi: 0i64,
+                                                place_root: 0u64,
+                                                place_path_start: 0u32,
+                                                place_path_len: 0u32,
+                                                place_chi_type: field_chi_ty,
+                                                place_version: base.place_version
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match field_chi_ty.tag == |chi_vocab|::TYPE_UNIT {
+                                        true -> failed_term(),
+                                        false -> {
+                                            let peeled: |chi_ir|::ChiType = |ext_types|::peel_chi_ref_type(module, field_chi_ty);
+                                            LoweredContractTerm {
+                                                kind: LOWERED_TERM_PLACE,
+                                                scalar_term_id: |sa|::SYMBOLIC_NONE,
+                                                scalar_tag: 0u8,
+                                                int_lo: 0u64,
+                                                int_hi: 0i64,
+                                                place_root: base.place_root,
+                                                place_path_start: new_start as u32,
+                                                place_path_len: new_len as u32,
+                                                place_chi_type: peeled,
+                                                place_version: base.place_version
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+
+    machine copy_path_prefix(
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        src_start: u64,
+        total: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= total
+        terminates by total - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let done: bool8 = match offset == total {
+            true -> true,
+            false -> {
+                let rows: @[|sa|::PathSegmentRow] = |dynamic_buffer|::as_slice::<|sa|::PathSegmentRow>(@$scratch);
+                let src_idx: u64 = src_start +| offset;
+                match src_idx >= rows.length {
+                    true -> false,
+                    false -> {
+                        let seg: |sa|::PathSegmentRow = rows[src_idx];
+                        match |dynamic_buffer|::push_in_place::<|sa|::PathSegmentRow>(scratch, seg) {
+                            false -> false,
+                            true -> copy_path_prefix(scratch, src_start, total, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+
+    machine intern_scalar_field_term(
+        arena_mut: @mutable |sa|::SymbolicPropArena,
+        scalar_tag: u8,
+        place_version: u8,
+        root_place: u64,
+        path_slice: @[|sa|::PathSegmentRow]
+    ) -> u32
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: u32 = match scalar_tag == |chi_vocab|::SCALAR_BOOL8 {
+            true ->
+                |sa|::symbolic_arena_intern_scalar_field_or_extent(arena_mut, |st|::SCALAR_KIND_BOOLEAN_FIELD, place_version, 0u8, root_place, 0u32, path_slice),
+            false ->
+                match |chi_vocab|::scalar_is_float(scalar_tag) {
+                    true -> {
+                        let fmt: u8 = float_format_for_chi_scalar(scalar_tag);
+                        match fmt == 0u8 {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false ->
+                                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                    arena_mut,
+                                    |st|::SCALAR_KIND_IEEE_FLOAT_FIELD,
+                                    place_version,
+                                    fmt,
+                                    root_place,
+                                    0u32,
+                                    path_slice
+                                )
+                        }
+                    },
+                    false -> {
+                        let int_ty_id: u32 = intern_chi_int_type(arena_mut, scalar_tag);
+                        match int_ty_id == |sa|::SYMBOLIC_NONE {
+                            true -> |sa|::SYMBOLIC_NONE,
+                            false ->
+                                |sa|::symbolic_arena_intern_scalar_field_or_extent(
+                                    arena_mut,
+                                    |st|::SCALAR_KIND_INTEGER_FIELD,
+                                    place_version,
+                                    0u8,
+                                    root_place,
+                                    int_ty_id,
+                                    path_slice
+                                )
+                        }
+                    }
+                }
+        };
+        outcome
+    }
+}
+
+machine combine_binary_term(
+    arena: @mutable |sa|::SymbolicPropArena,
+    operator_tag: u8,
+    left_term: LoweredContractTerm,
+    right_term: LoweredContractTerm,
+    version: u8
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let pair: ReconciledTermPair = reconcile_term_pair(arena, left_term, right_term);
+    let outcome: LoweredContractTerm = match !pair.ok || !|chi_vocab|::scalar_is_integer(pair.scalar_tag) {
+        true -> failed_term(),
+        false -> {
+            let int_ty_id: u32 = intern_chi_int_type(arena, pair.scalar_tag);
+            let combined_id: u32 = match int_ty_id == |sa|::SYMBOLIC_NONE {
+                true -> |sa|::SYMBOLIC_NONE,
+                false ->
+                    match operator_tag {
+                        1u8 -> |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_ADD, pair.left_term_id, pair.right_term_id, int_ty_id),
+                        2u8 ->
+                            |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_SUBTRACT, pair.left_term_id, pair.right_term_id, int_ty_id),
+                        3u8 ->
+                            |sa|::symbolic_arena_intern_scalar_binary(arena, |st|::SCALAR_KIND_EXACT_MULTIPLY, pair.left_term_id, pair.right_term_id, int_ty_id),
+                        4u8 ->
+                            |sa|::symbolic_arena_intern_scalar_binary(
+                                arena,
+                                |st|::SCALAR_KIND_INTEGER_BITWISE_AND,
+                                pair.left_term_id,
+                                pair.right_term_id,
+                                int_ty_id
+                            ),
+                        5u8 ->
+                            |sa|::symbolic_arena_intern_scalar_binary(
+                                arena,
+                                |st|::SCALAR_KIND_INTEGER_BITWISE_OR,
+                                pair.left_term_id,
+                                pair.right_term_id,
+                                int_ty_id
+                            ),
+                        6u8 ->
+                            |sa|::symbolic_arena_intern_scalar_binary(
+                                arena,
+                                |st|::SCALAR_KIND_INTEGER_BITWISE_XOR,
+                                pair.left_term_id,
+                                pair.right_term_id,
+                                int_ty_id
+                            ),
+                        7u8 -> {
+                            let shift_pair: u32 = |sa|::symbolic_arena_intern_int_type_pair(arena, int_ty_id, int_ty_id);
+                            match shift_pair == |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false ->
+                                    |sa|::symbolic_arena_intern_scalar_binary(
+                                        arena,
+                                        |st|::SCALAR_KIND_EXACT_SHIFT_LEFT,
+                                        pair.left_term_id,
+                                        pair.right_term_id,
+                                        shift_pair
+                                    )
+                            }
+                        },
+                        8u8 -> {
+                            let shift_pair: u32 = |sa|::symbolic_arena_intern_int_type_pair(arena, int_ty_id, int_ty_id);
+                            match shift_pair == |sa|::SYMBOLIC_NONE {
+                                true -> |sa|::SYMBOLIC_NONE,
+                                false ->
+                                    |sa|::symbolic_arena_intern_scalar_binary(
+                                        arena,
+                                        |st|::SCALAR_KIND_EXACT_SHIFT_RIGHT,
+                                        pair.left_term_id,
+                                        pair.right_term_id,
+                                        shift_pair
+                                    )
+                            }
+                        },
+                        _ -> |sa|::SYMBOLIC_NONE
+                    }
+            };
+            match combined_id == |sa|::SYMBOLIC_NONE {
+                true -> failed_term(),
+                false ->
+                    LoweredContractTerm {
+                        kind: LOWERED_TERM_SCALAR,
+                        scalar_term_id: combined_id,
+                        scalar_tag: pair.scalar_tag,
+                        int_lo: 0u64,
+                        int_hi: 0i64,
+                        place_root: 0u64,
+                        place_path_start: 0u32,
+                        place_path_len: 0u32,
+                        place_chi_type: left_term.place_chi_type,
+                        place_version: version
+                    }
+            }
+        }
+    };
+    outcome
+}
+
+// Iterative (100% tail-recursive) `ChiTerm` lowering via explicit work & value stacks.
+machine lower_term_iter(
+    arena: @mutable |sa|::SymbolicPropArena,
+    path_scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+    module: @|chi_ir|::ChiModule,
+    type_ctx: @|ext_types|::ExternalTypeContext,
+    decl: |chi_ir|::ChiMachine,
+    param_sym_ids: @[u32],
+    root_term_id: u32,
+    root_version: u8
+) -> LoweredContractTerm
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: LoweredContractTerm = match |dynamic_buffer|::allocate::<TermWorkFrame>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> failed_term(),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buf } ->
+            match |dynamic_buffer|::allocate::<LoweredContractTerm>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<TermWorkFrame>(move work_buf);
+                    failed_term()
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as val_buf } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<TermWorkFrame> = move work_buf;
+                    mutable val_stack: |dynamic_buffer|::DynamicBuffer<LoweredContractTerm> = move val_buf;
+                    let seeded: bool8 = |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                        @mutable work_stack,
+                        TermWorkFrame { term_id: root_term_id, version: root_version, phase: 0u8 }
+                    );
+                    let ok: bool8 = seeded && drive_term_stack(
+                        arena,
+                        path_scratch,
+                        module,
+                        type_ctx,
+                        decl,
+                        param_sym_ids,
+                        @mutable work_stack,
+                        @mutable val_stack,
+                        CONTRACT_STEP_BUDGET
+                    );
+                    let result: LoweredContractTerm = match ok && val_stack.length == 1u64 {
+                        true -> |dynamic_buffer|::as_slice::<LoweredContractTerm>(@val_stack)[0u64],
+                        false -> failed_term()
+                    };
+                    |dynamic_buffer|::release::<LoweredContractTerm>(move val_stack);
+                    |dynamic_buffer|::release::<TermWorkFrame>(move work_stack);
+                    result
+                }
+            }
+    };
+    outcome
+
+    machine drive_term_stack(
+        arena_mut: @mutable |sa|::SymbolicPropArena,
+        path_buf: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        chi_mod: @|chi_ir|::ChiModule,
+        type_ctx_ref: @|ext_types|::ExternalTypeContext,
+        machine_decl: |chi_ir|::ChiMachine,
+        param_syms: @[u32],
+        work: @mutable |dynamic_buffer|::DynamicBuffer<TermWorkFrame>,
+        vals: @mutable |dynamic_buffer|::DynamicBuffer<LoweredContractTerm>,
+        budget: u64
+    ) -> bool8
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let terms: @[|chi_ir|::ChiTerm] = |chi_ir|::terms_view(chi_mod);
+        let done: bool8 = match {
+            work.length == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = work.length - 1u64;
+                let frame: TermWorkFrame = |dynamic_buffer|::as_slice::<TermWorkFrame>(@$work)[top_idx];
+                |dynamic_buffer|::truncate::<TermWorkFrame>(work, top_idx);
+                match frame.term_id == |chi_vocab|::CHI_NONE_ID || (frame.term_id as u64) > terms.length {
+                    true -> false,
+                    false -> {
+                        let term: |chi_ir|::ChiTerm = terms[(frame.term_id - 1u32) as u64];
+                        let step_ok: bool8 = match frame.phase == 0u8 {
+                            true ->
+                                match term.tag {
+                                    1u8 ->
+                                        |dynamic_buffer|::push_in_place::<LoweredContractTerm>(
+                                            vals,
+                                            LoweredContractTerm {
+                                                kind: LOWERED_TERM_PENDING_INT,
+                                                scalar_term_id: |sa|::SYMBOLIC_NONE,
+                                                scalar_tag: 0u8,
+                                                int_lo: term.int_lo,
+                                                int_hi: term.int_hi,
+                                                place_root: 0u64,
+                                                place_path_start: 0u32,
+                                                place_path_len: 0u32,
+                                                place_chi_type: |chi_ir|::ChiType {
+                                                    tag: 0u8,
+                                                    scalar: 0u8,
+                                                    secrecy: 0u8,
+                                                    policy: 0u8,
+                                                    lanes: 0u16,
+                                                    target_id: 0u32,
+                                                    array_length: 0u64
+                                                },
+                                                place_version: frame.version
+                                            }
+                                        ),
+                                    2u8 -> {
+                                        let lowered_param: LoweredContractTerm = lower_param_term(
+                                            arena_mut,
+                                            chi_mod,
+                                            machine_decl,
+                                            param_syms,
+                                            term.left_id,
+                                            frame.version
+                                        );
+                                        lowered_param.kind != LOWERED_TERM_FAILED && |dynamic_buffer|::push_in_place::<LoweredContractTerm>(vals, lowered_param)
+                                    },
+                                    3u8 -> {
+                                        let lowered_res: LoweredContractTerm = lower_result_term(arena_mut, chi_mod, machine_decl);
+                                        lowered_res.kind != LOWERED_TERM_FAILED && |dynamic_buffer|::push_in_place::<LoweredContractTerm>(vals, lowered_res)
+                                    },
+                                    4u8 ->
+                                        |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: frame.term_id, version: frame.version, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: term.left_id, version: frame.version, phase: 0u8 }
+                                        ),
+                                    5u8 ->
+                                        |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: frame.term_id, version: frame.version, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: term.left_id, version: frame.version, phase: 0u8 }
+                                        ),
+                                    6u8 ->
+                                        // Push combine frame, then right, then left so left evaluates first.
+                                        |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: frame.term_id, version: frame.version, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: term.right_id, version: frame.version, phase: 0u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame { term_id: term.left_id, version: frame.version, phase: 0u8 }
+                                        ),
+                                    7u8 ->
+                                        |dynamic_buffer|::push_in_place::<TermWorkFrame>(
+                                            work,
+                                            TermWorkFrame {
+                                                term_id: term.left_id,
+                                                version: |st|::PLACE_VERSION_ENTRY,
+                                                phase: 0u8
+                                            }
+                                        ),
+                                    _ -> false
+                                },
+                            false ->
+                                match term.tag {
+                                    4u8 ->
+                                        match vals.length < 1u64 {
+                                            true -> false,
+                                            false -> {
+                                                let value_index: u64 = vals.length - 1u64;
+                                                let base: LoweredContractTerm = |dynamic_buffer|::as_slice::<LoweredContractTerm>(@$vals)[value_index];
+                                                |dynamic_buffer|::truncate::<LoweredContractTerm>(vals, value_index);
+                                                let combined: LoweredContractTerm = combine_slice_length(arena_mut, @$path_buf, base, frame.version);
+                                                combined.kind != LOWERED_TERM_FAILED && |dynamic_buffer|::push_in_place::<LoweredContractTerm>(vals, combined)
+                                            }
+                                        },
+                                    5u8 ->
+                                        match vals.length < 1u64 {
+                                            true -> false,
+                                            false -> {
+                                                let value_index: u64 = vals.length - 1u64;
+                                                let base: LoweredContractTerm = |dynamic_buffer|::as_slice::<LoweredContractTerm>(@$vals)[value_index];
+                                                |dynamic_buffer|::truncate::<LoweredContractTerm>(vals, value_index);
+                                                let combined: LoweredContractTerm = combine_field_term(
+                                                    arena_mut,
+                                                    path_buf,
+                                                    chi_mod,
+                                                    type_ctx_ref,
+                                                    base,
+                                                    term.field_name
+                                                );
+                                                combined.kind != LOWERED_TERM_FAILED && |dynamic_buffer|::push_in_place::<LoweredContractTerm>(vals, combined)
+                                            }
+                                        },
+                                    6u8 ->
+                                        match vals.length < 2u64 {
+                                            true -> false,
+                                            false -> {
+                                                let right_index: u64 = vals.length - 1u64;
+                                                let left_index: u64 = vals.length - 2u64;
+                                                let left_term: LoweredContractTerm = |dynamic_buffer|::as_slice::<LoweredContractTerm>(@$vals)[left_index];
+                                                let right_term: LoweredContractTerm = |dynamic_buffer|::as_slice::<LoweredContractTerm>(@$vals)[right_index];
+                                                |dynamic_buffer|::truncate::<LoweredContractTerm>(vals, left_index);
+                                                let combined: LoweredContractTerm = combine_binary_term(
+                                                    arena_mut,
+                                                    term.operator_tag,
+                                                    left_term,
+                                                    right_term,
+                                                    frame.version
+                                                );
+                                                combined.kind != LOWERED_TERM_FAILED && |dynamic_buffer|::push_in_place::<LoweredContractTerm>(vals, combined)
+                                            }
+                                        },
+                                    _ -> false
+                                }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false -> drive_term_stack(arena_mut, path_buf, chi_mod, type_ctx_ref, machine_decl, param_syms, work, vals, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Iterative (100% tail-recursive) `ChiProp` lowering
+// ---------------------------------------------------------------------------
+
+machine negate_compare_op(
+    compare_op: u8
+) -> u8
+    reaches none
+{
+    transition compare_op {
+        1u8 -> 2u8,
+        2u8 -> 1u8,
+        3u8 -> 6u8,
+        4u8 -> 5u8,
+        5u8 -> 4u8,
+        6u8 -> 3u8,
+        _ -> COMPARE_OP_NONE
+    }
+}
+
+machine intern_comparison_prop(
+    arena: @mutable |sa|::SymbolicPropArena,
+    compare_op: u8,
+    pair: ReconciledTermPair
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match !pair.ok {
+        true -> |sa|::SYMBOLIC_NONE,
+        false ->
+            match |chi_vocab|::scalar_is_float(pair.scalar_tag) {
+                true -> {
+                    let fmt: u8 = float_format_for_chi_scalar(pair.scalar_tag);
+                    match fmt == 0u8 {
+                        true -> |sa|::SYMBOLIC_NONE,
+                        false ->
+                            match compare_op {
+                                1u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_EQUAL,
+                                        fmt as u16,
+                                        pair.left_term_id,
+                                        pair.right_term_id
+                                    ),
+                                2u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_NOT_EQUAL,
+                                        fmt as u16,
+                                        pair.left_term_id,
+                                        pair.right_term_id
+                                    ),
+                                3u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_LESS_THAN,
+                                        fmt as u16,
+                                        pair.left_term_id,
+                                        pair.right_term_id
+                                    ),
+                                4u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_LESS_OR_EQUAL,
+                                        fmt as u16,
+                                        pair.left_term_id,
+                                        pair.right_term_id
+                                    ),
+                                5u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_LESS_THAN,
+                                        fmt as u16,
+                                        pair.right_term_id,
+                                        pair.left_term_id
+                                    ),
+                                6u8 ->
+                                    |sa|::symbolic_arena_intern_float_scalars_cmp(
+                                        arena,
+                                        |st|::FLOAT_CMP_LESS_OR_EQUAL,
+                                        fmt as u16,
+                                        pair.right_term_id,
+                                        pair.left_term_id
+                                    ),
+                                _ -> |sa|::SYMBOLIC_NONE
+                            }
+                    }
+                },
+                false ->
+                    match pair.scalar_tag == |chi_vocab|::SCALAR_BOOL8 {
+                        true ->
+                            match compare_op {
+                                1u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, pair.left_term_id, pair.right_term_id),
+                                2u8 -> {
+                                    let neg_right: u32 = |sa|::symbolic_arena_intern_scalar_unary(
+                                        arena,
+                                        |st|::SCALAR_KIND_BOOLEAN_NOT,
+                                        pair.right_term_id,
+                                        0u32,
+                                        0u32
+                                    );
+                                    match neg_right == |sa|::SYMBOLIC_NONE {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, pair.left_term_id, neg_right)
+                                    }
+                                },
+                                _ -> |sa|::SYMBOLIC_NONE
+                            },
+                        false ->
+                            match compare_op {
+                                1u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_EQUAL, pair.left_term_id, pair.right_term_id),
+                                2u8 -> {
+                                    let lt_a: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        arena,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        pair.left_term_id,
+                                        pair.right_term_id
+                                    );
+                                    let lt_b: u32 = |sa|::symbolic_arena_intern_scalar_relation(
+                                        arena,
+                                        |sa|::PROP_NODE_LESS_THAN,
+                                        pair.right_term_id,
+                                        pair.left_term_id
+                                    );
+                                    match lt_a == |sa|::SYMBOLIC_NONE || lt_b == |sa|::SYMBOLIC_NONE {
+                                        true -> |sa|::SYMBOLIC_NONE,
+                                        false -> {
+                                            let disj_members: [u32; 2] = [lt_a, lt_b];
+                                            |sa|::symbolic_arena_intern_disjunction(arena, @disj_members[..])
+                                        }
+                                    }
+                                },
+                                3u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, pair.left_term_id, pair.right_term_id),
+                                4u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, pair.left_term_id, pair.right_term_id),
+                                5u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_THAN, pair.right_term_id, pair.left_term_id),
+                                6u8 -> |sa|::symbolic_arena_intern_scalar_relation(arena, |sa|::PROP_NODE_LESS_OR_EQUAL, pair.right_term_id, pair.left_term_id),
+                                _ -> |sa|::SYMBOLIC_NONE
+                            }
+                    }
+            }
+    };
+    outcome
+}
+
+machine lower_prop_iter(
+    arena: @mutable |sa|::SymbolicPropArena,
+    path_scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+    module: @|chi_ir|::ChiModule,
+    type_ctx: @|ext_types|::ExternalTypeContext,
+    decl: |chi_ir|::ChiMachine,
+    param_sym_ids: @[u32],
+    root_prop_id: u32,
+    default_version: u8
+) -> u32
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: u32 = match |dynamic_buffer|::allocate::<PropWorkFrame>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> |sa|::SYMBOLIC_NONE,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as work_buf } ->
+            match |dynamic_buffer|::allocate::<u32>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PropWorkFrame>(move work_buf);
+                    |sa|::SYMBOLIC_NONE
+                },
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as val_buf } -> {
+                    mutable work_stack: |dynamic_buffer|::DynamicBuffer<PropWorkFrame> = move work_buf;
+                    mutable val_stack: |dynamic_buffer|::DynamicBuffer<u32> = move val_buf;
+                    let seeded: bool8 = |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                        @mutable work_stack,
+                        PropWorkFrame { prop_id: root_prop_id, negated: false, phase: 0u8 }
+                    );
+                    let ok: bool8 = seeded && drive_prop_stack(
+                        arena,
+                        path_scratch,
+                        module,
+                        type_ctx,
+                        decl,
+                        param_sym_ids,
+                        default_version,
+                        @mutable work_stack,
+                        @mutable val_stack,
+                        CONTRACT_STEP_BUDGET
+                    );
+                    let result: u32 = match ok && val_stack.length == 1u64 {
+                        true -> |dynamic_buffer|::as_slice::<u32>(@val_stack)[0u64],
+                        false -> |sa|::SYMBOLIC_NONE
+                    };
+                    |dynamic_buffer|::release::<u32>(move val_stack);
+                    |dynamic_buffer|::release::<PropWorkFrame>(move work_stack);
+                    result
+                }
+            }
+    };
+    outcome
+
+    machine drive_prop_stack(
+        arena_mut: @mutable |sa|::SymbolicPropArena,
+        path_buf: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        chi_mod: @|chi_ir|::ChiModule,
+        type_ctx_ref: @|ext_types|::ExternalTypeContext,
+        machine_decl: |chi_ir|::ChiMachine,
+        param_syms: @[u32],
+        default_ver: u8,
+        work: @mutable |dynamic_buffer|::DynamicBuffer<PropWorkFrame>,
+        vals: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
+        budget: u64
+    ) -> bool8
+        terminates by budget
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let props: @[|chi_ir|::ChiProp] = |chi_ir|::props_view(chi_mod);
+        let done: bool8 = match {
+            work.length == 0u64 -> true,
+            budget == 0u64 -> false,
+            _ -> {
+                let top_idx: u64 = work.length - 1u64;
+                let frame: PropWorkFrame = |dynamic_buffer|::as_slice::<PropWorkFrame>(@$work)[top_idx];
+                |dynamic_buffer|::truncate::<PropWorkFrame>(work, top_idx);
+                match frame.prop_id == |chi_vocab|::CHI_NONE_ID || (frame.prop_id as u64) > props.length {
+                    true -> false,
+                    false -> {
+                        let prop: |chi_ir|::ChiProp = props[(frame.prop_id - 1u32) as u64];
+                        let step_ok: bool8 = match frame.phase == 0u8 {
+                            true ->
+                                match prop.tag {
+                                    1u8 -> {
+                                        let effective_bool: bool8 = match frame.negated {
+                                            true -> !prop.bool_value,
+                                            false -> prop.bool_value
+                                        };
+                                        let prop_id_val: u32 = match effective_bool {
+                                            true -> |sa|::symbolic_arena_intern_truth(arena_mut),
+                                            false -> |sa|::symbolic_arena_intern_falsehood(arena_mut)
+                                        };
+                                        prop_id_val != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, prop_id_val)
+                                    },
+                                    2u8 -> {
+                                        let effective_op: u8 = match frame.negated {
+                                            true -> negate_compare_op(prop.compare_op),
+                                            false -> prop.compare_op
+                                        };
+                                        let left_term: LoweredContractTerm = lower_term_iter(
+                                            arena_mut,
+                                            path_buf,
+                                            chi_mod,
+                                            type_ctx_ref,
+                                            machine_decl,
+                                            param_syms,
+                                            prop.left_id,
+                                            default_ver
+                                        );
+                                        let right_term: LoweredContractTerm = lower_term_iter(
+                                            arena_mut,
+                                            path_buf,
+                                            chi_mod,
+                                            type_ctx_ref,
+                                            machine_decl,
+                                            param_syms,
+                                            prop.right_id,
+                                            default_ver
+                                        );
+                                        let pair: ReconciledTermPair = reconcile_term_pair(arena_mut, left_term, right_term);
+                                        let prop_id_val: u32 = intern_comparison_prop(arena_mut, effective_op, pair);
+                                        prop_id_val != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, prop_id_val)
+                                    },
+                                    3u8 ->
+                                        |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: frame.prop_id, negated: frame.negated, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.right_id, negated: frame.negated, phase: 0u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.left_id, negated: frame.negated, phase: 0u8 }
+                                        ),
+                                    4u8 ->
+                                        |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: frame.prop_id, negated: frame.negated, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.right_id, negated: frame.negated, phase: 0u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.left_id, negated: frame.negated, phase: 0u8 }
+                                        ),
+                                    5u8 ->
+                                        |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.left_id, negated: !frame.negated, phase: 0u8 }
+                                        ),
+                                    6u8 ->
+                                        |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: frame.prop_id, negated: frame.negated, phase: 1u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.right_id, negated: frame.negated, phase: 0u8 }
+                                        ) && |dynamic_buffer|::push_in_place::<PropWorkFrame>(
+                                            work,
+                                            PropWorkFrame { prop_id: prop.left_id, negated: false, phase: 0u8 }
+                                        ),
+                                    _ -> false
+                                },
+                            false ->
+                                match vals.length < 2u64 {
+                                    true -> false,
+                                    false -> {
+                                        let right_index: u64 = vals.length - 1u64;
+                                        let left_index: u64 = vals.length - 2u64;
+                                        let left_prop: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[left_index];
+                                        let right_prop: u32 = |dynamic_buffer|::as_slice::<u32>(@$vals)[right_index];
+                                        |dynamic_buffer|::truncate::<u32>(vals, left_index);
+                                        let pair_arr: [u32; 2] = [left_prop, right_prop];
+                                        let combined: u32 = match prop.tag {
+                                            3u8 ->
+                                                match frame.negated {
+                                                    true -> |sa|::symbolic_arena_intern_disjunction(arena_mut, @pair_arr[..]),
+                                                    false -> |sa|::symbolic_arena_intern_conjunction(arena_mut, @pair_arr[..])
+                                                },
+                                            4u8 ->
+                                                match frame.negated {
+                                                    true -> |sa|::symbolic_arena_intern_conjunction(arena_mut, @pair_arr[..]),
+                                                    false -> |sa|::symbolic_arena_intern_disjunction(arena_mut, @pair_arr[..])
+                                                },
+                                            6u8 ->
+                                                match frame.negated {
+                                                    true -> |sa|::symbolic_arena_intern_conjunction(arena_mut, @pair_arr[..]),
+                                                    false -> |sa|::symbolic_arena_intern_implication(arena_mut, left_prop, right_prop)
+                                                },
+                                            _ -> |sa|::SYMBOLIC_NONE
+                                        };
+                                        combined != |sa|::SYMBOLIC_NONE && |dynamic_buffer|::push_in_place::<u32>(vals, combined)
+                                    }
+                                }
+                        };
+                        match !step_ok {
+                            true -> false,
+                            false ->
+                                drive_prop_stack(arena_mut, path_buf, chi_mod, type_ctx_ref, machine_decl, param_syms, default_ver, work, vals, budget - 1u64)
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public entry: lower all contracts, crash routes, and rankings for a machine
+// ---------------------------------------------------------------------------
+
+public machine lower_machine_contracts(
+    program: @mutable |lowered_program|::LoweredProgram,
+    module: @|chi_ir|::ChiModule,
+    type_ctx: @|ext_types|::ExternalTypeContext,
+    machine_slot: u64,
+    machine_sym_id: u32,
+    decl: |chi_ir|::ChiMachine,
+    param_sym_ids: @[u32],
+    param_local_ids: @[u32]
+) -> bool8
+    reaches |virtual_memory|::OsPageMemory
+{
+    let outcome: bool8 = match machine_slot >= 4294967294u64 {
+        true -> false,
+        false -> {
+            let machine_id: u32 = (machine_slot + 1u64) as u32;
+            match |dynamic_buffer|::allocate::<|sa|::PathSegmentRow>(16u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as path_buf } -> {
+                    mutable path_scratch: |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow> = move path_buf;
+                    let req_start_u64: u64 = program.symbolic_catalog.machine_requires.length;
+                    let req_ok: bool8 = req_start_u64 <= 4294967295u64 && lower_clause_list(
+                        program,
+                        @mutable path_scratch,
+                        module,
+                        type_ctx,
+                        machine_id,
+                        decl,
+                        param_sym_ids,
+                        decl.requires_props,
+                        true,
+                        0u32
+                    );
+                    let req_end_u64: u64 = program.symbolic_catalog.machine_requires.length;
+                    let req_bounds_ok: bool8 = req_ok && req_end_u64 <= 4294967295u64 && req_end_u64 >= req_start_u64;
+
+                    let ens_start_u64: u64 = program.symbolic_catalog.machine_ensures.length;
+                    let ens_ok: bool8 = req_bounds_ok && ens_start_u64 <= 4294967295u64 && lower_clause_list(
+                        program,
+                        @mutable path_scratch,
+                        module,
+                        type_ctx,
+                        machine_id,
+                        decl,
+                        param_sym_ids,
+                        decl.ensures_props,
+                        false,
+                        0u32
+                    );
+                    let ens_end_u64: u64 = program.symbolic_catalog.machine_ensures.length;
+                    let ens_bounds_ok: bool8 = ens_ok && ens_end_u64 <= 4294967295u64 && ens_end_u64 >= ens_start_u64;
+
+                    let sym_rank_start_u64: u64 = program.symbolic_catalog.machine_ranks.length;
+                    let comp_rank_start: u32 = program.rank_component_count;
+                    let rank_ok: bool8 = ens_bounds_ok && sym_rank_start_u64 <= 4294967295u64 && lower_ranking(
+                        program,
+                        @mutable path_scratch,
+                        module,
+                        type_ctx,
+                        machine_slot,
+                        machine_id,
+                        decl,
+                        param_sym_ids,
+                        param_local_ids,
+                        comp_rank_start
+                    );
+                    let sym_rank_end_u64: u64 = program.symbolic_catalog.machine_ranks.length;
+                    let rank_bounds_ok: bool8 = rank_ok && sym_rank_end_u64 <= 4294967295u64 && sym_rank_end_u64 >= sym_rank_start_u64;
+
+                    let crash_ok: bool8 = rank_bounds_ok && lower_crash_routes(program, module, machine_id, machine_sym_id, decl.crashes_causes, 0u32);
+                    let span_ok: bool8 = match !crash_ok {
+                        true -> false,
+                        false ->
+                            |dynamic_buffer|::push_in_place::<|sym_tables|::MachineContractSpan>(
+                                @mutable program.symbolic_catalog.machine_spans,
+                                |sym_tables|::MachineContractSpan {
+                                    machine_id: machine_id,
+                                    requires_start: req_start_u64 as u32,
+                                    requires_len: (req_end_u64 - req_start_u64) as u32,
+                                    ensures_start: ens_start_u64 as u32,
+                                    ensures_len: (ens_end_u64 - ens_start_u64) as u32,
+                                    membership_start: 0u32,
+                                    membership_len: 0u32,
+                                    rank_start: sym_rank_start_u64 as u32,
+                                    rank_len: (sym_rank_end_u64 - sym_rank_start_u64) as u32,
+                                    has_body_law_contract: false
+                                }
+                            )
+                    };
+                    |dynamic_buffer|::release::<|sa|::PathSegmentRow>(move path_scratch);
+                    span_ok
+                }
+            }
+        }
+    };
+    outcome
+
+    machine lower_clause_list(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        chi_mod: @|chi_ir|::ChiModule,
+        tctx: @|ext_types|::ExternalTypeContext,
+        mach_id: u32,
+        m_decl: |chi_ir|::ChiMachine,
+        p_syms: @[u32],
+        prop_range: |chi_ir|::ChiRange,
+        is_requires: bool8,
+        offset: u32
+    ) -> bool8
+        requires offset <= prop_range.count
+        terminates by prop_range.count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let prop_lists: @[u32] = |chi_ir|::prop_lists_view(chi_mod);
+        let outcome: bool8 = match offset == prop_range.count {
+            true -> true,
+            false -> {
+                let list_idx: u64 = (prop_range.start as u64) +| (offset as u64);
+                match list_idx >= prop_lists.length {
+                    true -> false,
+                    false -> {
+                        let prop_id: u32 = prop_lists[list_idx];
+                        let ver: u8 = match is_requires {
+                            true -> |st|::PLACE_VERSION_ENTRY,
+                            false -> |st|::PLACE_VERSION_CURRENT
+                        };
+                        |dynamic_buffer|::clear::<|sa|::PathSegmentRow>(scratch);
+                        let lowered_prop: u32 = lower_prop_iter(
+                            @mutable prog.symbolic_catalog.contract_props,
+                            scratch,
+                            chi_mod,
+                            tctx,
+                            m_decl,
+                            p_syms,
+                            prop_id,
+                            ver
+                        );
+                        let pushed: u32 = match lowered_prop == |sa|::SYMBOLIC_NONE {
+                            true -> 0u32,
+                            false ->
+                                match is_requires {
+                                    true ->
+                                        |sym_tables|::symbolic_catalog_push_machine_requires(
+                                            @mutable prog.symbolic_catalog,
+                                            |sym_tables|::ContractClauseRow {
+                                                machine_id: mach_id,
+                                                clause_index: offset,
+                                                prop_id: lowered_prop,
+                                                flags: 0u32
+                                            }
+                                        ),
+                                    false ->
+                                        |sym_tables|::symbolic_catalog_push_machine_ensures(
+                                            @mutable prog.symbolic_catalog,
+                                            |sym_tables|::ContractClauseRow {
+                                                machine_id: mach_id,
+                                                clause_index: offset,
+                                                prop_id: lowered_prop,
+                                                flags: 0u32
+                                            }
+                                        )
+                                }
+                        };
+                        match pushed == 0u32 {
+                            true -> false,
+                            false -> lower_clause_list(prog, scratch, chi_mod, tctx, mach_id, m_decl, p_syms, prop_range, is_requires, offset + 1u32)
+                        }
+                    }
+                }
+            }
+        };
+        outcome
+    }
+
+    machine push_single_rank_term(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        chi_mod: @|chi_ir|::ChiModule,
+        tctx: @|ext_types|::ExternalTypeContext,
+        mach_id: u32,
+        m_decl: |chi_ir|::ChiMachine,
+        p_syms: @[u32],
+        p_locals: @[u32],
+        term_id: u32,
+        comp_idx: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        |dynamic_buffer|::clear::<|sa|::PathSegmentRow>(scratch);
+        let lowered: LoweredContractTerm = lower_term_iter(
+            @mutable prog.symbolic_catalog.contract_props,
+            scratch,
+            chi_mod,
+            tctx,
+            m_decl,
+            p_syms,
+            term_id,
+            |st|::PLACE_VERSION_ENTRY
+        );
+        let term_scalar_id: u32 = match lowered.kind {
+            1u8 -> lowered.scalar_term_id,
+            2u8 -> intern_int_literal(@mutable prog.symbolic_catalog.contract_props, |chi_vocab|::SCALAR_U64, lowered.int_lo, lowered.int_hi),
+            _ -> |sa|::SYMBOLIC_NONE
+        };
+        let sym_ok: bool8 = term_scalar_id != |sa|::SYMBOLIC_NONE && |sym_tables|::symbolic_catalog_push_machine_rank(
+            @mutable prog.symbolic_catalog,
+            |sym_tables|::MachineRankRow {
+                machine_id: mach_id,
+                component_index: comp_idx,
+                term_id: term_scalar_id,
+                prop_id: |sa|::SYMBOLIC_NONE,
+                flags: 0u32
+            }
+        ) != 0u32;
+        let comp: |lowered_program|::RankingComponent = extract_ranking_component(chi_mod, p_locals, term_id);
+        let comp_ok: bool8 = sym_ok && |lowered_program|::append_rank_component(prog, comp);
+        comp_ok
+    }
+
+    machine extract_ranking_component(
+        chi_mod: @|chi_ir|::ChiModule,
+        p_locals: @[u32],
+        term_id: u32
+    ) -> |lowered_program|::RankingComponent
+        reaches none
+    {
+        let terms: @[|chi_ir|::ChiTerm] = |chi_ir|::terms_view(chi_mod);
+        let empty: |lowered_program|::RankingComponent = |lowered_program|::RankingComponent { .. };
+        let outcome: |lowered_program|::RankingComponent = match term_id == |chi_vocab|::CHI_NONE_ID || (term_id as u64) > terms.length {
+            true -> empty,
+            false -> {
+                let term: |chi_ir|::ChiTerm = terms[(term_id - 1u32) as u64];
+                match term.tag {
+                    2u8 ->
+                        match (term.left_id as u64) < p_locals.length {
+                            true -> |lowered_program|::RankingComponent { rank_local: p_locals[term.left_id as u64], .. },
+                            false -> empty
+                        },
+                    6u8 ->
+                        match term.operator_tag == |chi_vocab|::TERM_BINOP_SUB && term.left_id != |chi_vocab|::CHI_NONE_ID && (term.left_id as u64) <= terms.length
+                                && term.right_id != |chi_vocab|::CHI_NONE_ID && (term.right_id as u64) <= terms.length {
+                            false -> empty,
+                            true -> {
+                                let left_t: |chi_ir|::ChiTerm = terms[(term.left_id - 1u32) as u64];
+                                let right_t: |chi_ir|::ChiTerm = terms[(term.right_id - 1u32) as u64];
+                                match right_t.tag == |chi_vocab|::TERM_PARAM && (right_t.left_id as u64) < p_locals.length {
+                                    false -> empty,
+                                    true -> {
+                                        let idx_local: u32 = p_locals[right_t.left_id as u64];
+                                        match {
+                                            left_t.tag == |chi_vocab|::TERM_PARAM && (left_t.left_id as u64) < p_locals.length ->
+                                                |lowered_program|::RankingComponent {
+                                                    rank_local: idx_local,
+                                                    rank_upper_local: p_locals[left_t.left_id as u64],
+                                                    bounded_distance: true,
+                                                    ..
+                                                },
+                                            left_t.tag == |chi_vocab|::TERM_SLICE_LENGTH && left_t.left_id != |chi_vocab|::CHI_NONE_ID && (left_t.left_id as u64) <= terms.length -> {
+                                                let slice_t: |chi_ir|::ChiTerm = terms[(left_t.left_id - 1u32) as u64];
+                                                match slice_t.tag == |chi_vocab|::TERM_PARAM && (slice_t.left_id as u64) < p_locals.length {
+                                                    true ->
+                                                        |lowered_program|::RankingComponent {
+                                                            rank_local: idx_local,
+                                                            rank_upper_local: p_locals[slice_t.left_id as u64],
+                                                            rank_upper_is_length: true,
+                                                            bounded_distance: true,
+                                                            ..
+                                                        },
+                                                    false -> empty
+                                                }
+                                            },
+                                            left_t.tag == |chi_vocab|::TERM_INT_CONST && left_t.int_hi == 0i64 ->
+                                                |lowered_program|::RankingComponent {
+                                                    rank_local: idx_local,
+                                                    bounded_distance: true,
+                                                    fixed_limit: left_t.int_lo,
+                                                    ..
+                                                },
+                                            _ -> empty
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> empty
+                }
+            }
+        };
+        outcome
+    }
+
+    machine lower_ranking(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        scratch: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+        chi_mod: @|chi_ir|::ChiModule,
+        tctx: @|ext_types|::ExternalTypeContext,
+        mach_slot: u64,
+        mach_id: u32,
+        m_decl: |chi_ir|::ChiMachine,
+        p_syms: @[u32],
+        p_locals: @[u32],
+        comp_start: u32
+    ) -> bool8
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match m_decl.ranking_tag {
+            0u8 -> true,
+            1u8 -> {
+                let pushed: bool8 = push_single_rank_term(prog, scratch, chi_mod, tctx, mach_id, m_decl, p_syms, p_locals, m_decl.ranking_term, 0u32);
+                pushed && |lowered_program|::set_progress(
+                    prog,
+                    mach_slot,
+                    |lowered_program|::MachineProgress {
+                        may_diverge: false,
+                        derive_termination: false,
+                        rank_start: comp_start,
+                        rank_count: 1u32
+                    }
+                )
+            },
+            2u8 -> {
+                let count: u64 = m_decl.ranking_terms.count as u64;
+                let pushed: bool8 = count > 0u64 && push_lex_ranks(prog, scratch, chi_mod, tctx, mach_id, m_decl, p_syms, p_locals, m_decl.ranking_terms, 0u32);
+                pushed && |lowered_program|::set_progress(
+                    prog,
+                    mach_slot,
+                    |lowered_program|::MachineProgress {
+                        may_diverge: false,
+                        derive_termination: false,
+                        rank_start: comp_start,
+                        rank_count: count as u32
+                    }
+                )
+            },
+            _ -> false
+        };
+        outcome
+
+        machine push_lex_ranks(
+            prog_mut: @mutable |lowered_program|::LoweredProgram,
+            scratch_mut: @mutable |dynamic_buffer|::DynamicBuffer<|sa|::PathSegmentRow>,
+            mod_ref: @|chi_ir|::ChiModule,
+            type_ctx_ref: @|ext_types|::ExternalTypeContext,
+            mid: u32,
+            decl_row: |chi_ir|::ChiMachine,
+            param_syms: @[u32],
+            param_locs: @[u32],
+            term_range: |chi_ir|::ChiRange,
+            offset: u32
+        ) -> bool8
+            requires offset <= term_range.count
+            terminates by term_range.count - offset
+            reaches |virtual_memory|::OsPageMemory
+        {
+            let rank_terms: @[u32] = |chi_ir|::ranking_terms_view(mod_ref);
+            let done: bool8 = match offset == term_range.count {
+                true -> true,
+                false -> {
+                    let list_idx: u64 = (term_range.start as u64) +| (offset as u64);
+                    match list_idx >= rank_terms.length {
+                        true -> false,
+                        false ->
+                            match push_single_rank_term(
+                                    prog_mut,
+                                    scratch_mut,
+                                    mod_ref,
+                                    type_ctx_ref,
+                                    mid,
+                                    decl_row,
+                                    param_syms,
+                                    param_locs,
+                                    rank_terms[list_idx],
+                                    offset
+                                ) {
+                                false -> false,
+                                true ->
+                                    push_lex_ranks(
+                                        prog_mut,
+                                        scratch_mut,
+                                        mod_ref,
+                                        type_ctx_ref,
+                                        mid,
+                                        decl_row,
+                                        param_syms,
+                                        param_locs,
+                                        term_range,
+                                        offset + 1u32
+                                    )
+                            }
+                    }
+                }
+            };
+            done
+        }
+    }
+
+    machine lower_crash_routes(
+        prog: @mutable |lowered_program|::LoweredProgram,
+        chi_mod: @|chi_ir|::ChiModule,
+        mach_id: u32,
+        mach_sym: u32,
+        causes: |chi_ir|::ChiRange,
+        offset: u32
+    ) -> bool8
+        requires offset <= causes.count
+        terminates by causes.count - offset
+        reaches |virtual_memory|::OsPageMemory
+    {
+        let crash_list: @[u8] = |chi_ir|::crash_lists_view(chi_mod);
+        let done: bool8 = match offset == causes.count {
+            true -> true,
+            false -> {
+                let idx: u64 = (causes.start as u64) +| (offset as u64);
+                match idx >= crash_list.length {
+                    true -> false,
+                    false -> {
+                        let cause_u32: u32 = match crash_list[idx] {
+                            1u8 -> |lowered_program|::CRASH_TRAP,
+                            2u8 -> |lowered_program|::CRASH_ABORT,
+                            _ -> CRASH_CAUSE_NONE
+                        };
+                        match cause_u32 == 0u32 {
+                            true -> false,
+                            false ->
+                                match |lowered_program|::append_crash_route(
+                                        prog,
+                                        |lowered_program|::LoweredCrashRoute {
+                                            machine_id: mach_id,
+                                            cause: cause_u32,
+                                            unconditional: false,
+                                            guaranteed: false
+                                        },
+                                        mach_sym
+                                    ) {
+                                    false -> false,
+                                    true -> lower_crash_routes(prog, chi_mod, mach_id, mach_sym, causes, offset + 1u32)
+                                }
+                        }
+                    }
+                }
+            }
+        };
+        done
+    }
+}
