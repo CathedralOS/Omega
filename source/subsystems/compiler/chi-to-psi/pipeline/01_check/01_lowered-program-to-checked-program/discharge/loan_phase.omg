@@ -5180,7 +5180,14 @@ machine build_provenance_and_loans(
                                                     false -> {}
                                                 };
                                                 let vlinks_ro: @[LoanLinkRow] = |dynamic_buffer|::as_slice::<LoanLinkRow>(@buffers.val_loan_links);
-                                                let copied_store: bool8 = copy_links_for_owner(
+                                                // A projected place needs its loan through the read. Storing the
+                                                // numeric or Boolean value copies only the scalar. Storage address
+                                                // provenance is tracked independently above.
+                                                let scalar_copy: bool8 = inst.type_id == loc.type_id && (|lowered_types|::is_numeric_type(
+                                                    @program.types.pool,
+                                                    loc.type_id
+                                                ) || |lowered_types|::is_boolean_type(@program.types.pool, loc.type_id));
+                                                let copied_store: bool8 = scalar_copy || copy_links_for_owner(
                                                     vlinks_ro,
                                                     u64_to_u32_clamped(rhs_idx +| 1u64),
                                                     @mutable buffers.local_loan_links,

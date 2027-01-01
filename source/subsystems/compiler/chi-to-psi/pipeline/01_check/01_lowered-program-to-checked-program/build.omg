@@ -35,6 +35,7 @@ machine build(
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "storage/places/reaching" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verdict" }), @vm_services[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "verdict/verdict_checks" }), @vm_services[..]);
+    _ = builder.tests.group::<|loan_tests|::FrameLoanTests::run>();
     _ = builder.tests.group::<|loan_tests|::PayloadLoanTests::run>();
     _ = builder.tests.group::<|transfer_tests|::ValueTransferTests::run>();
     _ = builder.tests.group::<|sf6_tests|::Sf6PolicyProgressAtomicTests::run>();
