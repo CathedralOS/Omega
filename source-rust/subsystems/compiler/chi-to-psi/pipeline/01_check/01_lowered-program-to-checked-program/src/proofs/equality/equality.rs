@@ -342,9 +342,12 @@ mod search;
 pub use declarations::Judgment;
 use declarations::{Declarations, FieldCarrier, Named, Unproved, bridged_integer};
 pub(crate) use declarations::{IdentityTables, LawScope, check_identity_table};
+use normalization::UnfoldingMode;
 pub(crate) use normalization::{Definitions, normal, spine};
 pub(crate) use rearrangement::{Distribution, License, Licenses, MAX_SUMMANDS};
-use rearrangement::{Rewriting, exchange, mentions, order, paired, rearrange, rewrite};
+use rearrangement::{
+    Rewriting, exchange, mentions, order, paired, rearrange, rearrange_bounded, rewrite,
+};
 pub(crate) use search::{EqualitySearchEnv, prove, prove_licensed};
 
 fn declaration_refusal(
