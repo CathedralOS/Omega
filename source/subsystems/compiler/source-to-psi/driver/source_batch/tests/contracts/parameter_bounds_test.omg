@@ -3196,3 +3196,28 @@ public machine test_transparent_array_alias_zero_twins()
     |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, @alias_zero_refused[..]);
     |envelope|::stage06_workspace_release(move workspace);
 }
+
+public machine test_field_read_data_invariant_restoration_twins()
+    satisfies Stage06ResidualsTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace = |envelope_test_helpers|::open_stage06_workspace();
+    // Intact nominal record `OP_FIELD_READ` data-invariant interval propagation
+    // (`byte_view_parameters` and `windows_x64_scalar_signature` shape):
+    // reading `signature.parameter_count` from `@BoundarySignature` (`requires parameter_count <= 32`)
+    // directly or via an immutable `let` proves `plan.call.parameter_count <= 32`; wider, unconstrained,
+    // mutated `@mutable`, or reborrowed-mutated receivers fail closed at DOMAIN_RESTORATION.
+    let field_inv_ok: [@[u8]; 2] = [
+        "data BoundarySignature [copy] requires shape_count <= 256, field_count <= 256, parameter_count <= 32, native_parameter_count <= 32, callback_binder_count <= 64, callback_demand_count <= 64 { shape_count: u64; field_count: u64; parameter_count: u64; native_parameter_count: u64; callback_binder_count: u64; callback_demand_count: u64; } data CallPlan [copy] requires parameter_count <= 32, callback_materialization_count <= 64 { parameter_count: u64; callback_materialization_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; stack_size: u64; } machine byte_view_parameters(signature: @BoundarySignature, plan: @mutable BoundaryEntryPlan) -> bool8 { plan.call.parameter_count = signature.parameter_count; true }",
+        "data BoundarySignature [copy] requires parameter_count <= 32 { parameter_count: u64; } data CallPlan [copy] requires parameter_count <= 32 { parameter_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; } machine windows_x64_scalar_signature(signature: @BoundarySignature, plan: @mutable BoundaryEntryPlan) { let count: u64 = signature.parameter_count; plan.call.parameter_count = count; }"
+    ];
+    let field_inv_refused: [@[u8]; 4] = [
+        "data WideSignature [copy] requires parameter_count <= 64 { parameter_count: u64; } data CallPlan [copy] requires parameter_count <= 32 { parameter_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; } machine bad_wider(signature: @WideSignature, plan: @mutable BoundaryEntryPlan) { plan.call.parameter_count = signature.parameter_count; }",
+        "data RawSignature [copy] { parameter_count: u64; } data CallPlan [copy] requires parameter_count <= 32 { parameter_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; } machine bad_raw(signature: @RawSignature, plan: @mutable BoundaryEntryPlan) { plan.call.parameter_count = signature.parameter_count; }",
+        "data BoundarySignature [copy] requires parameter_count <= 32 { parameter_count: u64; } data CallPlan [copy] requires parameter_count <= 32 { parameter_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; } machine bad_mutated(signature: @mutable BoundarySignature, plan: @mutable BoundaryEntryPlan) { signature.parameter_count = 99; plan.call.parameter_count = signature.parameter_count; signature.parameter_count = 0; }",
+        "data BoundarySignature [copy] requires parameter_count <= 32 { parameter_count: u64; } data CallPlan [copy] requires parameter_count <= 32 { parameter_count: u64; } data BoundaryEntryPlan [copy] { call: CallPlan; } machine bad_reborrow(signature: @mutable BoundarySignature, plan: @mutable BoundaryEntryPlan) { signature.parameter_count = 99; let view: @BoundarySignature = @$signature; plan.call.parameter_count = view.parameter_count; signature.parameter_count = 0; }"
+    ];
+    |envelope_test_helpers|::expect_stage06_ok_all(@mutable workspace, @field_inv_ok[..]);
+    |envelope_test_helpers|::expect_stage06_all(@mutable workspace, |checked_verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, @field_inv_refused[..]);
+    |envelope|::stage06_workspace_release(move workspace);
+}
