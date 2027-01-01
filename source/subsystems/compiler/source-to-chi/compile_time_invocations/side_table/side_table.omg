@@ -758,7 +758,7 @@ machine check_result(
 ) -> |refusals|::CtiRefusal {
     let holder: u64 = request.holder_symbol as u64;
     let invalid: |refusals|::CtiRefusal = |refusals|::refusal_with_detail(|refusals|::CTI_ERR_CONST_RECEIPT_INVALID, request.kind, holder);
-    let outcome: |refusals|::CtiRefusal = match !request_is_valid(request) {
+    let outcome: |refusals|::CtiRefusal = match holder == 0 || !request_is_valid(request) {
         true -> invalid,
         false ->
             match evaluated {

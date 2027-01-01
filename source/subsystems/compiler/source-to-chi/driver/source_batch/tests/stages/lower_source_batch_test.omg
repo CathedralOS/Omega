@@ -7422,6 +7422,43 @@ public trait InheritedTraitProviderTests {
         crashes? Trap;
 }
 
+public machine test_provider_method_template_const_domain()
+    satisfies InheritedTraitProviderTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 2048];
+    mutable cursor: u64 = 0u64;
+    mutable files: [|custody|::SourceFile; 2];
+    let user: u8 = |custody|::SOURCE_ORIGIN_USER;
+    let entry: @[u8] = "use helper.omg; machine main() -> u64 { 1u64 }";
+    let helper: @[u8] = "public trait Action<T> { machine run(value: @T); } public boundary trait Executor { machine start<T, const Job: Action<T>>(value: @T) -> u64 reaches none; } public Worker satisfies Executor { machine start<Item, const Task: Action<Item>>(value: @Item) -> u64 reaches none { 1u64 } } public Wrong satisfies Executor { machine start<Item, const Task: Action<Item>>(value: @mutable Item) -> u64 reaches none { 2u64 } }";
+    files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0u64, "app", "app/main.omg", entry, user);
+    files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1u64, "app", "app/helper.omg", helper, user);
+    let bytes: @[u8] = @pool[..];
+    match prepared_pair_create() {
+        PreparedPairCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        PreparedPairCreateOutcome::Ok { pair as pair_init } -> {
+            mutable pair: PreparedPair = move pair_init;
+            prepare_files(bytes, entry, @files[..], @mutable pair);
+            mutable program: |lowered_program|::LoweredProgram = test_program();
+            check(lower_files(bytes, entry, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+            let binding: @|resolve_batch|::ResolvedPage = @pair.bindings[1];
+            let subject: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 1u64);
+            let worker: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 2u64);
+            let wrong: u32 = |resolve_batch|::symbol_at(@pair.symbols, binding.root_syms, 3u64);
+            let member: u32 = |side|::first_child_symbol(@pair.symbols, subject);
+            check(member != 0u32 && |types|::boundary_owner_get(@pair.typed, (member - 1) as u64) == subject);
+            check(|providers|::bind_status(@pair.symbols, @pair.typed, @mutable program, subject, worker) == |providers|::MEMBER_BIND_OK);
+            check(program.boundary_provider_selection_count == 0);
+            check(|providers|::bind_status(@pair.symbols, @pair.typed, @mutable program, subject, wrong) == |providers|::MEMBER_BIND_ERR_IMPLEMENTATION);
+            |lowered_program|::lowered_program_release(move program);
+            prepared_pair_release(move pair);
+        }
+    };
+}
+
 public machine test_inherited_boundary_and_ordinary_parent_provider_binding_twins()
     satisfies InheritedTraitProviderTests::run
     crashes? Trap
