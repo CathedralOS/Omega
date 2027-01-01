@@ -1,0 +1,17 @@
+// Build plan for Stage 06 unified L1d `DominatorTrailState`, `TrailBatch`, and `Prover`.
+
+use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use prove_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "trail_stress" };
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/lowered-program" }), @services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../ordering" }), @services[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |test_mod|::benchmark_refutation);
+}

@@ -4798,3 +4798,24 @@ machine run_join_batch(
         }
     }
 }
+
+public machine benchmark_join_relaxation()
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    repeat_graph(100u32);
+
+    machine repeat_graph(
+        remaining: u32
+    )
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+    {
+        test_p2_rel_index_and_large_graph_perf_twins();
+        transition remaining > 1u32 {
+            true -> repeat_graph(remaining - 1u32),
+            false -> {}
+        }
+    }
+}
