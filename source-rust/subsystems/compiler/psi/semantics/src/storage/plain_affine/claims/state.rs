@@ -583,6 +583,45 @@ impl ClaimsState {
                     && live.location.path.as_slice() == binding.path.as_ref()
             })
     }
+    /// A move can change the place and strip the enclosing field prefix. It
+    /// cannot change a claim's identity or its path within that field. Entry
+    /// rows for one formal and live rows for one place are in claim order.
+    pub(super) fn matches_entry_projection(
+        &self,
+        value: &StructuralArgument,
+        entries: &[EntryClaim],
+        expected: &[Arc<[Path]>],
+    ) -> bool {
+        let mut live = self.at(value.place).filter_map(|claim| {
+            claim
+                .path
+                .strip_prefix(value.path.as_slice())
+                .map(|path| (claim.identity, path))
+        });
+        let Some((identity, relative)) = live.next() else {
+            return false;
+        };
+        let Some(origin) = entries.iter().find(|row| row.claim == identity) else {
+            return false;
+        };
+        let Some(prefix) = origin.path.strip_suffix(relative) else {
+            return false;
+        };
+        let mut remaining = std::iter::once((identity, relative)).chain(live);
+        let mut count = 0;
+        for row in entries.iter().filter(|row| row.input == origin.input) {
+            if let Some(path) = row.path.strip_prefix(prefix) {
+                if remaining.next() != Some((row.claim, path))
+                    || !expected.iter().any(|candidate| candidate.as_ref() == path)
+                {
+                    return false;
+                }
+                count += 1;
+            }
+        }
+        count == expected.len() && remaining.next().is_none()
+    }
+
     /// Collects live claim bindings at `place`, reusing canonical `Arc<[Path]>` slices from the
     /// module's `SharedClaimCatalogue` so published `StructuralResultClaimBinding`
     /// rows share path allocations across the entire module.

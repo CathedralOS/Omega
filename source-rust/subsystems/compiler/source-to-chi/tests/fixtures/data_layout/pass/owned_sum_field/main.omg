@@ -1,0 +1,30 @@
+data Ticket [linear] {}
+
+data Pages {
+    case Single(ticket: Ticket);
+    case Pair(first: Ticket, second: Ticket);
+}
+
+data Batch [linear] {
+    pages: Pages;
+}
+
+machine release(
+    batch: Batch
+) {
+    let { pages } = move batch;
+    match pages {
+        Pages::Single { ticket } -> {
+            let Ticket {} = move ticket;
+        },
+        Pages::Pair { first, second } -> {
+            let Ticket {} = move first;
+            let Ticket {} = move second;
+        }
+    };
+}
+
+public machine main() {
+    release(Batch { pages: Pages::Single { ticket: Ticket { } } });
+    release(Batch { pages: Pages::Pair { first: Ticket { }, second: Ticket { } } });
+}

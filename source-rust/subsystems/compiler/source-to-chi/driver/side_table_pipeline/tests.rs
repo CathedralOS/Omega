@@ -1104,6 +1104,19 @@ fn finite_service_ceiling_accepts_forwarded_imported_implementation() {
 }
 
 #[test]
+fn owned_sum_field_preserves_guarded_claims_until_dispatch() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data_layout");
+    let artifact = publish_sample_entry_with_imports(
+        &fixtures,
+        "pass/owned_sum_field/main.omg",
+        &repo_root().join("source/library"),
+    )
+    .expect("moving a whole field preserves its alternative payload claims");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
 fn nested_records_with_the_same_local_name_are_not_recursive() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/data_layout");
