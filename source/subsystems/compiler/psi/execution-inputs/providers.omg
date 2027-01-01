@@ -1,3 +1,4 @@
+use {compiler_foundation}/numerics/slice_ordering.omg;
 // Provider selection admission, folded-constant closure, dependency reach, and
 // cross-artifact component admission.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/`.
@@ -9,7 +10,6 @@ public const PROVIDER_ERR_DUPLICATE_BOUNDARY: u8 = 3u8;
 public const PROVIDER_ERR_MISSING_CANDIDATE: u8 = 4u8;
 public const PROVIDER_ERR_WEAKENED_TERMINATION: u8 = 5u8;
 public const PROVIDER_ERR_CONSERVATION_MISMATCH: u8 = 6u8;
-public const PROVIDER_ERR_UNSORTED_SELECTIONS: u8 = 7u8;
 public const PROVIDER_ERR_FOLDED_CONSTANT_MISMATCH: u8 = 8u8;
 public const PROVIDER_ERR_REACH_CEILING_EXCEEDED: u8 = 9u8;
 public const PROVIDER_ERR_UNSAFE_OPT_IN_REQUIRED: u8 = 10u8;
@@ -17,8 +17,6 @@ public const PROVIDER_ERR_COMPONENT_FIELD_MISMATCH: u8 = 11u8;
 public const PROVIDER_ERR_PERMANENT_DEADLOCK: u8 = 12u8;
 public const PROVIDER_ERR_PROGRESS_PROOF_REQUIRED: u8 = 13u8;
 public const PROVIDER_ERR_CAPACITY: u8 = 14u8;
-
-public const MAX_PROVIDER_SELECTIONS: u64 = 64u64;
 
 public data BoundaryCatalogRow [copy] {
     boundary_id: u32;
@@ -28,6 +26,10 @@ public data BoundaryCatalogRow [copy] {
 }
 
 public data CandidateBodyRow [copy] {
+    boundary_id: u32;
+    provider_identity_digest: u64;
+    provider_declaration_digest: u64;
+    receiving_application_index: u32;
     candidate_id: u32;
     unconditional_termination: bool8;
     conservation_digest: u64;
@@ -41,17 +43,18 @@ public data ProviderInstallationSelection [copy] {
     receiving_application_index: u32;
 }
 
-public data AdmittedProviderSelections [copy] {
+public data AdmittedProviderSelections<'rows> {
     code_identity: u64;
     has_folded_constant_target: bool8;
     folded_constant_target_tag: u32;
     selection_count: u64;
-    selections: [ProviderInstallationSelection; 64];
+    selections: @'rows [ProviderInstallationSelection];
+    by_boundary: @'rows [u64];
 }
 
-public data ProviderAdmitResult [copy] {
+public data ProviderAdmitResult<'rows> {
     status: u8;
-    admitted: AdmittedProviderSelections;
+    admitted: AdmittedProviderSelections<'rows>;
 }
 
 public data ProviderLookupResult [copy] {
@@ -77,43 +80,130 @@ public data ComponentProviderRequest [copy] {
     has_progress_proof: bool8;
 }
 
-machine find_boundary_row(
-    catalog: @[BoundaryCatalogRow],
-    catalog_count: u64,
-    boundary_id: u32,
+// The high word indexes the boundary. The low word retains the original
+// position so unsorted installations never require moving declaration rows.
+machine build_index(
+    selections: @[ProviderInstallationSelection],
+    candidates: @[CandidateBodyRow],
+    installed: bool8,
+    keys: @mutable [u64],
+    count: u64,
     index: u64
+) -> bool8
+    requires count <= keys.length && index <= count
+    terminates by count - index
+{
+    let boundary: u32 = match {
+        index == count -> 0u32,
+        installed && index < selections.length -> selections[index].boundary_id,
+        !installed && index < candidates.length -> candidates[index].boundary_id,
+        _ -> 0u32
+    };
+    match index < count {
+        true -> {
+            keys[index] = ((boundary as u64) << 32u64) | index;
+        },
+        false -> {
+            |slice_ordering|::heapsort_u64_prefix_if_unsorted(keys, count);
+        }
+    };
+    transition {
+        index == count -> true,
+        index > 0xFFFFFFFFu64 -> false,
+        _ -> build_index(selections, candidates, installed, keys, count, index + 1u64)
+    }
+}
+
+machine first_boundary(
+    keys: @[u64],
+    boundary: u32,
+    low: u64,
+    high: u64
 ) -> u64
-    requires index <= catalog_count
-    requires catalog_count <= catalog.length
-    ensures result <= catalog_count
-    terminates by catalog_count - index
+    requires low <= high && high <= keys.length
+    terminates by high - low
+{
+    let middle: u64 = low + (high - low) / 2u64;
+    transition {
+        low == high -> low,
+        (keys[middle] >> 32u64) < (boundary as u64) -> first_boundary(keys, boundary, middle + 1u64, high),
+        _ -> first_boundary(keys, boundary, low, middle)
+    }
+}
+
+machine unique_boundaries(
+    keys: @[u64],
+    index: u64
+) -> bool8
+    requires index <= keys.length
+    terminates by keys.length - index
 {
     transition {
-        index == catalog_count -> catalog_count,
-        catalog[index].boundary_id == boundary_id -> index,
-        _ -> find_boundary_row(catalog, catalog_count, boundary_id, index + 1u64)
+        index == keys.length -> true,
+        index > 0u64 && (keys[index] >> 32u64) == (keys[index - 1u64] >> 32u64) -> false,
+        _ -> unique_boundaries(keys, index + 1u64)
     }
 }
 
 machine find_candidate_row(
     candidates: @[CandidateBodyRow],
-    candidate_count: u64,
-    candidate_id: u32,
-    index: u64
+    keys: @[u64],
+    selection: ProviderInstallationSelection,
+    index: u64,
+    found: u64
 ) -> u64
-    requires index <= candidate_count
-    requires candidate_count <= candidates.length
-    ensures result <= candidate_count
-    terminates by candidate_count - index
+    terminates by keys.length -| index
+{
+    let resolved: u64 = match {
+        index >= keys.length || (keys[index] >> 32u64) != (selection.boundary_id as u64) -> found,
+        _ -> {
+            let slot: u64 = keys[index] & 0xFFFFFFFFu64;
+            match {
+                slot >= candidates.length -> candidates.length,
+                candidates[slot].candidate_id != selection.candidate_id || candidates[slot].provider_identity_digest != selection.provider_identity_digest || candidates[slot].provider_declaration_digest != selection.provider_declaration_digest ->
+                    find_candidate_row(candidates, keys, selection, index + 1u64, found),
+                found != candidates.length -> candidates.length,
+                _ -> find_candidate_row(candidates, keys, selection, index + 1u64, slot)
+            }
+        }
+    };
+    resolved
+}
+
+machine catalog_ordered(
+    catalog: @[BoundaryCatalogRow],
+    index: u64
+) -> bool8
+    requires index <= catalog.length
+    terminates by catalog.length - index
 {
     transition {
-        index == candidate_count -> candidate_count,
-        candidates[index].candidate_id == candidate_id -> index,
-        _ -> find_candidate_row(candidates, candidate_count, candidate_id, index + 1u64)
+        index == catalog.length -> true,
+        catalog[index].boundary_id == 0u32 || (index > 0u64 && catalog[index - 1u64].boundary_id >= catalog[index].boundary_id) -> false,
+        _ -> catalog_ordered(catalog, index + 1u64)
+    }
+}
+
+machine find_boundary_row(
+    catalog: @[BoundaryCatalogRow],
+    boundary: u32,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= catalog.length
+    terminates by high - low
+{
+    let middle: u64 = low + (high - low) / 2u64;
+    transition {
+        low == high -> catalog.length,
+        catalog[middle].boundary_id == boundary -> middle,
+        catalog[middle].boundary_id < boundary -> find_boundary_row(catalog, boundary, middle + 1u64, high),
+        _ -> find_boundary_row(catalog, boundary, low, middle)
     }
 }
 
 machine validate_selections(
+    keys: @[u64],
     selections: @[ProviderInstallationSelection],
     selection_count: u64,
     catalog: @[BoundaryCatalogRow],
@@ -132,72 +222,84 @@ machine validate_selections(
         index == selection_count -> PROVIDER_OK,
         selections[index].boundary_id == 0u32 || selections[index].provider_identity_digest == 0u64 || selections[index].provider_declaration_digest == 0u64 ->
             PROVIDER_ERR_EMPTY_IDENTITY,
-        index > 0u64 && selections[index].boundary_id == selections[index - 1u64].boundary_id -> PROVIDER_ERR_DUPLICATE_BOUNDARY,
-        index > 0u64 && selections[index].boundary_id < selections[index - 1u64].boundary_id -> PROVIDER_ERR_UNSORTED_SELECTIONS,
         _ -> {
-            let b_idx: u64 = find_boundary_row(catalog, catalog_count, selections[index].boundary_id, 0u64);
-            let c_idx: u64 = find_candidate_row(candidates, candidate_count, selections[index].candidate_id, 0u64);
+            let boundary_slot: u64 = find_boundary_row(@catalog[..catalog_count], selections[index].boundary_id, 0u64, catalog_count);
+            let candidate_slot: u64 = find_candidate_row(
+                @candidates[..candidate_count],
+                keys,
+                selections[index],
+                first_boundary(keys, selections[index].boundary_id, 0u64, keys.length),
+                candidate_count
+            );
             match {
-                b_idx == catalog_count -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
-                !catalog[b_idx].is_callable -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
-                c_idx == candidate_count -> PROVIDER_ERR_MISSING_CANDIDATE,
-                catalog[b_idx].unconditional_termination && !candidates[c_idx].unconditional_termination -> PROVIDER_ERR_WEAKENED_TERMINATION,
-                catalog[b_idx].expected_conservation_digest != candidates[c_idx].conservation_digest -> PROVIDER_ERR_CONSERVATION_MISMATCH,
-                _ -> validate_selections(selections, selection_count, catalog, catalog_count, candidates, candidate_count, index + 1u64)
+                boundary_slot >= catalog_count -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
+                !catalog[boundary_slot].is_callable -> PROVIDER_ERR_NON_CALLABLE_BOUNDARY,
+                candidate_slot >= candidate_count || selections[index].candidate_id == 0u32 || candidates[candidate_slot].receiving_application_index != selections[index].receiving_application_index ->
+                    PROVIDER_ERR_MISSING_CANDIDATE,
+                catalog[boundary_slot].unconditional_termination && !candidates[candidate_slot].unconditional_termination -> PROVIDER_ERR_WEAKENED_TERMINATION,
+                catalog[boundary_slot].expected_conservation_digest != candidates[candidate_slot].conservation_digest -> PROVIDER_ERR_CONSERVATION_MISMATCH,
+                _ -> validate_selections(keys, selections, selection_count, catalog, catalog_count, candidates, candidate_count, index + 1u64)
             }
         }
     };
     outcome
 }
 
-machine copy_selections(
-    dest: @mutable [ProviderInstallationSelection; 64],
-    src: @[ProviderInstallationSelection],
-    count: u64,
-    index: u64
-)
-    requires index <= count
-    requires count <= src.length
-    requires count <= 64u64
-    terminates by count - index
-{
-    match index == count {
-        true -> {},
-        false -> {
-            dest[index] = src[index];
-            copy_selections(dest, src, count, index + 1u64)
-        }
-    };
-}
-
-public machine admit_provider_selections(
+public machine admit_provider_selections<'rows>(
     code_identity: u64,
-    selections: @[ProviderInstallationSelection],
+    selections: @'rows [ProviderInstallationSelection],
     selection_count: u64,
     catalog: @[BoundaryCatalogRow],
     catalog_count: u64,
     candidates: @[CandidateBodyRow],
-    candidate_count: u64
-) -> ProviderAdmitResult
+    candidate_count: u64,
+    order: @'rows mutable [u64],
+    keys: @mutable [u64]
+) -> ProviderAdmitResult<'rows>
     requires selection_count <= selections.length
     requires catalog_count <= catalog.length
     requires candidate_count <= candidates.length
 {
-    let empty: AdmittedProviderSelections;
+    let prepared: bool8 = selection_count <= order.length && candidate_count <= keys.length && build_index(
+        selections,
+        candidates,
+        true,
+        order,
+        selection_count,
+        0u64
+    ) && build_index(selections, candidates, false, keys, candidate_count, 0u64);
+    let empty: AdmittedProviderSelections = AdmittedProviderSelections {
+        selections: @selections[..0u64],
+        by_boundary: @order[..0u64],
+        ..
+    };
     let outcome: ProviderAdmitResult = match {
+        selection_count > order.length || candidate_count > keys.length -> ProviderAdmitResult { status: PROVIDER_ERR_CAPACITY, admitted: empty },
         code_identity == 0u64 -> ProviderAdmitResult { status: PROVIDER_ERR_EMPTY_IDENTITY, admitted: empty },
-        selection_count > MAX_PROVIDER_SELECTIONS -> ProviderAdmitResult { status: PROVIDER_ERR_CAPACITY, admitted: empty },
+        !catalog_ordered(@catalog[..catalog_count], 0u64) -> ProviderAdmitResult { status: PROVIDER_ERR_NON_CALLABLE_BOUNDARY, admitted: empty },
+        !prepared -> ProviderAdmitResult { status: PROVIDER_ERR_CAPACITY, admitted: empty },
+        !unique_boundaries(@order[..selection_count], 0u64) -> ProviderAdmitResult { status: PROVIDER_ERR_DUPLICATE_BOUNDARY, admitted: empty },
         _ -> {
-            let status: u8 = validate_selections(selections, selection_count, catalog, catalog_count, candidates, candidate_count, 0u64);
+            let status: u8 = validate_selections(
+                @keys[..candidate_count],
+                selections,
+                selection_count,
+                catalog,
+                catalog_count,
+                candidates,
+                candidate_count,
+                0u64
+            );
             match status != PROVIDER_OK {
                 true -> ProviderAdmitResult { status: status, admitted: empty },
                 false -> {
-                    mutable admitted: AdmittedProviderSelections;
-                    admitted.code_identity = code_identity;
-                    admitted.has_folded_constant_target = false;
-                    admitted.folded_constant_target_tag = 0u32;
-                    admitted.selection_count = selection_count;
-                    copy_selections(@mutable admitted.selections, selections, selection_count, 0u64);
+                    let admitted: AdmittedProviderSelections = AdmittedProviderSelections {
+                        code_identity: code_identity,
+                        selection_count: selection_count,
+                        selections: @selections[..selection_count],
+                        by_boundary: @order[..selection_count],
+                        ..
+                    };
                     ProviderAdmitResult { status: PROVIDER_OK, admitted: admitted }
                 }
             }
@@ -206,76 +308,33 @@ public machine admit_provider_selections(
     outcome
 }
 
-// Direct 1-based slot probe with binary-search fallback, mirroring
-// `AdmittedProviderSelections::provider_entry`.
 public machine lookup_provider_entry(
     admitted: @AdmittedProviderSelections,
     boundary_id: u32
 ) -> ProviderLookupResult {
-    let empty: ProviderInstallationSelection;
+    let missing: ProviderLookupResult = ProviderLookupResult { .. };
     let count: u64 = admitted.selection_count;
-    let outcome: ProviderLookupResult = match count == 0u64 || count > MAX_PROVIDER_SELECTIONS || boundary_id == 0u32 {
-        true -> ProviderLookupResult { found: false, selection: empty },
-        false -> {
-            let dense_slot: u64 = (boundary_id - 1u32) as u64;
-            match dense_slot < count && admitted.selections[dense_slot].boundary_id == boundary_id {
-                true -> ProviderLookupResult { found: true, selection: admitted.selections[dense_slot] },
+    let outcome: ProviderLookupResult = match {
+        boundary_id == 0u32 || count > admitted.selections.length || count != admitted.by_boundary.length -> missing,
+        _ -> {
+            let dense: u64 = (boundary_id - 1u32) as u64;
+            let index: u64 = match dense < count && (admitted.by_boundary[dense] >> 32u64) == (boundary_id as u64) {
+                true -> dense,
+                false -> first_boundary(admitted.by_boundary, boundary_id, 0u64, count)
+            };
+            match index >= count {
+                true -> missing,
                 false -> {
-                    let first: ProviderInstallationSelection = admitted.selections[0u64];
-                    match boundary_id <= first.boundary_id {
-                        true ->
-                            match first.boundary_id == boundary_id {
-                                true -> ProviderLookupResult { found: true, selection: first },
-                                false -> ProviderLookupResult { found: false, selection: empty }
-                            },
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            let last: ProviderInstallationSelection = admitted.selections[last_index];
-                            match boundary_id >= last.boundary_id {
-                                true ->
-                                    match last.boundary_id == boundary_id {
-                                        true -> ProviderLookupResult { found: true, selection: last },
-                                        false -> ProviderLookupResult { found: false, selection: empty }
-                                    },
-                                false ->
-                                    match last_index <= 1u64 {
-                                        true -> ProviderLookupResult { found: false, selection: empty },
-                                        false -> binary_search_provider(@admitted.selections[..], 1u64, last_index, boundary_id)
-                                    }
-                            }
-                        }
+                    let slot: u64 = admitted.by_boundary[index] & 0xFFFFFFFFu64;
+                    match slot < count && admitted.selections[slot].boundary_id == boundary_id {
+                        true -> ProviderLookupResult { found: true, selection: admitted.selections[slot] },
+                        false -> missing
                     }
                 }
             }
         }
     };
     outcome
-
-    machine binary_search_provider(
-        entries: @[ProviderInstallationSelection],
-        low: u64,
-        high: u64,
-        target_boundary: u32
-    ) -> ProviderLookupResult
-        requires low <= high
-        requires high <= entries.length
-        terminates by high - low
-    {
-        let empty: ProviderInstallationSelection;
-        let outcome: ProviderLookupResult = match low == high {
-            true -> ProviderLookupResult { found: false, selection: empty },
-            false -> {
-                let mid: u64 = low + ((high - low) / 2u64);
-                let row: ProviderInstallationSelection = entries[mid];
-                match {
-                    row.boundary_id == target_boundary -> ProviderLookupResult { found: true, selection: row },
-                    row.boundary_id < target_boundary -> binary_search_provider(entries, mid + 1u64, high, target_boundary),
-                    _ -> binary_search_provider(entries, low, mid, target_boundary)
-                }
-            }
-        };
-        outcome
-    }
 }
 
 machine selection_eq(
@@ -291,8 +350,8 @@ public machine provider_selections_is_subset_of(
     complete: @AdmittedProviderSelections
 ) -> bool8 {
     let target_ok: bool8 = !subset.has_folded_constant_target || (complete.has_folded_constant_target && subset.folded_constant_target_tag == complete.folded_constant_target_tag);
-    let outcome: bool8 = match subset.code_identity != complete.code_identity || subset.selection_count > complete.selection_count || subset.selection_count > MAX_PROVIDER_SELECTIONS
-            || !target_ok {
+    let outcome: bool8 = match subset.code_identity != complete.code_identity || subset.selection_count > complete.selection_count || subset.selection_count > subset.selections.length
+            || complete.selection_count > complete.selections.length || !target_ok {
         true -> false,
         false -> scan_subset(subset, complete, 0u64)
     };
@@ -304,7 +363,7 @@ public machine provider_selections_is_subset_of(
         index: u64
     ) -> bool8
         requires index <= subset.selection_count
-        requires subset.selection_count <= 64u64
+        requires subset.selection_count <= subset.selections.length
         terminates by subset.selection_count - index
     {
         let outcome: bool8 = match index == subset.selection_count {
@@ -323,28 +382,57 @@ public machine provider_selections_is_subset_of(
     }
 }
 
-public machine admit_folded_constant_closure(
+// Historical providers are independently admitted. Only a runtime
+// installation at the same boundary can substitute their realization.
+machine compatible_history(
     runtime: @AdmittedProviderSelections,
     historical: @AdmittedProviderSelections,
+    index: u64
+) -> bool8
+    requires index <= historical.selections.length
+    terminates by historical.selections.length - index
+{
+    let compatible: bool8 = match index == historical.selections.length {
+        true -> true,
+        false -> {
+            let prior: ProviderInstallationSelection = historical.selections[index];
+            let current: ProviderLookupResult = lookup_provider_entry(runtime, prior.boundary_id);
+            !current.found || selection_eq(@prior, @current.selection)
+        }
+    };
+    transition {
+        !compatible || index == historical.selections.length -> compatible,
+        _ -> compatible_history(runtime, historical, index + 1u64)
+    }
+}
+
+public machine admit_folded_constant_closure<'rows>(
+    runtime: @'rows AdmittedProviderSelections,
+    historical: @AdmittedProviderSelections,
     target_tag: u32
-) -> ProviderAdmitResult {
-    let empty: AdmittedProviderSelections;
-    let outcome: ProviderAdmitResult = match target_tag == 0u32 || !provider_selections_is_subset_of(historical, runtime) {
+) -> ProviderAdmitResult<'rows> {
+    let empty: AdmittedProviderSelections = AdmittedProviderSelections {
+        selections: @runtime.selections[..0u64],
+        by_boundary: @runtime.by_boundary[..0u64],
+        ..
+    };
+    let outcome: ProviderAdmitResult = match target_tag == 0u32 || runtime.code_identity == 0u64 || (runtime.has_folded_constant_target && runtime.folded_constant_target_tag != target_tag)
+            || runtime.code_identity != historical.code_identity || historical.selection_count != historical.selections.length || historical.by_boundary.length != historical.selection_count
+            || runtime.selection_count != runtime.selections.length || runtime.by_boundary.length != runtime.selection_count || (historical.has_folded_constant_target
+            && historical.folded_constant_target_tag != target_tag) || !compatible_history(runtime, historical, 0u64) {
         true -> ProviderAdmitResult {
                 status: PROVIDER_ERR_FOLDED_CONSTANT_MISMATCH,
                 admitted: empty
             },
         false -> {
-            mutable sealed: AdmittedProviderSelections;
-            sealed.code_identity = runtime.code_identity;
-            sealed.has_folded_constant_target = true;
-            sealed.folded_constant_target_tag = target_tag;
-            sealed.selection_count = runtime.selection_count;
-            let safe_count: u64 = match runtime.selection_count <= MAX_PROVIDER_SELECTIONS {
-                true -> runtime.selection_count,
-                false -> 0u64
+            let sealed: AdmittedProviderSelections = AdmittedProviderSelections {
+                code_identity: runtime.code_identity,
+                has_folded_constant_target: true,
+                folded_constant_target_tag: target_tag,
+                selection_count: runtime.selection_count,
+                selections: @runtime.selections[..],
+                by_boundary: @runtime.by_boundary[..]
             };
-            copy_selections(@mutable sealed.selections, @runtime.selections[..], safe_count, 0u64);
             ProviderAdmitResult { status: PROVIDER_OK, admitted: sealed }
         }
     };
@@ -383,8 +471,8 @@ public machine admit_component_provider(
     let outcome: u8 = match {
         request.receiving_field_digest == 0u64 || request.receiving_field_digest != request.provider_field_digest -> PROVIDER_ERR_COMPONENT_FIELD_MISMATCH,
         request.waits_on_caller_atomic && request.every_retry_blocks -> PROVIDER_ERR_PERMANENT_DEADLOCK,
-        request.waits_on_caller_atomic && request.initial_value_can_block && !request.has_progress_proof -> PROVIDER_ERR_PROGRESS_PROOF_REQUIRED,
-        _ -> PROVIDER_OK
+        !request.waits_on_caller_atomic || !request.initial_value_can_block || request.has_progress_proof -> PROVIDER_OK,
+        _ -> PROVIDER_ERR_PROGRESS_PROOF_REQUIRED
     };
     outcome
 }

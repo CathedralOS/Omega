@@ -1,3 +1,4 @@
+use abi_storage.omg as abi;
 // Scalar application observation recording, inherited completion baseline checking,
 // and range/predicate condition discharge.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/`.
@@ -16,9 +17,6 @@ public const SCOPE_SOURCE_ROOTS: u8 = 2u8;
 public const SCOPE_INVOCATION: u8 = 3u8;
 public const SCOPE_ABI_STORAGE: u8 = 4u8;
 
-public const MAX_SCALAR_APPLICATIONS: u64 = 64u64;
-public const MAX_SCALAR_CONDITIONS: u64 = 64u64;
-
 public data ScalarObservationSlot [copy] {
     observed: bool8;
     inherited: bool8;
@@ -26,34 +24,87 @@ public data ScalarObservationSlot [copy] {
     value: i64;
 }
 
+public data Subject [copy] {
+    case Module;
+    case Declaration(slot: u64, address_model: bool8);
+    case Application(id: u64);
+}
+
+public data DeclarationMembership [copy] {
+    machine: bool8;
+
+    selected: bool8;
+    authored: bool8;
+}
+
+public data Completion [copy] {
+    subject: Subject;
+    application: u64;
+}
+
 public data ScalarRangeCondition [copy] {
+    subject: Subject;
     application_id: u32;
     min_value: i64;
     max_value: i64;
-    already_completed: bool8;
 }
 
 public data ScalarPredicateCondition [copy] {
+    subject: Subject;
     left_application_id: u32;
     right_application_id: u32;
     require_equal: bool8;
-    already_completed: bool8;
 }
 
-public data ScalarObservationTable [copy] {
+public data ScalarObservationTable<'storage> {
     scope_kind: u8;
+    abi_declaration: |abi|::Declaration;
     declared_count: u64;
-    slots: [ScalarObservationSlot; 64];
+    slots: @'storage mutable [ScalarObservationSlot];
 }
 
-public machine init_observation_table(
+public const SCALAR_APP_ERR_DUPLICATE: u8 = 8u8;
+
+public machine abi_observations<'storage>(
+    demand: @|abi|::Demand,
+    slots: @'storage mutable [ScalarObservationSlot]
+) -> ScalarObservationTable<'storage> {
+    clear_slots(slots, 0u64);
+    ScalarObservationTable {
+        scope_kind: SCOPE_ABI_STORAGE,
+        abi_declaration: demand.declaration,
+        declared_count: slots.length,
+        slots: slots
+    }
+}
+
+public machine init_observation_table<'storage>(
     scope_kind: u8,
-    declared_count: u64
-) -> ScalarObservationTable {
-    mutable table: ScalarObservationTable;
-    table.scope_kind = scope_kind;
-    table.declared_count = declared_count;
-    table
+    slots: @'storage mutable [ScalarObservationSlot]
+) -> ScalarObservationTable<'storage> {
+    clear_slots(slots, 0u64);
+    ScalarObservationTable {
+        scope_kind: scope_kind,
+        abi_declaration: |abi|::Declaration { .. },
+        declared_count: slots.length,
+        slots: slots
+    }
+}
+
+machine clear_slots(
+    slots: @mutable [ScalarObservationSlot],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index
+{
+    match index < slots.length {
+        true -> {
+            slots[index] = ScalarObservationSlot { .. };
+            clear_slots(slots, index + 1u64)
+        },
+        false -> {}
+    };
 }
 
 public machine validate_scope_kind(
@@ -69,8 +120,10 @@ public machine seed_inherited_observation(
 ) -> u8 {
     let outcome: u8 = match {
         !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
-        table.declared_count > MAX_SCALAR_APPLICATIONS -> SCALAR_APP_ERR_CAPACITY,
+        table.scope_kind == SCOPE_ABI_STORAGE || table.scope_kind == SCOPE_INVOCATION -> SCALAR_APP_ERR_SCOPE,
+        table.declared_count > table.slots.length -> SCALAR_APP_ERR_CAPACITY,
         application_id == 0u32 || (application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        table.slots[(application_id - 1u32) as u64].observed -> SCALAR_APP_ERR_DUPLICATE,
         _ -> {
             let slot_idx: u64 = (application_id - 1u32) as u64;
             table.slots[slot_idx] = ScalarObservationSlot {
@@ -94,21 +147,19 @@ public machine record_scalar_observation(
 ) -> u8 {
     let outcome: u8 = match {
         !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
-        table.declared_count > MAX_SCALAR_APPLICATIONS -> SCALAR_APP_ERR_CAPACITY,
+        table.declared_count > table.slots.length -> SCALAR_APP_ERR_CAPACITY,
         application_id == 0u32 || (application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
         _ -> {
             let slot_idx: u64 = (application_id - 1u32) as u64;
             let prior: ScalarObservationSlot = table.slots[slot_idx];
-            match prior.inherited && prior.observed {
-                true ->
-                    match prior.value == value {
-                        true -> {
-                            table.slots[slot_idx].reexecuted = true;
-                            SCALAR_APP_OK
-                        },
-                        false -> SCALAR_APP_ERR_INHERITED_MISMATCH
-                    },
-                false -> {
+            match {
+                prior.inherited && prior.value != value -> SCALAR_APP_ERR_INHERITED_MISMATCH,
+                prior.observed && (!prior.inherited || prior.reexecuted) -> SCALAR_APP_ERR_DUPLICATE,
+                prior.inherited -> {
+                    table.slots[slot_idx].reexecuted = true;
+                    SCALAR_APP_OK
+                },
+                _ -> {
                     table.slots[slot_idx] = ScalarObservationSlot {
                         observed: true,
                         inherited: false,
@@ -132,7 +183,7 @@ public machine discharge_range_conditions(
 {
     let outcome: u8 = match {
         !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
-        table.declared_count > MAX_SCALAR_APPLICATIONS || condition_count > MAX_SCALAR_CONDITIONS -> SCALAR_APP_ERR_CAPACITY,
+        table.declared_count > table.slots.length -> SCALAR_APP_ERR_CAPACITY,
         _ -> scan_ranges(table, conditions, condition_count, 0u64)
     };
     outcome
@@ -145,12 +196,11 @@ public machine discharge_range_conditions(
     ) -> u8
         requires index <= condition_count
         requires condition_count <= conditions.length
-        requires table.declared_count <= MAX_SCALAR_APPLICATIONS
+        requires table.declared_count <= table.slots.length
         terminates by condition_count - index
     {
         let outcome: u8 = match {
             index == condition_count -> SCALAR_APP_OK,
-            conditions[index].already_completed -> scan_ranges(table, conditions, condition_count, index + 1u64),
             conditions[index].application_id == 0u32 || (conditions[index].application_id as u64) > table.declared_count -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
             _ -> {
                 let slot: ScalarObservationSlot = table.slots[(conditions[index].application_id - 1u32) as u64];
@@ -174,7 +224,7 @@ public machine discharge_predicate_conditions(
 {
     let outcome: u8 = match {
         !validate_scope_kind(table.scope_kind) -> SCALAR_APP_ERR_UNKNOWN_SCOPE,
-        table.declared_count > MAX_SCALAR_APPLICATIONS || condition_count > MAX_SCALAR_CONDITIONS -> SCALAR_APP_ERR_CAPACITY,
+        table.declared_count > table.slots.length -> SCALAR_APP_ERR_CAPACITY,
         _ -> scan_predicates(table, conditions, condition_count, 0u64)
     };
     outcome
@@ -187,12 +237,11 @@ public machine discharge_predicate_conditions(
     ) -> u8
         requires index <= condition_count
         requires condition_count <= conditions.length
-        requires table.declared_count <= MAX_SCALAR_APPLICATIONS
+        requires table.declared_count <= table.slots.length
         terminates by condition_count - index
     {
         let outcome: u8 = match {
             index == condition_count -> SCALAR_APP_OK,
-            conditions[index].already_completed -> scan_predicates(table, conditions, condition_count, index + 1u64),
             conditions[index].left_application_id == 0u32 || (conditions[index].left_application_id as u64) > table.declared_count || conditions[index].right_application_id == 0u32 || (conditions[index].right_application_id as u64) > table.declared_count ->
                 SCALAR_APP_ERR_OUT_OF_RANGE_ID,
             _ -> {
@@ -207,5 +256,190 @@ public machine discharge_predicate_conditions(
             }
         };
         outcome
+    }
+}
+
+public const SCALAR_APP_ERR_SCOPE: u8 = 9u8;
+public const SCALAR_APP_ERR_EXTENT: u8 = 10u8;
+
+const SELECTED: u8 = 1u8;
+const OUTSIDE: u8 = 2u8;
+const INVALID: u8 = 3u8;
+
+machine contains_application(
+    ids: @[u64],
+    id: u64,
+    low: u64,
+    high: u64
+) -> bool8
+    requires low <= high && high <= ids.length
+    terminates by high - low
+{
+    let middle: u64 = low + (high - low) / 2u64;
+    transition {
+        low == high -> false,
+        ids[middle] == id -> true,
+        ids[middle] < id -> contains_application(ids, id, middle + 1u64, high),
+        _ -> contains_application(ids, id, low, middle)
+    }
+}
+
+// Declaration slots are the proof-scope selection after provider edges
+// have been resolved. ABI storage admits no entry declarations.
+machine select_subject(
+    table: @ScalarObservationTable,
+    subject: Subject,
+    requested: @[u64],
+    primary: bool8,
+    declarations: @[DeclarationMembership]
+) -> u8 {
+    let product: bool8 = table.scope_kind == SCOPE_SOURCE || table.scope_kind == SCOPE_SOURCE_ROOTS;
+    let selection: u8 = match subject {
+        Subject::Module -> SELECTED,
+        Subject::Declaration { slot, address_model } ->
+            match {
+                table.scope_kind == SCOPE_ABI_STORAGE -> OUTSIDE,
+                slot >= declarations.length -> INVALID,
+                declarations[slot].machine || (address_model && (declarations[slot].selected || (product && primary && declarations[slot].authored))) ->
+                    SELECTED,
+                _ -> OUTSIDE
+            },
+        Subject::Application { id } ->
+            match {
+                id == 0u64 || id > table.slots.length -> INVALID,
+                contains_application(requested, id, 0u64, requested.length) -> SELECTED,
+                table.slots[id - 1u64].observed -> INVALID,
+                _ -> OUTSIDE
+            }
+    };
+    selection
+}
+
+machine close_conditions(
+    table: @ScalarObservationTable,
+    requested: @[u64],
+    primary: bool8,
+    declarations: @[DeclarationMembership],
+    completions: @[Completion],
+    ranges: @[ScalarRangeCondition],
+    predicates: @[ScalarPredicateCondition],
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    let position: u64 = remaining -| 1u64;
+    let status: u8 = match {
+        remaining == 0u64 -> SCALAR_APP_OK,
+        position < completions.length -> {
+            let item: Completion = completions[position];
+            let selection: u8 = select_subject(table, item.subject, requested, primary, declarations);
+            match {
+                selection == OUTSIDE -> SCALAR_APP_OK,
+                selection != SELECTED -> SCALAR_APP_ERR_SCOPE,
+                item.application == 0u64 || item.application > table.slots.length -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+                table.slots[item.application - 1u64].observed -> SCALAR_APP_OK,
+                _ -> SCALAR_APP_ERR_MISSING_OBSERVATION
+            }
+        },
+        position - completions.length < ranges.length -> {
+            let index: u64 = position - completions.length;
+            let selection: u8 = select_subject(table, ranges[index].subject, requested, primary, declarations);
+            match {
+                selection == OUTSIDE -> SCALAR_APP_OK,
+                selection == SELECTED -> {
+                    let selected_rows: @[ScalarRangeCondition] = @ranges[index..index + 1u64];
+                    match selected_rows.length == 1u64 {
+                        true -> discharge_range_conditions(table, selected_rows, selected_rows.length),
+                        false -> SCALAR_APP_ERR_SCOPE
+                    }
+                },
+                _ -> SCALAR_APP_ERR_SCOPE
+            }
+        },
+        _ -> {
+            let index: u64 = position -| completions.length -| ranges.length;
+            match {
+                index >= predicates.length -> SCALAR_APP_ERR_SCOPE,
+                _ -> {
+                    let selection: u8 = select_subject(table, predicates[index].subject, requested, primary, declarations);
+                    match {
+                        selection == OUTSIDE -> SCALAR_APP_OK,
+                        selection == SELECTED -> {
+                            let selected_rows: @[ScalarPredicateCondition] = @predicates[index..index + 1u64];
+                            match selected_rows.length == 1u64 {
+                                true -> discharge_predicate_conditions(table, selected_rows, selected_rows.length),
+                                false -> SCALAR_APP_ERR_SCOPE
+                            }
+                        },
+                        _ -> SCALAR_APP_ERR_SCOPE
+                    }
+                }
+            }
+        }
+    };
+    transition {
+        status != SCALAR_APP_OK || remaining == 0u64 -> status,
+        _ -> close_conditions(table, requested, primary, declarations, completions, ranges, predicates, remaining - 1u64)
+    }
+}
+
+public machine finish_scope(
+    table: @ScalarObservationTable,
+    expected_scope: u8,
+    requested: @[u64],
+    primary: bool8,
+    declarations: @[DeclarationMembership],
+    completions: @[Completion],
+    ranges: @[ScalarRangeCondition],
+    predicates: @[ScalarPredicateCondition]
+) -> u8 {
+    let total: u64 = completions.length +| ranges.length +| predicates.length;
+    let status: u8 = match {
+        !validate_scope_kind(expected_scope) || expected_scope != table.scope_kind || expected_scope == SCOPE_ABI_STORAGE -> SCALAR_APP_ERR_SCOPE,
+        table.declared_count != table.slots.length || !|abi|::valid_roster(requested, requested.length, table.declared_count, 0u64) ->
+            SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        _ -> close_conditions(table, requested, primary, declarations, completions, ranges, predicates, total)
+    };
+    status
+}
+
+public machine finish_abi_storage(
+    table: @ScalarObservationTable,
+    demand: @|abi|::Demand,
+    selected: |abi|::Declaration,
+    requested: @[u64],
+    completions: @[Completion],
+    ranges: @[ScalarRangeCondition],
+    predicates: @[ScalarPredicateCondition]
+) -> u8 {
+    let status: u8 = match {
+        table.scope_kind != SCOPE_ABI_STORAGE || !|abi|::matches(table.abi_declaration, selected) || !|abi|::admits_request(demand, selected, requested) ->
+            SCALAR_APP_ERR_SCOPE,
+        table.declared_count != table.slots.length || !|abi|::valid_roster(requested, requested.length, table.declared_count, 0u64) ->
+            SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        _ -> check_extents(@table.slots[..], requested, 0u64)
+    };
+    let empty: [DeclarationMembership; 0] = [];
+    transition status == SCALAR_APP_OK {
+        true -> close_conditions(table, requested, true, @empty[..], completions, ranges, predicates, completions.length +| ranges.length +| predicates.length),
+        false -> status
+    }
+}
+
+machine check_extents(
+    slots: @[ScalarObservationSlot],
+    requested: @[u64],
+    index: u64
+) -> u8
+    requires index <= requested.length
+    terminates by requested.length - index
+{
+    transition {
+        index == requested.length -> SCALAR_APP_OK,
+        requested[index] == 0u64 || requested[index] > slots.length -> SCALAR_APP_ERR_OUT_OF_RANGE_ID,
+        !slots[requested[index] - 1u64].observed -> SCALAR_APP_ERR_MISSING_OBSERVATION,
+        slots[requested[index] - 1u64].inherited -> SCALAR_APP_ERR_SCOPE,
+        slots[requested[index] - 1u64].value < 0i64 -> SCALAR_APP_ERR_EXTENT,
+        _ -> check_extents(slots, requested, index + 1u64)
     }
 }

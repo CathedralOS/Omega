@@ -394,7 +394,8 @@ machine decode_target_realizations(
         !record.valid -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         realization_index == realization_count -> |codec|::CODEC_OK,
         _ -> {
-            let status: u8 = decode_target_realization(reader, bytes, row, record, realization_index == 0u64);
+            mutable projection: Realization;
+            let status: u8 = decode_target_realization(reader, bytes, @mutable projection, row, record, realization_index == 0u64);
             match status == |codec|::CODEC_OK {
                 false -> status,
                 true -> decode_target_realizations(reader, bytes, row, record, realization_index + 1u64, realization_count)
@@ -407,6 +408,7 @@ machine decode_target_realizations(
 machine decode_target_realization(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    projection: @mutable Realization,
     row: @mutable TargetLayoutApplicationRow,
     record: RecordFields,
     is_first: bool8
@@ -415,6 +417,7 @@ machine decode_target_realization(
     let outcome: u8 = match schema_argument.status == |codec|::CODEC_OK {
         false -> schema_argument.status,
         true -> {
+            projection.name_offset = reader.offset;
             let target_input_status: u8 = skip_target_layout_input(reader, bytes);
             match target_input_status == |codec|::CODEC_OK {
                 false -> target_input_status,
@@ -427,10 +430,14 @@ machine decode_target_realization(
                             match byte_alignment.status == |codec|::CODEC_OK {
                                 false -> byte_alignment.status,
                                 true -> {
+                                    projection.fields_offset = reader.offset;
+                                    projection.byte_size = byte_size.value;
+                                    projection.abi = schema_argument.abi_version;
                                     let field_storages_status: u8 = read_field_storages(reader, bytes, record, byte_size.value);
                                     match field_storages_status == |codec|::CODEC_OK {
                                         false -> field_storages_status,
                                         true -> {
+                                            projection.suffix_offset = reader.offset;
                                             let suffix_status: u8 = decode_target_abi_suffix(reader, bytes, schema_argument.abi_version);
                                             match suffix_status == |codec|::CODEC_OK {
                                                 false -> suffix_status,
@@ -1009,7 +1016,8 @@ machine decode_native_realizations(
     let outcome: u8 = match realization_index == realization_count {
         true -> |codec|::CODEC_OK,
         false -> {
-            let status: u8 = decode_native_realization(reader, bytes, row, realization_index == 0u64);
+            mutable projection: Realization;
+            let status: u8 = decode_native_realization(reader, bytes, @mutable projection, row, realization_index == 0u64);
             match status == |codec|::CODEC_OK {
                 false -> status,
                 true -> decode_native_realizations(reader, bytes, row, realization_index + 1u64, realization_count)
@@ -1022,6 +1030,7 @@ machine decode_native_realizations(
 machine decode_native_realization(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
+    projection: @mutable Realization,
     row: @mutable NativeLayoutRecordRow,
     is_first: bool8
 ) -> u8 {
@@ -1029,6 +1038,10 @@ machine decode_native_realization(
     let outcome: u8 = match target_present.status == |codec|::CODEC_OK {
         false -> target_present.status,
         true -> {
+            projection.name_offset = match target_present.value {
+                true -> reader.offset,
+                false -> 0u64
+            };
             let target_status: u8 = match target_present.value {
                 true -> skip_target_layout_input(reader, bytes),
                 false -> |codec|::CODEC_OK
@@ -1045,6 +1058,7 @@ machine decode_native_realization(
                                 demand_count.status != |codec|::CODEC_OK -> demand_count.status,
                                 demand_count.value > MAX_U64 - row.private_callback_demand_count -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                                 _ -> {
+                                    projection.private_callbacks = demand_count.value != 0u64;
                                     row.private_callback_demand_count = row.private_callback_demand_count + demand_count.value;
                                     skip_private_callback_demands(reader, bytes, demand_count.value)
                                 }
@@ -1466,5 +1480,115 @@ public machine encode_natural_native_layout_record(
             }
         };
         outcome
+    }
+}
+
+// Offsets borrow the same semantic slice as the retained catalog. A miss
+// and an ambiguous selection remain distinct from a malformed row.
+public data Realization [copy] {
+    status: u8;
+    matches: u64;
+    name_offset: u64;
+    fields_offset: u64;
+    suffix_offset: u64;
+    abi: u16;
+    byte_size: u64;
+    private_callbacks: bool8;
+}
+
+machine same_target(
+    bytes: @[u8],
+    name: @[u8],
+    offset: u64,
+    index: u64
+) -> bool8
+    requires index <= name.length
+    terminates by name.length - index
+{
+    transition {
+        index == name.length -> true,
+        offset >= bytes.length || index >= bytes.length - offset -> false,
+        bytes[offset + index] != name[index] -> false,
+        _ -> same_target(bytes, name, offset, index + 1u64)
+    }
+}
+
+public machine select_realization(
+    bytes: @[u8],
+    target: @[u8],
+    start: u64,
+    end: u64,
+    count: u64,
+    native: bool8
+) -> Realization {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+    let malformed: Realization = Realization { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+    mutable selected: Realization;
+    let answer: Realization = match {
+        target.length == 0u64 || start >= end || end > bytes.length -> malformed,
+        _ -> {
+            let bounded: @[u8] = @bytes[..end];
+            let size: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bounded, 1u64);
+            match {
+                size.status != |codec|::CODEC_OK || size.value != count -> malformed,
+                !scan(bounded, target, @mutable reader, native, @mutable selected, count) -> malformed,
+                _ -> selected
+            }
+        }
+    };
+    answer
+
+    machine scan(
+        bytes: @[u8],
+        target: @[u8],
+        reader: @mutable |wire|::WireReader,
+        native: bool8,
+        selected: @mutable Realization,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining == 0u64 {
+            true -> reader.offset == bytes.length,
+            false -> {
+                mutable row: Realization;
+                let status: u8 = match native {
+                    true -> {
+                        mutable layout: NativeLayoutRecordRow;
+                        decode_native_realization(reader, bytes, @mutable row, @mutable layout, false)
+                    },
+                    false -> {
+                        mutable application: TargetLayoutApplicationRow;
+                        decode_target_realization(reader, bytes, @mutable row, @mutable application, RecordFields { .. }, false)
+                    }
+                };
+                // A native realization without target facts applies to every target.
+                let hit: bool8 = match row.name_offset != 0u64 {
+                    false -> native && status == |codec|::CODEC_OK,
+                    true -> {
+                        mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: row.name_offset };
+                        let name: |wire|::ReadSpanResult = |wire|::read_string_span(@mutable cursor, bytes);
+                        name.status == |codec|::CODEC_OK && name.len == target.length && same_target(bytes, target, name.start, 0u64)
+                    }
+                };
+                match hit {
+                    true -> {
+                        selected.matches = selected.matches +| 1u64;
+                        selected.name_offset = row.name_offset;
+                        selected.fields_offset = row.fields_offset;
+                        selected.suffix_offset = row.suffix_offset;
+                        selected.abi = row.abi;
+                        selected.byte_size = row.byte_size;
+                        selected.private_callbacks = row.private_callbacks;
+                    },
+                    false -> {}
+                };
+                match status == |codec|::CODEC_OK {
+                    true -> scan(bytes, target, reader, native, selected, remaining - 1u64),
+                    false -> false
+                }
+            }
+        };
+        valid
     }
 }

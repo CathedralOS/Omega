@@ -1,3 +1,9 @@
+use entry_storage.omg;
+use {psi_packed_tables}/columns.omg as packed_columns;
+use {psi_execution_inputs}/abi_storage.omg as abi;
+use {psi_semantics_calling_storage}/calling_storage.omg as storage;
+use domain_requirements.omg;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as changes;
 use mathematical_exports_verify.omg as math_receiver;
 use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as math_terms;
 // Published Psi is admitted from its decoded catalogue, declarations,
@@ -2510,31 +2516,70 @@ machine verify_entry_and_bodies(
         |semantic_prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0u64
     };
-    let valid_entry: bool8 = match policy.entry {
-        EntryRequirement::Machine -> entry_machine_id != 0u64,
+    let entry_status: u8 = match policy.entry {
+        EntryRequirement::Machine ->
+            match entry_machine_id == 0u64 {
+                true -> |storage|::INVALID_SIGNATURE,
+                false -> |storage|::OK
+            },
         EntryRequirement::Target { name, length } -> {
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
-            match entry_machine_id != 0u64 && length > 0u64 && length <= name.length && start <= decode_bytes.length && size <= decode_bytes.length - start {
-                false -> false,
-                true ->
-                    |contracts|::entry_for_execution(
-                        @decode_bytes[start..start + size],
+            match {
+                entry_machine_id == 0u64 || length == 0u64 || length > name.length || start > decode_bytes.length || size > decode_bytes.length - start || summary.identity_count > ids.length ->
+                    |storage|::INVALID_SIGNATURE,
+                !|packed_columns|::header(@decode_bytes[start..start + size]) -> |storage|::INVALID_SIGNATURE,
+                _ -> {
+                    let semantic: @[u8] = |catalog|::semantic(@workspace.inspection.tables);
+                    let contract: |providers|::ProgramEntryContractRow = |contracts|::selected_contract(
+                        semantic,
                         @summary.counts,
                         @workspace.inspection.tables,
                         calling_abi_signatures,
                         calling_policy_requests,
                         catalog_machines,
-                        ids,
-                        summary.identity_count,
-                        @name[..length]
-                    ) == entry_machine_id
+                        @ids[..summary.identity_count],
+                        @name[..length],
+                        true
+                    );
+                    let key: |abi|::Declaration = |abi|::Declaration {
+                        marker: summary.identity.vocabulary_marker,
+                        fingerprint: summary.identity.program_fingerprint,
+                        target: name,
+                        target_length: length,
+                        ..
+                    };
+                    match contract.entry == entry_machine_id {
+                        false -> |storage|::INVALID_SIGNATURE,
+                        true ->
+                            |entry_storage|::admit(
+                                semantic,
+                                key,
+                                contract,
+                                @summary.counts,
+                                @workspace.inspection.tables,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                structural_types,
+                                native_layouts
+                            )
+                    }
+                }
             }
         }
     };
-    let outcome: |refusals|::ArtifactVerifyOutcome = match !orig_slices.has_publication || summary.counts.machine_count == 0u64 || !valid_entry {
-        true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
-        false -> {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match {
+        !orig_slices.has_publication || summary.counts.machine_count == 0u64 || entry_status == |storage|::INVALID_SIGNATURE ->
+            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+        entry_status == |storage|::CAPACITY ->
+            |refusals|::ArtifactVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: entry_status }
+            },
+        entry_status != |storage|::OK ->
+            |refusals|::ArtifactVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: entry_status }
+            },
+        _ -> {
             let wire_and_v24: BodyAudit = run_unified_v21_v22_wire_v24(
                 @ids[..],
                 policy,
@@ -2683,20 +2728,41 @@ machine verify_entry_and_bodies(
         entry_machine_id: u64
     ) -> BodyAudit {
         let semantic_slice: @[u8] = |expanded|::semantic(@tables.expanded);
-        let stage1: |refusals|::AspectVerifyOutcome = run_v21_catalog_stage(
-            semantic_slice,
-            ids,
-            summary,
-            tables,
-            structural_types,
-            boundary_machines,
-            callable_contracts,
-            callable_descriptors,
-            machine_envelopes,
-            catalog_machines,
-            descriptor_edges,
-            entry_machine_id
-        );
+        let domain_count: u64 = summary.counts.structural_domain_count;
+        let type_count: u64 = summary.counts.structural_type_count;
+        let qualifications: |refusals|::AspectVerifyOutcome = match {
+            domain_count > tables.structural_domains.length || type_count > structural_types.length || summary.counts.machine_count > catalog_machines.length || summary.counts.qualification_change_count > tables.qualification_changes.length || summary.counts.qualification_establishment_count > tables.qualification_establishments.length ->
+                |refusals|::AspectVerifyOutcome::Refused {
+                    reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 }
+                },
+            !change_owners(@catalog_machines[..summary.counts.machine_count], @tables.qualification_changes[..summary.counts.qualification_change_count], 0u64) || !|domain_requirements|::valid_routes(@tables.structural_domains[..domain_count], @tables.qualification_establishments[..summary.counts.qualification_establishment_count], 0u64) ->
+                |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::QualificationUnauthorized },
+            _ ->
+                |domain_requirements|::validate(
+                    summary.identity_count,
+                    semantic_slice,
+                    @tables.structural_domains[..domain_count],
+                    @structural_types[..type_count]
+                )
+        };
+        let stage1: |refusals|::AspectVerifyOutcome = match qualifications {
+            |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::AspectVerifyOutcome::Refused { reason: reason },
+            |refusals|::AspectVerifyOutcome::Admitted ->
+                run_v21_catalog_stage(
+                    semantic_slice,
+                    ids,
+                    summary,
+                    tables,
+                    structural_types,
+                    boundary_machines,
+                    callable_contracts,
+                    callable_descriptors,
+                    machine_envelopes,
+                    catalog_machines,
+                    descriptor_edges,
+                    entry_machine_id
+                )
+        };
         let outcome: BodyAudit = match stage1 {
             |refusals|::AspectVerifyOutcome::Refused { reason } -> BodyAudit::Refused { reason: reason },
             |refusals|::AspectVerifyOutcome::Admitted -> {
@@ -3948,6 +4014,22 @@ machine map_v24_refusal(
         _ -> |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: reason.refusal_code }
     };
     outcome
+}
+
+machine change_owners(
+    machines: @[|catalog|::MachineEntryRow],
+    rows: @[|changes|::StructuralQualificationChangeRow],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match {
+        index == rows.length -> true,
+        find_catalog_machine_slot(machines, rows[index].machine_id) == machines.length -> false,
+        _ -> change_owners(machines, rows, index + 1u64)
+    };
+    valid
 }
 
 // O(log N) binary search over strictly sorted `catalog_machines`.

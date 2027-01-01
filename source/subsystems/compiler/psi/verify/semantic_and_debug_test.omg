@@ -1,3 +1,17 @@
+use storage_graph.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types_wire;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as changes;
+use abi_demand.omg;
+use {psi_execution_inputs}/abi_storage.omg as abi;
+use {psi_semantics_calling_storage}/calling_storage.omg as storage;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use domain_requirements.omg;
+use {psi_semantics_structural_qualifications}/declarations.omg as decl;
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as domains;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use mathematical_exports_verify.omg as math_receiver;
 use {psi_artifact_wire}/codecs/named_mathematical_exports/named_mathematical_exports.omg as exports;
 use {psi_mathematical_term_arena}/declarations/assumptions.omg;
@@ -950,4 +964,211 @@ public machine test_named_mathematical_exports_verification_twins()
             false -> copy_done()
         }
     }
+}
+
+public machine sparse_domain_requirements()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap
+{
+    mutable types: [|structural|::StructuralRow; 1];
+    types[0].header.type_id = 7u64;
+    mutable rows: [|domains|::StructuralDomainRow; 2];
+    rows[0] = |domains|::StructuralDomainRow {
+        id: 3u64,
+        carrier: 7u64,
+        semantic_domain: 93u64,
+        has_required_memberships: true,
+        required_membership_count: 1u64,
+        required_memberships_start: 1u64,
+        end: 9u64,
+        ..
+    };
+    rows[1] = |domains|::StructuralDomainRow {
+        id: 29u64,
+        carrier: 7u64,
+        semantic_domain: 17u64,
+        has_required_memberships: true,
+        ..
+    };
+    mutable routes: [|changes|::QualificationEstablishmentRow; 1];
+    routes[0].domain_id = 29u64;
+    require_true(!|domain_requirements|::valid_routes(@rows[..], @routes[..], 0u64));
+    rows[1].has_establishment_routes = true;
+    rows[1].route_count = 1u64;
+    require_true(|domain_requirements|::valid_routes(@rows[..], @routes[..], 0u64));
+    routes[0].route_index = 1u32;
+    require_true(!|domain_requirements|::valid_routes(@rows[..], @routes[..], 0u64));
+    mutable bytes: [u8; 17];
+    bytes[1] = 17u8;
+    mutable order: [u64; 2];
+    mutable graph: [|decl|::StructuralDomainDecl; 2];
+    mutable visits: [|decl|::Visit; 2];
+    mutable edges: [u64; 2];
+    require_true(|domain_requirements|::check(
+        16u64,
+        @bytes[..],
+        @rows[..],
+        @types[..],
+        @mutable order[..],
+        @mutable graph[..],
+        @mutable visits[..],
+        @mutable edges[..1u64]
+    ) in |refusals|::AspectVerifyOutcome::Admitted);
+    bytes[1] = 29u8;
+    require_true(|domain_requirements|::check(
+        16u64,
+        @bytes[..],
+        @rows[..],
+        @types[..],
+        @mutable order[..],
+        @mutable graph[..],
+        @mutable visits[..],
+        @mutable edges[..1u64]
+    ) in |refusals|::AspectVerifyOutcome::Refused);
+    bytes[1] = 17u8;
+    rows[1].required_memberships_start = 9u64;
+    rows[1].required_membership_count = 1u64;
+    rows[1].end = 17u64;
+    bytes[9] = 93u8;
+    require_true(|domain_requirements|::check(
+        16u64,
+        @bytes[..],
+        @rows[..],
+        @types[..],
+        @mutable order[..],
+        @mutable graph[..],
+        @mutable visits[..],
+        @mutable edges[..]
+    ) in |refusals|::AspectVerifyOutcome::Refused);
+}
+
+public machine owned_abi_parameter_requires_extent()
+    satisfies SemanticAndDebugVerifyTests::run
+    crashes? Trap
+{
+    mutable rows: [|structural|::StructuralRow; 2];
+    rows[0].header.type_id = 7u64;
+    rows[1].header.type_id = 90u64;
+    mutable types: [|storage|::Storage; 2];
+    rows[0].header.shape.shape_tag = |types_wire|::TAG_FIXED_ARRAY;
+    rows[0].header.shape.offset = 10u64;
+    rows[0].payload_end = 27u64;
+    rows[0].target_type = 90u64;
+    rows[1].header.shape.shape_tag = |types_wire|::TAG_PRIMITIVE_SCALAR;
+    mutable fields: [|storage|::Field; 0];
+    let applications_catalog: [|layouts|::TargetLayoutApplicationRow; 0] = [];
+    let native: [|layouts|::NativeLayoutRecordRow; 0] = [];
+    let opaque: [|providers|::OpaqueRepresentationRow; 0] = [];
+    mutable parameters: [|storage|::Parameter; 1];
+    mutable visits: [|storage|::Visit; 2];
+    mutable applications: [u64; 2];
+    mutable bytes: [u8; 27];
+    bytes[10] = 90u8;
+    bytes[18] = |types_wire|::EXTENT_APPLICATION;
+    bytes[19] = 3u8;
+    require_true(|storage_graph|::build_graph(
+        @bytes[..],
+        "a",
+        @rows[..],
+        @applications_catalog[..],
+        @native[..],
+        @opaque[..],
+        @mutable types[..],
+        @mutable fields[..]
+    ));
+    bytes[0] = 7u8;
+    bytes[9] = |tags|::ACCESS_OWNED;
+    mutable key: |abi|::Declaration = |abi|::Declaration {
+        marker: 1u16,
+        target_length: 1u64,
+        signature: 8u64,
+        requirement: 6u32,
+        application: 2u32,
+        ..
+    };
+    key.target [0] = 97u8;
+    let signature: |calling|::CallingAbiSignatureRow = |calling|::CallingAbiSignatureRow {
+        end: 10u64,
+        signature_id: 8u64,
+        requirement_identity: 6u32,
+        declaring_application: 2u32,
+        physical_owner_ok: true,
+        storage_ok: true,
+        storage_parameter_count: 1u64,
+        ..
+    };
+    let owned: |abi|::Demand = |abi_demand|::signature_demand(
+        @bytes[..],
+        signature,
+        key,
+        key,
+        @rows[..],
+        3u64,
+        @types[..],
+        @fields[..],
+        @mutable parameters[..],
+        @mutable visits[..],
+        @mutable applications[..]
+    );
+    require_true(owned.status == |storage|::OK && owned.applications.length == 1u64 && owned.applications[0] == 3u64);
+    mutable foreign: |abi|::Declaration = key;
+    foreign.fingerprint[31] = 1u8;
+    let mismatch: |abi|::Demand = |abi_demand|::signature_demand(
+        @bytes[..],
+        signature,
+        key,
+        foreign,
+        @rows[..],
+        3u64,
+        @types[..],
+        @fields[..],
+        @mutable parameters[..],
+        @mutable visits[..],
+        @mutable applications[..]
+    );
+    require_true(mismatch.status == |abi|::INVALID_BINDING);
+    let undeclared: |abi|::Demand = |abi_demand|::signature_demand(
+        @bytes[..],
+        signature,
+        key,
+        key,
+        @rows[..],
+        2u64,
+        @types[..],
+        @fields[..],
+        @mutable parameters[..],
+        @mutable visits[..],
+        @mutable applications[..]
+    );
+    require_true(undeclared.status == |abi|::UNKNOWN_APPLICATION);
+    bytes[9] = |tags|::ACCESS_SHARED_BORROW;
+    let shared: |abi|::Demand = |abi_demand|::signature_demand(
+        @bytes[..],
+        signature,
+        key,
+        key,
+        @rows[..],
+        3u64,
+        @types[..],
+        @fields[..],
+        @mutable parameters[..],
+        @mutable visits[..],
+        @mutable applications[..]
+    );
+    require_true(shared.status == |storage|::OK && shared.applications.length == 0u64);
+    bytes[0] = 89u8;
+    let missing: |abi|::Demand = |abi_demand|::signature_demand(
+        @bytes[..],
+        signature,
+        key,
+        key,
+        @rows[..],
+        3u64,
+        @types[..],
+        @fields[..],
+        @mutable parameters[..],
+        @mutable visits[..],
+        @mutable applications[..]
+    );
+    require_true(missing.status == |storage|::INVALID_SIGNATURE);
 }

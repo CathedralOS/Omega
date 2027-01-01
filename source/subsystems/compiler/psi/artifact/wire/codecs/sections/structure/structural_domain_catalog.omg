@@ -109,6 +109,15 @@ public data StructuralDomainRow [copy] {
     semantic_domain: u64;
     has_required_memberships: bool8;
     required_membership_count: u64;
+    // Byte offsets in the borrowed semantic section. Presence is independent of length.
+    required_memberships_start: u64;
+    access_policy_start: u64;
+    access_policy_end: u64;
+    // An exact machine is the only non-requirement caller. Record mismatches
+    // separately from wire errors so admission can report a qualification refusal.
+    caller_kind_mismatch: bool8;
+    caller_has_absent_identity: bool8;
+    greatest_caller_identity: u32;
     complete_predicate_theory: bool8;
     identity: u32;
     carrier: u64;
@@ -390,6 +399,12 @@ machine reset_domain_row(
     row.id = 0u64;
     row.semantic_domain = 0u64;
     row.has_required_memberships = false;
+    row.required_memberships_start = 0u64;
+    row.access_policy_start = 0u64;
+    row.access_policy_end = 0u64;
+    row.caller_kind_mismatch = false;
+    row.caller_has_absent_identity = false;
+    row.greatest_caller_identity = 0u32;
     row.required_membership_count = 0u64;
     row.complete_predicate_theory = false;
     row.identity = 0u32;
@@ -544,6 +559,7 @@ machine decode_optional_required_memberships(
             match count_result.status == |codec|::CODEC_OK {
                 false -> count_result.status,
                 true -> {
+                    row.required_memberships_start = reader.offset;
                     let ids_status: u8 = skip_nonzero_ids(reader, bytes, count_result.value);
                     match ids_status == |codec|::CODEC_OK {
                         false -> ids_status,
@@ -781,7 +797,8 @@ machine decode_route_list(
     let outcome: u8 = match remaining_routes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let route_status: u8 = decode_establishment_route(reader, bytes);
+            mutable route: EstablishmentRouteWire;
+            let route_status: u8 = decode_establishment_route(reader, bytes, @mutable route);
             match route_status == |codec|::CODEC_OK {
                 false -> route_status,
                 true -> decode_route_list(reader, bytes, remaining_routes - 1u64)
@@ -793,7 +810,8 @@ machine decode_route_list(
 
 machine decode_establishment_route(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    route: @mutable EstablishmentRouteWire
 ) -> u8 {
     let route_tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let outcome: u8 = match {
@@ -804,7 +822,13 @@ machine decode_establishment_route(
             let declaration_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
             match declaration_result.status == |codec|::CODEC_OK {
                 false -> declaration_result.status,
-                true -> |wire|::read_u32(reader, bytes).status
+                true -> {
+                    let target: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    route.tag = route_tag_result.value;
+                    route.declaration_identity = declaration_result.value;
+                    route.target_identity = target.value;
+                    target.status
+                }
             }
         }
     };
@@ -1055,11 +1079,13 @@ machine decode_optional_access_policy(
             |codec|::CODEC_OK
         },
         _ -> {
+            row.access_policy_start = reader.offset;
             let policy_status: u8 = decode_access_policy(reader, bytes, row);
             match policy_status == |codec|::CODEC_OK {
                 false -> policy_status,
                 true -> {
                     row.has_access_policy = true;
+                    row.access_policy_end = reader.offset;
                     |codec|::CODEC_OK
                 }
             }
@@ -1077,15 +1103,15 @@ machine decode_access_policy(
     let outcome: u8 = match schema_image_result.status == |codec|::CODEC_OK {
         false -> schema_image_result.status,
         true -> {
-            let issuance_status: u8 = decode_optional_caller_list(reader, bytes);
+            let issuance_status: u8 = decode_optional_caller_list(row, reader, bytes);
             match issuance_status == |codec|::CODEC_OK {
                 false -> issuance_status,
                 true -> {
-                    let readers_status: u8 = decode_region_caller_rules(reader, bytes);
+                    let readers_status: u8 = decode_region_caller_rules(row, reader, bytes);
                     match readers_status == |codec|::CODEC_OK {
                         false -> readers_status,
                         true -> {
-                            let writers_status: u8 = decode_region_caller_rules(reader, bytes);
+                            let writers_status: u8 = decode_region_caller_rules(row, reader, bytes);
                             match writers_status == |codec|::CODEC_OK {
                                 false -> writers_status,
                                 true -> {
@@ -1132,7 +1158,7 @@ machine decode_consumer_caller_rows(
     let outcome: u8 = match row_count_result.status == |codec|::CODEC_OK {
         false -> row_count_result.status,
         true -> {
-            let rows_status: u8 = decode_consumer_rows(reader, bytes, row_count_result.value);
+            let rows_status: u8 = decode_consumer_rows(row, reader, bytes, row_count_result.value);
             match rows_status == |codec|::CODEC_OK {
                 false -> rows_status,
                 true -> {
@@ -1146,6 +1172,7 @@ machine decode_consumer_caller_rows(
 }
 
 machine decode_consumer_rows(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_rows: u64
@@ -1155,10 +1182,10 @@ machine decode_consumer_rows(
     let outcome: u8 = match remaining_rows == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let callers_status: u8 = decode_caller_list(reader, bytes);
+            let callers_status: u8 = decode_caller_list(row, reader, bytes);
             match callers_status == |codec|::CODEC_OK {
                 false -> callers_status,
-                true -> decode_consumer_rows(reader, bytes, remaining_rows - 1u64)
+                true -> decode_consumer_rows(row, reader, bytes, remaining_rows - 1u64)
             }
         }
     };
@@ -1178,7 +1205,7 @@ machine decode_optional_domain_caller(
             |codec|::CODEC_OK
         },
         _ -> {
-            let caller_status: u8 = decode_domain_caller(reader, bytes);
+            let caller_status: u8 = decode_domain_caller(row, reader, bytes);
             match caller_status == |codec|::CODEC_OK {
                 false -> caller_status,
                 true -> {
@@ -1192,6 +1219,7 @@ machine decode_optional_domain_caller(
 }
 
 machine decode_optional_caller_list(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -1199,22 +1227,24 @@ machine decode_optional_caller_list(
     transition {
         present_result.status != |codec|::CODEC_OK -> present_result.status,
         !present_result.value -> |codec|::CODEC_OK,
-        _ -> decode_caller_list(reader, bytes)
+        _ -> decode_caller_list(row, reader, bytes)
     }
 }
 
 machine decode_caller_list(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
     let caller_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition caller_count_result.status == |codec|::CODEC_OK {
         false -> caller_count_result.status,
-        true -> decode_callers(reader, bytes, caller_count_result.value)
+        true -> decode_callers(row, reader, bytes, caller_count_result.value)
     }
 }
 
 machine decode_callers(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_callers: u64
@@ -1224,10 +1254,10 @@ machine decode_callers(
     let outcome: u8 = match remaining_callers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let caller_status: u8 = decode_domain_caller(reader, bytes);
+            let caller_status: u8 = decode_domain_caller(row, reader, bytes);
             match caller_status == |codec|::CODEC_OK {
                 false -> caller_status,
-                true -> decode_callers(reader, bytes, remaining_callers - 1u64)
+                true -> decode_callers(row, reader, bytes, remaining_callers - 1u64)
             }
         }
     };
@@ -1235,6 +1265,7 @@ machine decode_callers(
 }
 
 machine decode_domain_caller(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
@@ -1253,7 +1284,23 @@ machine decode_domain_caller(
                             let third_bytes_result: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, bytes);
                             match third_bytes_result.status == |codec|::CODEC_OK {
                                 false -> third_bytes_result.status,
-                                true -> decode_establishment_route(reader, bytes)
+                                true -> {
+                                    mutable route: EstablishmentRouteWire;
+                                    let status: u8 = decode_establishment_route(reader, bytes, @mutable route);
+                                    row.caller_kind_mismatch = row.caller_kind_mismatch || required_result.value == (route.tag == ROUTE_EXACT_MACHINE);
+                                    row.caller_has_absent_identity = row.caller_has_absent_identity || route.declaration_identity == 0u32 || route.target_identity == 0u32;
+                                    let greatest: u32 = match route.declaration_identity > route.target_identity {
+                                        true -> route.declaration_identity,
+                                        false -> route.target_identity
+                                    };
+                                    match greatest > row.greatest_caller_identity {
+                                        true -> {
+                                            row.greatest_caller_identity = greatest;
+                                        },
+                                        false -> {}
+                                    };
+                                    status
+                                }
                             }
                         }
                     }
@@ -1265,17 +1312,19 @@ machine decode_domain_caller(
 }
 
 machine decode_region_caller_rules(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
     let rule_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
     transition rule_count_result.status == |codec|::CODEC_OK {
         false -> rule_count_result.status,
-        true -> decode_region_caller_entries(reader, bytes, rule_count_result.value)
+        true -> decode_region_caller_entries(row, reader, bytes, rule_count_result.value)
     }
 }
 
 machine decode_region_caller_entries(
+    row: @mutable StructuralDomainRow,
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     remaining_rules: u64
@@ -1289,10 +1338,10 @@ machine decode_region_caller_entries(
             match region_status == |codec|::CODEC_OK {
                 false -> region_status,
                 true -> {
-                    let callers_status: u8 = decode_caller_list(reader, bytes);
+                    let callers_status: u8 = decode_caller_list(row, reader, bytes);
                     match callers_status == |codec|::CODEC_OK {
                         false -> callers_status,
-                        true -> decode_region_caller_entries(reader, bytes, remaining_rules - 1u64)
+                        true -> decode_region_caller_entries(row, reader, bytes, remaining_rules - 1u64)
                     }
                 }
             }

@@ -1,0 +1,156 @@
+// Bind retained calling parameters to dense structural slots before the
+// execution-input layer computes the selected target's extent roster.
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_semantics_calling_storage}/calling_storage.omg as storage;
+use {psi_execution_inputs}/abi_storage.omg as abi;
+
+machine bind_parameters(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    rows: @[|structural|::StructuralRow],
+    parameters: @mutable [|storage|::Parameter],
+    index: u64
+) -> bool8
+    requires index <= parameters.length
+    terminates by parameters.length - index
+{
+    let valid: bool8 = match index == parameters.length {
+        true -> true,
+        false -> {
+            let parameter: |calling|::AbiParameter = |calling|::read_abi_parameter(reader, bytes);
+            match {
+                parameter.status != |codec|::CODEC_OK || reader.offset == 0u64 || reader.offset > bytes.length -> false,
+                _ -> {
+                    // The last byte of a checked parameter is its StructuralAccess tag.
+                    let owned: bool8 = bytes[reader.offset - 1u64] == |tags|::ACCESS_OWNED;
+                    let subject: u64 = |structural|::structural_type_position(rows, parameter.structural_type);
+                    let backing: u64 = match parameter.callback_backing == 0u64 {
+                        true -> rows.length,
+                        false -> |structural|::structural_type_position(rows, parameter.callback_backing)
+                    };
+                    parameters[index] = |storage|::Parameter {
+                        owned: owned,
+                        subject: subject,
+                        has_backing: parameter.callback_backing != 0u64,
+                        backing: backing
+                    };
+                    subject < rows.length && (parameter.callback_backing == 0u64 || backing < rows.length)
+                }
+            }
+        }
+    };
+    transition {
+        !valid || index == parameters.length -> valid,
+        _ -> bind_parameters(bytes, reader, rows, parameters, index + 1u64)
+    }
+}
+
+public machine signature_demand<'scope>(
+    bytes: @[u8],
+    row: |calling|::CallingAbiSignatureRow,
+    artifact_target: |abi|::Declaration,
+    requested: |abi|::Declaration,
+    rows: @[|structural|::StructuralRow],
+    declared: u64,
+    types: @[|storage|::Storage],
+    fields: @[|storage|::Field],
+    parameters: @mutable [|storage|::Parameter],
+    visits: @mutable [|storage|::Visit],
+    applications: @'scope mutable [u64]
+) -> |abi|::Demand<'scope> {
+    let answer: |abi|::Demand = match {
+        row.signature_id == 0u64 || !row.storage_ok || !row.physical_owner_ok || row.end > bytes.length || row.storage_parameters_start > row.end ->
+            |abi|::Demand {
+                applications: @applications[..0u64],
+                status: |storage|::INVALID_SIGNATURE,
+                ..
+            },
+        row.storage_parameter_count > parameters.length || types.length != rows.length ->
+            |abi|::Demand {
+                applications: @applications[..0u64],
+                status: |storage|::CAPACITY,
+                ..
+            },
+        _ -> {
+            mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: row.storage_parameters_start };
+            let result_slot: u64 = match row.storage_has_result {
+                true -> |structural|::structural_type_position(rows, row.storage_result_id),
+                false -> rows.length
+            };
+            match {
+                row.storage_has_result && result_slot == rows.length ->
+                    |abi|::Demand {
+                        applications: @applications[..0u64],
+                        status: |storage|::INVALID_SIGNATURE,
+                        ..
+                    },
+                !bind_parameters(@bytes[..row.end], @mutable cursor, rows, @mutable parameters[..row.storage_parameter_count], 0u64) ->
+                    |abi|::Demand {
+                        applications: @applications[..0u64],
+                        status: |storage|::INVALID_SIGNATURE,
+                        ..
+                    },
+                _ -> {
+                    mutable retained: |abi|::Declaration = artifact_target;
+                    retained.signature = row.signature_id;
+                    retained.requirement = row.requirement_identity;
+                    retained.application = row.declaring_application;
+                    let signature: |storage|::Signature = |storage|::Signature {
+                        declared: true,
+                        valid_storage: row.storage_ok,
+                        has_result: row.storage_has_result,
+                        result_slot: result_slot
+                    };
+                    resolve(retained, requested, declared, signature, types, fields, @parameters[..row.storage_parameter_count], visits, applications)
+                }
+            }
+        }
+    };
+    answer
+}
+
+machine resolve<'scope>(
+    retained: |abi|::Declaration,
+    requested: |abi|::Declaration,
+    declared: u64,
+    signature: |storage|::Signature,
+    types: @[|storage|::Storage],
+    fields: @[|storage|::Field],
+    parameters: @[|storage|::Parameter],
+    visits: @mutable [|storage|::Visit],
+    applications: @'scope mutable [u64]
+) -> |abi|::Demand<'scope> {
+    let demand: |abi|::Demand = match !|abi|::matches(retained, requested) {
+        true -> |abi|::Demand {
+                applications: @applications[..0u64],
+                status: |abi|::INVALID_BINDING,
+                ..
+            },
+        false -> {
+            let result_storage: |storage|::Answer = |storage|::calling_abi_extent_dependencies(signature, types, fields, parameters, visits, applications);
+            match {
+                result_storage.status != |storage|::OK -> |abi|::Demand {
+                        applications: @applications[..0u64],
+                        status: result_storage.status,
+                        ..
+                    },
+                result_storage.count > applications.length || !|abi|::valid_roster(@applications[..], result_storage.count, declared, 0u64) ->
+                    |abi|::Demand {
+                        applications: @applications[..0u64],
+                        status: |abi|::UNKNOWN_APPLICATION,
+                        ..
+                    },
+                _ -> |abi|::Demand {
+                        declaration: retained,
+                        status: |storage|::OK,
+                        applications: @applications[..result_storage.count]
+                    }
+            }
+        }
+    };
+    demand
+}

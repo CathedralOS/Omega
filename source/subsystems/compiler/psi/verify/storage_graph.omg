@@ -1,0 +1,470 @@
+// Resolve layout associations once per target. The storage walk visits only
+// the owned roots and callback backing selected by the entry policy.
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_semantics_calling_storage}/calling_storage.omg as storage;
+
+public machine field_count(
+    rows: @[|structural|::StructuralRow],
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> count,
+        _ -> field_count(rows, index + 1u64, count +| rows[index].field_count)
+    }
+}
+
+machine initialize(
+    bytes: @[u8],
+    rows: @[|structural|::StructuralRow],
+    nodes: @mutable [|storage|::Storage],
+    index: u64
+) -> bool8
+    requires index <= rows.length && rows.length == nodes.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: |structural|::StructuralRow = rows[index];
+            let tag: u8 = row.header.shape.shape_tag;
+            mutable node: |storage|::Storage = |storage|::Storage { case_count: row.case_count, count: row.field_count, .. };
+            let known: bool8 = match {
+                tag == |types|::TAG_FIXED_ARRAY -> {
+                    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                    let child: |wire|::ReadU64Result = |wire|::read_id(@mutable cursor, bytes);
+                    let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
+                    let extent: |wire|::ReadU64Result = |wire|::read_u64(@mutable cursor, bytes);
+                    node.shape = |storage|::ARRAY;
+                    node.child = |structural|::structural_type_position(rows, child.value);
+                    node.has_extent = kind.value == |types|::EXTENT_APPLICATION;
+                    node.application = extent.value;
+                    child.status == |codec|::CODEC_OK && child.value == row.target_type && kind.status == |codec|::CODEC_OK && extent.status == |codec|::CODEC_OK
+                        && cursor.offset == row.payload_end && (node.has_extent || kind.value == |types|::EXTENT_LITERAL)
+                },
+                |types|::is_record_storage_tag(tag) || tag == |types|::TAG_TARGET_SUM -> {
+                    node.shape = match tag == |types|::TAG_TARGET_SUM {
+                        true -> |storage|::TARGET_SUM,
+                        false -> |storage|::RECORD
+                    };
+                    node.packed = tag == |types|::TAG_RECORD_PACKED;
+                    node.target_layout = tag == |types|::TAG_RECORD_TARGET_LAYOUT || tag == |types|::TAG_TARGET_SUM;
+                    node.matches = match node.packed || tag == |types|::TAG_RECORD_AUTHORED || tag == |types|::TAG_FINITE_FAMILY {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    true
+                },
+                tag == |types|::TAG_SUM -> {
+                    node.shape = |storage|::SUM;
+                    true
+                },
+                tag == |types|::TAG_MIXED -> {
+                    node.shape = |storage|::CASE_DATA;
+                    true
+                },
+                tag == |types|::TAG_TYPE_PARAMETER -> {
+                    node.shape = |storage|::PARAMETER;
+                    true
+                },
+                tag == |types|::TAG_OPAQUE || tag == |types|::TAG_BORROWING_OPAQUE -> {
+                    node.shape = |storage|::OPAQUE;
+                    true
+                },
+                tag == |types|::TAG_PRIMITIVE_SCALAR || tag == |types|::TAG_ATOMIC_CELL || tag == |types|::TAG_REFERENCE || tag == |types|::TAG_BYTE_SEQUENCE || tag == |types|::TAG_ELEMENT_VIEW -> {
+                    node.shape = |storage|::LEAF;
+                    true
+                },
+                _ -> false
+            };
+            nodes[index] = node;
+            known
+        }
+    };
+    transition {
+        !valid || index == rows.length -> valid,
+        _ -> initialize(bytes, rows, nodes, index + 1u64)
+    }
+}
+
+machine bind_carriers(
+    rows: @[|structural|::StructuralRow],
+    nodes: @mutable [|storage|::Storage],
+    carriers: @[|providers|::OpaqueRepresentationRow],
+    index: u64
+) -> bool8
+    requires index <= carriers.length && rows.length == nodes.length
+    terminates by carriers.length - index
+{
+    let ok: bool8 = match index == carriers.length {
+        true -> true,
+        false -> {
+            let slot: u64 = |structural|::structural_type_position(rows, carriers[index].opaque);
+            match {
+                slot >= nodes.length || nodes[slot].shape != |storage|::OPAQUE -> false,
+                _ -> {
+                    nodes[slot].matches = nodes[slot].matches +| 1u64;
+                    nodes[slot].child = |structural|::structural_type_position(rows, carriers[index].carrier);
+                    true
+                }
+            }
+        }
+    };
+    transition {
+        !ok || index == carriers.length -> ok,
+        _ -> bind_carriers(rows, nodes, carriers, index + 1u64)
+    }
+}
+
+machine bind_native(
+    bytes: @[u8],
+    target: @[u8],
+    rows: @[|structural|::StructuralRow],
+    nodes: @mutable [|storage|::Storage],
+    native: @[|layouts|::NativeLayoutRecordRow],
+    index: u64
+) -> bool8
+    requires index <= native.length && rows.length == nodes.length
+    terminates by native.length - index
+{
+    let valid: bool8 = match index == native.length {
+        true -> true,
+        false -> {
+            let record: |layouts|::NativeLayoutRecordRow = native[index];
+            let slot: u64 = |structural|::structural_type_position(rows, record.record_id);
+            match {
+                slot >= nodes.length || nodes[slot].native_record -> false,
+                record.policy_identity == 0u32 -> {
+                    nodes[slot].native_record = record.realization_count == 0u64;
+                    nodes[slot].native_record
+                },
+                _ -> {
+                    let selected: |layouts|::Realization = |layouts|::select_realization(
+                        bytes,
+                        target,
+                        record.realizations_start,
+                        record.end,
+                        record.realization_count,
+                        true
+                    );
+                    nodes[slot].native_record = selected.matches == 1u64;
+                    nodes[slot].native_target_rows = selected.matches;
+                    nodes[slot].private_callbacks = selected.private_callbacks;
+                    selected.status == |codec|::CODEC_OK
+                }
+            }
+        }
+    };
+    transition {
+        !valid || index == native.length -> valid,
+        _ -> bind_native(bytes, target, rows, nodes, native, index + 1u64)
+    }
+}
+
+data Mapping [copy] {
+    offset: u64;
+    limit: u64;
+    remaining: u64;
+    target: bool8;
+}
+
+machine read_mapping(
+    bytes: @[u8],
+    mapping: @mutable Mapping,
+    identity: u64,
+    field: @mutable |storage|::Field
+) -> bool8 {
+    let ok: bool8 = match {
+        mapping.offset == 0u64 || (mapping.target && field.erased) -> true,
+        mapping.remaining == 0u64 || mapping.limit > bytes.length || mapping.offset >= mapping.limit -> false,
+        _ -> {
+            mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: mapping.offset };
+            let bounded: @[u8] = @bytes[..mapping.limit];
+            let matched: bool8 = match mapping.target {
+                false -> true,
+                true -> {
+                    let key: |wire|::ReadU64Result = |wire|::read_id(@mutable cursor, bounded);
+                    key.status == |codec|::CODEC_OK && key.value == identity
+                }
+            };
+            let decoded: |types|::FieldStorageDecoded = |types|::decode_authored_field_storage(bounded, cursor.offset);
+            field.matches = match matched {
+                true -> 1u64,
+                false -> 0u64
+            };
+            field.stored_scalar = decoded.has_stored_scalar;
+            field.fragmented = decoded.tag == |types|::FIELD_STORAGE_FRAGMENTED;
+            mapping.offset = decoded.offset;
+            mapping.remaining = mapping.remaining - 1u64;
+            matched && decoded.status == |codec|::CODEC_OK && (!mapping.target || decoded.tag != |types|::FIELD_STORAGE_NONE)
+        }
+    };
+    ok
+}
+
+machine collect(
+    bytes: @[u8],
+    rows: @[|structural|::StructuralRow],
+    output: @mutable [|storage|::Field],
+    mapping: @mutable Mapping,
+    offset: u64,
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let ok: bool8 = match {
+        remaining == 0u64 -> true,
+        index >= output.length -> false,
+        _ -> {
+            mutable decoded: |fields|::FieldDeclaration;
+            let status: u8 = |fields|::decode_field(bytes, offset, @mutable decoded);
+            mutable field: |storage|::Field = |storage|::Field {
+                erased: decoded.header.relevance == |fields|::TAG_RELEVANCE_ERASED,
+                ..
+            };
+            match decoded.field_type {
+                |fields|::FieldType::Structural { type_id } -> {
+                    field.structural = true;
+                    field.child = |structural|::structural_type_position(rows, type_id);
+                },
+                |fields|::FieldType::Scalar { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::Erased { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::IeeeFloat { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::ByteSequence { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::BoundedInteger { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::PredicateByteSequence { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::Atomic { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::AtomicBoundedInteger { .. } -> {
+                    field.structural = false;
+                },
+                |fields|::FieldType::ErasedScalar { .. } -> {
+                    field.structural = false;
+                }
+            };
+            match status == |codec|::CODEC_OK && read_mapping(bytes, mapping, decoded.header.field_id, @mutable field) {
+                false -> false,
+                true -> {
+                    output[index] = field;
+                    collect(bytes, rows, output, mapping, decoded.end, index + 1u64, remaining - 1u64)
+                }
+            }
+        }
+    };
+    ok
+}
+
+machine cases(
+    bytes: @[u8],
+    rows: @[|structural|::StructuralRow],
+    output: @mutable [|storage|::Field],
+    mapping: @mutable Mapping,
+    cursor: @mutable |wire|::WireReader,
+    index: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining
+{
+    let valid: bool8 = match remaining == 0u64 {
+        true -> index == output.length,
+        false -> {
+            let item: |structural|::CaseDeclaration = |structural|::read_case(cursor, bytes);
+            match item.selection {
+                |structural|::CaseLookup::MissingType -> false,
+                |structural|::CaseLookup::Absent -> false,
+                |structural|::CaseLookup::Invalid -> false,
+                |structural|::CaseLookup::Found { field_count, fields_start,.. } -> {
+                    match index <= output.length && field_count <= output.length - index && collect(
+                            bytes,
+                            rows,
+                            output,
+                            mapping,
+                            fields_start,
+                            index,
+                            field_count
+                        ) {
+                        false -> false,
+                        true -> cases(bytes, rows, output, mapping, cursor, index + field_count, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    };
+    valid
+}
+
+// Before flattening fields, first indexes the exact application in the
+// retained catalog. A second match is ambiguous even for identical rows.
+machine associate(
+    bytes: @[u8],
+    rows: @[|structural|::StructuralRow],
+    nodes: @mutable [|storage|::Storage],
+    applications: @[|layouts|::TargetLayoutApplicationRow],
+    index: u64
+) -> bool8
+    requires index <= applications.length && rows.length == nodes.length
+    terminates by applications.length - index
+{
+    let valid: bool8 = match index == applications.length {
+        true -> true,
+        false -> {
+            let slot: u64 = |structural|::structural_type_position(rows, applications[index].record_id);
+            match {
+                slot >= rows.length -> false,
+                !nodes[slot].target_layout -> true,
+                _ -> {
+                    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: rows[slot].header.shape.offset };
+                    let key: |wire|::ReadU32Result = |wire|::read_u32(@mutable cursor, bytes);
+                    match key.value == applications[index].application_id {
+                        true -> {
+                            nodes[slot].matches = nodes[slot].matches +| 1u64;
+                            nodes[slot].first = index;
+                        },
+                        false -> {}
+                    };
+                    key.status == |codec|::CODEC_OK
+                }
+            }
+        }
+    };
+    transition {
+        !valid || index == applications.length -> valid,
+        _ -> associate(bytes, rows, nodes, applications, index + 1u64)
+    }
+}
+
+machine project(
+    bytes: @[u8],
+    target: @[u8],
+    node: @mutable |storage|::Storage,
+    application: |layouts|::TargetLayoutApplicationRow,
+    mapping: @mutable Mapping
+) -> bool8 {
+    let selected: |layouts|::Realization = |layouts|::select_realization(
+        bytes,
+        target,
+        application.realizations_start,
+        application.end,
+        application.realization_count,
+        false
+    );
+    node.target_rows = selected.matches;
+    node.byte_size = selected.byte_size;
+    let valid: bool8 = match {
+        selected.status != |codec|::CODEC_OK -> false,
+        selected.matches != 1u64 -> true,
+        _ -> {
+            mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: selected.fields_offset };
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable cursor, bytes, 1u64);
+            mapping.target = true;
+            mapping.offset = cursor.offset;
+            mapping.remaining = count.value;
+            mapping.limit = selected.suffix_offset;
+            match {
+                count.status != |codec|::CODEC_OK -> false,
+                selected.abi == |layouts|::TARGET_LAYOUT_ABI_TAGGED -> {
+                    cursor.offset = selected.suffix_offset;
+                    let offset: |wire|::ReadU64Result = |wire|::read_u64(@mutable cursor, bytes);
+                    let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable cursor, bytes);
+                    node.tagged = true;
+                    node.tag_offset = offset.value;
+                    node.tag_size = size.value;
+                    offset.status == |codec|::CODEC_OK && size.status == |codec|::CODEC_OK
+                },
+                _ -> selected.abi == |layouts|::TARGET_LAYOUT_ABI_RECORD || selected.abi == |layouts|::TARGET_LAYOUT_ABI_OVERLAY
+            }
+        }
+    };
+    valid
+}
+
+machine flatten(
+    bytes: @[u8],
+    target: @[u8],
+    rows: @[|structural|::StructuralRow],
+    nodes: @mutable [|storage|::Storage],
+    applications: @[|layouts|::TargetLayoutApplicationRow],
+    output: @mutable [|storage|::Field],
+    index: u64,
+    used: u64
+) -> bool8
+    requires index <= rows.length && rows.length == nodes.length
+    terminates by rows.length - index
+{
+    let valid: bool8 = match {
+        index == rows.length -> used == output.length,
+        used > output.length || nodes[index].count > output.length - used -> false,
+        _ -> {
+            let row: |structural|::StructuralRow = rows[index];
+            mutable node: |storage|::Storage = nodes[index];
+            mutable mapping: Mapping = Mapping { offset: row.storage_start, limit: row.payload_end, .. };
+            match row.storage_start != 0u64 {
+                true -> {
+                    mapping.remaining = row.field_count;
+                },
+                false -> {}
+            };
+            let association: u64 = node.first;
+            let mapped: bool8 = match node.target_layout && node.matches == 1u64 {
+                false -> true,
+                true -> association < applications.length && project(bytes, target, @mutable node, applications[association], @mutable mapping)
+            };
+            node.first = used;
+            nodes[index] = node;
+            let declarations: |structural|::DeclarationFields = |structural|::declaration_fields(bytes, row);
+            mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: declarations.cases_start };
+            let end: u64 = used +| node.count;
+            match {
+                !mapped || end > output.length || end < used -> false,
+                !collect(bytes, rows, @mutable output[used..end], @mutable mapping, declarations.fields_start, 0u64, declarations.field_count) -> false,
+                !cases(bytes, rows, @mutable output[used..end], @mutable mapping, @mutable cursor, declarations.field_count, declarations.case_count) -> false,
+                mapping.remaining != 0u64 || (mapping.target && mapping.offset != mapping.limit) -> false,
+                _ -> flatten(bytes, target, rows, nodes, applications, output, index + 1u64, end)
+            }
+        }
+    };
+    valid
+}
+
+public machine build_graph(
+    bytes: @[u8],
+    target: @[u8],
+    rows: @[|structural|::StructuralRow],
+    applications: @[|layouts|::TargetLayoutApplicationRow],
+    native: @[|layouts|::NativeLayoutRecordRow],
+    carriers: @[|providers|::OpaqueRepresentationRow],
+    nodes: @mutable [|storage|::Storage],
+    output: @mutable [|storage|::Field]
+) -> bool8 {
+    nodes.length == rows.length && initialize(bytes, rows, nodes, 0u64) && bind_carriers(rows, nodes, carriers, 0u64) && bind_native(
+        bytes,
+        target,
+        rows,
+        nodes,
+        native,
+        0u64
+    ) && associate(bytes, rows, nodes, applications, 0u64) && flatten(bytes, target, rows, nodes, applications, output, 0u64, 0u64)
+}

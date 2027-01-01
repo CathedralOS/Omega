@@ -1,3 +1,4 @@
+use {compiler_foundation}/numerics/slice_ordering.omg;
 // Private entry RAM admission against borrowed entry rows and admitted target layout.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/entry-memory/entry_memory.rs`.
 
@@ -17,17 +18,20 @@ public const BORROW_KIND_NONE: u8 = 0u8;
 public const BORROW_KIND_SHARED: u8 = 1u8;
 public const BORROW_KIND_MUTABLE: u8 = 2u8;
 
-public const SCALAR_KIND_BOOL8: u8 = 1u8;
-public const SCALAR_KIND_U8: u8 = 2u8;
-public const SCALAR_KIND_U32_LE: u8 = 3u8;
-public const SCALAR_KIND_I32_LE: u8 = 4u8;
-
-public const MAX_ENTRY_RAM_BYTES: u64 = 256u64;
-public const MAX_ENTRY_RAM_FIELDS: u64 = 32u64;
+public const BOOL_BITS: u8 = 1u8;
+public const UNSIGNED_INTEGER: u8 = 2u8;
+public const SIGNED_INTEGER: u8 = 3u8;
+public const ENTRY_RAM_ERR_DUPLICATE_FIELD: u8 = 11u8;
 
 public data EntryBorrowRow [copy] {
     entry_machine_id: u32;
     borrow_kind: u8;
+    little_endian: bool8;
+    matching_plans: u64;
+    schema_alignment: u64;
+    plain_record: bool8;
+    no_code_cleanup: bool8;
+    has_declaration_predicates: bool8;
     has_qualifications: bool8;
     is_linear: bool8;
     base_modulus: u64;
@@ -38,9 +42,15 @@ public data EntryBorrowRow [copy] {
 public data EntryScalarFieldSpec [copy] {
     byte_offset: u64;
     byte_width: u64;
-    scalar_kind: u8;
-    min_value: i64;
-    max_value: i64;
+    field_id: u64;
+    stored_kind: u8;
+    logical_kind: u8;
+    logical_width: u64;
+    min_value: i128;
+    max_value: u128;
+    negative_max: i128;
+    has_qualifications: bool8;
+    erased: bool8;
     is_writable: bool8;
     requires_evidence: bool8;
     in_schema_requires: bool8;
@@ -52,40 +62,40 @@ public data EntryRamCheckResult [copy] {
     covered_byte_count: u64;
 }
 
-machine read_u32_le(
+machine little_endian(
     bytes: @[u8],
-    offset: u64
-) -> u32
-    requires offset <= bytes.length
-    requires 4u64 <= bytes.length - offset
+    count: u64,
+    accumulator: u128
+) -> u128
+    requires count <= bytes.length
+    terminates by count
 {
-    let b0: u32 = bytes[offset] as u32;
-    let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
-    let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
-    let b3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
-    b0 | b1 | b2 | b3
+    transition {
+        count == 0u64 -> accumulator,
+        _ -> little_endian(bytes, count - 1u64, (accumulator <<% 8u128) | (bytes[count - 1u64] as u128))
+    }
 }
 
 machine mark_field_bytes(
-    coverage_words: @mutable [u64; 4],
+    coverage_words: @mutable [u64],
     offset: u64,
-    remaining: u64
+    remaining: u64,
+    limit: u64
 ) -> bool8
-    requires offset <= MAX_ENTRY_RAM_BYTES
-    requires remaining <= MAX_ENTRY_RAM_BYTES - offset
+    requires offset <= limit && remaining <= limit - offset
     terminates by remaining
 {
-    let outcome: bool8 = match remaining == 0u64 || offset >= MAX_ENTRY_RAM_BYTES {
+    let outcome: bool8 = match remaining == 0u64 || offset >= limit {
         true -> remaining == 0u64,
         false -> {
             let word_idx: u64 = offset / 64u64;
             let bit_idx: u64 = offset % 64u64;
             let mask: u64 = 1u64 << bit_idx;
-            match word_idx >= 4u64 || (coverage_words[word_idx] & mask) != 0u64 {
+            match word_idx >= coverage_words.length || (coverage_words[word_idx] & mask) != 0u64 {
                 true -> false,
                 false -> {
                     coverage_words[word_idx] = coverage_words[word_idx] | mask;
-                    mark_field_bytes(coverage_words, offset + 1u64, remaining - 1u64)
+                    mark_field_bytes(coverage_words, offset + 1u64, remaining - 1u64, limit)
                 }
             }
         }
@@ -96,12 +106,12 @@ machine mark_field_bytes(
 machine check_padding_zero(
     bytes: @[u8],
     byte_len: u64,
-    coverage_words: @[u64; 4],
+    coverage_words: @[u64],
     index: u64
 ) -> u8
     requires index <= byte_len
     requires byte_len <= bytes.length
-    requires byte_len <= MAX_ENTRY_RAM_BYTES
+    requires byte_len <= (coverage_words.length *| 64u64)
     terminates by byte_len - index
 {
     let outcome: u8 = match index == byte_len {
@@ -110,7 +120,7 @@ machine check_padding_zero(
             let word_idx: u64 = index / 64u64;
             let bit_idx: u64 = index % 64u64;
             let mask: u64 = 1u64 << bit_idx;
-            let is_covered: bool8 = (coverage_words[word_idx] & mask) != 0u64;
+            let is_covered: bool8 = word_idx < coverage_words.length && (coverage_words[word_idx] & mask) != 0u64;
             match !is_covered && bytes[index] != 0u8 {
                 true -> ENTRY_RAM_ERR_NONZERO_PADDING,
                 false -> check_padding_zero(bytes, byte_len, coverage_words, index + 1u64)
@@ -130,55 +140,34 @@ machine decode_and_check_field(
     let outcome: u8 = match {
         field.is_writable && (field.requires_evidence || field.in_schema_requires) -> ENTRY_RAM_ERR_WRITABLE_EVIDENCE_FIELD,
         field.byte_width == 0u64 || field.byte_offset > byte_len || field.byte_width > byte_len - field.byte_offset -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
-        field.scalar_kind == SCALAR_KIND_BOOL8 ->
-            match field.byte_width != 1u64 {
-                true -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
-                false -> {
-                    let raw: u8 = bytes[field.byte_offset];
-                    match raw != 0u8 && raw != 1u8 {
-                        true -> ENTRY_RAM_ERR_INVALID_BOOL_BYTE,
-                        false -> ENTRY_RAM_OK
-                    }
-                }
-            },
-        field.scalar_kind == SCALAR_KIND_U8 ->
-            match field.byte_width != 1u64 {
-                true -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
-                false -> {
-                    let value: i64 = (bytes[field.byte_offset] as u64) as i64;
-                    match value < field.min_value || value > field.max_value {
+        field.erased || field.has_qualifications || field.field_id == 0u64 -> ENTRY_RAM_ERR_QUALIFIED_OR_LINEAR,
+        field.byte_width > 16u64 || field.logical_width == 0u64 || field.logical_width > 16u64 -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
+        field.stored_kind < BOOL_BITS || field.stored_kind > SIGNED_INTEGER || field.logical_kind < BOOL_BITS || field.logical_kind > SIGNED_INTEGER || (field.stored_kind == BOOL_BITS) != (field.logical_kind == BOOL_BITS) ->
+            ENTRY_RAM_ERR_UNKNOWN_SCALAR_KIND,
+        _ -> {
+            let raw: u128 = little_endian(@bytes[field.byte_offset..field.byte_offset + field.byte_width], field.byte_width, 0u128);
+            let sign: u128 = 1u128 <<% (((field.byte_width as u128) *% 8u128) -% 1u128);
+            let logical_sign: u128 = 1u128 <<% (((field.logical_width as u128) *% 8u128) -% 1u128);
+            let negative: bool8 = field.stored_kind == SIGNED_INTEGER && raw >= sign;
+            let limit: u128 = match field.logical_kind == SIGNED_INTEGER {
+                true -> logical_sign -% 1u128,
+                false -> (logical_sign -% 1u128) | logical_sign
+            };
+            match {
+                field.stored_kind == BOOL_BITS && (field.logical_width != field.byte_width || raw > 1u128) -> ENTRY_RAM_ERR_INVALID_BOOL_BYTE,
+                negative -> {
+                    let magnitude: u128 = (sign +% sign) -% raw;
+                    let signed: i128 = -1i128 -% (((magnitude -% 1u128) & 170141183460469231731687303715884105727u128) as i128);
+                    match field.logical_kind != SIGNED_INTEGER || magnitude > logical_sign || signed < field.min_value || signed > field.negative_max {
                         true -> ENTRY_RAM_ERR_SCALAR_OUT_OF_RANGE,
                         false -> ENTRY_RAM_OK
                     }
-                }
-            },
-        field.scalar_kind == SCALAR_KIND_U32_LE ->
-            match field.byte_width != 4u64 {
-                true -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
-                false -> {
-                    let value: i64 = (read_u32_le(bytes, field.byte_offset) as u64) as i64;
-                    match value < field.min_value || value > field.max_value {
-                        true -> ENTRY_RAM_ERR_SCALAR_OUT_OF_RANGE,
-                        false -> ENTRY_RAM_OK
-                    }
-                }
-            },
-        field.scalar_kind == SCALAR_KIND_I32_LE ->
-            match field.byte_width != 4u64 {
-                true -> ENTRY_RAM_ERR_EXTENT_MISMATCH,
-                false -> {
-                    let raw_u32: u64 = read_u32_le(bytes, field.byte_offset) as u64;
-                    let signed_val: i64 = match raw_u32 >= 0x80000000u64 {
-                        true -> (raw_u32 as i64) - 0x100000000i64,
-                        false -> raw_u32 as i64
-                    };
-                    match signed_val < field.min_value || signed_val > field.max_value {
-                        true -> ENTRY_RAM_ERR_SCALAR_OUT_OF_RANGE,
-                        false -> ENTRY_RAM_OK
-                    }
-                }
-            },
-        _ -> ENTRY_RAM_ERR_UNKNOWN_SCALAR_KIND
+                },
+                raw <= limit && field.negative_max >= 0i128 && (field.min_value <= 0i128 || raw >= (field.min_value as u128)) && raw <= field.max_value ->
+                    ENTRY_RAM_OK,
+                _ -> ENTRY_RAM_ERR_SCALAR_OUT_OF_RANGE
+            }
+        }
     };
     outcome
 }
@@ -189,13 +178,15 @@ public machine admit_private_entry_ram(
     fields: @[EntryScalarFieldSpec],
     field_count: u64,
     contents: @[u8],
-    content_len: u64
+    content_len: u64,
+    coverage_words: @mutable [u64],
+    identities: @mutable [u64]
 ) -> EntryRamCheckResult
     requires field_count <= fields.length
     requires content_len <= contents.length
 {
     let outcome: EntryRamCheckResult = match {
-        requested_entry_machine == 0u32 || row.entry_machine_id != requested_entry_machine || (row.borrow_kind != BORROW_KIND_SHARED && row.borrow_kind != BORROW_KIND_MUTABLE) ->
+        !row.little_endian || row.matching_plans != 1u64 || !row.plain_record || !row.no_code_cleanup || row.has_declaration_predicates || requested_entry_machine == 0u32 || row.entry_machine_id != requested_entry_machine || (row.borrow_kind != BORROW_KIND_SHARED && row.borrow_kind != BORROW_KIND_MUTABLE) ->
             EntryRamCheckResult {
                 status: ENTRY_RAM_ERR_INVALID_BORROW_ROW,
                 decoded_field_count: 0u64,
@@ -207,25 +198,28 @@ public machine admit_private_entry_ram(
                 decoded_field_count: 0u64,
                 covered_byte_count: 0u64
             },
-        row.base_modulus == 0u64 || (row.base_offset % row.base_modulus) != 0u64 ->
+        row.schema_alignment == 0u64 || (row.schema_alignment & (row.schema_alignment - 1u64)) != 0u64 || row.base_modulus == 0u64 || (row.base_modulus & (row.base_modulus - 1u64)) != 0u64 || (row.base_offset % row.base_modulus) != 0u64 ->
             EntryRamCheckResult {
                 status: ENTRY_RAM_ERR_BASE_CONGRUENCE,
                 decoded_field_count: 0u64,
                 covered_byte_count: 0u64
             },
-        row.byte_extent == 0u64 || row.byte_extent > MAX_ENTRY_RAM_BYTES || content_len != row.byte_extent || field_count > MAX_ENTRY_RAM_FIELDS ->
+        // The private entry recipe protocol caps the initializer at 64 KiB.
+        row.byte_extent == 0u64 || row.byte_extent > 65536u64 || row.byte_extent >(coverage_words.length *| 64u64) || content_len != row.byte_extent ->
             EntryRamCheckResult {
                 status: ENTRY_RAM_ERR_EXTENT_MISMATCH,
                 decoded_field_count: 0u64,
                 covered_byte_count: 0u64
             },
+        field_count > identities.length -> EntryRamCheckResult { status: ENTRY_RAM_ERR_EXTENT_MISMATCH, .. },
+        !unique_fields(fields, identities, field_count, 0u64) -> EntryRamCheckResult { status: ENTRY_RAM_ERR_DUPLICATE_FIELD, .. },
         _ -> {
-            mutable coverage_words: [u64; 4];
-            let loop_res: EntryRamCheckResult = process_fields(fields, field_count, contents, content_len, @mutable coverage_words, 0u64, 0u64);
+            clear_coverage(coverage_words, 0u64);
+            let loop_res: EntryRamCheckResult = process_fields(fields, field_count, contents, content_len, coverage_words, 0u64, 0u64);
             match loop_res.status != ENTRY_RAM_OK {
                 true -> loop_res,
                 false -> {
-                    let pad_status: u8 = check_padding_zero(contents, content_len, @coverage_words, 0u64);
+                    let pad_status: u8 = check_padding_zero(contents, content_len, @coverage_words[..], 0u64);
                     match pad_status != ENTRY_RAM_OK {
                         true -> EntryRamCheckResult {
                                 status: pad_status,
@@ -245,16 +239,15 @@ public machine admit_private_entry_ram(
         field_count: u64,
         contents: @[u8],
         content_len: u64,
-        coverage_words: @mutable [u64; 4],
+        coverage_words: @mutable [u64],
         index: u64,
         covered: u64
     ) -> EntryRamCheckResult
         requires index <= field_count
         requires field_count <= fields.length
         requires content_len <= contents.length
-        requires content_len <= MAX_ENTRY_RAM_BYTES
-        requires covered <= MAX_ENTRY_RAM_BYTES * MAX_ENTRY_RAM_FIELDS
-        requires field_count <= MAX_ENTRY_RAM_FIELDS
+        requires content_len <= (coverage_words.length *| 64u64)
+        requires covered <= content_len
         terminates by field_count - index
     {
         let outcome: EntryRamCheckResult = match index == field_count {
@@ -280,7 +273,7 @@ public machine admit_private_entry_ram(
                                     covered_byte_count: covered
                                 },
                             true ->
-                                match mark_field_bytes(coverage_words, field.byte_offset, field.byte_width) {
+                                match mark_field_bytes(coverage_words, field.byte_offset, field.byte_width, content_len) {
                                     false ->
                                         EntryRamCheckResult {
                                             status: ENTRY_RAM_ERR_FIELD_OVERLAP,
@@ -288,7 +281,7 @@ public machine admit_private_entry_ram(
                                             covered_byte_count: covered
                                         },
                                     true ->
-                                        match covered <= MAX_ENTRY_RAM_BYTES * MAX_ENTRY_RAM_FIELDS - field.byte_width {
+                                        match field.byte_width <= content_len - covered {
                                             true ->
                                                 process_fields(
                                                     fields,
@@ -313,4 +306,42 @@ public machine admit_private_entry_ram(
         };
         outcome
     }
+}
+
+machine clear_coverage(
+    words: @mutable [u64],
+    index: u64
+)
+    requires index <= words.length
+    terminates by words.length - index
+{
+    match index < words.length {
+        true -> {
+            words[index] = 0u64;
+            clear_coverage(words, index + 1u64)
+        },
+        false -> {}
+    };
+}
+
+machine unique_fields(
+    fields: @[EntryScalarFieldSpec],
+    identities: @mutable [u64],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= fields.length && count <= identities.length && index <= count
+    terminates by count - index
+{
+    match index < count {
+        true -> {
+            identities[index] = fields[index].field_id;
+        },
+        false -> {}
+    };
+    let valid: bool8 = match index == count {
+        true -> |slice_ordering|::sort_and_dedup_u64_prefix(identities, count) == count,
+        false -> unique_fields(fields, identities, count, index + 1u64)
+    };
+    valid
 }

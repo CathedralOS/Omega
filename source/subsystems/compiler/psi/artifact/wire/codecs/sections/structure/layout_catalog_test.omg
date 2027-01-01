@@ -340,6 +340,25 @@ public machine test_target_layout_applications_abi_four_five_six()
     let decoded: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(@buffer[..], catalog_start, @mutable rows[..]);
     |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.application_count == 3u64 && decoded.next == catalog_end);
 
+    let selected_layout: |layouts|::Realization = |layouts|::select_realization(
+        @buffer[..],
+        "linux_x86_64",
+        rows[0].realizations_start,
+        rows[0].end,
+        rows[0].realization_count,
+        false
+    );
+    |support|::require_true(selected_layout.status == |codec|::CODEC_OK && selected_layout.matches == 1u64 && selected_layout.byte_size == 24u64
+        && selected_layout.fields_offset < selected_layout.suffix_offset);
+    let absent_layout: |layouts|::Realization = |layouts|::select_realization(
+        @buffer[..],
+        "linux",
+        rows[0].realizations_start,
+        rows[0].end,
+        rows[0].realization_count,
+        false
+    );
+    |support|::require_true(absent_layout.status == |codec|::CODEC_OK && absent_layout.matches == 0u64);
     |support|::require_true(rows[0].start == application_zero_start && rows[0].end == application_zero_end && rows[0].application_id == 0u32 && rows[0].record_id == 11u64
         && rows[0].schema_id == 12u64 && rows[0].policy_identity == 3u32 && rows[0].plan_identity == 4u32 && rows[0].target_inputs_start == app_zero_inputs_start
         && rows[0].target_input_count == 1u64 && rows[0].realizations_start == app_zero_realizations_start && rows[0].realization_count == 1u64
@@ -466,6 +485,24 @@ public machine test_native_layouts_placements_optionals_and_demands()
     let decoded: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(@buffer[..], catalog_start, @mutable rows[..]);
     |support|::require_true(decoded.status == |codec|::CODEC_OK && decoded.record_count == 2u64 && decoded.next == catalog_end);
 
+    let selected_layout: |layouts|::Realization = |layouts|::select_realization(
+        @buffer[..],
+        "linux_x86_64",
+        rows[0].realizations_start,
+        rows[0].end,
+        rows[0].realization_count,
+        true
+    );
+    |support|::require_true(selected_layout.status == |codec|::CODEC_OK && selected_layout.matches == 2u64);
+    let universal: |layouts|::Realization = |layouts|::select_realization(
+        @buffer[..],
+        "linux",
+        rows[0].realizations_start,
+        rows[0].end,
+        rows[0].realization_count,
+        true
+    );
+    |support|::require_true(universal.status == |codec|::CODEC_OK && universal.matches == 1u64 && universal.private_callbacks);
     |support|::require_true(rows[0].start == record_zero_start && rows[0].end == record_zero_end && rows[0].record_id == 101u64 && rows[0].data_identity == 10u32
         && rows[0].policy_identity == 11u32 && rows[0].semantic_identity == 12u32 && rows[0].fields_start == record_zero_fields_start && rows[0].field_count == 2u64
         && rows[0].realizations_start == record_zero_realizations_start && rows[0].realization_count == 2u64 && rows[0].first_layout_fingerprint == 1234605616436508552u64
