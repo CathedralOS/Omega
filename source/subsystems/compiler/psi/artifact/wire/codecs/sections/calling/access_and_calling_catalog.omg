@@ -868,8 +868,18 @@ machine read_boundary_machine_signature_and_contracts(
                         true -> scalar_parameter_count.status,
                         false -> {
                             let scalar_parameters_status: u8 = |boundary_machines|::skip_scalar_types(reader, bytes, scalar_parameter_count.value);
-                            match scalar_parameters_status != |codec|::CODEC_OK {
+                            let secret_params_status: u8 = match scalar_parameters_status != |codec|::CODEC_OK {
                                 true -> scalar_parameters_status,
+                                false -> {
+                                    let secret_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+                                    match secret_count.status != |codec|::CODEC_OK {
+                                        true -> secret_count.status,
+                                        false -> |ac_wire|::skip_fixed_bytes(reader, bytes, secret_count.value *% 4u64)
+                                    }
+                                }
+                            };
+                            match secret_params_status != |codec|::CODEC_OK {
+                                true -> secret_params_status,
                                 false -> {
                                     row.crash_routes_start = reader.offset;
                                     let route_list: |wire|::ReadU64Result = |routes|::read(reader, bytes);

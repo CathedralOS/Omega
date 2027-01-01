@@ -3200,7 +3200,13 @@ machine write_publication_value(
             };
             let status: u8 = |places|::encode_scalar_type_wire(@mutable writer, output_bytes, publication_type(value.scalar_type));
             match status == |decl_err|::CODEC_OK {
-                true -> |codec_bytes|::write_u64(output_bytes, writer.offset, 0),
+                true -> {
+                    let quals: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, writer.offset, 0);
+                    match quals.ok {
+                        true -> |codec_bytes|::write_byte(output_bytes, quals.next_pos, 0u8),
+                        false -> quals
+                    }
+                },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }

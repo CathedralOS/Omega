@@ -288,7 +288,8 @@ impl TerminalExecution<'_> {
         } else {
             self.read_primitive_place(source, path, result.scalar_type)?
         };
-        self.values.insert(result.id, scalar)?;
+        self.values
+            .insert_with_secrecy(result.id, scalar, result.secrecy)?;
         Ok(())
     }
 

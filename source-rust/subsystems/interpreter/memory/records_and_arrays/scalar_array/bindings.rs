@@ -73,6 +73,13 @@ impl ScalarArrayBindings {
         }
     }
 
+    pub(crate) fn take_live(&mut self, place: &PlaceId) -> Option<PackedScalarArrayValue> {
+        let binding = self.rows.get(place).filter(|entry| entry.live)?;
+        let cloned = binding.value.clone();
+        self.remove(place);
+        Some(cloned)
+    }
+
     pub(crate) fn publish(
         &mut self,
         place: PlaceId,

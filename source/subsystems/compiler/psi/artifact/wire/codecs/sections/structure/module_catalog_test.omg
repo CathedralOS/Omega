@@ -183,17 +183,17 @@ machine put_rust_tick_machine_body(
     crashes? Trap
 {
     put_two_operation_header(writer, target, machine_id);
-    // IntegerConstant operation (50 bytes)
+    // IntegerConstant operation (51 bytes)
     |support|::put_raw_bytes(
         writer,
         target,
-        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
-    // WrappingIntegerAdd operation (49 bytes)
+    // WrappingIntegerAdd operation (50 bytes)
     |support|::put_raw_bytes(
         writer,
         target,
-        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
     );
     put_return_four(writer, target);
 }
@@ -892,8 +892,8 @@ public machine test_machine_operations_resolve_only_live_callables()
         contract_id: 2,
         result_tag: 1,
         result_start: 0,
-        result_end: 13,
-        scalar_parameters_start: 13,
+        result_end: 14,
+        scalar_parameters_start: 14,
         scalar_parameter_count: 1,
         ..
     };
@@ -920,9 +920,9 @@ public machine test_machine_operations_resolve_only_live_callables()
     buffer[5] = 1;
     check(@buffer[..length], live, @rows[..], false, @formals[..]);
     buffer[5] = 0;
-    buffer[22] = 1;
+    buffer[23] = 1;
     check(@buffer[..length], live, @rows[..], false, @formals[..]);
-    buffer[22] = 2;
+    buffer[23] = 2;
     formals[1].scalar_parameter_count = 0;
     check(@buffer[..length], live, @rows[..], false, @formals[..]);
     formals[1].scalar_parameter_count = 1;
@@ -969,11 +969,11 @@ public machine test_machine_operations_resolve_only_live_callables()
     {
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
         // Retained i32 result (13 bytes) and callable parameter (25).
-        |support|::put_raw_bytes(@mutable writer, bytes, "\x01\x02\x01\x20\0\0\0\0\0\0\0\0\0");
+        |support|::put_raw_bytes(@mutable writer, bytes, "\x01\x02\x01\x20\0\0\0\0\0\0\0\0\0\0");
         |support|::put_id(@mutable writer, bytes, 1);
         |support|::put_u8(@mutable writer, bytes, 4);
         |support|::put_id(@mutable writer, bytes, 2);
-        |support|::put_raw_bytes(@mutable writer, bytes, "\0\0\0\0\0\0\0\0");
+        |support|::put_raw_bytes(@mutable writer, bytes, "\0\0\0\0\0\0\0\0\0");
         |support|::put_u32(@mutable writer, bytes, 1);
         put_two_operation_header(@mutable writer, bytes, 1);
         mutable arguments: [u64; 1] = [3];
@@ -1020,7 +1020,7 @@ public machine test_machine_operations_resolve_only_live_callables()
         mutable edges: [u64; 1];
         let result: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
             bytes,
-            38,
+            40,
             @mutable machines[..],
             @mutable edges[..],
             scope,
@@ -1042,7 +1042,7 @@ public machine test_machine_operations_resolve_only_live_callables()
                     true -> {
                         let full: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog_with_sites(
                             bytes,
-                            38,
+                            40,
                             @mutable machines[..],
                             @mutable edges[..0],
                             scope,
@@ -1052,13 +1052,13 @@ public machine test_machine_operations_resolve_only_live_callables()
                             @mutable sites,
                             @mutable goals[..0]
                         );
-                        |support|::require_true(full.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && full.machine_count == 0 && full.next == 38);
+                        |support|::require_true(full.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && full.machine_count == 0 && full.next == 40);
                         |support|::require_true(machines[0].body.selected.end == 0);
                     },
                     false -> {}
                 };
             },
-            false -> |support|::require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 38)
+            false -> |support|::require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 40)
         };
     }
 }

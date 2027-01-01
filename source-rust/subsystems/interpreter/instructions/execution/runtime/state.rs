@@ -383,6 +383,7 @@ pub(crate) enum CleanupContinuation {
 
 pub(crate) struct CompletedReturn {
     pub(crate) value: TerminalExecutionResult,
+    pub(crate) secrecy: semantic_vocabulary::ScalarSecrecy,
     pub(crate) returned_claims: Vec<terminal_psi::StructuralResultClaimBinding>,
     pub(crate) destination: Option<StructuralOperationResult>,
     pub(crate) rebound_claims: Option<crate::SortedIdMap<ClaimId, LiveClaim>>,
@@ -394,6 +395,22 @@ impl CompletedReturn {
     pub(crate) fn plain(value: TerminalExecutionResult) -> Self {
         Self {
             value,
+            secrecy: semantic_vocabulary::ScalarSecrecy::Public,
+            returned_claims: Vec::new(),
+            destination: None,
+            rebound_claims: None,
+            byte_sequence: None,
+            element_view: None,
+        }
+    }
+
+    pub(crate) fn scalar(
+        value: TerminalExecutionResult,
+        secrecy: semantic_vocabulary::ScalarSecrecy,
+    ) -> Self {
+        Self {
+            value,
+            secrecy,
             returned_claims: Vec::new(),
             destination: None,
             rebound_claims: None,

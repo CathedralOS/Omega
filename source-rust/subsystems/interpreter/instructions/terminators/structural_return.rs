@@ -443,6 +443,7 @@ impl TerminalExecution<'_> {
                         observation_home: None,
                     })
                 },
+                secrecy: semantic_vocabulary::ScalarSecrecy::Public,
                 returned_claims: active_returned_claims,
                 destination: None,
                 rebound_claims,

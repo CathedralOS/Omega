@@ -33,10 +33,10 @@ their declared order. Recursive terms are encoded as flat tables whose entries
 refer only to earlier entries, so nesting depth is unbounded: only the encoded
 size and count limits stated for each section bound a term.
 
-### Flat tables in format 340
+### Flat tables in format 341
 
 Repeated structural rows and proof terms occupy most of a large artifact.
-Format 340 stores six independent tables after the magic and little-endian
+Format 341 stores six independent tables after the magic and little-endian
 `u16` format and vocabulary markers. It retains `ScalarType` tag `6`
 (`UnsizedBoolean`) so bare `bool` retains its unsized computational identity
 distinct from every explicitly sized `bool<N>` through publication, alongside
@@ -1368,7 +1368,9 @@ An operation row contains the following fields in order.
 1. Nonzero operation ID in the machine’s selected width.
 2. One flags byte. Bits 0–1 select unit (0), scalar (1) or structural (2).
    Bits 2, 3 and 4 indicate a binding, required contract and suspension
-   crossing respectively. Result 3 and nonzero bits 5–7 reject.
+   crossing respectively. Bit 5 marks a classified secret scalar result
+   (`ScalarSecrecy::Secret`, permitted only when bits 0–1 equal 1). Result 3,
+   bit 5 on a non-scalar result, and nonzero bits 6–7 reject.
 3. Present fields in flag order. Binding is a shortest unsigned varint
    (`u32`, including zero). Contract and crossing IDs use their respective
    widths and must be nonzero.
@@ -1547,6 +1549,16 @@ addition requires both operands and the result to share an integer carrier.
 | 158 | retired | former bounded-slice BorrowAt; rejected (tag 145 carries optional element count value id) |
 | 159 | CpuSupports | architecture byte (0 x86-64, 1 AArch64), then ISA catalog feature tag byte |
 | 160 | ElementViewRead | shared structural argument + index value id + length value id + obligation id + structural path within the element |
+| 161 | ScalarSelect | condition value id + when_true value id + when_false value id |
+| 162 | ScalarClassify | value id |
+| 163 | ScalarDeclassify | value id + optional service id |
+| 164 | ReclassifyStorage | structural argument |
+
+<!-- scalar-secrecy-tags -->
+| Tag | ScalarSecrecy | Meaning |
+| --- | --- | --- |
+| 0 | Public | Ordinary public scalar value |
+| 1 | Secret | Classified secret scalar value (`Secret<T>`) |
 
 <a id="direct-call-kinds"></a>
 
@@ -1937,7 +1949,7 @@ contributes range clauses to the operation's index obligation.
 
 Module bytes start with `PSITERM\0`, the `u16` format and vocabulary
 markers (see [Section identities](#section-identities)), then
-[six packed tables](#flat-tables-in-format-340). The declarations table
+[six packed tables](#flat-tables-in-format-341). The declarations table
 begins with a Boolean presence flag and, when present, the entry callable.
 The entry callable uses its ordinary machine-or-boundary tag and identifier
 encoding. An absent default entry requires empty root-service reach; it does
@@ -2095,7 +2107,7 @@ Older markers are rejected before their payload is read.
 | 58 | per-value packages | counted schemas, counted openings, counted operation sites (`DECLARATIONS`) |
 | 59 | assembly linear disposals | counted `(machine_id, parameter_id)` rows (`PROOFS`) |
 
-Format 340 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
+Format 341 partitions these tables across the six-table flat header (`IDENTITIES`, `DECLARATIONS`, `PROOFS`, plus `MACHINES`, `BLOCKS`, and `OPERATIONS` for machines). Legacy dynamic dispatch was retired at marker 319 and has no wire table.
 
 A schema holds its public record storage ID and a counted list of abstract
 storage type IDs in hidden-parameter order. Schemas are sorted by record ID.
@@ -2694,7 +2706,7 @@ record whose geometry remains target dependent uses structural shape tag `13`,
 a nonzero layout-application `u32`, and its counted structural fields. It has
 no packed or host-selected geometry in the portable artifact.
 
-A record's or sum's invariant must survive its chosen physical layout. In Format 340,
+A record's or sum's invariant must survive its chosen physical layout. In Format 341,
 structural shape tags `1` (packed record), `3` (sum), `10` (authored record), `13` (target
 layout record), `14` (access view), `15` (accessor), and `22` (pending sum) unconditionally
 carry their counted `requires` clauses as canonical propositions in authored order immediately
@@ -4069,7 +4081,7 @@ proof kernel.
 
 ### Modular proof ledger
 
-Format 340 permits one optional trailing Section 6 after the last declared
+Format 341 permits one optional trailing Section 6 after the last declared
 section of a marker 5 artifact. The six packed semantic tables, program
 fingerprint, manifest and execution authority are unchanged. By default
 `--emit-psi` includes the ledger. With `--omit-proof-certificates`, the file
@@ -4275,7 +4287,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 340 | yes |
+| semantic module | `PSITERM\0` | 341 | yes |
 | canonical artifact | `PSIART\0\0` | 5 | no |
 | operation evidence | `PSIOEVD\0` | 3 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

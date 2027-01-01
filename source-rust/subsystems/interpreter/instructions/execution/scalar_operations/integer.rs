@@ -384,7 +384,8 @@ impl TerminalExecution<'_> {
             }
             _ => value,
         };
-        self.values.insert(result.id, value)?;
+        self.values
+            .insert_with_secrecy(result.id, value, result.secrecy)?;
         Ok(OperationFlow::Advance)
     }
 }

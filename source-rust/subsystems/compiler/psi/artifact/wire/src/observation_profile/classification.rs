@@ -50,11 +50,11 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         ReloadSegmentDescriptors { .. } => {
             OperationObservation::Unsupported("ReloadSegmentDescriptors")
         }
-        ScalarSelect { .. } => OperationObservation::Unsupported("ScalarSelect"),
-        ScalarClassify { .. } => OperationObservation::Unsupported("ScalarClassify"),
-        ScalarDeclassify { .. } => OperationObservation::Unsupported("ScalarDeclassify"),
-        ReclassifyStorage { .. } => OperationObservation::Unsupported("ReclassifyStorage"),
-        PackedIntegerUnary { .. }
+        ScalarSelect { .. }
+        | ScalarClassify { .. }
+        | ScalarDeclassify { .. }
+        | ReclassifyStorage { .. }
+        | PackedIntegerUnary { .. }
         | PackedIntegerBinary { .. }
         | PackedIntegerTernary { .. }
         | PackedFloatUnary { .. }

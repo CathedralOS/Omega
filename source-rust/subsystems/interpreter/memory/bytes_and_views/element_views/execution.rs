@@ -1517,8 +1517,107 @@ impl TerminalExecution<'_> {
             view
         };
         let element = self.read_element_view_scalar(view, index, path, result.scalar_type)?;
-        self.values.insert(result.id, element)?;
+        self.values
+            .insert_with_secrecy(result.id, element, result.secrecy)?;
         Ok(OperationFlow::Advance)
+    }
+
+    pub(crate) fn reclassify_element_view_storage(
+        &mut self,
+        source: &terminal_psi::StructuralArgument,
+        result: &terminal_psi::StructuralOperationResult,
+        dst_element: semantic_vocabulary::StructuralTypeId,
+    ) -> Result<(), TerminalInterpretError> {
+        if self.structural_values.contains_key(&result.place)
+            || self.live_affine_discard_at(result.place).is_some()
+        {
+            return Err(malformed());
+        }
+        let source_value = self.resolve_live_projection(
+            source.place,
+            &source.path,
+            StructuralAccess::SharedBorrow,
+        )?;
+        let types = self.structural_types();
+        let src_decl = types
+            .get(&source_value.structural_type)
+            .ok_or_else(malformed)?;
+        let view = match &src_decl.shape {
+            StructuralTypeShape::ElementView { .. } => {
+                self.element_view_argument(source, &source_value)?.clone()
+            }
+            shape if shape.is_borrowed_byte_view() => {
+                let layout = terminal_semantics::representation_element_layout(types, dst_element)
+                    .ok_or_else(malformed)?;
+                let binding = self.byte_descriptor_binding(source, &source_value)?;
+                let bytes = usize::try_from(self.byte_descriptor_length(&binding, &source_value)?)
+                    .map_err(|_| malformed())?;
+                match &binding {
+                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(
+                        view,
+                    ) => (**view).clone(),
+                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(_)
+                    | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableArray {
+                        ..
+                    }
+                    | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableField {
+                        ..
+                    }
+                    | crate::storage::byte_sequences::binding::ByteSequenceBinding::MutableOwner {
+                        ..
+                    } => ElementView {
+                        diagnostic_source: source.place,
+                        backing: ElementViewBacking::Representation(Arc::new(
+                            representation::RepresentationView::of_byte_binding(
+                                &binding, bytes, layout,
+                            )?,
+                        )),
+                        window: 0..bytes,
+                        home: None,
+                        descriptor_home: None,
+                        access: StructuralAccess::SharedBorrow,
+                    },
+                }
+            }
+            StructuralTypeShape::Opaque
+            | StructuralTypeShape::BorrowingOpaque { .. }
+            | StructuralTypeShape::Reference { .. }
+            | StructuralTypeShape::PrimitiveScalar(_)
+            | StructuralTypeShape::ByteSequence(_)
+            | StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::FixedArray { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+            | StructuralTypeShape::AtomicCell(_)
+            | StructuralTypeShape::TypeParameter => return Err(malformed()),
+        };
+        let mut cursor = self.local_structural_identities.cursor();
+        let descriptor = TerminalStructuralValue {
+            opaque_identity: self
+                .local_structural_identities
+                .allocate_staged(&mut cursor)?,
+            structural_type: result.structural_type,
+            qualifications: result.qualifications.to_vec(),
+            projected_qualifications: result.projected_qualifications.to_vec(),
+            path: Vec::new(),
+        };
+        let mut reclassified = view;
+        reclassified.access = StructuralAccess::SharedBorrow;
+        reclassified.descriptor_home = Some(descriptor.clone());
+        self.local_structural_identities.commit_cursor(cursor);
+        self.element_view_values
+            .insert(result.place, reclassified)?;
+        self.structural_values.insert(result.place, descriptor)?;
+        if result.multiplicity == StructuralMultiplicity::Affine {
+            self.live_affine_frontier
+                .insert(terminal_psi::StructuralAffineDiscard {
+                    place: result.place,
+                    path: Vec::new(),
+                    structural_type: result.structural_type,
+                });
+        }
+        Ok(())
     }
 
     /// A shared or mutable reference to a view's whole window as
