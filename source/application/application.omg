@@ -23,6 +23,7 @@ use commands/rewrite/rewrite.omg as rewrite_cmd;
 use commands/run/run.omg as run_cmd;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {compiler_facade}/consent/request_outcome.omg;
@@ -130,7 +131,7 @@ data CommandWorkspace {
 }
 
 public machine run()
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -147,7 +148,7 @@ public machine run()
 }
 
 machine run_command()
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -170,7 +171,7 @@ machine run_command()
 machine dispatch(
     slots: @mutable [CommandWorkspace]
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
@@ -194,7 +195,7 @@ machine execute(
     work: @mutable CommandWorkspace,
     arguments: @mutable |cursor|::Arguments
 )
-    reaches |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    reaches |core_wait|::WaitWake + |process|::ProcessArguments + |process|::StandardInput + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
