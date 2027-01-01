@@ -1111,3 +1111,78 @@ machine build(builder: @mutable BuildPlan) {{
         );
     }
 }
+
+#[test]
+fn aarch64_dit_and_sb_have_independent_policies_and_hosted_probes() {
+    let require_dit = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+machine guarded() requires |chip|::cpu_supports(|chip|::Feature::Dit) {}
+machine main() { guarded(); }"#;
+    let require_sb = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+machine guarded() requires |chip|::cpu_supports(|chip|::Feature::Sb) {}
+machine main() { guarded(); }"#;
+
+    // Neither Dit nor Sb implies the other, and neither is in the macos_arm64 baseline.
+    for (settings, source, expected_accepted) in [
+        (&[][..], require_dit, false),
+        (&[][..], require_sb, false),
+        (&[("Dit", "Guaranteed")][..], require_dit, true),
+        (&[("Dit", "Guaranteed")][..], require_sb, false),
+        (&[("Sb", "Guaranteed")][..], require_dit, false),
+        (&[("Sb", "Guaranteed")][..], require_sb, true),
+        (
+            &[("Dit", "Guaranteed"), ("Sb", "Disabled")][..],
+            require_dit,
+            true,
+        ),
+        (
+            &[("Dit", "Guaranteed"), ("Sb", "Disabled")][..],
+            require_sb,
+            false,
+        ),
+    ] {
+        let build_source = arm_policy_build(settings);
+        let (succeeded, report) = project::check(
+            "arm-dit-sb-policy",
+            &[("build.omg", &build_source), ("main.omg", source)],
+            &["--check", "--target", "macos_arm64", "build.omg"],
+        );
+        assert_eq!(succeeded, expected_accepted, "{settings:?}: {report}");
+    }
+
+    // Native hosted probes compile cleanly across Linux, macOS, and Windows ARM64,
+    // and execute natively on macOS Apple Silicon hosts.
+    let probe_source = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
+machine main() crashes? Trap {
+    let dit: bool8 = |chip|::cpu_supports(|chip|::Feature::Dit);
+    let sb: bool8 = |chip|::cpu_supports(|chip|::Feature::Sb);
+    match dit && sb {
+        true -> ok(),
+        false -> fail()
+    };
+    machine ok() {}
+    machine fail() crashes Trap { crash Trap; }
+}"#;
+    let build_source = arm_policy_build(&[]);
+    let scratch = project::stage(
+        "arm-dit-sb-probe",
+        &[("build.omg", &build_source), ("main.omg", probe_source)],
+    );
+    project::assert_omega_succeeds(
+        scratch.path(),
+        &[
+            "build",
+            "--offline",
+            "--every-validator",
+            "--target",
+            "macos_arm64",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let output = project::build_and_run(scratch.path(), &["--offline", "build.omg"]);
+        project::assert_output_succeeds(&output, "hosted ARM64 Dit + Sb native probe");
+    }
+}

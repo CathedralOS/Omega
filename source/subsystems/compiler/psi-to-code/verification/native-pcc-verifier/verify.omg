@@ -4584,7 +4584,8 @@ machine is_valid_aarch64_cpu_probe_tail(
                         || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_FP16") || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_RDM")
                         || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_CRC32") || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_AES")
                         || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_SHA256") || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_I8MM")
-                        || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_CSSC")
+                        || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_CSSC") || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_DIT")
+                        || slice_matches_nul_key(name_slot, "hw.optional.arm.FEAT_SB")
                 }
             }
     };

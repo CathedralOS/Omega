@@ -27,6 +27,8 @@ pub const fn aarch64_linux_probe(feature: Feature) -> (u64, u8, u8) {
         Feature::Sha2 => (AT_HWCAP, 6, 1),
         Feature::I8mm => (AT_HWCAP2, 13, 1),
         Feature::Cssc => (AT_HWCAP2, 34, 1),
+        Feature::Dit => (AT_HWCAP, 24, 1),
+        Feature::Sb => (AT_HWCAP, 29, 1),
     }
 }
 
@@ -46,6 +48,8 @@ pub const fn aarch64_macos_probe(feature: Feature) -> &'static std::ffi::CStr {
         Feature::Sha2 => c"hw.optional.arm.FEAT_SHA256",
         Feature::I8mm => c"hw.optional.arm.FEAT_I8MM",
         Feature::Cssc => c"hw.optional.arm.FEAT_CSSC",
+        Feature::Dit => c"hw.optional.arm.FEAT_DIT",
+        Feature::Sb => c"hw.optional.arm.FEAT_SB",
     }
 }
 
@@ -62,7 +66,7 @@ pub const fn aarch64_windows_probe(feature: Feature) -> Option<u32> {
         Feature::Fp16 => Some(67),
         Feature::Crc32 => Some(31),
         Feature::I8mm => Some(66),
-        Feature::Rdm | Feature::Cssc => None,
+        Feature::Rdm | Feature::Cssc | Feature::Dit | Feature::Sb => None,
     }
 }
 

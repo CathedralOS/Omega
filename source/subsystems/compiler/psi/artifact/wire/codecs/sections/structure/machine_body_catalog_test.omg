@@ -1249,7 +1249,11 @@ public machine test_cpu_supports_operation_tags()
     |support|::require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
     cpu_buffer[feature_offset] = 13u8; // Cssc
     |support|::require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
-    cpu_buffer[feature_offset] = 14u8;
+    cpu_buffer[feature_offset] = 14u8; // Dit
+    |support|::require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    cpu_buffer[feature_offset] = 15u8; // Sb
+    |support|::require_true(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64).status == |codec|::CODEC_OK);
+    cpu_buffer[feature_offset] = 16u8;
     require_error_result(|catalog|::decode_machine_body_prefix(@cpu_buffer[0..cpu_length], 0u64), |codec|::CODEC_ERR_INVALID_TAG, 0u64);
     cpu_buffer[arch_offset] = 0u8;
     cpu_buffer[feature_offset] = 19u8; // Avx512Vnni

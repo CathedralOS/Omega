@@ -4,7 +4,7 @@
 public const X86_64: u8 = 0u8;
 public const AARCH64: u8 = 1u8;
 public const X86_FEATURE_COUNT: u64 = 28u64;
-public const AARCH64_FEATURE_COUNT: u64 = 13u64;
+public const AARCH64_FEATURE_COUNT: u64 = 15u64;
 
 public machine is_valid(
     architecture: u8,
