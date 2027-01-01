@@ -1,0 +1,164 @@
+// Positive and fail-closed negative twin tests for `verification/provider_admission` (Matrix B.13).
+
+use {backend_target}/target_profile.omg as target_profile_mod;
+use provider_admission.omg as pa;
+use installation_admission.omg as ia;
+use correspondence_and_exclusions.omg as ce;
+use component_and_bindings.omg as cb;
+
+public trait ProviderAdmissionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_provider_admission_and_authority_twins()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let auth: |pa|::AdmittedNativeCallableAuthority = |pa|::AdmittedNativeCallableAuthority {
+        subject_digest_lo: 111u64,
+        subject_digest_hi: 222u64,
+        entry_machine_id: 1u64,
+        authority_authorized: true
+    };
+    let bindings: [|cb|::NativeBindingRecord; 1] = [|cb|::NativeBindingRecord { binding_id: 1u64, boundary_machine_id: 5u64, supplier_kind: |cb|::SUPPLIER_DIRECT_MACHINE, caller_stack_bytes: 128u64, stack_limit_bytes: 512u64, receipt_digest_lo: 77u64, receipt_digest_hi: 88u64, expected_digest_lo: 77u64, expected_digest_hi: 88u64, realized: true }];
+    let exclusions: [|ce|::BehaviorExclusionEntry; 2] = [
+        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_CRASH_CAUSE, target_id: 9u64 },
+        |ce|::BehaviorExclusionEntry { kind: |ce|::EXCLUSION_SERVICE, target_id: 42u64 }
+    ];
+    let ok_crashes: [u64; 1] = [3u64];
+    let ok_services: [u64; 1] = [10u64];
+    let ok_auths: [u64; 1] = [1u64];
+    let req: |pa|::ProviderAdmissionRequest = |pa|::ProviderAdmissionRequest {
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
+        callable_authority: auth,
+        required_binding_count: 1u64
+    };
+    let admitted: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        req,
+        @bindings[..],
+        @exclusions[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(admitted.admitted && admitted.status == |pa|::ADMIT_OK && admitted.admitted_binding_count == 1u64);
+
+    // Negative twin 1: unauthorized callable authority fails closed.
+    let bad_req: |pa|::ProviderAdmissionRequest = |pa|::ProviderAdmissionRequest {
+        target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
+        callable_authority: |pa|::AdmittedNativeCallableAuthority {
+            subject_digest_lo: 111u64,
+            subject_digest_hi: 222u64,
+            entry_machine_id: 1u64,
+            authority_authorized: false
+        },
+        required_binding_count: 1u64
+    };
+    let refused_auth: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        bad_req,
+        @bindings[..],
+        @exclusions[..],
+        @ok_crashes[..],
+        @ok_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!refused_auth.admitted && refused_auth.status == |pa|::ADMIT_ERR_UNAUTHORIZED_CALLABLE);
+
+    // Negative twin 2: demanding an excluded service (42) fails closed.
+    let bad_services: [u64; 1] = [42u64];
+    let refused_excl: |pa|::ProviderAdmissionOutcome = |pa|::admit_native_providers(
+        req,
+        @bindings[..],
+        @exclusions[..],
+        @ok_crashes[..],
+        @bad_services[..],
+        @ok_auths[..]
+    );
+    require_ok(!refused_excl.admitted && refused_excl.status == |pa|::ADMIT_ERR_EXCLUSION_VIOLATION);
+}
+
+public machine test_installation_guard_admission_twins()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let ok_guard: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(|ia|::InstallationGuardInput {
+        target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+        handler_count: 2u64,
+        max_handler_stack_bytes: 512u64,
+        available_ram_bytes: 4096u64,
+        required_cpu_features: 0x05u64,
+        supported_cpu_features: 0x0fu64,
+        permits_vector_registers: true,
+        uses_vector_registers: true,
+        arrival_verified: true
+    });
+    require_ok(ok_guard.admitted && ok_guard.status == |pa|::ADMIT_OK && ok_guard.permits_opportunistic_vector_registers);
+
+    // Negative twin: missing required CPU feature fails closed.
+    let bad_cpu: |ia|::InstallationGuardOutcome = |ia|::admit_planned_guards(|ia|::InstallationGuardInput {
+        target_profile: |target_profile_mod|::PROFILE_LINUX_ARM64,
+        handler_count: 2u64,
+        max_handler_stack_bytes: 512u64,
+        available_ram_bytes: 4096u64,
+        required_cpu_features: 0x15u64,
+        supported_cpu_features: 0x0fu64,
+        permits_vector_registers: true,
+        uses_vector_registers: false,
+        arrival_verified: true
+    });
+    require_ok(!bad_cpu.admitted && bad_cpu.status == |pa|::ADMIT_ERR_GUARD_FAILED);
+}
+
+public machine test_correspondence_component_and_runtime_pub_twins()
+    satisfies ProviderAdmissionTests::run
+    crashes? Trap
+{
+    let corr_ok: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 1u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
+    require_ok(|ce|::verify_provider_correspondence(@corr_ok[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_OK);
+    let corr_bad: [|ce|::ProviderCorrespondenceRow; 1] = [|ce|::ProviderCorrespondenceRow { provider_id: 10u64, declared_digest_lo: 1u64, declared_digest_hi: 2u64, realized_digest_lo: 99u64, realized_digest_hi: 2u64, target_profile: |target_profile_mod|::PROFILE_MACOS_ARM64 }];
+    require_ok(|ce|::verify_provider_correspondence(@corr_bad[..], |target_profile_mod|::PROFILE_MACOS_ARM64) == |pa|::ADMIT_ERR_DIGEST_MISMATCH);
+
+    let comp_ok: |cb|::ComponentDescriptionRecord = |cb|::ComponentDescriptionRecord {
+        component_id: 7u64,
+        schema_version: 1u16,
+        import_count: 2u32,
+        export_count: 1u32,
+        schema_digest_lo: 123u64,
+        schema_digest_hi: 456u64,
+        wire_byte_length: 1024u64
+    };
+    require_ok(|cb|::verify_component_description(comp_ok, 4096u64) == |pa|::ADMIT_OK);
+    require_ok(|cb|::verify_component_description(comp_ok, 512u64) == |pa|::ADMIT_ERR_COMPONENT_SCHEMA);
+
+    let pub_ok: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
+        issuer_tag: |ce|::RUNTIME_INPUT_ISSUER_TAG,
+        target_profile: |target_profile_mod|::PROFILE_WINDOWS_X64,
+        artifact_digest_lo: 9u64,
+        artifact_digest_hi: 0u64,
+        authorized: true
+    };
+    require_ok(|ce|::verify_runtime_publication(pub_ok, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_OK);
+    let pub_bad: |ce|::RuntimePublicationReceipt = |ce|::RuntimePublicationReceipt {
+        issuer_tag: 0u64,
+        target_profile: |target_profile_mod|::PROFILE_WINDOWS_X64,
+        artifact_digest_lo: 9u64,
+        artifact_digest_hi: 0u64,
+        authorized: true
+    };
+    require_ok(|ce|::verify_runtime_publication(pub_bad, |target_profile_mod|::PROFILE_WINDOWS_X64) == |pa|::ADMIT_ERR_RUNTIME_ISSUER);
+}

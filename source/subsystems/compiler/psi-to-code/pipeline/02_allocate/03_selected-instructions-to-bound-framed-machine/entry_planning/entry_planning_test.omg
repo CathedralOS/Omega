@@ -1,0 +1,172 @@
+// Positive and fail-closed negative twin tests for Stage 03 `entry_planning` (Matrix B.8).
+
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use entry_planning.omg as root;
+use bridges.omg;
+use callback_and_callable.omg as callable;
+use installation_binding.omg as install;
+
+public trait EntryPlanningTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool8
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_native_entry_and_interrupt_bridge_twins()
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    // Positive twin: SysV AMD64 with 8 params + 24-byte indirect return (5 reg args, 3 stack args).
+    let sysv: |bridges|::NativeEntryBridgePlan = |bridges|::plan_native_entry_bridge(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        |frame_proto|::ABI_SYSV_AMD64,
+        8u64,
+        24u32,
+        16u64
+    );
+    require_ok(sysv.ok && sysv.return_indirect && sysv.register_args == 5u64 && sysv.stack_arg_bytes == 24u64 && sysv.frame_bytes == 48u64);
+
+    // Positive twin: Win64 reserves 32-byte shadow area; interrupt bridge aligns GPR+VEC save area.
+    let win64: |bridges|::NativeEntryBridgePlan = |bridges|::plan_native_entry_bridge(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        |frame_proto|::ABI_MICROSOFT_X64,
+        4u64,
+        8u32,
+        0u64
+    );
+    require_ok(win64.ok && !win64.return_indirect && win64.shadow_bytes == 32u64 && win64.frame_bytes == 32u64);
+    let irq: |bridges|::NativeEntryBridgePlan = |bridges|::plan_installed_interrupt_entry_bridge(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        |frame_proto|::ABI_AAPCS64,
+        10u64,
+        4u64,
+        64u64,
+        512u64
+    );
+    require_ok(irq.ok && irq.is_interrupt_entry && irq.frame_bytes == 208u64);
+
+    // Negative twins: mismatched ABI/arch and interrupt stack budget overflow fail closed.
+    let bad_abi: |bridges|::NativeEntryBridgePlan = |bridges|::plan_native_entry_bridge(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        |frame_proto|::ABI_SYSV_AMD64,
+        2u64,
+        8u32,
+        0u64
+    );
+    require_ok(!bad_abi.ok && bad_abi.status == |root|::ENTRY_PLAN_ERR_UNSUPPORTED_ABI);
+    let over_irq: |bridges|::NativeEntryBridgePlan = |bridges|::plan_installed_interrupt_entry_bridge(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        |frame_proto|::ABI_AAPCS64,
+        10u64,
+        4u64,
+        64u64,
+        128u64
+    );
+    require_ok(!over_irq.ok && over_irq.status == |root|::ENTRY_PLAN_ERR_STACK_BUDGET);
+}
+
+public machine test_foreign_adapter_and_callback_callable_twins()
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    // Positive twin: foreign adapter with scalar + 24-byte aggregate result sets `requires_sret`.
+    let shapes: [u8; 2] = [|bridges|::SHAPE_SCALAR_64, |bridges|::SHAPE_AGGREGATE];
+    let agg_bytes: [u32; 2] = [0u32, 12u32];
+    let foreign: |bridges|::ForeignBridgePlan = |bridges|::plan_foreign_adapter(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        |frame_proto|::ABI_SYSV_AMD64,
+        |bridges|::ADAPTER_HOST_IMPORT,
+        @shapes[..],
+        @agg_bytes[..],
+        |bridges|::SHAPE_AGGREGATE,
+        24u32
+    );
+    require_ok(foreign.ok && foreign.marshaled_arg_count == 2u64 && foreign.marshaled_bytes == 24u64 && foreign.requires_sret);
+
+    // Negative twin: zero-sized aggregate shape fails closed.
+    let bad_foreign: |bridges|::ForeignBridgePlan = |bridges|::plan_foreign_adapter(
+        |bound_ir|::BOUND_ARCH_X86_64,
+        |frame_proto|::ABI_SYSV_AMD64,
+        |bridges|::ADAPTER_HOST_IMPORT,
+        @shapes[..],
+        @agg_bytes[..],
+        |bridges|::SHAPE_AGGREGATE,
+        0u32
+    );
+    require_ok(!bad_foreign.ok && bad_foreign.status == |root|::ENTRY_PLAN_ERR_INVALID_SHAPE);
+
+    // Positive + negative twins for callback stack derivation & fixed-worker entry transport.
+    let cb_rows: [|callable|::CallbackStackEntry; 2] = [
+        |callable|::CallbackStackEntry {
+            machine_id: 1u64,
+            frame_bytes: 32u64,
+            callee_stack_bytes: 64u64
+        },
+        |callable|::CallbackStackEntry {
+            machine_id: 2u64,
+            frame_bytes: 64u64,
+            callee_stack_bytes: 96u64
+        }
+    ];
+    let cb_ok: |callable|::CallbackStackPlan = |callable|::derive_callback_stack(@cb_rows[..], 256u64);
+    require_ok(cb_ok.ok && cb_ok.max_required_stack_bytes == 160u64);
+    let cb_over: |callable|::CallbackStackPlan = |callable|::derive_callback_stack(@cb_rows[..], 128u64);
+    require_ok(!cb_over.ok && cb_over.status == |root|::ENTRY_PLAN_ERR_STACK_BUDGET);
+
+    let worker_ok: |callable|::CallableEntryPlan = |callable|::plan_callable_entry_transport(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        |frame_proto|::ABI_DARWIN_AAPCS64,
+        |callable|::ENTRY_KIND_FIXED_WORKER,
+        10u64,
+        64u64,
+        128u64
+    );
+    require_ok(worker_ok.ok && worker_ok.register_params == 8u64 && worker_ok.stack_params == 2u64 && worker_ok.frame_bytes == 80u64 && worker_ok.preserves_callee_saved);
+    let worker_over: |callable|::CallableEntryPlan = |callable|::plan_callable_entry_transport(
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        |frame_proto|::ABI_DARWIN_AAPCS64,
+        |callable|::ENTRY_KIND_FIXED_WORKER,
+        10u64,
+        64u64,
+        64u64
+    );
+    require_ok(!worker_over.ok && worker_over.status == |root|::ENTRY_PLAN_ERR_STACK_BUDGET);
+}
+
+public machine test_installed_handler_measurement_and_binding_twins()
+    satisfies EntryPlanningTests::run
+    crashes? Trap
+{
+    let h1: |install|::InstalledHandlerMeasurement = |install|::measure_installed_handler(10u64, 32u16, 64u64, 48u64, false, 256u64);
+    let h2: |install|::InstalledHandlerMeasurement = |install|::measure_installed_handler(11u64, 33u16, 32u64, 32u64, true, 256u64);
+    require_ok(h1.ok && h1.total_stack_bytes == 112u64 && h2.ok && h2.total_stack_bytes == 64u64);
+
+    // Positive twin: unique vectors bind cleanly.
+    let valid_rows: [|install|::InstalledHandlerMeasurement; 2] = [h1, h2];
+    let bound: |install|::BoundHandlerOutcome = |install|::bind_function_body(@valid_rows[..], 33u16, 256u64);
+    require_ok(bound.ok && bound.handler_id == 11u64 && bound.total_stack_bytes == 64u64);
+
+    // Negative twin 1: duplicate vector registration fails closed.
+    let dup_h2: |install|::InstalledHandlerMeasurement = |install|::measure_installed_handler(12u64, 32u16, 32u64, 32u64, false, 256u64);
+    let dup_rows: [|install|::InstalledHandlerMeasurement; 2] = [h1, dup_h2];
+    let dup_res: |install|::BoundHandlerOutcome = |install|::bind_function_body(@dup_rows[..], 32u16, 256u64);
+    require_ok(!dup_res.ok && dup_res.status == |root|::ENTRY_PLAN_ERR_DUPLICATE_HANDLER);
+
+    // Negative twin 2: unaligned handler frame fails closed.
+    let unaligned: |install|::InstalledHandlerMeasurement = |install|::measure_installed_handler(13u64, 34u16, 24u64, 16u64, false, 256u64);
+    require_ok(!unaligned.ok && unaligned.status == |root|::ENTRY_PLAN_ERR_ALIGNMENT);
+}

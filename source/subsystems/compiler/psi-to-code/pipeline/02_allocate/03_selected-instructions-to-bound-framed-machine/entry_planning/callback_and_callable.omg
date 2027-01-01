@@ -1,0 +1,168 @@
+// Callback stack derivation and callable / private / fixed-worker entry planning.
+// Mirrors `entry-planning/src/callback_stack.rs` and `entry-planning/src/callable_entry.rs`.
+
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+use entry_planning.omg as root;
+
+public const ENTRY_KIND_PRIVATE: u8 = 1u8;
+public const ENTRY_KIND_CALLABLE: u8 = 2u8;
+public const ENTRY_KIND_FIXED_WORKER: u8 = 3u8;
+
+public data CallbackStackEntry [copy] {
+    machine_id: u64;
+    frame_bytes: u64;
+    callee_stack_bytes: u64;
+}
+
+public data CallbackStackPlan [copy] {
+    ok: bool8;
+    status: u8;
+    entry_count: u64;
+    max_required_stack_bytes: u64;
+}
+
+public data CallableEntryPlan [copy] {
+    ok: bool8;
+    status: u8;
+    entry_kind: u8;
+    abi: u8;
+    register_params: u64;
+    stack_params: u64;
+    frame_bytes: u64;
+    preserves_callee_saved: bool8;
+}
+
+machine derive_callback_stack_step(
+    entries: @[CallbackStackEntry],
+    max_allowed_bytes: u64,
+    index: u64,
+    peak: u64
+) -> CallbackStackPlan
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    let outcome: CallbackStackPlan = match index >= entries.length {
+        true -> CallbackStackPlan {
+                ok: true,
+                status: |root|::ENTRY_PLAN_OK,
+                entry_count: entries.length,
+                max_required_stack_bytes: peak
+            },
+        false -> {
+            let row: CallbackStackEntry = entries[index];
+            match {
+                row.machine_id == 0u64 || !|root|::is_aligned_16(row.frame_bytes) || !|root|::is_aligned_16(row.callee_stack_bytes) ->
+                    CallbackStackPlan {
+                        ok: false,
+                        status: |root|::ENTRY_PLAN_ERR_ALIGNMENT,
+                        entry_count: 0u64,
+                        max_required_stack_bytes: 0u64
+                    },
+                row.frame_bytes > 1073741824u64 || row.callee_stack_bytes > 1073741824u64 ->
+                    CallbackStackPlan {
+                        ok: false,
+                        status: |root|::ENTRY_PLAN_ERR_OVERFLOW,
+                        entry_count: 0u64,
+                        max_required_stack_bytes: 0u64
+                    },
+                _ -> {
+                    let demand: u64 = row.frame_bytes + row.callee_stack_bytes;
+                    match demand > max_allowed_bytes {
+                        true -> CallbackStackPlan {
+                                ok: false,
+                                status: |root|::ENTRY_PLAN_ERR_STACK_BUDGET,
+                                entry_count: 0u64,
+                                max_required_stack_bytes: 0u64
+                            },
+                        false -> {
+                            let next_peak: u64 = match demand > peak {
+                                true -> demand,
+                                false -> peak
+                            };
+                            derive_callback_stack_step(entries, max_allowed_bytes, index + 1u64, next_peak)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}
+
+public machine derive_callback_stack(
+    entries: @[CallbackStackEntry],
+    max_allowed_bytes: u64
+) -> CallbackStackPlan {
+    derive_callback_stack_step(entries, max_allowed_bytes, 0u64, 0u64)
+}
+
+machine fail_callable_entry(
+    status: u8
+) -> CallableEntryPlan {
+    CallableEntryPlan {
+        ok: false,
+        status: status,
+        entry_kind: 0u8,
+        abi: 0u8,
+        register_params: 0u64,
+        stack_params: 0u64,
+        frame_bytes: 0u64,
+        preserves_callee_saved: false
+    }
+}
+
+machine reg_cap_for_abi(
+    target_arch: u8,
+    abi: u8
+) -> u64 {
+    let outcome: u64 = match {
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && abi == |frame_proto|::ABI_SYSV_AMD64 -> 6u64,
+        target_arch == |bound_ir|::BOUND_ARCH_X86_64 && abi == |frame_proto|::ABI_MICROSOFT_X64 -> 4u64,
+        target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64) -> 8u64,
+        _ -> 0u64
+    };
+    outcome
+}
+
+public machine plan_callable_entry_transport(
+    target_arch: u8,
+    abi: u8,
+    entry_kind: u8,
+    parameter_count: u64,
+    local_frame_bytes: u64,
+    fixed_stack_ceiling: u64
+) -> CallableEntryPlan {
+    let reg_cap: u64 = reg_cap_for_abi(target_arch, abi);
+    let outcome: CallableEntryPlan = match {
+        target_arch != |bound_ir|::BOUND_ARCH_X86_64 && target_arch != |bound_ir|::BOUND_ARCH_AARCH64 ->
+            fail_callable_entry(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ARCH),
+        reg_cap == 0u64 -> fail_callable_entry(|root|::ENTRY_PLAN_ERR_UNSUPPORTED_ABI),
+        entry_kind != ENTRY_KIND_PRIVATE && entry_kind != ENTRY_KIND_CALLABLE && entry_kind != ENTRY_KIND_FIXED_WORKER ->
+            fail_callable_entry(|root|::ENTRY_PLAN_ERR_INVALID_SHAPE),
+        parameter_count > 1048576u64 || local_frame_bytes > 1073741824u64 -> fail_callable_entry(|root|::ENTRY_PLAN_ERR_OVERFLOW),
+        _ -> {
+            let reg_params: u64 = match parameter_count <= reg_cap {
+                true -> parameter_count,
+                false -> reg_cap
+            };
+            let stack_params: u64 = parameter_count - reg_params;
+            let aligned_frame: u64 = |root|::align_up_16(local_frame_bytes + (stack_params * 8u64));
+            match entry_kind == ENTRY_KIND_FIXED_WORKER && (aligned_frame == 18446744073709551615u64 || aligned_frame > fixed_stack_ceiling) {
+                true -> fail_callable_entry(|root|::ENTRY_PLAN_ERR_STACK_BUDGET),
+                false ->
+                    CallableEntryPlan {
+                        ok: true,
+                        status: |root|::ENTRY_PLAN_OK,
+                        entry_kind: entry_kind,
+                        abi: abi,
+                        register_params: reg_params,
+                        stack_params: stack_params,
+                        frame_bytes: aligned_frame,
+                        preserves_callee_saved: entry_kind != ENTRY_KIND_PRIVATE
+                    }
+            }
+        }
+    };
+    outcome
+}

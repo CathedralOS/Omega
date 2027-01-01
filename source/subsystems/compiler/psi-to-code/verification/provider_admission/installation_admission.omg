@@ -1,0 +1,51 @@
+// Installation guard admission (CPU feature subset, RAM budget, vector-register
+// policy, and arrival verification).
+// Mirrors `verification/installation-admission/admit_installation_guards.rs`.
+
+use provider_admission.omg as root;
+
+public data InstallationGuardInput [copy] {
+    target_profile: u8;
+    handler_count: u64;
+    max_handler_stack_bytes: u64;
+    available_ram_bytes: u64;
+    required_cpu_features: u64;
+    supported_cpu_features: u64;
+    permits_vector_registers: bool8;
+    uses_vector_registers: bool8;
+    arrival_verified: bool8;
+}
+
+public data InstallationGuardOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    permits_opportunistic_vector_registers: bool8;
+}
+
+public machine admit_planned_guards(
+    input: InstallationGuardInput
+) -> InstallationGuardOutcome {
+    let cpu_ok: bool8 = (input.required_cpu_features & input.supported_cpu_features) == input.required_cpu_features;
+    let ram_ok: bool8 = input.max_handler_stack_bytes <= input.available_ram_bytes;
+    let vec_ok: bool8 = !input.uses_vector_registers || input.permits_vector_registers;
+    let outcome: InstallationGuardOutcome = match {
+        !|root|::is_admissible_target_profile(input.target_profile) ->
+            InstallationGuardOutcome {
+                admitted: false,
+                status: |root|::ADMIT_ERR_UNSUPPORTED_TARGET,
+                permits_opportunistic_vector_registers: false
+            },
+        !input.arrival_verified || !cpu_ok || !ram_ok || !vec_ok ->
+            InstallationGuardOutcome {
+                admitted: false,
+                status: |root|::ADMIT_ERR_GUARD_FAILED,
+                permits_opportunistic_vector_registers: false
+            },
+        _ -> InstallationGuardOutcome {
+                admitted: true,
+                status: |root|::ADMIT_OK,
+                permits_opportunistic_vector_registers: input.permits_vector_registers
+            }
+    };
+    outcome
+}

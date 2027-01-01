@@ -1,0 +1,125 @@
+// Native provider admission, callable authority, and shared refusal vocabulary.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/admit_providers.rs`.
+
+use {backend_target}/target_profile.omg as target_profile_mod;
+use correspondence_and_exclusions.omg as exclusions_mod;
+use component_and_bindings.omg as bindings_mod;
+
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_INVALID_SUBJECT: u8 = 1u8;
+public const ADMIT_ERR_UNSUPPORTED_TARGET: u8 = 2u8;
+public const ADMIT_ERR_UNAUTHORIZED_CALLABLE: u8 = 3u8;
+public const ADMIT_ERR_MISSING_PROVIDER: u8 = 4u8;
+public const ADMIT_ERR_DUPLICATE_BINDING: u8 = 5u8;
+public const ADMIT_ERR_DIGEST_MISMATCH: u8 = 6u8;
+public const ADMIT_ERR_EXCLUSION_VIOLATION: u8 = 7u8;
+public const ADMIT_ERR_GUARD_FAILED: u8 = 8u8;
+public const ADMIT_ERR_COMPONENT_SCHEMA: u8 = 9u8;
+public const ADMIT_ERR_RUNTIME_ISSUER: u8 = 10u8;
+public const ADMIT_ERR_UNSORTED_INPUT: u8 = 11u8;
+public const ADMIT_ERR_STACK_OVERFLOW: u8 = 12u8;
+
+public data AdmittedNativeCallableAuthority [copy] {
+    subject_digest_lo: u64;
+    subject_digest_hi: u64;
+    entry_machine_id: u64;
+    authority_authorized: bool8;
+}
+
+public data ProviderAdmissionRequest [copy] {
+    target_profile: u8;
+    callable_authority: AdmittedNativeCallableAuthority;
+    required_binding_count: u64;
+}
+
+public data ProviderAdmissionOutcome [copy] {
+    admitted: bool8;
+    status: u8;
+    admitted_binding_count: u64;
+    admitted_exclusion_count: u64;
+}
+
+public machine is_admissible_target_profile(
+    profile: u8
+) -> bool8 {
+    profile == |target_profile_mod|::PROFILE_LINUX_X64 || profile == |target_profile_mod|::PROFILE_LINUX_ARM64 || profile == |target_profile_mod|::PROFILE_MACOS_X64
+        || profile == |target_profile_mod|::PROFILE_MACOS_ARM64 || profile == |target_profile_mod|::PROFILE_WINDOWS_X64 || profile == |target_profile_mod|::PROFILE_WINDOWS_ARM64
+        || profile == |target_profile_mod|::PROFILE_LINUX_RISCV64
+}
+
+public machine admit_native_providers(
+    request: ProviderAdmissionRequest,
+    bindings: @[|bindings_mod|::NativeBindingRecord],
+    exclusions: @[|exclusions_mod|::BehaviorExclusionEntry],
+    demanded_crashes: @[u64],
+    demanded_services: @[u64],
+    demanded_authorities: @[u64]
+) -> ProviderAdmissionOutcome {
+    let subject_valid: bool8 = (request.callable_authority.subject_digest_lo != 0u64 || request.callable_authority.subject_digest_hi != 0u64)
+        && request.callable_authority.entry_machine_id != 0u64;
+    let outcome: ProviderAdmissionOutcome = match {
+        !subject_valid ->
+            ProviderAdmissionOutcome {
+                admitted: false,
+                status: ADMIT_ERR_INVALID_SUBJECT,
+                admitted_binding_count: 0u64,
+                admitted_exclusion_count: 0u64
+            },
+        !is_admissible_target_profile(request.target_profile) ->
+            ProviderAdmissionOutcome {
+                admitted: false,
+                status: ADMIT_ERR_UNSUPPORTED_TARGET,
+                admitted_binding_count: 0u64,
+                admitted_exclusion_count: 0u64
+            },
+        !request.callable_authority.authority_authorized ->
+            ProviderAdmissionOutcome {
+                admitted: false,
+                status: ADMIT_ERR_UNAUTHORIZED_CALLABLE,
+                admitted_binding_count: 0u64,
+                admitted_exclusion_count: 0u64
+            },
+        bindings.length < request.required_binding_count ->
+            ProviderAdmissionOutcome {
+                admitted: false,
+                status: ADMIT_ERR_MISSING_PROVIDER,
+                admitted_binding_count: 0u64,
+                admitted_exclusion_count: 0u64
+            },
+        _ -> {
+            let bind_status: u8 = |bindings_mod|::retain_and_validate_native_bindings(bindings);
+            match bind_status != ADMIT_OK {
+                true -> ProviderAdmissionOutcome {
+                        admitted: false,
+                        status: bind_status,
+                        admitted_binding_count: 0u64,
+                        admitted_exclusion_count: 0u64
+                    },
+                false -> {
+                    let excl_status: u8 = |exclusions_mod|::check_behavior_exclusions_against_demand(
+                        exclusions,
+                        demanded_crashes,
+                        demanded_services,
+                        demanded_authorities
+                    );
+                    match excl_status != ADMIT_OK {
+                        true -> ProviderAdmissionOutcome {
+                                admitted: false,
+                                status: excl_status,
+                                admitted_binding_count: 0u64,
+                                admitted_exclusion_count: 0u64
+                            },
+                        false ->
+                            ProviderAdmissionOutcome {
+                                admitted: true,
+                                status: ADMIT_OK,
+                                admitted_binding_count: bindings.length,
+                                admitted_exclusion_count: exclusions.length
+                            }
+                    }
+                }
+            }
+        }
+    };
+    outcome
+}

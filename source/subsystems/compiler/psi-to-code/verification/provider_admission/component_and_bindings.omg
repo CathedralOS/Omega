@@ -1,0 +1,83 @@
+// Native binding retention/validation and component description verification.
+// Mirrors `verification/{native-bindings/bindings.rs, component-description/description.rs}`.
+
+public const SUPPLIER_DIRECT_MACHINE: u8 = 1u8;
+public const SUPPLIER_ENTRY_TABLE: u8 = 2u8;
+public const SUPPLIER_EXTERNAL_HOST: u8 = 3u8;
+
+const STATUS_OK: u8 = 0u8;
+const STATUS_DUPLICATE_BINDING: u8 = 5u8;
+const STATUS_DIGEST_MISMATCH: u8 = 6u8;
+const STATUS_COMPONENT_SCHEMA: u8 = 9u8;
+const STATUS_STACK_OVERFLOW: u8 = 12u8;
+
+public data NativeBindingRecord [copy] {
+    binding_id: u64;
+    boundary_machine_id: u64;
+    supplier_kind: u8;
+    caller_stack_bytes: u64;
+    stack_limit_bytes: u64;
+    receipt_digest_lo: u64;
+    receipt_digest_hi: u64;
+    expected_digest_lo: u64;
+    expected_digest_hi: u64;
+    realized: bool8;
+}
+
+public data ComponentDescriptionRecord [copy] {
+    component_id: u64;
+    schema_version: u16;
+    import_count: u32;
+    export_count: u32;
+    schema_digest_lo: u64;
+    schema_digest_hi: u64;
+    wire_byte_length: u64;
+}
+
+machine valid_supplier_kind(
+    kind: u8
+) -> bool8 {
+    kind == SUPPLIER_DIRECT_MACHINE || kind == SUPPLIER_ENTRY_TABLE || kind == SUPPLIER_EXTERNAL_HOST
+}
+
+machine validate_bindings_step(
+    bindings: @[NativeBindingRecord],
+    index: u64
+) -> u8
+    requires index <= bindings.length
+    terminates by bindings.length - index
+{
+    let outcome: u8 = match index >= bindings.length {
+        true -> STATUS_OK,
+        false -> {
+            let row: NativeBindingRecord = bindings[index];
+            match {
+                row.binding_id == 0u64 || row.boundary_machine_id == 0u64 || !valid_supplier_kind(row.supplier_kind) -> STATUS_DUPLICATE_BINDING,
+                index > 0u64 && bindings[index - 1u64].binding_id >= row.binding_id -> STATUS_DUPLICATE_BINDING,
+                row.caller_stack_bytes > row.stack_limit_bytes -> STATUS_STACK_OVERFLOW,
+                !row.realized || row.receipt_digest_lo != row.expected_digest_lo || row.receipt_digest_hi != row.expected_digest_hi -> STATUS_DIGEST_MISMATCH,
+                _ -> validate_bindings_step(bindings, index + 1u64)
+            }
+        }
+    };
+    outcome
+}
+
+public machine retain_and_validate_native_bindings(
+    bindings: @[NativeBindingRecord]
+) -> u8 {
+    validate_bindings_step(bindings, 0u64)
+}
+
+public machine verify_component_description(
+    description: ComponentDescriptionRecord,
+    max_wire_bytes: u64
+) -> u8 {
+    let digest_ok: bool8 = description.schema_digest_lo != 0u64 || description.schema_digest_hi != 0u64;
+    let outcome: u8 = match {
+        description.component_id == 0u64 || description.schema_version == 0u16 || !digest_ok -> STATUS_COMPONENT_SCHEMA,
+        description.wire_byte_length == 0u64 || description.wire_byte_length > max_wire_bytes -> STATUS_COMPONENT_SCHEMA,
+        _ -> STATUS_OK
+    };
+    outcome
+}
