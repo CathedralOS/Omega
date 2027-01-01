@@ -436,6 +436,30 @@ public machine test_child_rows_reject_foreign_markers_and_wrong_ordinals(
     require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
 }
 
+public machine test_successor_is_followed_before_retaining_the_package(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
+    issue(@mutable buffers.host, @mutable buffers.host_bufs);
+    let preparing: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 1,
+        receiver_type: 2,
+        optimizations: |build_settings|::default_evaluated_optimizations(),
+        tests_disabled: false,
+        proof: 7,
+        destination: |product|::Destination::Successor { length: 13 },
+        settings: |returned_settings|::Settings { application_intent: 1, subsystem: 3, .. }
+    };
+    require_ok(|children|::needs_successor(preparing) && |children|::package_length(preparing) == 0);
+    let package: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    require_ok(!|children|::needs_successor(package));
+    require_ok(!|children|::needs_successor(named(|project|::PRODUCT_VARIANT_APPLICATION, 3)));
+    require_ok(|children|::retain(0, marker_at(@buffers.host_bufs, 0), package, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+}
+
 public machine test_no_child_result_survives_a_failed_return(
     buffers: @mutable Buffers
 )
