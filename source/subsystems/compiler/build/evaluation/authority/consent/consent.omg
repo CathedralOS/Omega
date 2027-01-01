@@ -1,0 +1,150 @@
+// Portable review facts. Ranges address the owner's immutable byte, path,
+// grant or launch table. Evidence belongs to the proposal, never the grant.
+use {compiler_build_model}/contracts.omg as model;
+use {build_filesystem_authority}/staging.omg;
+public data Span [copy] {
+    start: u64;
+    count: u64;
+}
+public data Subject [copy] {
+    case Absent;
+    case Root;
+    case Dependency(digest: [u8; 32], description: Span);
+}
+public data Site [copy] {
+    subject: Subject;
+    program: [u8; 32];
+    entry: Span;
+}
+public data GrantRoot [copy] {
+    case SourceInventory;
+    case StagedOutput;
+    case Other(identity: u32);
+}
+public data Inventory [copy] {
+    case Absent;
+    case Captured(entry_count: u64, file_bytes: u64, policy_version: u32, commitment: [u8; 32]);
+}
+public data Grant [copy] {
+    root: GrantRoot;
+    narrowed: bool8;
+    captured: Inventory;
+}
+public data Bounds [copy] {
+    has_filesystem_limits: bool8;
+    filesystem_limits: |staging|::FilesystemSponsorLimits;
+    evaluation_limits: |model|::OptSponsorLimits;
+    required_outputs: Span;
+    artifact_only: bool8;
+}
+public data ProgramLaunch [copy] {
+    logical_path: Span;
+    image_blake3: [u8; 32];
+    readable: Span;
+    writable: Span;
+    timeout_ms: u64;
+}
+public data Operation [copy] {
+    case ProgramLaunch(launch: ProgramLaunch);
+    case SendDatagram;
+    case ReceiveDatagram;
+    case ScopedFilesystemExecution;
+    case UnscopedFilesystemExecution;
+}
+public data Profile [copy] {
+    present: bool8;
+    identity: u32;
+}
+public data Request [copy] {
+    has_call_path: bool8;
+    call_path: Span;
+    operation: Operation;
+    read_grants: Span;
+    write_grants: Span;
+    bounds: Bounds;
+    execution: Profile;
+    target: Profile;
+}
+
+public machine from_retained(
+    operation: Operation,
+    reads: Span,
+    writes: Span,
+    bounds: Bounds,
+    execution: Profile,
+    target: Profile
+) -> Request {
+    Request {
+        operation: operation,
+        read_grants: reads,
+        write_grants: writes,
+        bounds: bounds,
+        execution: execution,
+        target: target,
+        ..
+    }
+}
+
+public machine for_target(
+    request: Request,
+    target: Profile
+) -> Request {
+    mutable scoped: Request = request;
+    scoped.target = target;
+    scoped
+}
+
+public machine for_program(
+    launch: ProgramLaunch,
+    bounds: Bounds,
+    execution: Profile
+) -> Request {
+    Request {
+        operation: Operation::ProgramLaunch { launch: launch },
+        bounds: bounds,
+        execution: execution,
+        ..
+    }
+}
+
+public data DatagramAccess [copy] {
+    case Send;
+    case ReceiveReply;
+}
+
+public machine for_udp(
+    access: DatagramAccess,
+    path: Span,
+    bounds: Bounds,
+    execution: Profile
+) -> Request {
+    let operation: Operation = match access {
+        DatagramAccess::Send -> Operation::SendDatagram,
+        DatagramAccess::ReceiveReply -> Operation::ReceiveDatagram
+    };
+    Request {
+        has_call_path: true,
+        call_path: path,
+        operation: operation,
+        bounds: bounds,
+        execution: execution,
+        ..
+    }
+}
+
+public data PhysicalAuthority [copy] {
+    case NoDatagram;
+    case HostNetworkStackAndOffMachineNetworkTransmit;
+}
+
+public machine datagram_physical_authority(
+    operation: Operation
+) -> PhysicalAuthority {
+    transition operation {
+        Operation::SendDatagram -> PhysicalAuthority::HostNetworkStackAndOffMachineNetworkTransmit,
+        Operation::ReceiveDatagram -> PhysicalAuthority::HostNetworkStackAndOffMachineNetworkTransmit,
+        Operation::ProgramLaunch { .. } -> PhysicalAuthority::NoDatagram,
+        Operation::ScopedFilesystemExecution -> PhysicalAuthority::NoDatagram,
+        Operation::UnscopedFilesystemExecution -> PhysicalAuthority::NoDatagram
+    }
+}

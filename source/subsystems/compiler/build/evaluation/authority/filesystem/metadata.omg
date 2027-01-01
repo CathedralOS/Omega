@@ -205,7 +205,20 @@ public machine lookup_metadata_row(
     paths: @[u8],
     relative_path: @[u8]
 ) -> RowLookupResult {
-    let outcome: RowLookupResult = match rows.length == 0 || !metadata_rows_strictly_sorted(rows, paths, 0) {
+    let sorted: bool8 = metadata_rows_strictly_sorted(rows, paths, 0);
+    transition sorted {
+        true -> lookup_sorted(rows, paths, relative_path),
+        false -> RowLookupResult { found: false, index: 0 }
+    }
+}
+
+// Parent lookup receives the prefix already checked by check_rows.
+machine lookup_sorted(
+    rows: @[MetadataRowRef],
+    paths: @[u8],
+    relative_path: @[u8]
+) -> RowLookupResult {
+    let outcome: RowLookupResult = match rows.length == 0 {
         true -> RowLookupResult { found: false, index: 0 },
         false -> {
             let first: MetadataRowRef = rows[0];
@@ -366,7 +379,7 @@ public machine validate_metadata_index(
                 match parent_matches_cached(rs, ps, row_index, has_cached, cached_idx, parent) {
                     true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: cached_idx },
                     false -> {
-                        let row_lookup_result: RowLookupResult = lookup_metadata_row(@rs[0..row_index], ps, parent);
+                        let row_lookup_result: RowLookupResult = lookup_sorted(@rs[0..row_index], ps, parent);
                         match row_lookup_result.found && row_lookup_result.index < row_index {
                             true ->
                                 match rs[row_lookup_result.index].kind == ROW_DIRECTORY {

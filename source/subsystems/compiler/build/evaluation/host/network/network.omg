@@ -1,3 +1,8 @@
+use {build_consent}/consent.omg;
+use peer.omg;
+use {omega}/language/core/authority/network_authority.omg as authority;
+use {system}/network/network.omg as transport;
+use {system}/network/readiness.omg as poll;
 // Per-activation UDP datagram channel admission for Build code granted `--allow Network`.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/network.rs`.
 
@@ -40,17 +45,452 @@ public machine admit_datagram_operation(
     policy: DatagramChannelPolicy,
     op_kind: u8,
     port: u16,
-    payload_bytes: u32
+    payload_bytes: u64
 ) -> u8 {
     let outcome: u8 = match {
         !policy.network_grant_enabled -> NET_ERR_UNGRANTED,
         op_kind != DATAGRAM_OP_SEND && op_kind != DATAGRAM_OP_RECEIVE -> NET_ERR_INVALID_OP,
         op_kind == DATAGRAM_OP_SEND && !policy.allow_send -> NET_ERR_UNGRANTED,
         op_kind == DATAGRAM_OP_RECEIVE && !policy.allow_receive -> NET_ERR_UNGRANTED,
-        port == 0u16 -> NET_ERR_PORT_ZERO,
-        payload_bytes >(MAX_DATAGRAM_BYTES as u32) -> NET_ERR_PAYLOAD_TOO_LARGE,
+        op_kind == DATAGRAM_OP_SEND && port == 0u16 -> NET_ERR_PORT_ZERO,
+        op_kind == DATAGRAM_OP_SEND && payload_bytes >(MAX_DATAGRAM_BYTES as u64) -> NET_ERR_PAYLOAD_TOO_LARGE,
         policy.datagrams_used >= policy.max_datagrams -> NET_ERR_BUDGET_EXHAUSTED,
         _ -> NET_OK
+    };
+    outcome
+}
+
+public data ReplyShape [copy] {
+    type_id: u64;
+    received: u64;
+    count_field: u64;
+    unavailable: u64;
+    too_large: u64;
+}
+public data Installation [copy] {
+    send: bool8;
+    reply: ReplyShape;
+}
+
+// IDs come from the checked Received(count: u64), Unavailable, TooLarge sum.
+public machine install(
+    channel: @mutable Installation,
+    request: @|consent|::Request,
+    shape: ReplyShape,
+    policy: DatagramChannelPolicy
+) -> bool8 {
+    let previous: ReplyShape = channel.reply;
+    let accepted: bool8 = match {
+        admit_datagram_install(policy) != NET_OK -> false,
+        request.operation in |consent|::Operation::SendDatagram && policy.allow_send -> {
+            channel.send = true;
+            true
+        },
+        !policy.allow_receive || !(request.operation in |consent|::Operation::ReceiveDatagram) -> false,
+        shape.type_id == 0 || shape.received == 0 || shape.unavailable == 0 || shape.too_large == 0 || shape.count_field == 0 -> false,
+        shape.received == shape.unavailable || shape.received == shape.too_large || shape.unavailable == shape.too_large -> false,
+        previous.type_id != 0 && (shape.type_id != previous.type_id || shape.received != previous.received || shape.count_field != previous.count_field || shape.unavailable != previous.unavailable || shape.too_large != previous.too_large) ->
+            false,
+        _ -> {
+            channel.reply = shape;
+            true
+        }
+    };
+    accepted
+}
+
+public data Reply [copy] {
+    case Rejected;
+    case Unavailable;
+    case TooLarge;
+    case Received(count: u64);
+}
+
+public machine packet_window(
+    length: u64
+) -> u64 {
+    transition {
+        length >= (MAX_DATAGRAM_BYTES as u64) -> (MAX_DATAGRAM_BYTES as u64) + 1,
+        _ -> length + 1
+    }
+}
+
+public machine finish_reply(
+    packet: @[u8],
+    destination: @mutable [u8]
+) -> Reply {
+    let result: Reply = match {
+        packet.length >= packet_window(destination.length) -> Reply::TooLarge,
+        packet.length > destination.length -> Reply::TooLarge,
+        _ -> {
+            copy_packet(packet, destination, 0);
+            Reply::Received { count: packet.length }
+        }
+    };
+    result
+
+    machine copy_packet(
+        packet: @[u8],
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= packet.length && packet.length <= destination.length
+        terminates by packet.length - index
+    {
+        match index < packet.length {
+            true -> {
+                destination[index] = packet[index];
+                copy_packet(packet, destination, index + 1)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine ready(
+    socket: @|transport|::DatagramSocket,
+    read: bool8
+) -> bool8
+    blocks?
+    reaches |authority|::Network
+{
+    mutable slots: [|poll|::Slot; 1];
+    let result: bool8 = match |poll|::Readiness::watch(@mutable slots[..], 0, @socket.socket, read, !read) {
+        false -> false,
+        true -> {
+            let waited: |transport|::TransferOutcome = blocks? |poll|::Readiness::wait(@mutable slots[..], 1000);
+            let events: |poll|::Events = |poll|::Readiness::events(@slots[..], 0);
+            match waited {
+                |transport|::TransferOutcome::Error { .. } -> false,
+                |transport|::TransferOutcome::Ok { count } -> count == 1 && !events.failed && ((read && events.readable) || (!read && events.writable))
+            }
+        }
+    };
+    result
+}
+
+public data Channel {
+    installed: Installation;
+    socket: |transport|::DatagramSocket;
+}
+data SendResult {
+    channel: Channel;
+    sent: bool8;
+}
+public const NET_ERR_INVALID_PEER: u8 = 7;
+
+machine endpoint(
+    address: |peer|::Address
+) -> |transport|::EndpointAddress {
+    mutable result: |transport|::EndpointAddress;
+    result.family = match address.ipv6 {
+        true -> |transport|::AddressFamily::Ipv6,
+        false -> |transport|::AddressFamily::Ipv4
+    };
+    result.port = address.port;
+    result.scope_id = address.scope;
+    octets(@address.words[..], @mutable result.octets[..], 0);
+    result
+
+    machine octets(
+        words: @[u16],
+        output: @mutable [u8],
+        index: u64
+    )
+        requires words.length == 8 && output.length == 16 && index <= 8
+        terminates by 8 - index
+    {
+        match index < 8 {
+            true -> {
+                output[index * 2] = (words[index] / 256u16) as u8;
+                output[index * 2 + 1] = (words[index] % 256u16) as u8;
+                octets(words, output, index + 1)
+            },
+            false -> {}
+        };
+    }
+}
+
+machine same_peer(
+    left: |transport|::EndpointAddress,
+    right: |transport|::EndpointAddress
+) -> bool8 {
+    left.port == right.port && left.scope_id == right.scope_id && ((left.family in |transport|::AddressFamily::Ipv4 && right.family in |transport|::AddressFamily::Ipv4)
+        || (left.family in |transport|::AddressFamily::Ipv6 && right.family in |transport|::AddressFamily::Ipv6)) && equal(
+        @left.octets[..],
+        @right.octets[..],
+        0
+    )
+
+    machine equal(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= left.length && left.length == right.length
+        terminates by left.length - index
+    {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> equal(left, right, index + 1)
+        }
+    }
+}
+
+machine transmit(
+    socket: @|transport|::DatagramSocket,
+    bytes: @[u8]
+) -> bool8
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkSend
+{
+    let writable: bool8 = blocks? ready(socket, false);
+    let sent: bool8 = match writable {
+        false -> false,
+        true -> {
+            let result: |transport|::TransferOutcome = blocks? |transport|::NetworkService::send_datagram(socket, bytes);
+            match result {
+                |transport|::TransferOutcome::Error { .. } -> false,
+                |transport|::TransferOutcome::Ok { count } -> count == bytes.length
+            }
+        }
+    };
+    sent
+}
+
+public machine close(
+    channel: Channel
+)
+    blocks?
+    reaches none
+{
+    match channel.socket.socket.handle != 0 {
+        true -> {
+            _ = blocks? |transport|::NetworkService::close_datagram(channel.socket);
+        },
+        false -> {}
+    };
+}
+
+machine send_to(
+    channel: Channel,
+    remote: |transport|::EndpointAddress,
+    bytes: @[u8]
+) -> SendResult
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend
+{
+    let result: SendResult = match {
+        channel.socket.connected && same_peer(channel.socket.peer, remote) -> {
+            let sent: bool8 = blocks? transmit(@channel.socket, bytes);
+            SendResult { channel: channel, sent: sent }
+        },
+        _ -> {
+            let local: |transport|::EndpointAddress = |transport|::EndpointAddress { family: remote.family, .. };
+            let bound: |transport|::DatagramSocketOutcome = blocks? |transport|::NetworkService::bind_datagram(local);
+            match bound {
+                |transport|::DatagramSocketOutcome::Error { .. } -> SendResult { channel: channel, sent: false },
+                |transport|::DatagramSocketOutcome::Ok { socket } -> {
+                    let opened: |transport|::DatagramSocketOutcome = blocks? |transport|::NetworkService::connect_datagram(socket, remote);
+                    match opened {
+                        |transport|::DatagramSocketOutcome::Error { .. } -> SendResult { channel: channel, sent: false },
+                        |transport|::DatagramSocketOutcome::Ok { socket as connected } -> blocks? replace_after_send(channel, connected, bytes)
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+machine replace_after_send(
+    channel: Channel,
+    connected: |transport|::DatagramSocket,
+    bytes: @[u8]
+) -> SendResult
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkSend
+{
+    mutable candidate: |transport|::DatagramSocket = connected;
+    let configured: bool8 = |poll|::Readiness::set_nonblocking(@mutable candidate.socket, true);
+
+    let sent: bool8 = match configured {
+        true -> blocks? transmit(@candidate, bytes),
+        false -> false
+    };
+    let result: SendResult = match sent {
+        true -> {
+            let installed: Installation = channel.installed;
+            blocks? close(channel);
+            SendResult {
+                channel: Channel { installed: installed, socket: candidate },
+                sent: true
+            }
+        },
+        false -> {
+            _ = blocks? |transport|::NetworkService::close_datagram(candidate);
+            SendResult { channel: channel, sent: false }
+        }
+    };
+    result
+}
+
+machine receive(
+    channel: @Channel,
+    scratch: @mutable [u8],
+    destination: @mutable [u8]
+) -> Reply
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkReceive
+{
+    let window: u64 = packet_window(destination.length);
+    let result: Reply = match {
+        channel.installed.reply.type_id == 0 -> Reply::Rejected,
+        !channel.socket.connected -> Reply::Unavailable,
+        window > scratch.length -> Reply::Rejected,
+        _ -> {
+            let readable: bool8 = blocks? ready(@channel.socket, true);
+            match readable {
+                false -> Reply::Unavailable,
+                true -> {
+                    let packet: |transport|::DatagramReceiveOutcome = blocks? |transport|::NetworkService::receive_datagram(
+                        @channel.socket,
+                        @mutable scratch[..window],
+                        window
+                    );
+                    match packet {
+                        |transport|::DatagramReceiveOutcome::Error { kind } ->
+                            match kind in |transport|::NetworkErrorKind::BufferTooSmall {
+                                true -> Reply::TooLarge,
+                                false -> Reply::Unavailable
+                            },
+                        |transport|::DatagramReceiveOutcome::Ok { count, peer as sender } ->
+                            match {
+                                !same_peer(sender, channel.socket.peer) -> Reply::Unavailable,
+                                count >= window || count > scratch.length -> Reply::TooLarge,
+                                _ -> finish_reply(@scratch[..count], destination)
+                            }
+                    }
+                }
+            }
+        }
+    };
+    result
+}
+
+// One channel belongs to one activation. The caller lends only the checked
+// argument views and a reusable receive buffer of packet_window bytes.
+public data DispatchResult {
+    channel: Channel;
+    outcome: Effect;
+}
+public data Effect [copy] {
+    case Refused(status: u8);
+    case Sent(accepted: bool8);
+    case ReplyVariant(type_id: u64, case_id: u64, field_id: u64, count: u64);
+}
+
+public machine reply_effect(
+    shape: ReplyShape,
+    reply: Reply
+) -> Effect {
+    transition reply {
+        Reply::Rejected -> Effect::Refused { status: NET_ERR_INVALID_OP },
+        Reply::Unavailable -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.unavailable,
+                field_id: 0,
+                count: 0
+            },
+        Reply::TooLarge -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.too_large,
+                field_id: 0,
+                count: 0
+            },
+        Reply::Received { count } -> Effect::ReplyVariant {
+                type_id: shape.type_id,
+                case_id: shape.received,
+                field_id: shape.count_field,
+                count: count
+            }
+    }
+}
+
+public machine dispatch(
+    channel: Channel,
+    policy: @mutable DatagramChannelPolicy,
+    operation: |consent|::DatagramAccess,
+    remote: @[u8],
+    payload: @[u8],
+    scratch: @mutable [u8],
+    destination: @mutable [u8]
+) -> DispatchResult
+    blocks?
+    reaches |authority|::Network + |authority|::NetworkInitiateContact + |authority|::NetworkSend + |authority|::NetworkReceive
+{
+    let outcome: DispatchResult = match operation {
+        |consent|::DatagramAccess::Send -> {
+            let parsed: |peer|::Parsed = match policy.network_grant_enabled && policy.allow_send && channel.installed.send {
+                true -> |peer|::parse(remote),
+                false -> |peer|::Parsed::Invalid
+            };
+            match parsed {
+                |peer|::Parsed::Invalid -> {
+                    let status: u8 = match policy.network_grant_enabled && policy.allow_send && channel.installed.send {
+                        true -> NET_ERR_INVALID_PEER,
+                        false -> NET_ERR_UNGRANTED
+                    };
+                    DispatchResult {
+                        channel: channel,
+                        outcome: Effect::Refused { status: status }
+                    }
+                },
+                |peer|::Parsed::Peer { address } -> {
+                    let status: u8 = admit_datagram_operation($policy, DATAGRAM_OP_SEND, address.port, payload.length);
+                    match status != NET_OK || policy.datagrams_used >= policy.max_datagrams {
+                        true -> DispatchResult {
+                                channel: channel,
+                                outcome: Effect::Refused { status: status }
+                            },
+                        false -> {
+                            policy.datagrams_used = policy.datagrams_used + 1;
+                            let result: SendResult = blocks? send_to(channel, endpoint(address), payload);
+                            DispatchResult {
+                                channel: result.channel,
+                                outcome: Effect::Sent { accepted: result.sent }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        |consent|::DatagramAccess::ReceiveReply -> {
+            let status: u8 = admit_datagram_operation($policy, DATAGRAM_OP_RECEIVE, 0, destination.length);
+            match {
+                channel.installed.reply.type_id == 0 -> DispatchResult {
+                        channel: channel,
+                        outcome: Effect::Refused { status: NET_ERR_UNGRANTED }
+                    },
+                status != NET_OK || policy.datagrams_used >= policy.max_datagrams ->
+                    DispatchResult {
+                        channel: channel,
+                        outcome: Effect::Refused { status: status }
+                    },
+                _ -> {
+                    let reply: Reply = blocks? receive(@channel, scratch, destination);
+                    let answer: Effect = reply_effect(channel.installed.reply, reply);
+                    match reply in Reply::Rejected {
+                        true -> {},
+                        false -> {
+                            policy.datagrams_used = policy.datagrams_used + 1;
+                        }
+                    };
+                    DispatchResult { channel: channel, outcome: answer }
+                }
+            }
+        }
     };
     outcome
 }

@@ -58,6 +58,8 @@ public machine test_operations_codec_and_grants()
 
     let n_bad: [u8; 7] = "unknown";
     require_true(|filesystem_authority|::operation_from_canonical_name(@n_bad[..]) == |filesystem_authority|::OP_UNKNOWN);
+    require_true(|filesystem_authority|::operation_result_kind(0) == |filesystem_authority|::RESULT_INVALID);
+    require_true(|filesystem_authority|::operation_result_kind(51) == |filesystem_authority|::RESULT_INVALID);
 
     // Observation framed encoding
     mutable buffer: [u8; 16];
@@ -214,10 +216,10 @@ public machine test_metadata_index_and_staging()
     let limit: |staging|::FilesystemSponsorLimits = |staging|::default_sponsor_limits();
     let acct: |staging|::StagingAccountState = |staging|::StagingAccountState { limits: limit, entries: 4095, logical_bytes: 1000 };
     require_true(|staging|::admit_growth(acct, 1, 512, 512) == |staging|::STAGING_OK);
-    require_true(|staging|::admit_growth(acct, 2, 0, 0) == |staging|::STAGING_OK);
+    require_true(|staging|::admit_growth(acct, 2, 0, 0) == |staging|::STAGING_ENTRY_LIMIT_EXCEEDED);
     mutable sponsored: |staging|::StagingAccountState = acct;
-    sponsored.limits.maximum_entries = 4096;
-    require_true(|staging|::admit_growth(sponsored, 2, 0, 0) == |staging|::STAGING_ENTRY_LIMIT_EXCEEDED);
+    sponsored.limits.maximum_entries = 4097;
+    require_true(|staging|::admit_growth(sponsored, 2, 0, 0) == |staging|::STAGING_OK);
     require_true(|staging|::admit_growth(acct, 18446744073709551615u64, 0, 0) == |staging|::STAGING_ARITHMETIC_OVERFLOW);
     require_true(|staging|::admit_growth(acct, 1, |staging|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |staging|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
     require_true(|staging|::admit_growth(acct, 0, 0, |staging|::COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT + 1) == |staging|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
@@ -315,7 +317,11 @@ public machine test_staging_protocol_and_path_binding()
     let p_wr: |staging|::StagingPrepareResult = |staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 40);
     require_true(p_wr.status == |staging|::STAGING_OK);
     require_true(|staging|::commit_written(@mutable account, writers, p_wr.transaction_id, 41).status == |staging|::STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED);
-    let c_wr: |staging|::StagingCommitResult = |staging|::commit_written(@mutable account, writers, p_wr.transaction_id, 25);
+    require_true(!account.prepared.active && account.logical_bytes == 10 && writers[1].extent == 10);
+    require_true(|staging|::commit_written(@mutable account, writers, p_wr.transaction_id, 25).status == |staging|::STAGING_TRANSACTION_NO_LONGER_CURRENT);
+    let retry: |staging|::StagingPrepareResult = |staging|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 40);
+    require_true(retry.status == |staging|::STAGING_OK);
+    let c_wr: |staging|::StagingCommitResult = |staging|::commit_written(@mutable account, writers, retry.transaction_id, 25);
     require_true(c_wr.status == |staging|::STAGING_OK && account.logical_bytes == 35 && writers[1].extent == 35);
 
     // Close descriptor and verify reuse fails closed
@@ -359,6 +365,10 @@ public machine test_grow_writer_table_and_reject_invalid_count()
     require_true(|staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots).status == |staging|::STAGING_WRITER_CAPACITY_EXHAUSTED);
     require_true(!account.prepared.active && account.next_transaction_id == 1);
     require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|staging|::StagingWriterSlot>(@mutable slots, account.writer_count));
+    require_true(|staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots).status == |staging|::STAGING_ENTRY_LIMIT_EXCEEDED);
+    require_true(!account.prepared.active && account.next_transaction_id == 1);
+    // Storage may grow beyond the default only under an explicit larger sponsor.
+    account.limits.maximum_entries = 4097;
     let opened: |staging|::StagingPrepareResult = |staging|::prepare_create_object_open(@mutable account, 7, false, 10, @mutable slots);
     require_true(opened.status == |staging|::STAGING_OK);
     let result_open: |staging|::StagingCommitResult = |staging|::commit_open(
@@ -439,6 +449,10 @@ public machine test_wired_all_filesystem_authority_entrypoints()
     crashes? Trap
 {
     // 1. filesystem_authority.omg (positive canonical name vs fail-closed unknown)
+    require_true(|fae|::outputs_collide("dist", "dist/bin"));
+    require_true(|fae|::outputs_collide("dist/bin", "dist"));
+    require_true(|fae|::outputs_collide("dist", "dist"));
+    require_true(!|fae|::outputs_collide("dist", "dist2/bin"));
     let op_ok: u16 = |fae|::fs_auth_operation_from_canonical_name("open");
     let op_bad: u16 = |fae|::fs_auth_operation_from_canonical_name("no_such_op");
     require_true(op_ok == |filesystem_authority|::OP_OPEN && op_bad != |filesystem_authority|::OP_OPEN);

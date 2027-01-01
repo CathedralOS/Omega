@@ -1,0 +1,203 @@
+// Numeric socket addresses only. No resolver or host-name fallback.
+public data Address [copy] {
+    ipv6: bool8;
+    words: [u16; 8];
+    scope: u32;
+    port: u16;
+}
+public data Parsed [copy] {
+    case Invalid;
+    case Peer(address: Address);
+}
+const INVALID: u64 = 4294967296;
+
+machine delimiter(
+    text: @[u8],
+    byte: u8,
+    index: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index
+{
+    transition {
+        index == text.length -> index,
+        text[index] == byte -> index,
+        _ -> delimiter(text, byte, index + 1)
+    }
+}
+
+machine number(
+    text: @[u8],
+    radix: u64,
+    index: u64,
+    value: u64
+) -> u64
+    requires index <= text.length
+    terminates by text.length - index
+{
+    let part: u64 = match {
+        index >= text.length -> INVALID,
+        text[index] >= 48 && text[index] <= 57 -> (text[index] as u64) - 48,
+        text[index] >= 65 && text[index] <= 70 -> (text[index] as u64) - 55,
+        text[index] >= 97 && text[index] <= 102 -> (text[index] as u64) - 87,
+        _ -> INVALID
+    };
+    transition {
+        text.length == 0 || value >= INVALID -> INVALID,
+        index == text.length -> value,
+        part >= radix -> INVALID,
+        _ -> number(text, radix, index + 1, (value *| radix) +| part)
+    }
+}
+
+machine ipv4(
+    text: @[u8],
+    start: u64,
+    count: u64,
+    value: u64
+) -> u64
+    requires start <= text.length
+    terminates by text.length - start
+{
+    let end: u64 = delimiter(text, 46, start);
+    let octet: u64 = match {
+        start >= end || end > text.length -> INVALID,
+        end - start > 3 || (end - start > 1 && text[start] == 48) -> INVALID,
+        _ -> number(@text[start..end], 10, 0, 0)
+    };
+    let next: u64 = (value *| 256) +| octet;
+    transition {
+        octet > 255 || count > 3 -> INVALID,
+        end == text.length && count == 3 -> next,
+        end < text.length && end > start -> ipv4(text, end + 1, count +| 1, next),
+        _ -> INVALID
+    }
+}
+
+machine expand(
+    words: @mutable [u16],
+    used: u64,
+    gap: u64,
+    remaining: u64
+) -> bool8
+    requires words.length == 8
+    terminates by remaining
+{
+    let result: bool8 = match {
+        gap == 9 -> used == 8,
+        used >= 8 || gap > used -> false,
+        remaining == 0 -> true,
+        remaining > 8 -> false,
+        _ -> {
+            let slot: u64 = remaining - 1;
+            let shift: u64 = 8 - used;
+            let word: u16 = match {
+                slot < gap -> words[slot],
+                slot >= shift && slot - shift >= gap -> words[slot - shift],
+                _ -> 0u16
+            };
+            words[slot] = word;
+            expand(words, used, gap, slot)
+        }
+    };
+    result
+}
+
+machine ipv6(
+    text: @[u8],
+    start: u64,
+    words: @mutable [u16],
+    used: u64,
+    gap: u64
+) -> bool8
+    requires words.length == 8 && start <= text.length
+    terminates by text.length - start
+{
+    let end: u64 = delimiter(text, 58, start);
+    let valid: bool8 = match {
+        start == text.length -> gap == used && expand(words, used, gap, 8),
+        used >= 8 || end < start || end > text.length -> false,
+        start == 0 && text.length >= 2 && text[0] == 58 && text[1] == 58 -> ipv6(text, 2, words, 0, 0),
+        end == start -> false,
+        end == text.length && used <= 6 && delimiter(text, 46, start) < end -> {
+            let packed: u64 = ipv4(text, start, 0, 0);
+            match packed < INVALID {
+                false -> false,
+                true -> {
+                    words[used] = (packed / 65536) as u16;
+                    words[used + 1] = (packed % 65536) as u16;
+                    expand(words, used + 2, gap, 8)
+                }
+            }
+        },
+        end - start > 4 -> false,
+        _ -> {
+            let word: u64 = number(@text[start..end], 16, 0, 0);
+            match word > 65535 {
+                true -> false,
+                false -> {
+                    words[used] = word as u16;
+                    match {
+                        end == text.length -> expand(words, used + 1, gap, 8),
+                        end + 1 >= text.length -> false,
+                        text[end + 1] == 58 && gap != 9 -> false,
+                        text[end + 1] == 58 -> ipv6(text, end + 2, words, used + 1, used + 1),
+                        _ -> ipv6(text, end + 1, words, used + 1, gap)
+                    }
+                }
+            }
+        }
+    };
+    valid
+}
+
+public machine parse(
+    text: @[u8]
+) -> Parsed {
+    mutable address: Address = Address { .. };
+    let bracket: bool8 = text.length > 0 && text[0] == 91;
+    let split: u64 = match bracket {
+        true -> delimiter(text, 93, 0) +| 1,
+        false -> delimiter(text, 58, 0)
+    };
+    let port: u64 = match {
+        split >= text.length || text[split] != 58 -> INVALID,
+        _ -> number(@text[split + 1..], 10, 0, 0)
+    };
+    let result: Parsed = match {
+        port == 0 || port > 65535 || split >= text.length -> Parsed::Invalid,
+        !bracket -> {
+            let packed: u64 = ipv4(@text[..split], 0, 0, 0);
+            match packed == 0 || packed >= INVALID {
+                true -> Parsed::Invalid,
+                false -> {
+                    address.port = port as u16;
+                    address.words[0] = (packed / 65536) as u16;
+                    address.words[1] = (packed % 65536) as u16;
+                    Parsed::Peer { address: address }
+                }
+            }
+        },
+        split < 3 -> Parsed::Invalid,
+        _ -> {
+            let host: @[u8] = @text[1..split - 1];
+            let marker: u64 = delimiter(host, 37, 0);
+            let scope: u64 = match marker < host.length {
+                true -> number(@host [marker + 1..], 10, 0, 0),
+                false -> 0
+            };
+            match {
+                scope >= INVALID || marker > host.length || !ipv6(@host [..marker], 0, @mutable address.words[..], 0, 9) -> Parsed::Invalid,
+                address.words[0] == 0 && address.words[1] == 0 && address.words[2] == 0 && address.words[3] == 0 && address.words[4] == 0 && (address.words[5] == 0 || address.words[5] == 65535) && address.words[6] == 0 && address.words[7] == 0 ->
+                    Parsed::Invalid,
+                _ -> {
+                    address.ipv6 = true;
+                    address.scope = scope as u32;
+                    address.port = port as u16;
+                    Parsed::Peer { address: address }
+                }
+            }
+        }
+    };
+    result
+}

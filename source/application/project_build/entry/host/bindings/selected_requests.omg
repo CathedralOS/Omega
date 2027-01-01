@@ -1,3 +1,5 @@
+use {build_filesystem_authority}/filesystem_authority.omg as filesystem;
+use {build_filesystem_authority}/grants.omg;
 use host/dependencies/request_text.omg;
 use {wire}/codec_bytes.omg as wire;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -624,19 +626,20 @@ machine structural_at(
                 row.request in |source|::Request::FilesystemResolveSource -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque {
-                        reply: |dependencies|::filesystem_resolve_path(host, dependency_buffers, false, semantic, interpreter)
+                        reply: resolve_checked(host, dependency_buffers, false, semantic, interpreter)
                     }
                 },
                 row.request in |source|::Request::FilesystemResolveOutput -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque {
-                        reply: |dependencies|::filesystem_resolve_path(host, dependency_buffers, true, semantic, interpreter)
+                        reply: resolve_checked(host, dependency_buffers, true, semantic, interpreter)
                     }
                 },
+                row.request in |source|::Request::FilesystemComplete && !matching_output(host, dependency_buffers, interpreter) -> |binding_response|::refuse(),
                 row.request in |source|::Request::FilesystemRequire -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque {
-                        reply: |dependencies|::filesystem_require(host, host_buffers, dependency_buffers, semantic, interpreter)
+                        reply: require_checked(host, host_buffers, dependency_buffers, semantic, interpreter)
                     }
                 },
                 row.request in |source|::Request::FilesystemComplete -> {
@@ -1224,4 +1227,136 @@ machine append_arguments(
         }
     };
     end
+}
+
+// Validate the exact retained bytes before returning the opaque marker.
+// On refusal discard both arena tails. No issued handle can observe them.
+machine resolve_checked(
+    host: @mutable |dependencies|::Host,
+    buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
+    output: bool8,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = host.build_path_count;
+    let start: u64 = host.build_path_name_used;
+    let reply: |requests|::Reply = |dependencies|::filesystem_resolve_path(host, buffers, output, semantic, vm);
+    let end: u64 = host.build_path_name_used;
+    let names: @[u8] = |dependency_buffers|::build_path_names_slice(buffers);
+    let outcome: |requests|::Reply = match {
+        reply.identity == 0 -> reply,
+        start < end && end <= names.length && |grants|::filesystem_root_relative_path_is_canonical(@names[start..end], false) -> reply,
+        _ -> {
+            host.build_path_count = slot;
+            host.build_path_name_used = start;
+            |requests|::Reply { serial: reply.serial, result_type: reply.result_type, .. }
+        }
+    };
+    outcome
+}
+
+// Completion consumes an issued output of the declared name. A nonzero
+// opaque marker alone could also denote a source path or another obligation.
+machine matching_output(
+    host: @|dependencies|::Host,
+    buffers: @|dependency_buffers|::DependencyHostBuffers,
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let file: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
+    let artifacts: @[|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_slice(buffers);
+    let paths: @[|dependency_buffers|::IssuedBuildPath] = |dependency_buffers|::build_paths_slice(buffers);
+    let names: @[u8] = |dependency_buffers|::artifact_names_slice(buffers);
+    let retained: @[u8] = |dependency_buffers|::build_path_names_slice(buffers);
+    let result: bool8 = match {
+        vm.waiting.call.structural_count != 3 || file.type_id == 0 || host.artifact_count > artifacts.length || host.build_path_count > paths.length -> false,
+        _ -> {
+            let required: u64 = |dependencies|::find_artifact_marker(
+                artifacts,
+                host.artifact_count,
+                |storage|::opaque_identity(vm, obligation),
+                obligation.type_id,
+                0
+            );
+            let issued: u64 = |dependencies|::find_build_path_marker(paths, host.build_path_count, |storage|::opaque_identity(vm, file), file.type_id, 0);
+            match {
+                required >= host.artifact_count || issued >= host.build_path_count || required >= artifacts.length || issued >= paths.length -> false,
+                _ -> {
+                    let artifact: |dependency_buffers|::ArtifactObligation = artifacts[required];
+                    let path: |dependency_buffers|::IssuedBuildPath = paths[issued];
+                    path.purpose in |dependency_buffers|::PathUse::Output && artifact.name_len == path.path_len && artifact.name_start <= names.length
+                        && artifact.name_len <= names.length - artifact.name_start && path.path_start <= retained.length && path.path_len <= retained.length - path.path_start
+                        && |dependencies|::bytes_equal(
+                        @names[artifact.name_start..artifact.name_start + artifact.name_len],
+                        @retained[path.path_start..path.path_start + path.path_len],
+                        0
+                    )
+                }
+            }
+        }
+    };
+    result
+}
+
+machine require_checked(
+    host: @mutable |dependencies|::Host,
+    host_buffers: @mutable |dependencies|::HostBuffers,
+    buffers: @mutable |dependency_buffers|::DependencyHostBuffers,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply
+    reaches |virtual_memory|::OsPageMemory
+{
+    let slot: u64 = host.artifact_count;
+    let start: u64 = host.artifact_name_used;
+    let denied: |requests|::Reply = |requests|::Reply {
+        serial: vm.waiting.call.serial,
+        result_type: vm.waiting.call.result_type,
+        ..
+    };
+    let outcome: |requests|::Reply = match slot >= |filesystem|::OUTPUT_OBLIGATION_LIMIT {
+        true -> denied,
+        false -> {
+            let reply: |requests|::Reply = |dependencies|::filesystem_require(host, host_buffers, buffers, semantic, vm);
+            let names: @[u8] = |dependency_buffers|::artifact_names_slice(buffers);
+            let rows: @[|dependency_buffers|::ArtifactObligation] = |dependency_buffers|::artifact_obligations_slice(buffers);
+            let end: u64 = host.artifact_name_used;
+            match {
+                reply.identity == 0 -> denied,
+                slot < rows.length && start < end && end <= names.length && |grants|::filesystem_root_relative_path_is_canonical(@names[start..end], false) && disjoint_outputs(@rows[..slot], @names[..start], @names[start..end], 0) ->
+                    reply,
+                _ -> {
+                    host.artifact_count = slot;
+                    host.artifact_name_used = start;
+                    denied
+                }
+            }
+        }
+    };
+    outcome
+}
+
+machine disjoint_outputs(
+    rows: @[|dependency_buffers|::ArtifactObligation],
+    names: @[u8],
+    candidate: @[u8],
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    let result: bool8 = match index == rows.length {
+        true -> true,
+        false -> {
+            let row: |dependency_buffers|::ArtifactObligation = rows[index];
+            match {
+                row.name_start > names.length || row.name_len > names.length - row.name_start -> false,
+                |filesystem|::outputs_collide(@names[row.name_start..row.name_start + row.name_len], candidate) -> false,
+                _ -> disjoint_outputs(rows, names, candidate, index + 1)
+            }
+        }
+    };
+    result
 }

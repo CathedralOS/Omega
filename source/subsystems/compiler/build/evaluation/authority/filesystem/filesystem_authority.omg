@@ -15,8 +15,10 @@ use grants.omg;
 use metadata.omg;
 use staging.omg;
 
+public const OUTPUT_OBLIGATION_LIMIT: u64 = 4096;
 public const FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION: u32 = 20;
 
+public const RESULT_INVALID: u8 = 2;
 public const RESULT_I32: u8 = 0;
 public const RESULT_I64: u8 = 1;
 
@@ -105,7 +107,7 @@ public machine bytes_eq(
 public machine operation_result_kind(
     op_tag: u16
 ) -> u8 {
-    transition op_tag {
+    let result: u8 = match op_tag {
         4u16 -> RESULT_I64,
         5u16 -> RESULT_I64,
         6u16 -> RESULT_I64,
@@ -119,6 +121,10 @@ public machine operation_result_kind(
         30u16 -> RESULT_I64,
         31u16 -> RESULT_I64,
         _ -> RESULT_I32
+    };
+    transition op_tag > 0 && op_tag <= OP_ERRNO {
+        true -> result,
+        false -> RESULT_INVALID
     }
 }
 
@@ -554,4 +560,17 @@ public machine fs_auth_metadata_path_is_canonical(
 public machine fs_auth_default_sponsor_limits(
 ) -> |staging|::FilesystemSponsorLimits {
     |staging|::default_sponsor_limits()
+}
+
+// Inputs have already passed root-relative path validation.
+public machine outputs_collide(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    let overlap: bool8 = match {
+        left.length < right.length -> right[left.length] == 47 && bytes_eq(left, @right[..left.length]),
+        right.length < left.length -> left[right.length] == 47 && bytes_eq(@left[..right.length], right),
+        _ -> bytes_eq(left, right)
+    };
+    overlap
 }
