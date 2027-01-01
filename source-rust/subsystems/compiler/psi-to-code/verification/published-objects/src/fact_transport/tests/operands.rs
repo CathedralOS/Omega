@@ -554,3 +554,88 @@ fn sibling_forwarded_values_share_canonical_root_without_reversing_edges() {
         1
     );
 }
+
+#[test]
+fn repeated_field_reads_cross_pure_scalar_ops_and_stop_at_memory_or_ownership_effects() {
+    use legalized_operations::LegalizedExactIntegerOperator;
+    use semantic_vocabulary::{IntegerValue, PlaceId};
+    let machine = MachineId::new(1).unwrap();
+    let field = |value, identity| {
+        read_word(
+            value,
+            LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                source: PlaceId::new(1).unwrap(),
+                path: vec![StructuralPathSegment::Field(
+                    terminal_psi::TerminalIdentityIndex(identity),
+                )]
+                .into(),
+                storage_scalar: u64_scalar(),
+                indices: vec![].into(),
+            },
+        )
+    };
+    let collect = |rows: &[_]| {
+        let mut forwarded = Vec::new();
+        let mut slab = legalized_operations::LegalizedSlab::default();
+        for row in rows {
+            slab.push(row);
+        }
+        slab.finish_block();
+        collect_field_reads(machine, slab.rows(0), &mut forwarded);
+        forwarded
+    };
+    let constant = read_word(
+        2,
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(3993025615)),
+    );
+    let exact_mul = read_word(
+        3,
+        LegalizedScalarInstructionKind::ExactBinary {
+            operator: LegalizedExactIntegerOperator::Multiply,
+            left: ValueId::new(1).unwrap(),
+            right: ValueId::new(2).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+        },
+    );
+    let wrapping_add = read_word(
+        4,
+        LegalizedScalarInstructionKind::WrappingAdd {
+            left: ValueId::new(3).unwrap(),
+            right: ValueId::new(2).unwrap(),
+        },
+    );
+    // Positive twin: pure scalar operations with empty ownership cannot mutate
+    // any structural field, so the later read forwards to the original read.
+    assert_eq!(
+        collect(&[field(1, 0), constant, exact_mul, wrapping_add, field(5, 0)]),
+        vec![(machine, ValueId::new(5).unwrap(), ValueId::new(1).unwrap())]
+    );
+    // Negative twins: any memory write, fence, or ownership event must break the run.
+    let write = read_word(
+        2,
+        LegalizedScalarInstructionKind::ByteSequenceWrite {
+            destination: terminal_psi::StructuralArgument::whole(
+                PlaceId::new(2).unwrap(),
+                terminal_psi::StructuralAccess::MutableBorrow,
+            ),
+            indices: vec![].into(),
+            index: ValueId::new(4).unwrap(),
+            value: ValueId::new(5).unwrap(),
+            length: ValueId::new(6).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+        },
+    );
+    assert!(collect(&[field(1, 0), write, field(5, 0)]).is_empty());
+
+    let mut owned_scalar = read_word(
+        2,
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+    );
+    owned_scalar.ownership =
+        std::sync::Arc::from([operation_evidence::provenance::OwnershipEvent::Cleanup(
+            vec![],
+        )]);
+    assert!(collect(&[field(1, 0), owned_scalar, field(5, 0)]).is_empty());
+}

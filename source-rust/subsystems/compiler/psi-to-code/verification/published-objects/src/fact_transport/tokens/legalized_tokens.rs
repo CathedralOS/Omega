@@ -373,6 +373,389 @@ fn propagate_widened_integer_constants(
     }
 }
 
+fn fits_fixed_integer_type(integer: semantic_vocabulary::ClosedIntegerType, value: i128) -> bool {
+    use semantic_vocabulary::{IntegerCarrier, IntegerSign};
+    if integer.carrier() != IntegerCarrier::Fixed {
+        return false;
+    }
+    let bits = integer.bits();
+    if bits == 0 || bits > 64 {
+        return false;
+    }
+    match integer.sign() {
+        IntegerSign::Unsigned => {
+            if bits == 64 {
+                value >= 0 && value <= i128::from(u64::MAX)
+            } else {
+                value >= 0 && value <= ((1_i128 << bits) - 1)
+            }
+        }
+        IntegerSign::Signed => {
+            let min = -(1_i128 << (bits - 1));
+            let max = (1_i128 << (bits - 1)) - 1;
+            value >= min && value <= max
+        }
+    }
+}
+
+/// Propagates sound, value-preserving algebraic identities (such as `x - 0 -> x`,
+/// `x + 0 -> x`, `x * 1 -> x`, `x / 1 -> x`, `x << 0 -> x`, `x >> 0 -> x`,
+/// `x | 0 -> x`, `x ^ 0 -> x`, `x & x -> x`, `x | x -> x`) and absorbing/constant
+/// results (`x * 0 -> 0`, `x - x -> 0`, `x & 0 -> 0`, `x ^ x -> 0`, and checked
+/// constant folding of exact integer operations) from Stage 04 slabs into
+/// `definitions.forwarded` and `constants` so Stage 06 AEGraph algebraic folding
+/// remains auditable without weakening operand verification.
+pub(super) fn propagate_algebraic_identities(
+    legalized_plan: &LegalizedOperationPlan,
+    lowered_machines: &[MachineId],
+    constants: &mut Vec<(MachineId, ValueId, i128)>,
+    definitions: &mut OperandDefinitions,
+) {
+    use super::operands::canonical_forwarded_value;
+    use semantic_vocabulary::{ClosedScalarType, IntegerCarrier};
+
+    for _ in 0..32 {
+        let mut new_forwarded: Vec<(MachineId, ValueId, ValueId)> = Vec::new();
+        let mut new_constants: Vec<(MachineId, ValueId, i128)> = Vec::new();
+
+        let resolve_const = |consts: &[(MachineId, ValueId, i128)],
+                             defs: &OperandDefinitions,
+                             machine: MachineId,
+                             value: ValueId|
+         -> Option<i128> {
+            lookup_integer_constant(consts, machine, value).or_else(|| {
+                let root = canonical_forwarded_value(defs, machine, value);
+                (root != value)
+                    .then(|| lookup_integer_constant(consts, machine, root))
+                    .flatten()
+            })
+        };
+
+        for slab in &legalized_plan.scalar_slabs {
+            let function = slab.header();
+            let machine = function.machine;
+            if lowered_machines.binary_search(&machine).is_err() {
+                continue;
+            }
+            for instruction in slab.instructions() {
+                let Some(definition) = instruction.result else {
+                    continue;
+                };
+                let ClosedScalarType::Integer(int_ty) = definition.scalar_type else {
+                    continue;
+                };
+                if int_ty.carrier() != IntegerCarrier::Fixed
+                    || int_ty.bits() == 0
+                    || int_ty.bits() > 64
+                {
+                    continue;
+                }
+                let result = definition.value;
+                let mut push_forward = |source: ValueId| {
+                    if source != result
+                        && definitions
+                            .forwarded
+                            .binary_search(&(machine, result, source))
+                            .is_err()
+                    {
+                        new_forwarded.push((machine, result, source));
+                    }
+                };
+                let mut push_const = |value: i128| {
+                    if fits_fixed_integer_type(int_ty, value)
+                        && lookup_integer_constant(constants, machine, result) != Some(value)
+                    {
+                        new_constants.push((machine, result, value));
+                    }
+                };
+                let same_value = |left: ValueId, right: ValueId| -> bool {
+                    left == right
+                        || canonical_forwarded_value(definitions, machine, left)
+                            == canonical_forwarded_value(definitions, machine, right)
+                };
+
+                match *instruction.kind() {
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        match operator {
+                            LegalizedExactIntegerOperator::Add => {
+                                if rc == Some(0) {
+                                    push_forward(left);
+                                } else if lc == Some(0) {
+                                    push_forward(right);
+                                }
+                                if let (Some(l), Some(r)) = (lc, rc)
+                                    && let Some(sum) = l.checked_add(r)
+                                {
+                                    push_const(sum);
+                                }
+                            }
+                            LegalizedExactIntegerOperator::Subtract => {
+                                if rc == Some(0) {
+                                    push_forward(left);
+                                } else if same_value(left, right) {
+                                    push_const(0);
+                                }
+                                if let (Some(l), Some(r)) = (lc, rc)
+                                    && let Some(diff) = l.checked_sub(r)
+                                {
+                                    push_const(diff);
+                                }
+                            }
+                            LegalizedExactIntegerOperator::Multiply => {
+                                if rc == Some(1) {
+                                    push_forward(left);
+                                } else if lc == Some(1) {
+                                    push_forward(right);
+                                } else if rc == Some(0) || lc == Some(0) {
+                                    push_const(0);
+                                }
+                                if let (Some(l), Some(r)) = (lc, rc)
+                                    && let Some(prod) = l.checked_mul(r)
+                                {
+                                    push_const(prod);
+                                }
+                            }
+                            LegalizedExactIntegerOperator::Divide => {
+                                if rc == Some(1) {
+                                    push_forward(left);
+                                } else if lc == Some(0) && rc.is_some_and(|r| r != 0) {
+                                    push_const(0);
+                                }
+                                if let (Some(l), Some(r)) = (lc, rc)
+                                    && r != 0
+                                    && let Some(quot) = l.checked_div(r)
+                                {
+                                    push_const(quot);
+                                }
+                            }
+                            LegalizedExactIntegerOperator::Remainder => {
+                                if rc == Some(1) {
+                                    push_const(0);
+                                }
+                                if let (Some(l), Some(r)) = (lc, rc)
+                                    && r != 0
+                                    && let Some(rem) = l.checked_rem(r)
+                                {
+                                    push_const(rem);
+                                }
+                            }
+                        }
+                    }
+                    LegalizedScalarInstructionKind::ExactShiftLeft { value, count, .. }
+                    | LegalizedScalarInstructionKind::ExactShiftRight { value, count, .. }
+                    | LegalizedScalarInstructionKind::WrappingShiftLeft { value, count }
+                    | LegalizedScalarInstructionKind::WrappingShiftRight { value, count } => {
+                        let vc = resolve_const(constants, definitions, machine, value);
+                        let cc = resolve_const(constants, definitions, machine, count);
+                        if cc == Some(0) {
+                            push_forward(value);
+                        } else if vc == Some(0) {
+                            push_const(0);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::WrappingAdd { left, right } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(0) {
+                            push_forward(left);
+                        } else if lc == Some(0) {
+                            push_forward(right);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::WrappingSubtract { left, right } => {
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(0) {
+                            push_forward(left);
+                        } else if same_value(left, right) {
+                            push_const(0);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(1) {
+                            push_forward(left);
+                        } else if lc == Some(1) {
+                            push_forward(right);
+                        } else if rc == Some(0) || lc == Some(0) {
+                            push_const(0);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::WrappingDivide { left, right, .. } => {
+                        if resolve_const(constants, definitions, machine, right) == Some(1) {
+                            push_forward(left);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::WrappingRemainder { right, .. } => {
+                        if resolve_const(constants, definitions, machine, right) == Some(1) {
+                            push_const(0);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(0) || lc == Some(0) {
+                            push_const(0);
+                        } else if same_value(left, right) {
+                            push_forward(left);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(0) {
+                            push_forward(left);
+                        } else if lc == Some(0) {
+                            push_forward(right);
+                        } else if same_value(left, right) {
+                            push_forward(left);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
+                        let lc = resolve_const(constants, definitions, machine, left);
+                        let rc = resolve_const(constants, definitions, machine, right);
+                        if rc == Some(0) {
+                            push_forward(left);
+                        } else if lc == Some(0) {
+                            push_forward(right);
+                        } else if same_value(left, right) {
+                            push_const(0);
+                        }
+                    }
+                    LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::StaticInterrupt { .. }
+                    | LegalizedScalarInstructionKind::AccessLifecycle { .. }
+                    | LegalizedScalarInstructionKind::EstablishActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::ReleaseActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::SplitActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::MergeActivationClaim { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentProject { .. }
+                    | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
+                    | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
+                    | LegalizedScalarInstructionKind::MachineAddress { .. }
+                    | LegalizedScalarInstructionKind::ObserveStorageLocation { .. }
+                    | LegalizedScalarInstructionKind::ActivateTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::ReloadSegmentDescriptors { .. }
+                    | LegalizedScalarInstructionKind::ReadSegmentSelector { .. }
+                    | LegalizedScalarInstructionKind::ReadTaskRegister { .. }
+                    | LegalizedScalarInstructionKind::GlobalDescriptorTable { .. }
+                    | LegalizedScalarInstructionKind::FxState { .. }
+                    | LegalizedScalarInstructionKind::RegisterAccess { .. }
+                    | LegalizedScalarInstructionKind::PortWrite { .. }
+                    | LegalizedScalarInstructionKind::AccessorScalarAccess { .. }
+                    | LegalizedScalarInstructionKind::AtomicFence { .. }
+                    | LegalizedScalarInstructionKind::SelectMachine { .. }
+                    | LegalizedScalarInstructionKind::FloatResultPolicy { .. }
+                    | LegalizedScalarInstructionKind::AtomicAccess { .. }
+                    | LegalizedScalarInstructionKind::IeeeFloatCompare { .. }
+                    | LegalizedScalarInstructionKind::IeeeFloatClassify { .. }
+                    | LegalizedScalarInstructionKind::NearestIeeeFloatArithmetic { .. }
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceConcatenation {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatUnary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatBinary { .. }
+                    | LegalizedScalarInstructionKind::PackedIntegerTernary { .. }
+                    | LegalizedScalarInstructionKind::PackedFloatTernary { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishScalarArray { .. }
+                    | LegalizedScalarInstructionKind::EstablishRecord { .. }
+                    | LegalizedScalarInstructionKind::EstablishZeroedStructural { .. }
+                    | LegalizedScalarInstructionKind::EstablishStructuralLocal { .. }
+                    | LegalizedScalarInstructionKind::EstablishCase { .. }
+                    | LegalizedScalarInstructionKind::EstablishAccessReference { .. }
+                    | LegalizedScalarInstructionKind::ElementViewFixedArray { .. }
+                    | LegalizedScalarInstructionKind::BorrowAt { .. }
+                    | LegalizedScalarInstructionKind::UpgradeMutability { .. }
+                    | LegalizedScalarInstructionKind::EstablishReference { .. }
+                    | LegalizedScalarInstructionKind::ReleaseReference { .. }
+                    | LegalizedScalarInstructionKind::EstablishPrimitiveLocal { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveLocalStore { .. }
+                    | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldRead { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldLength {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ByteSequenceStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteViewFieldStore { .. }
+                    | LegalizedScalarInstructionKind::StructuralByteSequenceFieldByteStore {
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::StructuralCaseMembership { .. }
+                    | LegalizedScalarInstructionKind::StructuralLeafCopy { .. }
+                    | LegalizedScalarInstructionKind::StoreStructuralField { .. }
+                    | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. }
+                    | LegalizedScalarInstructionKind::EstablishTrivialAffineLocal { .. }
+                    | LegalizedScalarInstructionKind::WriteOnlyPrimitiveStore { .. }
+                    | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
+                    | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
+                    | LegalizedScalarInstructionKind::StructuralScalarFieldStore { .. }
+                    | LegalizedScalarInstructionKind::EstablishByteSequenceLiteral { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceSubslice { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceWrite { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceRead { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceLength { .. }
+                    | LegalizedScalarInstructionKind::ByteSequencePredicate { .. }
+                    | LegalizedScalarInstructionKind::ByteSequenceEqual { .. }
+                    | LegalizedScalarInstructionKind::EstablishElementView { .. }
+                    | LegalizedScalarInstructionKind::ElementViewWrite { .. }
+                    | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
+                    | LegalizedScalarInstructionKind::ElementViewRead { .. }
+                    | LegalizedScalarInstructionKind::ElementViewLength { .. }
+                    | LegalizedScalarInstructionKind::Constant(_)
+                    | LegalizedScalarInstructionKind::WideIntegerConstant { .. }
+                    | LegalizedScalarInstructionKind::BooleanNot { .. }
+                    | LegalizedScalarInstructionKind::IntegerWiden { .. }
+                    | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
+                    | LegalizedScalarInstructionKind::ScalarSelect { .. }
+                    | LegalizedScalarInstructionKind::ScalarClassify { .. }
+                    | LegalizedScalarInstructionKind::ScalarDeclassify { .. }
+                    | LegalizedScalarInstructionKind::IntegerExactCast { .. }
+                    | LegalizedScalarInstructionKind::Call(_)
+                    | LegalizedScalarInstructionKind::BoundarySettlement(_)
+                    | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                    | LegalizedScalarInstructionKind::SaturatingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingBinary { .. }
+                    | LegalizedScalarInstructionKind::TrappingConvert { .. }
+                    | LegalizedScalarInstructionKind::BitwiseNot { .. }
+                    | LegalizedScalarInstructionKind::BitOp { .. }
+                    | LegalizedScalarInstructionKind::Compare { .. } => {}
+                }
+            }
+        }
+
+        let before_fwd = definitions.forwarded.len();
+        let before_const = constants.len();
+        if !new_forwarded.is_empty() {
+            definitions.forwarded.extend(new_forwarded);
+            sort_if_needed(&mut definitions.forwarded);
+            definitions.forwarded.dedup();
+        }
+        if !new_constants.is_empty() {
+            constants.extend(new_constants);
+            sort_if_needed(constants);
+            constants.dedup();
+        }
+        if definitions.forwarded.len() == before_fwd && constants.len() == before_const {
+            break;
+        }
+    }
+}
+
 /// Independently derives constant scalar parameters for closed private machines
 /// whose only possible callers in `terminal_module` are direct
 /// `module_invocations()` passing the exact same already-proved integer constant

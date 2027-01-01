@@ -58,7 +58,9 @@ use index_seals::{
     index_stage00_index_seals,
 };
 use legalized_operations::LegalizedOperationPlan;
-use legalized_tokens::{collect_integer_constants, collect_legalized_exact_tokens};
+use legalized_tokens::{
+    collect_integer_constants, collect_legalized_exact_tokens, propagate_algebraic_identities,
+};
 use operands::{OperandDefinitions, record_parameter_lengths, whole_byte_length};
 use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder};
 use optimization_core::AcceptedObligationFactIdentity;
@@ -574,7 +576,7 @@ pub(super) fn audit_snapshot(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let (upstream_tokens, retained_proofs, definitions, upstream_token_obligations) =
+    let (upstream_tokens, retained_proofs, mut definitions, upstream_token_obligations) =
         collect_legalized_exact_tokens(
             terminal_module,
             legalized_plan,
@@ -584,8 +586,14 @@ pub(super) fn audit_snapshot(
         );
     let (backed_non_exact_facts, backed_non_exact_obligations) =
         collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
-    let integer_constants =
+    let mut integer_constants =
         collect_integer_constants(terminal_module, legalized_plan, &lowered_machines);
+    propagate_algebraic_identities(
+        legalized_plan,
+        &lowered_machines,
+        &mut integer_constants,
+        &mut definitions,
+    );
     let all_downstream_tokens = collect_selected_exact_tokens(
         terminal_module,
         legalized_plan,

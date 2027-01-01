@@ -1038,3 +1038,289 @@ fn widened_integer_constant_propagates_only_for_value_preserving_widenings() {
         None
     );
 }
+
+#[test]
+fn algebraic_identity_propagation_tracks_exact_identities_and_rejects_non_identities() {
+    use crate::fact_transport::legalized_tokens::lookup_integer_constant;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+    use legalized_operations::{
+        LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarInstruction,
+        LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
+        LegalizedScalarTerminator, LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::{EffectLink, ValueDefinitionSite};
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, EdgeId, IntegerSign, IntegerValue,
+    };
+    use terminal_psi::TerminalModule;
+
+    let placeholder = selected_instructions::test_support::placeholder_plan(1);
+    let machine = MachineId::new(1).unwrap();
+    let block_id = BlockId::new(1).unwrap();
+    let u64_ty = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let effect = EffectLink {
+        input: 0,
+        output: 0,
+    };
+    let val = |raw| ValueId::new(raw).unwrap();
+    let def = |value, node| LegalizedValueDefinition {
+        value,
+        scalar_type: ClosedScalarType::Integer(u64_ty),
+        definition_site: ValueDefinitionSite::Node {
+            block: block_id,
+            node,
+        },
+    };
+    let inst = |op, value, kind| LegalizedScalarInstruction {
+        operation: OperationId::new(op).unwrap(),
+        result: Some(def(value, op as u32)),
+        kind,
+        effect,
+        ownership: Vec::new().into(),
+        work: Vec::new().into(),
+    };
+    let fact = |marker| AcceptedObligationFactIdentity::from_bytes([marker; 32]);
+
+    let v_x = val(1);
+    let v_y = val(2);
+    let v_zero = val(3);
+    let v_one = val(4);
+    let v_two = val(5);
+    let v_max = val(6);
+    let v_sub_zero = val(7); // x - 0 -> x
+    let v_mul_zero = val(8); // x * 0 -> 0
+    let v_add_mul_zero = val(9); // y + (x * 0) -> y (chained fixed-point)
+    let v_mul_one = val(10); // x * 1 -> x
+    let v_self_sub = val(11); // x - x -> 0
+    let v_sub_one = val(12); // x - 1 (NOT identity)
+    let v_zero_sub_x = val(13); // 0 - x (NOT identity)
+    let v_mul_two = val(14); // x * 2 (NOT identity)
+    let v_overflow_add = val(15); // u64::MAX + 1 (overflow must fail closed)
+
+    let instructions = vec![
+        inst(
+            1,
+            v_zero,
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(0)),
+        ),
+        inst(
+            2,
+            v_one,
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(1)),
+        ),
+        inst(
+            3,
+            v_two,
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(2)),
+        ),
+        inst(
+            4,
+            v_max,
+            LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(u128::from(u64::MAX))),
+        ),
+        inst(
+            5,
+            v_sub_zero,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Subtract,
+                left: v_x,
+                right: v_zero,
+                obligation: ObligationId::new(1).unwrap(),
+                accepted_fact: fact(1),
+            },
+        ),
+        inst(
+            6,
+            v_mul_zero,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Multiply,
+                left: v_x,
+                right: v_zero,
+                obligation: ObligationId::new(2).unwrap(),
+                accepted_fact: fact(2),
+            },
+        ),
+        inst(
+            7,
+            v_add_mul_zero,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Add,
+                left: v_y,
+                right: v_mul_zero,
+                obligation: ObligationId::new(3).unwrap(),
+                accepted_fact: fact(3),
+            },
+        ),
+        inst(
+            8,
+            v_mul_one,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Multiply,
+                left: v_x,
+                right: v_one,
+                obligation: ObligationId::new(4).unwrap(),
+                accepted_fact: fact(4),
+            },
+        ),
+        inst(
+            9,
+            v_self_sub,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Subtract,
+                left: v_x,
+                right: v_x,
+                obligation: ObligationId::new(5).unwrap(),
+                accepted_fact: fact(5),
+            },
+        ),
+        inst(
+            10,
+            v_sub_one,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Subtract,
+                left: v_x,
+                right: v_one,
+                obligation: ObligationId::new(6).unwrap(),
+                accepted_fact: fact(6),
+            },
+        ),
+        inst(
+            11,
+            v_zero_sub_x,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Subtract,
+                left: v_zero,
+                right: v_x,
+                obligation: ObligationId::new(7).unwrap(),
+                accepted_fact: fact(7),
+            },
+        ),
+        inst(
+            12,
+            v_mul_two,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Multiply,
+                left: v_x,
+                right: v_two,
+                obligation: ObligationId::new(8).unwrap(),
+                accepted_fact: fact(8),
+            },
+        ),
+        inst(
+            13,
+            v_overflow_add,
+            LegalizedScalarInstructionKind::ExactBinary {
+                operator: LegalizedExactIntegerOperator::Add,
+                left: v_max,
+                right: v_one,
+                obligation: ObligationId::new(9).unwrap(),
+                accepted_fact: fact(9),
+            },
+        ),
+    ];
+    let call_plan = calling_conventions::evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: Vec::new(),
+            result: Some(ValueShape::integer(8, 8)),
+        },
+    )
+    .unwrap();
+    let fixture = crate::fact_transport::fixtures::FunctionFixture {
+        machine,
+        attachment: None,
+        provenance: crate::fact_transport::TerminalPsiProvenance::default(),
+        call_plan,
+        entry_block: block_id,
+        parameters: Vec::new(),
+        blocks: vec![crate::fact_transport::fixtures::BlockFixture {
+            id: block_id,
+            parameters: Vec::new(),
+            structural_parameters: Default::default(),
+            instructions,
+            terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                edge: EdgeId::new(1).unwrap(),
+                effect,
+                value: LegalizedScalarReturnValue::Value {
+                    value: v_add_mul_zero,
+                    scalar_type: ClosedScalarType::Integer(u64_ty),
+                },
+                ownership: Vec::new().into(),
+                work: Vec::new().into(),
+            }),
+        }],
+        structural: None,
+    };
+    let legalized_plan = LegalizedOperationPlan {
+        psi: placeholder.psi,
+        work_schedule: placeholder.work_schedule,
+        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([0u8; 32]),
+        target: placeholder.target,
+        profile: None,
+        entry: machine,
+        invariant_scalar_parameters: Default::default(),
+        installation_operations: Vec::new(),
+        scalar_slabs: vec![crate::fact_transport::fixture_slab(fixture)],
+        function_abis: std::sync::Arc::from([]),
+        borrowed_storage_layouts: Default::default(),
+        publication: Default::default(),
+        execution: None,
+        proved_value_ranges: ProvedValueRanges::empty(),
+        place_facts: Default::default(),
+        inlined_origins: Default::default(),
+    };
+    let module = TerminalModule::for_entry(machine);
+    let mut constants = collect_integer_constants(&module, &legalized_plan, &[machine]);
+    let mut definitions = OperandDefinitions::default();
+    propagate_algebraic_identities(
+        &legalized_plan,
+        &[machine],
+        &mut constants,
+        &mut definitions,
+    );
+
+    // Positive twins: sound identities forward and absorbing operations produce constant 0.
+    let audit_sub = |upstream_left, downstream_left| {
+        let upstream = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Subtract,
+            obligation: ObligationId::new(20).unwrap(),
+            accepted_fact: fact(20),
+            left_value: Some(upstream_left),
+            right_value: Some(v_y),
+        };
+        let downstream = ExactOperationTokenRecord {
+            left_value: Some(downstream_left),
+            ..upstream
+        };
+        audit_tokens_with_provenance(
+            &[upstream],
+            &[downstream],
+            &[],
+            &definitions,
+            &constants,
+            true,
+        )
+    };
+    assert!(audit_sub(v_sub_zero, v_x).is_clean(true));
+    assert!(audit_sub(v_mul_one, v_x).is_clean(true));
+    assert!(audit_sub(v_add_mul_zero, v_y).is_clean(true));
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_mul_zero),
+        Some(0)
+    );
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_self_sub),
+        Some(0)
+    );
+
+    // Negative twins: non-identities and overflowing constant folds must fail closed.
+    for non_identity in [v_sub_one, v_zero_sub_x, v_mul_two] {
+        let report = audit_sub(non_identity, v_x);
+        assert_eq!(report.silent_substitution_count(), 1, "{report:?}");
+    }
+    assert_eq!(
+        lookup_integer_constant(&constants, machine, v_overflow_add),
+        None
+    );
+}
